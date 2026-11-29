@@ -2,7 +2,7 @@
 
 Studio is a discipline layer for AI coding agents. It runs structured advocate/contrarian debates on your decisions, keeps agents focused and honest while they implement, and ships slash commands that automate the chores around all of it: auditing tests, un-staling docs, slimming context files, and keeping installs current.
 
-Under the hood it's an **instruction generator**. It prepares run directories with instructions an AI assistant (Claude Code is the supported path) executes, then packages the results as versioned artifacts. **No runtime. No API keys. No dependencies beyond Python stdlib.** All the intelligence lives in the assistant's execution.
+Studio prepares the run, then dispatches each role through the signed-in Codex and Claude Code CLIs. The starting host writes the proposal or code. The other reviews it in a fresh session. Role execution requires Python, Node.js and both CLIs. In a plain terminal the writer defaults to Claude. Pass `--runtime codex` to start on Codex.
 
 ---
 
@@ -39,7 +39,7 @@ python studio/run_phase.py init --target /path/to/your-project
 
 ## Slash Commands
 
-Slash commands are the main way you use Studio day to day. `init` installs them into any project, so they work natively wherever your code lives.
+Claude Code exposes Studio’s slash commands directly. In Codex, ask for the same workflow by name. The project’s `AGENTS.md` points to the shared command instructions. `init` installs both into the project.
 
 **Run debates**
 | Command | What it does |
@@ -206,7 +206,7 @@ python studio/run_phase.py stats                  # dashboard: shipped features,
 python studio/run_phase.py stats --phase studio   # filter to one phase
 python studio/run_phase.py stats --json           # machine-readable aggregate (includes a shipped_specs key)
 
-# Build a spec unit with a Claude writer and a separate Claude editor
+# Build a spec unit with the current host as writer and the opposite host as editor
 python studio/run_phase.py forge --spec <slug> --unit <unit_id>
 # Use a Codex writer and a Claude editor, with an optional editor model pin
 python studio/run_phase.py forge --writer-runtime codex --editor-model <model> --spec <slug> --unit <unit_id>

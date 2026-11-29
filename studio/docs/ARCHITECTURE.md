@@ -1,6 +1,6 @@
 # Studio Architecture
 
-Studio is no longer a long-running runtime or CrewAI service. The entire system revolves around producing structured instructions, having an AI assistant (Claude Code is the supported path) execute them, and packaging artifacts so every project can reuse the results.
+Studio prepares run instructions, dispatches Claude Code and Codex for opposite sides of each debate or implementation loop, and packages their artifacts for reuse.
 
 ---
 
@@ -136,6 +136,8 @@ features it reports.
 
 ## 4. Execute via AI Assistant
 
+`prepare` fixes the advocate runtime. `run_phase_roles.py` dispatches each role through `forge_host.mjs` using the same provider adapters as Forge with read-only access. `finalize` checks provider records against artifact contents and the matching proposal. Runs prepared before runtime recording retain their original artifact checks.
+
 The assistant reads `instructions.md`, the bridge doc, and any prompt docs linked from the Role Menu.
 
 ### Simple Phases (market, design, tech)
@@ -159,7 +161,7 @@ Use `--no-scopes` for flat mode (all roles at full depth, original behavior).
 
 `scopes.py` provides `ScopeConfig` with fields: `name`, `focus`, `max_iterations`, `output_budget` (word cap, optional), `debate_mode` (`"all_roles"` or `"per_role"`). The `generate_scope_instructions()` function embeds scope guidance into `instructions.md`.
 
-No automation runs outside the assistant; the instructions are simply executed as a structured conversation.
+The assistant handles sequencing, decisions and synthesis. Each dispatched provider returns a role artifact.
 
 ---
 

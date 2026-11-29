@@ -15,7 +15,8 @@ Supported commands:
 | Command | Description |
 | --- | --- |
 | `prepare` | Creates a new run directory, instructions.md, and updates the active output index. |
-| `forge` | Builds a unit with a writer and a separate editor. Set the default for both roles with `--runtime` (defaults to `claude`; name `codex` to use Codex), override either role with `--writer-runtime` or `--editor-runtime`, and pin each model with `--writer-model` or `--editor-model`. Select an approved unit with `--spec` and `--unit`. Use `--plan` to preview the branch, role selections and acceptance criteria. |
+| `forge` | Build with opposite runtimes. `--runtime` selects the writer. `--writer-runtime` and `--editor-runtime` select individual roles, which must differ. Use `--writer-model` and `--editor-model` for pins. Select an approved unit with `--spec` and `--unit`. Preview with `--plan`. |
+| `debate-role` | Read a role prompt from stdin. Pass `--run-dir DIR --output FILENAME` from the prepared instructions. The host writes Markdown and records the runtime, session and reviewed proposal digest. Repeat a failed invocation to resume. |
 | `finalize` | Validates artifacts, updates `run.json`, refreshes the active index, and appends to the active run log. |
 | `cleanup` | Manually enforces run retention budgets (age + total size). |
 | `validate` | Runs validators for a prepared/finalized run using validation config. |
@@ -51,6 +52,7 @@ Supported commands:
 | `--scopes PATH` | ❌ | `.studio/scopes.toml` if present | Optional scopes config for iteration budget allocation. |
 | `--no-scopes` | ❌ | `False` | Disable scope-based allocation for this run. |
 | `--skip-cleanup` | ❌ | `False` | Skip automatic retention cleanup before preparing the run. |
+| `--runtime {claude,codex}` | ❌ | Current host, otherwise Claude | Advocate runtime for the entire run. The other runtime reviews. |
 | `--mode` | ❌ | `deliverables` | Output mode: `deliverables` (default) produces specs; `questions` surfaces open questions. |
 | `--artifact-root` | ❌ | None | Override where artifacts are written. Defaults to cwd (external repo) or Studio root. |
 | `--cleanup-dry-run` | ❌ | `False` | Preview cleanup candidates without deleting files. |

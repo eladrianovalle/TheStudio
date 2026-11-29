@@ -1203,6 +1203,19 @@ def _inject_principles_into_claude_md(target: Path, studio_dir: Path) -> None:
         claude_md.write_text("\n".join(lines), encoding="utf-8")
 
 
+def _install_codex_workflow_guide(target: Path) -> None:
+    commands = target / ".claude/commands"
+    if not all((commands / name).is_file() for name in ("spec.md", "forge.md", "run-phase.md", "run-studio-phase.md")):
+        return
+    agents = target / "AGENTS.md"
+    guide = ("For Studio's `/spec`, `/forge`, `/run-phase` and `/run-studio-phase`, follow the matching "
+             "file in `.claude/commands/` and use `.studio/source/run_phase.py`.")
+    content = agents.read_text(encoding="utf-8") if agents.exists() else ""
+    if guide not in content:
+        with agents.open("a", encoding="utf-8") as stream:
+            stream.write(("\n\n" if content else "") + guide + "\n")
+
+
 def install_studio(
     target: Path,
     studio_dir: Optional[Path] = None,
@@ -1267,6 +1280,8 @@ def install_studio(
         if dst.exists() and src.samefile(dst):
             continue
         shutil.copy2(src, dst)
+
+    _install_codex_workflow_guide(target)
 
     # Copy Claude Code workflows verbatim (they resolve .studio/source/ paths at run time)
     workflows_dest = target / ".claude" / "workflows"
@@ -1613,6 +1628,7 @@ def update_studio(
         status = check_studio(target, effective_dir)
 
         if status["up_to_date"] and not (staleness and staleness.is_stale):
+            _install_codex_workflow_guide(target)
             return {"updated": 0, "added": 0, "removed": 0, "retired": [], "locally_modified": status["locally_modified"], "claude_md_refreshed": False, "source_note": source_note, "warning": warning, "staleness": asdict(staleness) if staleness else None, "source_pull": asdict(source_pull) if source_pull else None}
 
         # Preview precondition: refuse to clobber locally-edited snapshot files unless forced.

@@ -119,6 +119,9 @@ function checkIdentity(record) {
 }
 
 export async function forge(unit, runtimes = adapters) {
+  if (unit.roles.writer.runtime === unit.roles.editor.runtime || unit.editor_enabled === false) {
+    throw Error('Forge requires an editor on the opposite runtime')
+  }
   const cwd = unit.work_dir
   const git = (...args) => execFileSync('git', ['--literal-pathspecs', ...args],
     {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024})
@@ -408,11 +411,28 @@ export async function forge(unit, runtimes = adapters) {
   return state
 }
 
+async function debateRole(runtime, prompt) {
+  const record = execution({runtime, model: null})
+  const schema = {type: 'object', additionalProperties: false, required: ['markdown'],
+    properties: {markdown: {type: 'string'}}}
+  const reply = await adapters[runtime]({cwd: process.cwd(), prompt, schema, model: null, execution: record, readOnly: true})
+  checkIdentity(record)
+  if (!record.session_id || typeof reply?.markdown !== 'string' || !reply.markdown.trim()) {
+    throw Error('Incomplete role response')
+  }
+  return {runtime, session_id: record.session_id, models: record.observed_models, body: reply.markdown.trim() + '\n'}
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const state = await forge(JSON.parse(readFileSync(0, 'utf8')))
-    console.log(JSON.stringify(state, null, 2))
-    if (state.error || !state.result?.delivered || state.result.flagged || state.gate_config_changed) process.exitCode = 1
+    const input = readFileSync(0, 'utf8')
+    if (process.argv[2] === 'debate-role') {
+      console.log(JSON.stringify(await debateRole(process.argv[3], input)))
+    } else {
+      const state = await forge(JSON.parse(input))
+      console.log(JSON.stringify(state, null, 2))
+      if (state.error || !state.result?.delivered || state.result.flagged || state.gate_config_changed) process.exitCode = 1
+    }
   } catch (err) {
     console.error(err.message)
     process.exitCode = 1

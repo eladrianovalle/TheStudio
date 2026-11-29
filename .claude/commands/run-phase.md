@@ -40,9 +40,9 @@ In particular, every deliverable run opens with **Step 0: Open-Questions Pre-Fli
 
 ### Step 3: Execute Advocate/Contrarian Loop
 
-For each iteration (up to max_iterations):
+Run every role with the `debate-role` command in `instructions.md`. Pass the assembled prompt on stdin and its filename to `--output`. The CLI saves each response. For each iteration (up to max_iterations):
 
-**a. Advocate:** Use the Agent tool to spawn a subagent with this prompt:
+**a. Advocate:** Run `debate-role --output advocate_{N}.md` with this prompt:
 
 > You are the **Advocate** for this Studio run. Your role: {advocate role from instructions.md}.
 >
@@ -99,7 +99,7 @@ python ".studio/source/run_phase.py" show-clarity
 ```
 This displays per-topic confidence scores so the user can see which areas are settling and which still need work. If a topic score seems wrong, the user can override: `python ".studio/source/run_phase.py" set-clarity --topic <slug> --score <0.0-1.0>`.
 
-**c. Contrarian:** Use the Agent tool to spawn a SEPARATE subagent with this prompt:
+**c. Contrarian:** Run `debate-role --output contrarian_{N}.md` with this prompt:
 
 > You are the **Contrarian** for this Studio run. Your role: {contrarian role from instructions.md}.
 >
@@ -145,7 +145,7 @@ python ".studio/source/run_phase.py" finalize --phase {phase} --run-id {run_id} 
 
 ## Key Rules
 
-- **Advocate and Contrarian MUST be separate Agent invocations**: this prevents the contrarian from being influenced by having generated the advocate's arguments.
+- **Advocate and Contrarian run in separate provider sessions**: this prevents the contrarian from being influenced by having generated the advocate's arguments.
 - The contrarian must ONLY read the advocate's written file, not share context.
 - Each iteration produces exactly one `advocate_N.md` and one `contrarian_N.md`.
 - Stop iterating when APPROVED or when max iterations are exhausted.

@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -178,3 +184,144 @@ def collect_role_artifacts(run_dir: Path, role: str, kind: str) -> List[Path]:
     slug = role.replace(" ", "-")
     pattern = f"{kind}--{slug}--*.md"
     return sorted(run_dir.glob(pattern))
+
+
+RUNTIMES = ("claude", "codex")
+
+
+def starting_runtime():
+    if os.environ.get("CLAUDECODE"):
+        return "claude"
+    if os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID"):
+        return "codex"
+    return "claude"
+
+
+def opposite_runtime(runtime):
+    if runtime not in RUNTIMES:
+        raise ValueError(f"Unknown runtime: {runtime}")
+    return "codex" if runtime == "claude" else "claude"
+
+
+def add_debate_parser(subparsers):
+    parser = subparsers.add_parser("debate-role", help="Run a fresh debate role with a prompt on stdin.")
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--output", required=True, help="Role artifact filename from the run instructions.")
+
+
+def _stance_for_artifact(name):
+    if name == "polish--consolidated--S3-01.md":
+        return "polish"
+    match = re.fullmatch(
+        r"(?:integrator-)?(advocate|contrarian)(?:_[0-9]+|--[\w-]+--(?:S[0-9]+-)?[0-9]+)\.md", name)
+    if not match:
+        raise ValueError(f"Invalid debate role filename: {name}")
+    return match[1]
+
+
+def _body_digest(body):
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def _publish_artifact(path, text):
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+        temp_path = Path(staging) / "artifact"
+        temp_path.write_bytes(text.encode("utf-8"))
+        os.link(temp_path, path)
+
+
+def _read_role_record(run_dir, name, author):
+    record_path = run_dir / ".roles" / (name + ".json")
+    if not record_path.is_file():
+        raise ValueError(f"Missing provider record for {name}. Run debate-role for this artifact.")
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    runtime = author if _stance_for_artifact(name) == "advocate" else opposite_runtime(author)
+    if (record.get("run_id") != run_dir.name or record.get("artifact") != name
+            or record.get("runtime") != runtime or not record.get("session_id")
+            or not isinstance(record.get("body"), str) or not record["body"].strip()):
+        raise ValueError(f"Invalid {runtime} execution record for {name}")
+    return record
+
+
+def _reviewed_proposal(run_dir, name, author):
+    proposal = name.replace("contrarian", "advocate", 1)
+    record = _read_role_record(run_dir, proposal, author)
+    if (run_dir / proposal).read_bytes() != record["body"].encode("utf-8"):
+        raise ValueError(f"Proposal changed after dispatch: {proposal}")
+    return record["body"]
+
+
+def run_debate_role(args):
+    run_dir = args.run_dir.resolve()
+    name = args.output
+    stance = _stance_for_artifact(name)
+    meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    author = meta.get("advocate_runtime")
+    if author not in RUNTIMES:
+        raise ValueError("Prepare a new run to select the advocate runtime.")
+    runtime = author if stance == "advocate" else opposite_runtime(author)
+    records = run_dir / ".roles"
+    records.mkdir(exist_ok=True)
+    path = run_dir / name
+    record_path = records / (name + ".json")
+    proposal = _reviewed_proposal(run_dir, name, author) if stance == "contrarian" else None
+    if not record_path.exists():
+        if meta["status"] != "PENDING":
+            raise ValueError("Prepare a new run to add roles after finalization.")
+        if path.exists():
+            raise ValueError(f"Unrecorded artifact already exists: {path}")
+        prompt = sys.stdin.read().strip()
+        if not prompt:
+            raise ValueError("Supply the role prompt, context and deliverables on stdin.")
+        prompt = (f"You are the {stance}. Objective: {meta['input']}\nRun directory: {run_dir}\n"
+                  f"{prompt}\nReturn the complete Markdown artifact in the structured response. "
+                  "The host writes it to disk.")
+        if proposal is not None:
+            prompt += "\n\nAdvocate output for this review:\n" + proposal
+        host = Path(__file__).with_name("forge_host.mjs")
+        result = subprocess.run(["node", host, "debate-role", runtime], input=prompt, text=True, stdout=subprocess.PIPE)
+        if result.returncode:
+            raise ValueError(f"{runtime} {stance} failed for {name}")
+        record = json.loads(result.stdout)
+        record.update(run_id=meta["run_id"], artifact=name)
+        if proposal is not None:
+            record["reviewed_sha256"] = _body_digest(proposal)
+        try:
+            _publish_artifact(record_path, json.dumps(record, ensure_ascii=False))
+        except FileExistsError:
+            pass
+    record = _read_role_record(run_dir, name, author)
+    if proposal is not None and record.get("reviewed_sha256") != _body_digest(proposal):
+        raise ValueError(f"Review does not match its proposal: {name}")
+    try:
+        _publish_artifact(path, record["body"])
+    except FileExistsError:
+        if path.read_bytes() != record["body"].encode("utf-8"):
+            raise ValueError(f"Artifact differs from its provider record: {path}")
+    print(f"{record['runtime']} {stance} ({record['session_id']}): {path}")
+
+
+def verify_roles(run_dir, meta):
+    author = meta["advocate_runtime"]
+    patterns = ("advocate_*.md", "contrarian_*.md", "advocate--*--*.md", "contrarian--*--*.md",
+                "integrator-advocate_*.md", "integrator-contrarian_*.md", "polish--consolidated--S3-01.md")
+    names = {path.name for pattern in patterns for path in run_dir.glob(pattern)}
+    names.update(path.stem for path in (run_dir / ".roles").glob("*.md.json"))
+    integrated_plan = ""
+    if meta["phase"] == "studio":
+        integrated_plan = (run_dir / "integrator.md").read_text(encoding="utf-8")
+        if meta.get("output_type") != "questions":
+            names.update(("integrator-advocate_1.md", "integrator-contrarian_1.md"))
+    for name in sorted(names):
+        stance = _stance_for_artifact(name)
+        record = _read_role_record(run_dir, name, author)
+        if (run_dir / name).read_bytes() != record["body"].encode("utf-8"):
+            raise ValueError(f"Artifact differs from its provider record: {name}")
+        if stance == "advocate" and name.replace("advocate", "contrarian", 1) not in names:
+            raise ValueError(f"Missing independent review for {name}")
+        if stance == "contrarian":
+            proposal = _reviewed_proposal(run_dir, name, author)
+            if record.get("reviewed_sha256") != _body_digest(proposal):
+                raise ValueError(f"Review does not match its proposal: {name}")
+        if name.startswith("integrator-") and record["body"].strip() not in integrated_plan:
+            raise ValueError(f"Include {name} verbatim in integrator.md")

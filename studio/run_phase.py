@@ -34,6 +34,12 @@ from validators.document_validator import DocumentValidator
 from role_overrides import load_role_overrides
 from persona_overrides import load_persona_overrides, apply_persona_overrides
 from run_phase_roles import (
+    RUNTIMES,
+    add_debate_parser,
+    opposite_runtime,
+    run_debate_role,
+    starting_runtime,
+    verify_roles,
     RoleConfigError,
     RoleDetails,
     build_role_details,
@@ -813,6 +819,21 @@ def build_instruction_doc(
         )
     base_section.append(f"  - Summary → `{rel_dir}/summary.md`")
 
+    if meta.get("advocate_runtime"):
+        author = meta["advocate_runtime"]
+        base_section.extend([
+            "",
+            "## Dispatch every debate role",
+            f"Advocates run on {author}. Contrarians and the consolidated polish reviewer run on {opposite_runtime(author)}.",
+            "From the project root, supply the assembled role prompt on stdin. Include the scope context, "
+            "settled decisions and relevant file paths. The host saves the returned Markdown and execution record.",
+            f'`python "{Path(__file__).resolve()}" debate-role --run-dir "{run_dir.resolve()}" --output <role-filename> < prompt.txt`',
+            "Run each matching advocate before its contrarian. The host supplies the exact proposal to the reviewer. "
+            "Use a new iteration number for revisions. Stop on a provider error.",
+            "For the integrator duel use integrator-advocate_1.md and integrator-contrarian_1.md "
+            "(increment together on revision). Include their text verbatim in integrator.md before the integrated plan.",
+        ])
+
     # Add scope instructions if scopes are configured
     scope_section: List[str] = []
     if scopes_config and scopes_allocations:
@@ -956,13 +977,14 @@ def build_instruction_doc(
             "In scoped studio runs, fold this into the start of the **Alignment** scope (S1). This pre-flight front-loads the obvious questions; it does **not** replace ongoing flagging — every later pass must keep raising new questions as they surface.",
         ])
 
+    artifact_suffix = "_<n>.md" if phase != "studio" else "--<role>--<iteration>.md"
     loop_section = [
         "",
         "## Iteration Loop",
         "",
         "1. Start at iteration 1.",
-        "2. Run the Advocate prompt, save to `advocate_<n>.md`.",
-        "3. Run the Contrarian prompt using that advocate file, save to `contrarian_<n>.md`.",
+        f"2. Run the Advocate prompt with `--output advocate{artifact_suffix}`.",
+        f"3. Run the Contrarian prompt with the matching `--output contrarian{artifact_suffix}`.",
     ]
     loop_section.extend(
         [
@@ -1276,6 +1298,7 @@ def _build_run_meta(
         "run_id": run_id,
         "phase": phase,
         "input": text,
+        "advocate_runtime": getattr(args, "runtime", None) or starting_runtime(),
         "budget_cap": args.budget if phase == "studio" else "",
         "max_iterations": args.max_iterations,
         "created_iso": now.isoformat(timespec="seconds"),
@@ -1412,10 +1435,14 @@ def prepare_run(args: argparse.Namespace) -> str:
             "run_dir": str(run_dir_abs),
             "instructions": str(instructions_abs_path),
             "scoped": bool(scopes_meta),
+            "advocate_runtime": meta["advocate_runtime"],
+            "contrarian_runtime": opposite_runtime(meta["advocate_runtime"]),
             "objective_changed": bool(objective_changed),
         }))
     else:
         print(f"Prepared {run_id} ({phase})")
+        author = meta["advocate_runtime"]
+        print(f"- Advocate: {author}. Contrarian: {opposite_runtime(author)}.")
         print(f"- Run directory: {run_dir_abs}")
         print(f"- Instructions: {instructions_abs_path}")
         if objective_changed:
@@ -1555,6 +1582,9 @@ def finalize_run(args: argparse.Namespace) -> None:
         completed_roles,
         missing_roles,
     ) = _validate_artifacts(phase, run_dir, summary_path, meta)
+
+    if meta.get("advocate_runtime") and meta["status"] != STOPPED_STATUS:
+        verify_roles(run_dir, meta)
 
     if args.verdict:
         meta["verdict"] = args.verdict.upper()
@@ -1777,8 +1807,10 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     import forge
     forge.add_parser(subparsers)
+    add_debate_parser(subparsers)
 
     prepare_parser = subparsers.add_parser("prepare", help="Create a new run_id and instructions.")
+    prepare_parser.add_argument("--runtime", choices=RUNTIMES, help="Runtime for every advocate in this run.")
     prepare_parser.add_argument(
         "--phase",
         required=True,
@@ -3597,6 +3629,8 @@ def _dispatch(args: argparse.Namespace) -> None:
     if args.command == "forge":
         import forge
         forge.run(args)
+    elif args.command == "debate-role":
+        run_debate_role(args)
     elif args.command == "prepare":
         prepare_run(args)
     elif args.command == "finalize":

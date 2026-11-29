@@ -100,6 +100,7 @@ scope pacing and the pieces this run needs, and you execute them in order:
   architecture — the forks, the load-bearing assumptions, the integration points. Present P0
   blockers and **pause for the user's answers** before finalizing; record them as `instructions.md`
   directs. Do not paper over an unknown with a silent assumption.
+- Dispatch both sides through `debate-role` as shown in the run instructions. Use `advocate_N.md` and `contrarian_N.md` with the same iteration number. Wait for the provider-produced review before synthesis.
 - **The advocate/contrarian scopes** (alignment → depth), within the `--max-iterations` budget
   (default 2). The advocate designs the architecture; the contrarian pressure-tests it (edge cases,
   simpler alternatives, scope to cut) and votes `APPROVED`/`REJECTED`. Surface every decision point

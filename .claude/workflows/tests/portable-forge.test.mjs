@@ -18,7 +18,12 @@ const writer = {unit_id: 'demo', tests, mvi_claimed: true, stage: 'writer', file
 const editor = {unit_id: 'demo', tests, mvi_verdict: true, stage: 'editor', edits: 'Reviewed',
   criteria_verdicts: [grade], reverted: false, committed: true}
 
-test('native and portable loops agree on recorded handoffs at both gates', async () => {
+test('the direct Claude Workflow stops before dispatch even with a launch stamp', async () => {
+  const fail = () => assert.fail('unexpected dispatch')
+  await assert.rejects(nativeLoop({launched_at: '2026-11-26'}, fail, fail, fail), /Use \/forge/)
+})
+
+test('the portable loop checks recorded handoffs at both gates', async () => {
   for (const [w, e, enabled, flagged] of [
     [writer, editor, true, false], [writer, {...editor, criteria_verdicts: []}, true, true],
     [writer, {...editor, criteria_verdicts: [{...grade, verdict: 'fail'}]}, true, true],
@@ -32,15 +37,11 @@ test('native and portable loops agree on recorded handoffs at both gates', async
       events.push([opt.label, opt.model])
       return structuredClone(opt.phase === 'Writer' ? w : e)
     }}
-    const legacy = await nativeLoop(unit, host.agent, host.phase, host.log)
-    const labels = events.splice(0)
-    assert.deepEqual(labels[0], ['writer:demo', 'sonnet'])
-    if (e) assert.deepEqual(labels[1], ['editor:demo', 'opus'])
     const portable = await runLoop(unit, host)
-    assert.equal(legacy.delivered, false)
-    assert.equal(legacy.pendingCommentCheck, true)
-    assert.deepEqual(portable, legacy)
-    assert.deepEqual(events, labels)
+    assert.equal(portable.delivered, false)
+    assert.equal(portable.pendingCommentCheck, true)
+    assert.deepEqual(events[0], ['writer:demo', 'sonnet'])
+    if (e) assert.deepEqual(events[1], ['editor:demo', 'opus'])
     assert.equal(portable.flagged, flagged)
   }
 })
@@ -64,7 +65,7 @@ function fixture() {
     base_sha: sha, launched_at: '2026-11-26T00:00:00+00:00', title: 'Works', instructions: 'Build', acceptance_criteria: ['Works.'],
     test_command: 'test "$(cat hello.txt)" = pass', static_checks: [], require_mutation_check: false,
     gate: {test_command: 'test "$(cat hello.txt)" = pass', suites: {}, gate_config: null},
-    roles: {writer: {runtime: 'codex', model: null}, editor: {runtime: 'codex', model: null}}}
+    roles: {writer: {runtime: 'codex', model: null}, editor: {runtime: 'claude', model: null}}}
   return {cwd, git: runGit, unit}
 }
 
@@ -80,7 +81,7 @@ for (const scenario of ['pass', 'separate pins', 'missing grade', 'red writer', 
     }
     const adapter = async ({execution, model}) => {
       count++
-      Object.assign(execution, {actual_runtime: 'codex', completed: true, session_id: 'session-' + count})
+      Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true, session_id: 'session-' + count})
       if (scenario === 'separate pins') {
         assert.equal(model, count === 1 ? 'writer-pin' : 'editor-pin')
         execution.observed_models.push(model)
@@ -104,7 +105,7 @@ for (const scenario of ['pass', 'separate pins', 'missing grade', 'red writer', 
         unit_id: scenario === 'wrong unit' ? 'other' : 'demo',
         criteria_verdicts: scenario === 'missing grade' ? [] : [grade]}}
     }
-    const state = await forge(unit, {codex: adapter})
+    const state = await forge(unit, {codex: adapter, claude: adapter})
     if (['red writer', 'bad pin'].includes(scenario)) {
       assert.equal(count, 1)
       assert.equal(state.roles.editor.status, 'skipped')
@@ -174,12 +175,13 @@ exec git "$@"
   const originalPath = process.env.PATH
   process.env.PATH = bin + delimiter + originalPath
   try {
-    const state = await forge(unit, {codex: async ({execution}) => {
-      Object.assign(execution, {actual_runtime: 'codex', completed: true})
+    const adapter = async ({execution}) => {
+      Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
       writeFileSync(join(cwd, 'hello.txt'), 'pass')
       return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
         handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
-    }})
+    }
+    const state = await forge(unit, {codex: adapter, claude: adapter})
     assert.equal(state.failed_stage, 'writer')
     assert.equal(state.error, 'Unexpected staged paths')
     assert.equal(state.roles.editor.status, 'skipped')
@@ -219,7 +221,13 @@ for (const writerRuntime of ['codex', 'claude']) {
         assert.match(prompt, /Writer handoff:/)
         return {changes: [], handoff: editor}
       }
-      const state = await forge(unit, {claude: adapter('claude'), codex: adapter('codex')})
+      const adapters = {claude: adapter('claude'), codex: adapter('codex')}
+      if (writerRuntime === editorRuntime) {
+        await assert.rejects(forge(unit, adapters), /opposite runtime/)
+        assert.deepEqual(calls, [])
+        return
+      }
+      const state = await forge(unit, adapters)
       assert.equal(state.error, undefined)
       assert.equal(state.result.flagged, false)
       assert.deepEqual(state.result.criteriaVerdicts, [grade])
@@ -247,14 +255,15 @@ for (const offender of ['writer', 'editor']) {
     const {cwd, git, unit} = fixture()
     unit.test_command = 'true'
     unit.gate.test_command = 'true'
-    const state = await forge(unit, {codex: async ({execution}) => {
-      Object.assign(execution, {actual_runtime: 'codex', completed: true})
+    const adapter = async ({execution}) => {
+      Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
       const role = existsSync(join(cwd, 'app.py')) ? 'editor' : 'writer'
       writeFileSync(join(cwd, 'app.py'), role === offender ? 'x = 2 # note\n' : 'x = 1\n')
       return {changes: [{path: 'app.py', blob: git('hash-object', 'app.py')}],
         handoff: {...(role === 'writer' ? {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha} : editor),
           files_touched: ['app.py']}}
-    }})
+    }
+    const state = await forge(unit, {codex: adapter, claude: adapter})
     assert.equal(state.failed_stage, offender)
     assert.match(state.error, /app\.py:1: agent-added code comment/)
     assert.equal(state.result?.delivered, undefined)
@@ -284,14 +293,15 @@ test('the writer verdict, the editor verdict and the recovery all run the routed
   unit.test_command = 'false'
   unit.gate = {test_command: 'true', suites: {hello: {command: check, paths: ['hello.txt']}}, gate_config: null}
   let count = 0
-  const state = await forge(unit, {codex: async ({execution}) => {
+  const adapter = async ({execution}) => {
     count++
-    Object.assign(execution, {actual_runtime: 'codex', completed: true})
+    Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
     writeFileSync(join(cwd, 'hello.txt'), count === 1 ? 'pass' : 'broken')
     const changes = [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}]
     if (count === 1) return {changes, handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
     return {changes, handoff: {...editor, files_touched: ['hello.txt']}}
-  }})
+  }
+  const state = await forge(unit, {codex: adapter, claude: adapter})
   assert.equal(state.error, undefined)
   assert.deepEqual(state.roles.writer.host_test,
     {command: check, passed: true, exit_code: 0, runs: [{suite: 'hello', command: check, exit_code: 0}]})
@@ -317,12 +327,13 @@ for (const failure of Object.keys(runnerStubs)) {
     writeFileSync(join(bin, 'python'), '#!/bin/sh\n' + runnerStubs[failure] + '\n', {mode: 0o755})
     process.env.STUDIO_FORGE_PYTHON = join(bin, 'python')
     try {
-      const state = await forge(unit, {codex: async ({execution}) => {
-        Object.assign(execution, {actual_runtime: 'codex', completed: true})
+      const adapter = async ({execution}) => {
+        Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
         writeFileSync(join(cwd, 'hello.txt'), 'pass')
         return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
           handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
-      }})
+      }
+      const state = await forge(unit, {codex: adapter, claude: adapter})
       assert.equal(state.failed_stage, 'writer')
       assert.equal(state.error, 'Gate routing failed; preserving checkout')
       assert.equal(state.roles.editor.status, 'skipped')

@@ -12,7 +12,7 @@ import findings
 import install
 import run_phase
 from integrations.slack_digest import INTEGRATIONS_FILENAME, load_integrations_config
-from conftest import make_prepare_args, make_finalize_args
+from conftest import record_fixture_roles, make_prepare_args, make_finalize_args
 
 
 def test_prepare_and_finalize_creates_index_and_log(studio_root):
@@ -26,6 +26,7 @@ def test_prepare_and_finalize_creates_index_and_log(studio_root):
     (run_dir / "advocate_1.md").write_text("Advocate output", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("Contrarian output", encoding="utf-8")
     (run_dir / "summary.md").write_text("Summary output", encoding="utf-8")
+    record_fixture_roles(run_dir)
 
     run_phase.finalize_run(make_finalize_args(run_id=run_id))
 
@@ -587,6 +588,7 @@ def test_finalize_updates_status_to_completed(studio_root):
     (run_dir / "advocate_1.md").write_text("Advocate output", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("Contrarian output", encoding="utf-8")
     (run_dir / "summary.md").write_text("Summary output", encoding="utf-8")
+    record_fixture_roles(run_dir)
 
     run_phase.finalize_run(make_finalize_args(run_id=run_id))
 
@@ -604,6 +606,7 @@ def test_finalize_updates_status_to_rejected(studio_root):
     (run_dir / "advocate_1.md").write_text("Advocate output", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("Contrarian output", encoding="utf-8")
     (run_dir / "summary.md").write_text("Summary output", encoding="utf-8")
+    record_fixture_roles(run_dir)
 
     run_phase.finalize_run(
         make_finalize_args(phase="design", run_id=run_id, verdict="REJECTED")
@@ -1137,6 +1140,7 @@ def test_finalize_asks_for_nothing_even_at_a_terminal(studio_root, monkeypatch, 
     (run_dir / "advocate_1.md").write_text("a", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("c", encoding="utf-8")
     (run_dir / "summary.md").write_text("s", encoding="utf-8")
+    record_fixture_roles(run_dir)
 
     run_phase.finalize_run(make_finalize_args(run_id=run_id))
 
@@ -1412,6 +1416,7 @@ def test_finalize_derives_phase_when_omitted(studio_root):
     (run_dir / "advocate_1.md").write_text("a", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("c", encoding="utf-8")
     (run_dir / "summary.md").write_text("s", encoding="utf-8")
+    record_fixture_roles(run_dir)
     run_phase.finalize_run(make_finalize_args(phase=None, run_id=run_id))
     meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert meta["status"] == "COMPLETED"
@@ -1558,6 +1563,7 @@ def _run_with_contrarian_text(studio_root, contrarian_text: str):
     (run_dir / "advocate_1.md").write_text("Advocate output", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text(contrarian_text, encoding="utf-8")
     (run_dir / "summary.md").write_text("Summary output", encoding="utf-8")
+    record_fixture_roles(run_dir)
     return run_id, run_dir
 
 

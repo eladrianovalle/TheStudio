@@ -1,11 +1,8 @@
 # Implementation Writer/Editor Loop Spec
 
-> **Status: shipped (executor + config); cadence tuning ongoing.** The Workflow shell
-> (`.claude/workflows/implementation-loop.js`), the `/forge` trigger, and the config
-> loader (`studio/impl_loop.py` + `config/implementation_loop.toml`) are built and merged. What
-> remains is the cadence lab: tuning gate granularity against the success/kill metric. This doc
-> is the design of record; the "Build phases" section tracks what's done.
->
+> **Status:** `/forge` runs through the portable host in `studio/forge_host.mjs`.
+> The cadence lab continues to measure when an editor pass earns its cost.
+
 > Refined once via a Product + Engineering role pass (see "Refinement log").
 
 ## Why
@@ -40,10 +37,9 @@ These were settled deliberately; each rejects a plausible alternative.
   dominant cost of the loop, so it must buy enough to be worth it. The checkpoint is **one
   complete MVI unit AND tests green**, not "every N edits," not "every file."
 
-- **Native executor, portable core.** The first executor is a Claude Code **Workflow**: it
-  enforces the gates with real control flow and doubles as the cadence lab. The
-  expensive-to-design parts (prompts, gate criteria, cadence params, the handoff shape) live as
-  **data**, not baked into the workflow script, so a port rewrites only the thin shell.
+- **Shared loop, host-owned execution.** The loop defines the prompts, handoff schemas and gates.
+  The portable host supplies the agents and manages the worktree. Tests can exercise the same
+  sequence with recorded handoffs.
 
 - **In-memory handoff, anchored to a commit.** The writer→editor baton is an in-memory metadata
   object the orchestrator passes between stages (the natural shape in every agent runtime). It
@@ -203,9 +199,7 @@ literals, project documentation, binary assets, and Unity metadata and serialize
 assets are allowed.
 
 The portable host checks the proposed tree before committing it. A blocked role's
-edits stay in the worktree and the last verified commit stays on the branch. The
-native workflow returns a pending result. The slash command runs the checker
-against each commit from preflight through HEAD before it reports delivery.
+edits stay in the worktree and the last verified commit stays on the branch.
 
 Studio handles Python, TOML, and Git ignore files directly. JavaScript, TypeScript,
 JSX, TSX, C, C++, C#, Rust, Go, Java, Kotlin, Bash, Ruby, Lua, CSS, HTML, YAML,
@@ -370,54 +364,37 @@ Notes on what was cut vs the first draft:
   *not* part of that signal: an escalating writer reports whatever the suite actually did, including a
   green result it never got to influence, because `stuck` is what says it was blocked.
 
-## The executor shell (Claude-specific, disposable)
+## Production executor
 
-A thin Claude Code Workflow script: **orchestration only**. Every prompt, gate criterion, and
-parameter is read from the config above; nothing about the loop's logic is hardcoded. Per MVI
-unit:
+Both `/forge` and `run_phase.py forge` use `studio/forge_host.mjs`. The host calls
+`runLoop` from `studio/forge_loop.mjs` with an agent callback that launches the writer on the
+selected runtime and the editor on the opposite runtime. Each agent edits the worktree and
+returns a structured handoff. The host verifies the role's identity and changed files, runs the
+configured gates, and makes the Git commits. If an editor change fails its tests or the editor
+requests recovery, the host rolls back the verified editor changes and tests the restored writer
+checkpoint. The host writes both role handoffs and the attempt record under
+`.studio/output/impl_loop/<unit_id>/`.
 
-```js
-writer = agent(writer_prompt(unit, config), { schema: HANDOFF })   // build unit; commit passing state -> writer_sha
-if (gate(writer)) {                                                 // tests green + static check + attested MVI/mutation
-  editor = agent(editor_prompt(writer, CONTRARIAN_MANDATE),         // diff writer_sha.., apply edits, re-run tests
-                 { schema: HANDOFF })
-  if (!gate(editor)) revertTo(writer.writer_sha)                    // edit broke green / hit load_bearing -> reset
-}
-runFullSuite()                                                      // delivery-time check
-deliver(unit)                                                       // if gate failed: leave uncommitted + flag
-```
+### Cadence evaluation and the generated Claude Workflow
 
-- The handoff is passed **in-memory** between stages. Running tests, `git commit`, `git diff
-  <writer_sha>..`, and the revert are delegated to the agents' / orchestrator's Bash tool (the
-  workflow script is pure JS).
-- Each unit's final handoff object is written to the run directory as
-  `impl--unit_NN--writer.json` / `impl--unit_NN--editor.json`, matching the existing artifact
-  naming convention (`advocate--<role>--NN.md`).
+Evaluation and test callers can import `runLoop` directly and supply their own `agent`, `phase`
+and `log` callbacks. For example, the gate tests return recorded writer and editor handoffs and
+inspect which role the loop requests next. The shared prompts and fallback calls describe commits
+and recovery in terms of that callback. In production, the host adapts the prompts and records the
+commit or recovery it performed before it returns the handoff to `runLoop`.
 
-A native workflow's edge over an honor-system executor is **enforcement** (the gate provably
-fires), not token savings. The cost is that enforcement only holds while the workflow is the
-executor; that trade is acceptable because the workflow is also where the cadence gets tuned.
-
-**Portability:** the config, handoff, mandates, and tuned cadence are plain data, so a port to
-another runtime (LangGraph, Google ADK, OpenAI Agents SDK) rewrites only the ~40-line
-orchestration shell; those frameworks all express the same "sequential stages + conditional
-branch + shared state" shape.
+The generated `.claude/workflows/implementation-loop.js` retains the prompt, schema and gate
+definitions used by the evaluation tools. The generator stops copying before the `runLoop`
+export. Invoking the generated file always throws before any agent dispatch and directs the
+caller to `/forge` or `run_phase.py forge`.
 
 ### Building in a git worktree (`--work-dir`)
 
-Every git command the loop runs is a line of text inside an agent's prompt, so it executes wherever
-that agent's shell is standing — by default, the checkout you invoked `/forge` from, on whatever
-branch that checkout has open. `/forge --work-dir <path>` puts a `work_dir` on the unit, and the
-workflow does two things with it: both agent prompts open with an instruction to `cd` into that
-directory and keep everything there, and every git command inside them renders as `git -C "<path>"`.
+Forge starts both provider processes and runs its Git and test commands in the selected
+worktree. The default is the repository root. A separate worktree limits the blast radius of
+edits. The prompts also name that directory so the agents know where to inspect and edit files.
 
-**The `cd` is the mechanism; the pinned git is only a backstop.** The test command, the static check
-and the mutation run are not git commands, so `git -C` never reaches them. Pinning git alone would
-have been worse than doing nothing: the agent would commit to the correct branch and then report
-green tests describing a different tree. One `cd` at the top covers all of them, including whatever
-gets added later.
-
-**The path is validated before the loop starts.** `/forge` resolves and checks it in Step 3, before
+**The path is validated before the loop starts.** `/forge` resolves and checks it during planning, before
 a single agent spawns, and stops the run naming which of four reasons it hit: `missing` (nothing at
 that path), `not-a-worktree` (a directory that exists but isn't inside a git worktree),
 `different-repo` (a worktree of some other repository), or `unquotable` (a path holding a character
@@ -428,18 +405,15 @@ Checking first is what
 makes the flag worth reaching for — a typo'd path costs nothing, instead of failing an hour in with
 both agents already run.
 
-**The branch and the tree are checked as the loop starts.** `/forge`'s last command before it
-invokes the workflow is `impl_loop.py --branch <branch>` (with `--work-dir` when there is one),
-which stops the run naming one of three reasons: `protected-branch` (the plan names `main` or
-`master`), `wrong-branch` (the tree is on some other branch, or on none, because something moved
-the checkout after the plan was made), or `dirty-tree` (something is uncommitted, and the message
-lists it; a `git status` that fails counts as dirty, since it can't vouch for the tree). A dirty tree is refused for two reasons: the writer commits with `git add -A`, which
-would sweep those paths into the unit, and the loop undoes a bad edit with `git reset --hard`, which
-would delete them. This runs with or without `--work-dir`. It checks once, at launch: a checkout
-that is moved while the agents are working is still not caught, which is the case `--work-dir`
-exists for.
+The host checks the starting branch, HEAD and worktree before dispatch. It verifies the branch
+and checkpoint again when it validates each role's changes.
 
-**The launch leaves a record, and the loop will not start without it.** `--branch` needs a unit id
+### Compatibility with earlier native launches
+
+The original native launcher used `impl_loop.py --branch <branch>` to record a run and
+`impl_loop.py --check` to close it. These commands still handle existing launch records.
+
+**The native launch record.** `--branch` needs a unit id
 (`--unit`, or a `--spec` whose Build Plan has exactly one unit); without one it is a usage error that
 tells a session running an older `forge.md` to restart. When every other check passes, the launch
 writes `studio-forge.json` into the tree's git directory (`git rev-parse --absolute-git-dir`: `.git/`
@@ -450,7 +424,7 @@ to the static checks, or `null` with no pack), `suites` (the `[gate.suites]` tab
 launch), `gate_config` (the config file the launch read, relative to its repository's top level, or
 `null` outside a repository), `gate_config_sha256` (that file's hash at launch), `started_at`, `checked_at` (`null` until a check finds problems) and
 `problems`. A record written before `suites`, `gate_config` and `gate_config_sha256` existed reads as `{}`, `null` and `null`. The launch prints `launched_at` with the knobs, and
-`implementation-loop.js` returns `{ delivered: false, reason: 'not_launched' }` before spawning any
+a direct call to `runLoop` returns `{ delivered: false, reason: 'not_launched' }` before spawning any
 agent when its args carry none. A launch over a record nobody checked refuses with `unchecked-loop`
 and prints the exact `--check` command for that tree; over a record it cannot read it refuses with
 `unreadable-record`, naming the file; a record that was checked and kept its problems is replaced.
@@ -464,7 +438,7 @@ the `--check` command) while a native run there was never checked, or with `unre
 the refusal names it to remove.
 
 **After the loop, `impl_loop.py --check [--work-dir <tree>]` says whether the unit is clean.**
-`/forge` runs it first in its report step. It reads git and the record, never the agents' handoffs.
+The original slash command ran this check in its report step. It reads git and the record, never the agents' handoffs.
 Two git checks run first: `wrong-branch` (the tree is not on the record's branch) and
 `no-writer-commit` (no commit between `base_sha` and `HEAD` has a subject starting
 `writer: <unit_id>`; a `writer(stuck):` commit does not count). Only when both pass does it run the
@@ -490,7 +464,9 @@ lock from reading the record to removing or stamping it, so a launch during a re
 checked (no record, an unreadable one, the lock held by a run, a launch or another check, not a git tree,
 a git listing that failed, bad arguments), and no test ran.
 
-**Declaring suites, for a repository with more than one stack.** One `test_command` tests every unit
+### Declaring suites for a repository with more than one stack
+
+One `test_command` tests every unit
 the same way, so a unit that only touched a web build would be checked with the Unity tests. Name each
 stack's suite under `[gate]` in `.studio/implementation_loop.toml`:
 
@@ -531,7 +507,7 @@ suites, gate_config, gate_config_sha256}` when it builds the plan, the last bein
 config, so an edit to an ignored config is flagged here too. `gate.test_command` is the configured command; `--test`
 fills it in only when the config names none, and otherwise only sets the top-level `test_command` the
 agents run. Without `--test`, that top-level `test_command` is the same `gate_routes.py --config` runner
-the native launch prints, and the Claude role's allowed commands include it. `forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,
+that `impl_loop.py --branch` prints, and the Claude role's allowed commands include it. `forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,
 and every verdict (the writer's, the editor's and the recovery test after a reverted edit) writes that
 copy to a temporary directory and runs `gate_routes.py --gate - --base <base_sha>` with `plan.gate` on
 stdin, so a writer that edits `gate_routes.py` or the config cannot change what judges it. The runner
@@ -541,14 +517,6 @@ when every run passes, 1 when any fails and 2 on bad input or a failed git call.
 routed commands joined by `; `. An exit 2 or output that is not JSON stops the run with `Gate routing
 failed; preserving checkout`. When the unit changed the gate config, the attempt record carries
 `gate_config_changed: true`, the commits stay, and the host exits 1 so the report leads with it.
-
-**What it does not do.** It reduces the blast radius of a run pointed at the wrong directory; it
-cannot make that impossible. Every one of these instructions is prompt text an agent may ignore, and
-the validation is one shot at the start while the agents work for an hour. A test can prove the
-prompt *says* `cd`; only watching a live run tells you the agent did it.
-
-With no `--work-dir` the key is absent, the `cd` lines aren't rendered, and git stays bare — every
-run that doesn't ask for this is unchanged.
 
 ## Success / kill metric
 
@@ -595,10 +563,8 @@ gated on reviewing the one before it.
 The documentation contract is satisfied: `CLAUDE.md` (Architecture + Implementation Loop section)
 and `CLAUDE_CODE_USAGE.md` (`/forge` section) document the shipped loop.
 
-> **Implementation gotchas** (cost three no-op runs to find; documented in
-> `.claude/commands/forge.md`): `Workflow({name})` resolves a *frozen registry snapshot*
-> and ignores on-disk edits, so invoke by `scriptPath`; and the Workflow `args` arrive as a *JSON
-> string*, not an object, so the workflow `JSON.parse`s them.
+> The original Claude Workflow was launched by `scriptPath` and received JSON-encoded args.
+> Current builds use the production executor described above.
 
 ## Refinement log
 

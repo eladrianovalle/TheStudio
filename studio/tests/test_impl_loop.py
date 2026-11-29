@@ -3,7 +3,6 @@
 import dataclasses
 import json
 import os
-import re
 import string
 import subprocess
 import sys
@@ -33,7 +32,6 @@ from impl_loop import (
     _ALLOWED,
     _ALLOWED_SUMMARY,
     _KNOWN_BAD,
-    _PROTECTED_BRANCHES,
     _cli,
     _detected_line,
     _git_common_dir,
@@ -1078,42 +1076,11 @@ def test_without_the_branch_flag_the_cli_checks_no_branch(tmp_path, monkeypatch)
     assert "branch" not in knobs
 
 
-def test_forge_runs_the_branch_check_and_no_longer_asks_for_one_by_hand():
-    """The check only protects a run if /forge's own steps call it.
-
-    A helper with every test green and no caller is how this gap stayed open: the
-    command used to tell the reader to run `git status --porcelain` and judge the
-    answer, and nothing failed when that step was skipped.
-    """
-    forge = (STUDIO_ROOT.parent / ".claude" / "commands" / "forge.md").read_text()
-
-    assert 'impl_loop.py --branch "<branch>"' in forge
-    assert "status --porcelain" not in forge
-
-
-@pytest.mark.parametrize(
-    ("anchor", "end"),
-    [
-        ("- If `--branch` was given and it is ", ", STOP"),
-        ("- Else if the work directory is on ", ", create"),
-    ],
-    ids=["early-stop", "fallback"],
-)
-def test_forge_step_3_names_exactly_the_branches_the_check_protects(anchor, end):
-    """Step 3 has two prose copies of _PROTECTED_BRANCHES.
-
-    The early stop exists so a `--branch main` is refused before the user's checkout is
-    switched; the fallback moves a run off the main branch onto `impl/<unit_id>`. If the
-    code list grows and either bullet doesn't, Step 5 still refuses the run, but only
-    after a checkout that was wasted or a branch that was never switched.
-    """
-    forge = (STUDIO_ROOT.parent / ".claude" / "commands" / "forge.md").read_text()
-
-    assert anchor in forge, f"forge.md Step 3 no longer has a bullet starting {anchor!r}"
-    after_anchor = forge.split(anchor, 1)[1]
-    assert end in after_anchor, f"the Step 3 bullet starting {anchor!r} no longer continues with {end!r}"
-    names = after_anchor.split(end, 1)[0]
-    assert set(re.findall(r"`([^`]+)`", names)) == set(_PROTECTED_BRANCHES)
+def test_forge_invokes_the_host_that_checks_the_branch():
+    command = (STUDIO_ROOT.parent / ".claude" / "commands" / "forge.md").read_text()
+    assert "python .studio/source/run_phase.py forge" in command
+    assert "python studio/run_phase.py forge" in command
+    assert "Workflow({" not in command
 
 
 # --- detection, and the config file that is read instead of it -------------

@@ -41,11 +41,9 @@ The **Contrarian is an editor by default**: alongside flaws and edge cases it ca
 
 ## How It Works
 
-The key architectural decision: **advocate and contrarian run as separate Agent subprocesses**. This matters because:
+Claude and Codex take opposite sides in every pair. `prepare` records the starting host for all iterations. Pass an assembled prompt to `debate-role --run-dir <dir> --output <role-filename>` on stdin. Each reviewer receives the proposal saved by its matching advocate. A provider failure leaves the role pending. Repeat the same command after access returns. Completed roles can be replayed from their saved response without another provider call.
 
-- The advocate builds the strongest possible case without knowing what the contrarian will attack
-- The contrarian reads only the advocate's written output, with no shared context from generating the proposal
-- This produces genuinely adversarial review, not self-critique
+Run `STUDIO_LIVE_DEBATE=1 python -m pytest studio/tests/test_debate.py -k test_live_debate` from the Studio source checkout to exercise both directions using the signed-in CLIs in temporary projects.
 
 ### Iteration Flow
 
@@ -442,7 +440,7 @@ If you prefer manual control over the process:
 # 1. Prepare
 python "$STUDIO_ROOT/run_phase.py" prepare --phase market --text "your idea"
 
-# 2. Execute advocate/contrarian manually (read instructions.md for prompts)
+# 2. Use the debate-role command in instructions.md for each advocate and contrarian
 
 # 3. Finalize
 python "$STUDIO_ROOT/run_phase.py" finalize --phase market --run-id run_market_... --status completed --verdict APPROVED
@@ -486,9 +484,7 @@ Override keys replace the base; unspecified keys inherit from the manifest. Vali
 
 In an installed project, run
 `python .studio/source/run_phase.py forge --spec <slug> --unit <unit_id>`
-to use Claude for both roles. In the Studio source repo use `studio/run_phase.py`.
-Codex runs only when you name it: `--runtime codex` for both roles, or
-`--writer-runtime codex` or `--editor-runtime codex` for one. Pin a role's model
+to build using the current host as writer and the opposite runtime as editor. In the source checkout use `studio/run_phase.py`. Set `--runtime` to select the starting host explicitly. Pin a role's model
 with `--writer-model` or `--editor-model`; an explicit pin requires matching runtime evidence. Add `--plan`
 to inspect the target branch, selections and criteria without starting either role.
 
@@ -499,8 +495,7 @@ ignores your personal ones, so a personal hook cannot write files into the build
 observed model identities when available, and stage outcomes under
 `.studio/output/impl_loop/<unit_id>/`.
 
-The Claude Code `/forge` command uses the native workflow by default. Passing a
-portable runtime or model selector routes that invocation to the portable command.
+The Claude Code `/forge` command calls the same portable host.
 
 Brings the advocate/contrarian cadence into **implementation**, the writer/editor analogue of the planning-phase debate. One agent writes a complete unit; a fresh editor agent refines it; then it's delivered.
 
@@ -509,28 +504,17 @@ Brings the advocate/contrarian cadence into **implementation**, the writer/edito
 /forge --spec unit-acceptance-criteria --unit criteria_contract
 ```
 
-How it runs:
-1. **Criteria** (only with `--spec`): resolves the spec — `specs/<slug>.md` here, `.studio/specs/<slug>.md` in a consuming repo — and copies the named unit's acceptance criteria out of its `## Build Plan`, verbatim.
-2. **Parse**: your request becomes one MVI unit (title, build instructions, `test_command`). `test_command` is `--test` if you gave one, which shapes only what the agents run; otherwise it is the launch's `gate_command`, so the writer and editor run the same routed gate `--check` runs afterwards.
-3. **Branch**: runs on a feature branch (creates `impl/<unit>` if you're on `main`). Right before the loop starts, `impl_loop.py --branch <branch> --unit <unit_id>` checks the tree and stops the run with a named reason if the branch is `main` or `master` (`protected-branch`), if the checkout has moved off the planned branch (`wrong-branch`), if anything is uncommitted (`dirty-tree`, listing the paths), or if an earlier run in this tree was never checked (`unchecked-loop`, printing the command that checks it). When it passes it leaves a small launch record in the tree's git directory and prints `launched_at`, which the loop starts no agent without, and `gate_command`, the routed gate runner (`gate_routes.py --config <config> --base <base_sha>`).
-4. **Plan echo**: prints the unit + branch + test command (`--test`, or the routed gate from the launch) + the resolved criteria, then runs (no separate confirmation step).
-5. **Writer**: builds the unit, runs tests + a mutation check, commits its passing state (`writer_sha`) — or, if it's genuinely blocked, stops and says what blocked it (`stuck`) instead of faking a finish.
-6. **Editor**: a fresh agent (the `CONTRARIAN_MANDATE` applied to code, printed into its prompt in full) diffs against `writer_sha`, cuts/refines, re-runs tests, and **reverts** if an edit breaks green. One-way pipeline, no ping-pong. The editor always runs on Opus, whatever model the session uses; a unit's `model` override reaches the writer only.
-7. **Report**: first `impl_loop.py --check` runs the repository's routed gate itself — each `[gate.suites]` suite the unit's changed files fall under, plus the default `test_command` for any file no suite covers — and the pack check, if a pack is declared, and checks the branch and the `writer:` commit, then says whether the unit is clean or names each problem (`wrong-branch`, `no-writer-commit`, `tests-failed` for each red suite, `packs-failed`, and `gate-config-changed` when the unit edited the gate config); then what was built, what the editor cut, the MVI verdict, each criterion's grade + evidence, whether anything reverted.
+The host resolves the unit and verbatim criteria, checks the worktree and branch, and starts the writer. It runs the routed tests on the writer's changes before committing a passing checkpoint. The other provider receives the writer's handoff, diff and criteria. The host tests the editor's changes and can restore the verified writer checkpoint if an edit breaks a gate. The attempt records each grade, its evidence, reviewer concerns and the final checkpoint. An unverified or failing criterion flags the unit.
 
-The gate is **"MVI unit complete AND tests green"**, split into an *entry* gate (writer declares done + tests/static pass → triggers the editor) and an *exit* gate (the editor's authoritative MVI verdict, which can overturn the writer's claim).
+With `--work-dir` the worktree is validated before the loop starts. The host reports `missing`, `not-a-worktree`, `different-repo` or `unquotable` for an invalid path. Both CLIs and their tests start in the selected worktree. A linked worktree limits the blast radius of edits.
 
-**Grading against a spec (`--spec <slug-or-path>` + `--unit <unit_id>`)**: without it, the editor's one verdict is judged against the unit's title — a single line of prose. With it, the unit carries the approved spec's checkable criteria and the editor grades each one `pass` / `fail` / `unverifiable`, with the evidence it actually checked; the unit passes only if it's usable as a complete interaction **and** every criterion passes. A failed criterion ships the unit **flagged** — nothing reverts, no retry. A spec that can't produce criteria for the named unit stops the run before the loop (and says which reason, the unit ids it found, and your two ways forward: add criteria, or run without `--spec`); a `status: draft` spec pauses as a P1 decision instead. Asking for criteria with the **editor mandate off** also stops before the loop: the editor is the only thing that grades them, so that pair requests a graded run and supplies nobody to grade it — turn the mandate on or drop `--spec`. (If the loop is reached that way regardless, it delivers **flagged** rather than reporting a clean unit nobody checked.) With no `--spec`, behavior is unchanged and the plan echo just mentions how many specs are available.
-
-**Building in a git worktree (`--work-dir <path>`)**: the loop's git commands are text inside agent prompts, so by default they run wherever the agent's shell starts — the checkout you invoked `/forge` from, on whatever branch it has open. Point `--work-dir` at a worktree of this repo and both agents are told to `cd` there first and keep everything inside it (tests, static check, git), with their git commands rendered as `git -C "<path>"`. The `cd` is the real mechanism, not the pinned git: the test command and the static check aren't git commands, so pinning git alone would let a unit commit to the right branch and then report green tests from a different tree. **The path is validated before the loop starts** — `/forge` checks it before spawning any agent and stops the run with one named reason: `missing`, `not-a-worktree`, `different-repo` (a worktree of some other repository), or `unquotable` (a path holding a character outside the accepted set — letters, digits, and `/ . _ - ~` or a space). The accepted set is deliberately narrow: it keeps a character nobody anticipated out of the `git -C "<path>"` quoting, and the price is that a legitimate path holding a `+`, a `(` or an accent gets refused too. So a typo costs you nothing instead of failing an hour into a run. **Honest limit:** this reduces the blast radius of a run pointed at the wrong directory; it cannot make that impossible, because every one of those instructions is prompt text an agent may ignore and the check happens once, at the start. Without the flag, nothing changes.
-
-**Config**: `implementation_loop.toml` (override at `.studio/implementation_loop.toml`): `mandate = "off"` disables the editor pass; `read_scope` and `output_budget` tune the editor. Knobs reach the workflow by running the module as a script (`python .studio/source/impl_loop.py`, or `python studio/impl_loop.py` in the Studio source repo).
+**Config**: `implementation_loop.toml` (override at `.studio/implementation_loop.toml`): `mandate = "off"` stops Forge at preflight; `read_scope` and `output_budget` tune the editor. Knobs reach the workflow by running the module as a script (`python .studio/source/impl_loop.py`, or `python studio/impl_loop.py` in the Studio source repo).
 
 **The gate commands come from your repository's own file, and from nowhere else.** Studio ships no `[gate]` table and works nothing out at run time: `.studio/implementation_loop.toml` is the one thing that says how `/forge` gates this repo, and a `[gate]` key you leave out of it is empty — never another language's default. If that file isn't there, or its `test_command` is blank, `/forge` **refuses to start** and says which of the two it is, names the file, and gives the exact lines to write — instead of running a command that was never going to work here and failing your unit for a reason that has nothing to do with your code. Set `[gate] test_command` — plus `static_checks`, `require_mutation_check`, `mutation_command`, `observe_command` if you need them — in that file. `static_checks` holds **commands**, not tool names: every one of them runs and they all have to pass. Write `{paths}` where you want the paths the unit is scoped to substituted in (`"ruff check {paths}"`), and leave the token out when the command already names its own target (`"make lint"`, `"npm run lint"`) — that one runs exactly as written. A leftover bare name like `"ruff"` is refused at load, with the line to write instead, rather than quietly running nothing. `/studio-setup` always leaves that file behind, so the commands are somewhere you can read and edit them: filled in from your repo's marker files when it recognises the stack — `pytest -q` + `ruff check {paths}` for a Python project, `npm test` + `npm run lint` for a Node one that declares those scripts — and blank when it doesn't, every key the wizard writes present (it does not write the optional `observe_command`), with the sentence saying what it found and why it's no help, and a marker on the one line you have to write. The mutation gate is the one thing it will not assume for you: `mutmut run` is written either way, but `require_mutation_check` is turned on only if your repo sets mutmut's `paths_to_mutate` — without that, `mutmut run` goes looking for a `src/` directory you may not have and fails your unit over its own configuration. Everywhere else the gate is off and the file tells you what to add to switch it on. That guess happens once, at setup, where a wrong one costs you an edit rather than a mis-gated build. It signs the first line so a later run can tell its own untouched template from your file, and it never overwrites one you already wrote.
 
 **Letting `/forge` look at the running product (`[gate] observe_command`).** Optional; empty or absent means off, and `/forge` never refuses over it. Set it to your repo's own command that captures the running product, say a screenshot of a named scene or a timing readout, and both agents are told to run it: the writer while it builds, the editor while it grades. The agent appends arguments it reads from your repo's docs (usually its `CLAUDE.md`), so say there which scene or state to load and how. The command observes the checkout it runs in and must not hard-code a project path; it prints readouts plus absolute paths to the files it wrote, which the agents open, and it writes those files **outside the checkout** (anything inside would be committed, or vanish with a worktree). Exit 0 means it observed. The editor may then pass a player-visible criterion from a picture, naming the image's path in its evidence; a capture the unit broke is `fail`, and a command that could not run is `unverifiable`. Neither agent may commit what the command wrote. Studio never writes capture code or compares images. Four things to know before you rely on it: a "before this unit" capture is taken in a fresh worktree that starts **cold**, so a game engine's first import can blow the agent's command time limit and grade `unverifiable` unless your docs give a cached method; an engine editor a person has open on the same project can **lock** it and fail the capture the same way; captures **do not keep themselves**, since a path outside the checkout is often a temporary folder, so keeping the picture a grade names is your repo's job; and if the key is later removed or its command breaks, criteria written for it grade `unverifiable` and the unit ships flagged.
 
-Full design, gate semantics, and portability rationale: [`IMPLEMENTATION_LOOP_SPEC.md`](IMPLEMENTATION_LOOP_SPEC.md). (Implementation note: the command invokes the `.claude/workflows/implementation-loop.js` Workflow by `scriptPath`, not by `name`; the latter resolves a frozen registry snapshot.)
+Full design, gate semantics, and portability rationale: [`IMPLEMENTATION_LOOP_SPEC.md`](IMPLEMENTATION_LOOP_SPEC.md).
 
 ## Finding Code in the Repo
 
