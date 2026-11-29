@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import run_phase
-from conftest import make_prepare_args, make_finalize_args
+from conftest import record_fixture_roles, make_prepare_args, make_finalize_args
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "run-phase.md"
@@ -30,7 +30,7 @@ class TestSlashCommand:
 
     def test_command_references_agent_separation(self):
         """The command must instruct separate Agent invocations."""
-        assert "Agent" in self.content
+        assert "debate-role" in self.content
         assert "separate" in self.content.lower()
 
     def test_command_references_verdict(self):
@@ -133,6 +133,7 @@ class TestMarketPhaseE2E:
         )
 
         # Step 8: Finalize
+        record_fixture_roles(run_dir)
         run_phase.finalize_run(
             make_finalize_args(
                 phase="market", run_id=run_id,
@@ -192,6 +193,7 @@ class TestTechPhaseE2E:
             "# Summary\n\nApproved in 1 iteration. WebSocket + Redis architecture.\n"
         )
 
+        record_fixture_roles(run_dir)
         run_phase.finalize_run(
             make_finalize_args(
                 phase="tech", run_id=run_id,
@@ -380,6 +382,11 @@ class TestStudioPhaseE2E:
             "4. Monitor and iterate (ongoing)\n"
         )
 
+        integrator = (run_dir / "integrator.md").read_text()
+        for stance, following in [("Advocate", "Integrator Contrarian"), ("Contrarian", "Integrated Plan")]:
+            section = integrator.split(f"### Integrator {stance}\n", 1)[1].split("### " + following, 1)[0]
+            (run_dir / f"integrator-{stance.lower()}_1.md").write_text(section.strip())
+
         # Summary
         (run_dir / "summary.md").write_text(
             "# Studio Run Summary\n\n"
@@ -391,6 +398,7 @@ class TestStudioPhaseE2E:
         )
 
         # Finalize
+        record_fixture_roles(run_dir)
         run_phase.finalize_run(
             make_finalize_args(
                 phase="studio", run_id=run_id,

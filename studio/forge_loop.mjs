@@ -1,7 +1,7 @@
 export const meta = {
   name: 'implementation-loop',
-  description: 'Writer/editor implementation loop — one agent builds an MVI unit, a fresh editor cuts/refines it, gated on tests-green. See studio/docs/IMPLEMENTATION_LOOP_SPEC.md',
-  whenToUse: 'Build a single MVI unit with a structurally-guaranteed contrarian-editor pass. Always pass the unit via args — /forge does this for you. The built-in fallback unit is a historical example that has already shipped, so a no-args run would rebuild existing code.',
+  description: 'Studio Forge prompt definitions. Run /forge for the cross-provider writer/editor loop.',
+  whenToUse: 'Use /forge for builds. This workflow retains the prompt definitions for Studio editor evaluations.',
   phases: [
     { title: 'Writer', detail: 'build one complete MVI unit; commit passing state; declare done' },
     { title: 'Edit', detail: 'fresh editor cuts/refines against writer_sha; revert if it breaks green' },
@@ -463,6 +463,36 @@ function wasLaunched(overrides) {
   return typeof overrides.launched_at === 'string' && overrides.launched_at.trim() !== ''
 }
 
+function passesEntryGate(writer, staticRequired) {
+  return !!(writer.mvi_claimed && writer.tests && writer.tests.passed && (!staticRequired || writer.static_ok !== false))
+}
+
+function skippedMutationCheckWithoutReason(writer) {
+  return !!(writer.mutation_check && writer.mutation_check.performed === false && !writer.mutation_check.reason)
+}
+
+function staticOkUnreported(writer, staticRequired) {
+  return !!(staticRequired && typeof writer.static_ok !== 'boolean')
+}
+
+function unconfirmedCriteria(criteria, verdicts) {
+  return criteria.filter((criterion) => {
+    const graded = verdicts.filter((entry) =>
+      entry && typeof entry.criterion === 'string' && entry.criterion.trim() === criterion.trim())
+    if (!graded.length) return true
+    return !graded.every((entry) =>
+      entry.verdict === 'pass' && typeof entry.evidence === 'string' && entry.evidence.trim())
+  })
+}
+
+function passesExitGate(editor, unconfirmed) {
+  return !!(editor && editor.tests && editor.tests.passed && editor.mvi_verdict && !unconfirmed.length)
+}
+
+function collectReviewerConcerns(editor) {
+  return (editor && Array.isArray(editor.unresolved_concerns)) ? editor.unresolved_concerns : []
+}
+
 // ---------------------------------------------------------------------------
 // Orchestration: writer -> entry gate -> editor -> exit gate (revert) -> deliver
 // ---------------------------------------------------------------------------
@@ -491,30 +521,6 @@ export async function runLoop(args, {agent, phase, log}) {
   // The gate and the writer prompt read the same list through the same helper, so what the writer
   // was told to run and what the gate holds it to cannot drift apart.
   const staticRequired = staticCheckCommands(unit).length > 0
-
-  // NOTE: named function, not an inline expression, so the JS shell tests can load and exercise it.
-  // The gate is the only load-bearing branch here and its two subtleties — `static_ok !== false`
-  // (absent is fine, explicit false is not) and the `!staticRequired ||` short-circuit — had no
-  // coverage at all before this.
-  //
-  // It takes no null check on `writer` because it is only ever called below the abort that handles a
-  // missing one. `writer.tests` is still guarded: the schema requires that field, but a guard costs
-  // nothing and a missing one would read as a passing gate rather than a crash.
-  function passesEntryGate(writer, staticRequired) {
-    return !!(writer.mvi_claimed && writer.tests && writer.tests.passed && (!staticRequired || writer.static_ok !== false))
-  }
-
-  // Named for the same reason as passesEntryGate: so the JS shell tests can drive it.
-  function skippedMutationCheckWithoutReason(writer) {
-    return !!(writer.mutation_check && writer.mutation_check.performed === false && !writer.mutation_check.reason)
-  }
-
-  // Named for the same reason as passesEntryGate: so the JS shell tests can drive it.
-  // Anything that is not a boolean counts as unreported: the gate lets every non-`false` value
-  // through, so a `null` would otherwise open it and read as clean.
-  function staticOkUnreported(writer, staticRequired) {
-    return !!(staticRequired && typeof writer.static_ok !== 'boolean')
-  }
 
   if (!writer) {
     log('Writer agent failed to return a handoff — aborting.')
@@ -580,27 +586,6 @@ export async function runLoop(args, {agent, phase, log}) {
   // than a crash if the editor returns something that isn't a list.
   const criteriaVerdicts = (editor && Array.isArray(editor.criteria_verdicts)) ? editor.criteria_verdicts : []
 
-  // The criteria the gate could not confirm. Matching each criterion by its own text is what makes
-  // this a check rather than a count: three verdicts that all name the same easy criterion would pass
-  // a unit whose other two were never looked at. A pass also has to carry evidence, or the field the
-  // schema requires costs nothing to fill. Extra verdicts nobody asked for are ignored, not punished.
-  function unconfirmedCriteria(criteria, verdicts) {
-    return criteria.filter((criterion) => {
-      const graded = verdicts.filter((entry) =>
-        entry && typeof entry.criterion === 'string' && entry.criterion.trim() === criterion.trim())
-      if (!graded.length) return true
-      return !graded.every((entry) =>
-        entry.verdict === 'pass' && typeof entry.evidence === 'string' && entry.evidence.trim())
-    })
-  }
-
-  // NOTE: a named function, not an inline expression, so the JS shell tests can exercise the gate
-  // itself and not merely the rule it calls. That distinction is load-bearing — with the gate inline,
-  // neutralizing the criteria check left every test in both suites green.
-  function passesExitGate(editor, unconfirmed) {
-    return !!(editor && editor.tests && editor.tests.passed && editor.mvi_verdict && !unconfirmed.length)
-  }
-
   const criteria = unitCriteria(unit)
   const unconfirmed = unconfirmedCriteria(criteria, criteriaVerdicts)
   const exitGate = passesExitGate(editor, unconfirmed)
@@ -640,13 +625,6 @@ export async function runLoop(args, {agent, phase, log}) {
     editor.committed = true
   }
 
-  // Pure aggregation, extracted into a named function so the reviewerConcerns contract is
-  // unit-testable without running the workflow. The Workflow sandbox can't be imported (no fs/module
-  // access), so .claude/workflows/tests/workflow-shells.test.mjs loads THIS function from source and
-  // exercises it — the test drives the real code, not a copy.
-  function collectReviewerConcerns(editor) {
-    return (editor && Array.isArray(editor.unresolved_concerns)) ? editor.unresolved_concerns : []
-  }
   const reviewerConcerns = collectReviewerConcerns(editor)
   if (reviewerConcerns.length) {
     log(`Editor logged ${reviewerConcerns.length} unresolved concern(s) → ${concernsDisplayPath(unit)}`)

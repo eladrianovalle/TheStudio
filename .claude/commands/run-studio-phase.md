@@ -15,7 +15,7 @@ Execute a multi-role advocate/contrarian debate across disciplines using a three
 
 ## Instructions
 
-You are executing a Studio multi-role phase run. Follow these steps exactly:
+Read the prepared run's `instructions.md`. Dispatch every advocate, contrarian, polish reviewer and both integrator roles through its `debate-role` command. Supply the full assembled prompt on stdin and the indicated artifact filename to `--output`. Studio writes the Markdown from the provider response. Keep each pair sequential, including when multiple roles run in parallel.
 
 ### Step 1: Prepare
 
@@ -81,7 +81,7 @@ If `instructions.md` contains a **Scope-Based Iteration Plan**, follow the three
 
 **Goal:** Directional alignment. "Should we go this way at all?"
 
-For each role in the Role Menu, generate context and spawn advocate + contrarian **in parallel** (all roles simultaneously):
+For each role in the Role Menu, generate context and run pairs **in parallel across roles**. Within each pair wait for the advocate and its decisions before dispatching the contrarian:
 
 **Before each agent**, generate its context:
 ```bash
@@ -95,7 +95,7 @@ python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope 
 >
 > Save to `{run_dir}/advocate--{role}--S1-01.md`.
 
-**Contrarian:** generate context with `--stance contrarian`, then spawn a SEPARATE agent:
+**Contrarian:** generate context with `--stance contrarian`, then dispatch the matching contrarian on the opposite runtime:
 > You are the **{role_title} Contrarian** for this Studio run.
 >
 > {Paste the inject-context output here.}
@@ -159,7 +159,7 @@ python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope 
 > Write a thorough proposal covering all required deliverables. No word cap. This is the full analysis.
 > Save to `{run_dir}/advocate--{role}--S2-01.md`.
 
-**Contrarian:** generate context with `--stance contrarian`, then spawn a SEPARATE agent:
+**Contrarian:** generate context with `--stance contrarian`, then dispatch the matching contrarian on the opposite runtime:
 > You are the **{role_title} Contrarian** for this Studio run.
 >
 > {Paste the inject-context output here.}
@@ -227,7 +227,7 @@ After all Scope 2 roles are approved, run **one consolidated agent**, not per-ro
 
 ### Step 4: Integrator Duel (after Scope 3)
 
-Same as standard integrator flow. Create `{run_dir}/integrator.md`:
+Run the duel as `integrator-advocate_1.md` then `integrator-contrarian_1.md`. Assemble both returned texts verbatim under the corresponding headings in `integrator.md`.
 
 #### a. Integrator Advocate
 
@@ -242,15 +242,15 @@ Same as standard integrator flow. Create `{run_dir}/integrator.md`:
 >
 > {If `{run_dir}/decisions.md` exists: "**Settled decisions:** Read `{run_dir}/decisions.md`. Incorporate all settled constraints into your unified plan."}
 >
-> Synthesize a unified plan. Write as `### Integrator Advocate` in `{run_dir}/integrator.md`.
+> Synthesize a unified plan. Return the Integrator Advocate section.
 
 #### b. Integrator Contrarian
 
 > You are the **Integrator Contrarian**, Director of Live Service Operations.
 >
-> Read `{run_dir}/integrator.md`. Critique for feasibility, sequencing, and missing concerns.
+> Read the supplied Integrator Advocate proposal. Critique for feasibility, sequencing, and missing concerns.
 > End with `VERDICT: APPROVED` or `VERDICT: REJECTED`.
-> Append as `### Integrator Contrarian` in `{run_dir}/integrator.md`.
+> Return the Integrator Contrarian section.
 
 #### c. Integrated Plan
 
@@ -281,10 +281,10 @@ stances (an advocate file and a contrarian file).
 When `--no-scopes` is used, fall back to the original single-tier flow:
 
 For each role sequentially:
-1. Spawn advocate agent (full depth, no word cap)
+1. Dispatch the advocate (full depth, no word cap)
    - Include the Decision Point Protocol inline (format example + P0/P1/P2 levels)
    - Include settled decisions context if `{run_dir}/decisions.md` exists
-2. Spawn SEPARATE contrarian agent
+2. Dispatch the contrarian on the opposite runtime
    - Include the Decision Point Protocol inline (format + "flag unsettled assumptions")
    - Include settled decisions context if `{run_dir}/decisions.md` exists
 3. **Check decision points:** follow the Decision Point Handling protocol after each advocate and contrarian output
@@ -295,7 +295,7 @@ Then run integrator duel and summary as above.
 
 ## Key Rules
 
-- **Advocate and Contrarian MUST be separate Agent invocations**: no shared context.
+- **Advocate and Contrarian run in separate provider sessions**: no shared context.
 - **Scope 1 runs all roles in parallel**: short enough to parallelize.
 - **Scope 2 runs roles sequentially** with scoped reads and rolling briefs (`S2-brief.md`).
 - **Scope 3 is a single consolidated agent**: one cross-discipline check, not per-role pairs.

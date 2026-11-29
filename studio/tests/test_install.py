@@ -94,6 +94,20 @@ class TestInstallStudio:
         dst = target_dir / ".claude" / "commands" / "run-phase.md"
         assert src.read_text() == dst.read_text()
 
+    def test_codex_can_find_installed_commands_without_replacing_project_guidance(self, target_dir, studio_dir):
+        guide = target_dir / "AGENTS.md"
+        original = "# Local instructions\nUse the project gate."
+        guide.write_text(original)
+        for _ in range(2):
+            install_studio(target_dir, studio_dir, install_hook=False, install_finish_check=False)
+        assert guide.read_text().startswith(original)
+        assert guide.read_text().count("`.claude/commands/`") == 1
+        for name in ("spec", "forge", "run-phase", "run-studio-phase"):
+            assert (target_dir / ".claude/commands" / (name + ".md")).is_file()
+        guide.write_text(original)
+        update_studio(target_dir, studio_dir, fetch=False, install_hook=False, install_finish_check=False)
+        assert guide.read_text().startswith(original) and ".claude/commands/" in guide.read_text()
+
     def test_a_source_with_no_commands_leaves_no_empty_commands_dir(self, tmp_path, studio_dir):
         """An install that ships no slash command must not leave the directory behind.
 

@@ -1,0 +1,203 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from install import SOURCE_FILES
+
+
+STUDIO = Path(__file__).resolve().parents[1]
+PROVIDER = r'''
+import json, os, sys, uuid
+from pathlib import Path
+name = Path(sys.argv[0]).name
+
+def reply(prompt):
+    with Path("calls.jsonl").open("a") as stream:
+        stream.write(json.dumps([name, prompt]) + "\n")
+    if "Advocate output for this review:" in prompt:
+        assert "From the advocate:" in prompt
+        return "Revise.\nVERDICT: REJECTED" if "reject this pass" in prompt else "Reviewed.\nVERDICT: APPROVED"
+    return "From the advocate: " + name
+
+def send(data):
+    print(json.dumps(data), flush=True)
+
+if name == "claude":
+    args = sys.argv
+    assert args[args.index("--permission-mode") + 1] == "dontAsk"
+    assert "Bash" not in args[args.index("--tools") + 1]
+    init, turn = map(json.loads, sys.stdin.readlines())
+    sid = turn["session_id"]
+    if os.environ.get("RATE_LIMIT"):
+        send({"type": "assistant", "session_id": sid, "parent_tool_use_id": None, "error": "rate_limit"})
+        sys.exit(1)
+    send({"type": "result", "session_id": sid, "subtype": "success", "is_error": False,
+          "structured_output": {"markdown": reply(turn["message"]["content"])}})
+else:
+    thread = str(uuid.uuid4())
+    for line in sys.stdin:
+        msg = json.loads(line)
+        if msg.get("id") == 1:
+            send({"id": 1, "result": {}})
+        if msg.get("id") == 2:
+            assert msg["params"]["sandbox"] == "read-only"
+            send({"id": 2, "result": {"thread": {"id": thread}, "model": "test-model"}})
+        if msg.get("id") == 3:
+            body = reply(msg["params"]["input"][0]["text"])
+            send({"id": 3, "result": {"turn": {"id": "turn"}}})
+            send({"method": "item/completed", "params": {"threadId": thread, "turnId": "turn",
+                  "item": {"type": "agentMessage", "text": json.dumps({"markdown": body})}}})
+            send({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": "turn", "status": "completed"}}})
+'''
+
+
+@pytest.fixture
+def installed_project(tmp_path, monkeypatch):
+    source = tmp_path / ".studio/source"
+    for name in SOURCE_FILES:
+        dest = source / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(STUDIO / name, dest)
+    shutil.copytree(STUDIO / "role_packs", source / "role_packs")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("STUDIO_ROOT", raising=False)
+    monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
+    return tmp_path
+
+
+@pytest.fixture
+def project(installed_project, monkeypatch):
+    binaries = installed_project / "bin"
+    binaries.mkdir()
+    for runtime in ("codex", "claude"):
+        path = binaries / runtime
+        path.write_text(f"#!{sys.executable}\n" + PROVIDER)
+        path.chmod(0o755)
+    monkeypatch.setenv("PATH", str(binaries) + os.pathsep + os.environ["PATH"])
+    return installed_project
+
+
+def cli(*args, prompt=None, check=True, timeout=20):
+    return subprocess.run([sys.executable, ".studio/source/run_phase.py", *args],
+                          input=prompt, capture_output=True, text=True, check=check, timeout=timeout)
+
+
+def prepare(author, phase, *args):
+    result = cli("prepare", "--phase", phase, "--text", "Test independent review", "--runtime", author,
+                 "--skip-cleanup", "--json", *args)
+    return Path(json.loads(result.stdout.splitlines()[-1])["run_dir"])
+
+
+def role(directory, filename, prompt="Write the role output.", check=True):
+    return cli("debate-role", "--run-dir", directory, "--output", filename, prompt=prompt, check=check)
+
+
+@pytest.mark.parametrize(("author", "reviewer"), [("claude", "codex"), ("codex", "claude")])
+def test_installed_spec_debate_rejection_revision_and_finalize(project, author, reviewer):
+    directory = prepare(author, "tech")
+    assert "debate-role" in (directory / "instructions.md").read_text()
+    role(directory, "advocate_1.md")
+    role(directory, "contrarian_1.md", "reject this pass")
+    rejection = (directory / "contrarian_1.md").read_text()
+    assert "VERDICT: REJECTED" in rejection
+    role(directory, "advocate_2.md", "Revise in response to " + rejection)
+    role(directory, "contrarian_2.md")
+    role(directory, "contrarian_2.md")
+    calls = [json.loads(line) for line in (project / "calls.jsonl").read_text().splitlines()]
+    assert [name for name, _ in calls] == [author, reviewer, author, reviewer]
+    assert (directory / "advocate_2.md").read_text() in calls[-1][1]
+    (directory / "summary.md").write_text("Revised proposal accepted.")
+    cli("finalize", "--run-id", directory.name, "--verdict", "APPROVED")
+    assert json.loads((directory / "run.json").read_text())["iterations_run"] == 2
+
+
+def test_limited_reviewer_can_resume_and_a_changed_artifact_cannot_finalize(project, monkeypatch):
+    directory = prepare("codex", "market")
+    assert "Missing provider record" in role(directory, "contrarian_1.md", check=False).stderr
+    role(directory, "advocate_1.md")
+    monkeypatch.setenv("RATE_LIMIT", "1")
+    result = role(directory, "contrarian_1.md", check=False)
+    assert result.returncode and "rate_limit" in result.stderr
+    assert not (directory / "contrarian_1.md").exists()
+    (directory / "summary.md").write_text("Summary")
+    (directory / "contrarian_1.md").write_text("Local review")
+    assert "Missing provider record" in cli("finalize", "--run-id", directory.name, check=False).stderr
+    (directory / "contrarian_1.md").unlink()
+    monkeypatch.delenv("RATE_LIMIT")
+    role(directory, "contrarian_1.md")
+    (directory / "advocate_1.md").write_text("A new proposal")
+    assert "differs from its provider record" in cli("finalize", "--run-id", directory.name, check=False).stderr
+    assert json.loads((directory / "run.json").read_text())["status"] == "PENDING"
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_studio_integrator_and_polish_use_the_reviewer(project, scoped):
+    flags = [] if scoped else ["--no-scopes"]
+    directory = prepare("claude", "studio", *flags)
+    invited = json.loads((directory / "run.json").read_text())["studio_roles"]["invited"][0]
+    for suffix in (["S1-01", "S2-01"] if scoped else ["01"]):
+        for stance in ("advocate", "contrarian"):
+            role(directory, f"{stance}--{invited}--{suffix}.md")
+    if scoped:
+        name = "polish--consolidated--S3-01.md"
+        role(directory, name)
+        assert json.loads((directory / ".roles" / (name + ".json")).read_text())["runtime"] == "codex"
+    (directory / "summary.md").write_text("Summary")
+    integrator = directory / "integrator.md"
+    integrator.write_text("Local synthesis")
+    assert "integrator-advocate_1.md" in cli("finalize", "--run-id", directory.name, check=False).stderr
+    parts = []
+    for stance in ("advocate", "contrarian"):
+        name = f"integrator-{stance}_1.md"
+        role(directory, name)
+        parts.append((directory / name).read_text())
+    integrator.write_text("\n".join(parts) + "\n### Integrated Plan\nUse the reviewed proposal.")
+    cli("finalize", "--run-id", directory.name)
+
+def test_question_mode_reviews_and_pre_routing_runs(project):
+    directory = prepare("claude", "studio", "--no-scopes", "--mode", "questions")
+    meta = json.loads((directory / "run.json").read_text())
+    invited = meta["studio_roles"]["invited"][0]
+    for stance in ("advocate", "contrarian"):
+        role(directory, f"{stance}--{invited}--01.md")
+    (directory / "summary.md").write_text("Question set")
+    (directory / "integrator.md").write_text("Consolidated questions")
+    cli("finalize", "--run-id", directory.name)
+    assert "after finalization" in role(directory, f"advocate--{invited}--02.md", check=False).stderr
+    del meta["advocate_runtime"]
+    (directory / "run.json").write_text(json.dumps(meta))
+    shutil.rmtree(directory / ".roles")
+    cli("finalize", "--run-id", directory.name)
+
+
+def test_copied_execution_records_cannot_cover_a_new_iteration(project):
+    directory = prepare("codex", "tech")
+    for stance in ("advocate", "contrarian"):
+        first = stance + "_1.md"
+        second = stance + "_2.md"
+        role(directory, first)
+        shutil.copyfile(directory / first, directory / second)
+        records = directory / ".roles"
+        shutil.copyfile(records / (first + ".json"), records / (second + ".json"))
+    (directory / "summary.md").write_text("Summary")
+    result = cli("finalize", "--run-id", directory.name, check=False)
+    assert result.returncode and "execution record for advocate_2.md" in result.stderr
+
+@pytest.mark.skipif(os.environ.get("STUDIO_LIVE_DEBATE") != "1", reason="requires both signed-in CLIs")
+@pytest.mark.parametrize("author", ["claude", "codex"])
+def test_live_debate(installed_project, author):
+    directory = prepare(author, "tech", "--no-scopes")
+    for stance, prompt in (("advocate", "Propose a formula to convert seconds to milliseconds. Give one example."),
+                          ("contrarian", "Check the supplied formula and example and give your verdict.")):
+        cli("debate-role", "--run-dir", directory, "--output", stance + "_1.md", prompt=prompt, timeout=240)
+    (directory / "summary.md").write_text("Both role sessions completed the conversion exercise.")
+    cli("finalize", "--run-id", directory.name)
+    records = [json.loads((directory / ".roles" / (stance + "_1.md.json")).read_text())
+               for stance in ("advocate", "contrarian")]
+    assert [r["runtime"] for r in records] == [author, "claude" if author == "codex" else "codex"]
+    assert records[0]["session_id"] != records[1]["session_id"]

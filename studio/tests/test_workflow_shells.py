@@ -142,7 +142,7 @@ class TestReviewerConcernsWiring:
     """Pin that the /forge loop surfaces the editor's unresolved_concerns."""
 
     def test_surfaced_in_return_with_safe_guard(self):
-        src = (_WORKFLOW_DIR / "implementation-loop.js").read_text()
+        src = (_REPO_ROOT / "studio/forge_loop.mjs").read_text()
         assert "collectReviewerConcerns" in src
         # Non-array / missing field must default to [], never crash.
         assert "Array.isArray(editor.unresolved_concerns)" in src
@@ -159,7 +159,7 @@ class TestWriterEscalationChannel:
     """
 
     def _loop_source(self):
-        return (_WORKFLOW_DIR / "implementation-loop.js").read_text()
+        return (_REPO_ROOT / "studio/forge_loop.mjs").read_text()
 
     def test_stuck_is_optional_and_required_is_unchanged(self):
         src = self._loop_source()
@@ -249,7 +249,7 @@ class TestAcceptanceCriteriaWiring:
     """
 
     def _loop_source(self):
-        return (_WORKFLOW_DIR / "implementation-loop.js").read_text()
+        return (_REPO_ROOT / "studio/forge_loop.mjs").read_text()
 
     def test_criteria_verdicts_declared_but_not_required(self):
         src = self._loop_source()
@@ -302,7 +302,7 @@ class TestAcceptanceCriteriaWiring:
         extraction is the thing that makes the JS tests able to catch it at all.
         """
         src = self._loop_source()
-        gate = next(line for line in src.splitlines() if line.startswith("const exitGate"))
+        gate = next(line for line in src.splitlines() if line.lstrip().startswith("const exitGate"))
         assert "passesExitGate(" in gate, "the gate is inline again — the JS tests cannot reach it"
         assert "function passesExitGate(" in src
         assert "function unconfirmedCriteria(" in src
@@ -324,7 +324,7 @@ class TestWorkDirPinning:
     """
 
     def _loop_source(self):
-        return (_WORKFLOW_DIR / "implementation-loop.js").read_text()
+        return (_REPO_ROOT / "studio/forge_loop.mjs").read_text()
 
     def test_every_reset_hard_is_pinned_to_the_work_dir(self):
         src = self._loop_source()
@@ -368,7 +368,7 @@ class TestMutationGateTeeth:
     """
 
     def _loop_source(self):
-        return (_WORKFLOW_DIR / "implementation-loop.js").read_text()
+        return (_REPO_ROOT / "studio/forge_loop.mjs").read_text()
 
     def test_hand_mutation_targets_production_code_not_assertions(self):
         """A broken assertion fails its own test by construction, so it proves nothing.
@@ -417,7 +417,7 @@ class TestStaticOkAbsentIsReported:
     """
 
     def _loop_source(self):
-        return (_WORKFLOW_DIR / "implementation-loop.js").read_text()
+        return (_REPO_ROOT / "studio/forge_loop.mjs").read_text()
 
     def test_an_unreported_static_check_is_logged_only_when_the_gate_opened(self):
         """The condition itself is driven in the node suite; this pins the call site.
@@ -445,7 +445,7 @@ class TestMutationSkipReasonRecorded:
     """
 
     def _loop_source(self):
-        return (_WORKFLOW_DIR / "implementation-loop.js").read_text()
+        return (_REPO_ROOT / "studio/forge_loop.mjs").read_text()
 
     def test_a_skipped_check_with_no_reason_is_caught_after_the_handoff_lands(self):
         """The schema requires ``performed``; it cannot require a reason *when* that is false.

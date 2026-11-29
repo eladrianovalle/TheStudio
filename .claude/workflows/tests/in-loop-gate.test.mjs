@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync, spawnSync} from 'node:child_process'
-import {mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -10,10 +10,6 @@ import {runLoop} from '../../../studio/forge_loop.mjs'
 
 const python = process.env.PYTHON || 'python3'
 const studio = fileURLToPath(new URL('../../../studio/', import.meta.url))
-const native = readFileSync(new URL('../implementation-loop.js', import.meta.url), 'utf8')
-const Native = Object.getPrototypeOf(async () => {}).constructor
-const nativeLoop = new Native('args', 'agent', 'phase', 'log', native.replace('export const meta', 'const meta'))
-
 function project() {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'forge-in-loop-gate-')))
   const git = (...args) => execFileSync('git', args, {cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim()
@@ -58,7 +54,7 @@ test('the native launch prints the routed gate runner and the writer runs it whe
   assert.equal(knobs.gate_command, runnerFor(config, head))
   const unit = {unit_id: 'demo', title: 'Works', instructions: 'Build', launched_at: knobs.launched_at,
     test_command: knobs.gate_command, static_checks: [], require_mutation_check: false}
-  const prompt = await firstPrompt((args, agent) => nativeLoop(args, agent, () => {}, () => {}), unit)
+  const prompt = await firstPrompt((args, agent) => runLoop(args, {agent, log: () => {}, phase: () => {}}), unit)
   assert.ok(prompt.includes('Run the unit tests: `' + knobs.gate_command + '`'))
 
   writeFileSync(join(repo, 'web/app.js'), 'changed\n')

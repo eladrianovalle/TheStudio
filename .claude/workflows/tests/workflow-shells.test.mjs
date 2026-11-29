@@ -5,6 +5,7 @@
 // `new Function` — so the assertions exercise the REAL code from the file, not a maintained copy.
 //
 // Run via `node --test .claude/workflows/tests` (the pytest suite does this in test_workflow_shells.py).
+import {runLoop} from '../../../studio/forge_loop.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -665,7 +666,7 @@ test('the editor prompt prints every mandate line, in order, right under the lin
 
 // The loop script's source, for the checks that cannot go through a rebuilt function: the inline
 // prompts and the agent() call lines. The orchestration itself cannot be run here.
-const LOOP_SOURCE = readFileSync(new URL('../implementation-loop.js', import.meta.url), 'utf8')
+const LOOP_SOURCE = readFileSync(new URL('../../../studio/forge_loop.mjs', import.meta.url), 'utf8')
 
 test('no prompt in the loop script names scopes.py or sends the editor to a file for its mandate', () => {
   for (const unit of [UNIT, { ...UNIT, acceptance_criteria: CRITERIA }, { ...UNIT, work_dir: WORK_DIR }, { ...UNIT, observe_command: OBSERVE }]) {
@@ -697,16 +698,13 @@ test('the editor runs on EDITOR_MODEL, a one-line opus constant, and the writer 
   assert.match(writerCall, /[{,] model: unit\.model \}\)$/)
 })
 
-const LoopFunction = Object.getPrototypeOf(async () => {}).constructor
-const runLoopScript = new LoopFunction('args', 'agent', 'phase', 'log', LOOP_SOURCE.replace('export const meta', 'const meta'))
-
 const runWithRecordingAgent = async (args) => {
   const spawned = []
   const agent = async (prompt, options) => {
     spawned.push(options.label)
     return null
   }
-  const result = await runLoopScript(args, agent, () => {}, () => {})
+  const result = await runLoop(args, {agent, phase: () => {}, log: () => {}})
   return { result, spawned }
 }
 

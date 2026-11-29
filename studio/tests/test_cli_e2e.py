@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import _seed_studio_root
+from conftest import record_fixture_roles, _seed_studio_root
 
 RUN_PHASE = str(Path(__file__).resolve().parents[1] / "run_phase.py")
 
@@ -107,6 +107,7 @@ class TestCLIFinalize:
         (run_dir / "advocate_1.md").write_text("# Advocate\nProposal")
         (run_dir / "contrarian_1.md").write_text("# Contrarian\nVERDICT: APPROVED")
         (run_dir / "summary.md").write_text("# Summary\nDone")
+        record_fixture_roles(run_dir)
 
         # Finalize
         fin = _run_cli(
@@ -414,6 +415,7 @@ class TestShippedFeaturesBlock:
         (run_dir / "advocate_1.md").write_text("# Advocate\nProposal")
         (run_dir / "contrarian_1.md").write_text("# Contrarian\nVERDICT: APPROVED")
         (run_dir / "summary.md").write_text("# Summary\nDone")
+        record_fixture_roles(run_dir)
         fin = _run_cli(
             "finalize", "--phase", "tech", "--run-id", run_id,
             "--status", "completed", "--verdict", "APPROVED",
@@ -537,6 +539,7 @@ class TestRetiredEfficiencyMetrics:
         (run_dir / "advocate_1.md").write_text("# Advocate\nProposal")
         (run_dir / "contrarian_1.md").write_text("# Contrarian\nVERDICT: APPROVED")
         (run_dir / "summary.md").write_text("# Summary\nDone")
+        record_fixture_roles(run_dir)
         fin = _run_cli(
             "finalize", "--phase", "tech", "--run-id", run_id,
             "--status", "completed", "--verdict", "APPROVED",

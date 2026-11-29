@@ -1,8 +1,8 @@
 // Generated from studio/forge_loop.mjs by studio/generate_forge.py.
 export const meta = {
   name: 'implementation-loop',
-  description: 'Writer/editor implementation loop — one agent builds an MVI unit, a fresh editor cuts/refines it, gated on tests-green. See studio/docs/IMPLEMENTATION_LOOP_SPEC.md',
-  whenToUse: 'Build a single MVI unit with a structurally-guaranteed contrarian-editor pass. Always pass the unit via args — /forge does this for you. The built-in fallback unit is a historical example that has already shipped, so a no-args run would rebuild existing code.',
+  description: 'Studio Forge prompt definitions. Run /forge for the cross-provider writer/editor loop.',
+  whenToUse: 'Use /forge for builds. This workflow retains the prompt definitions for Studio editor evaluations.',
   phases: [
     { title: 'Writer', detail: 'build one complete MVI unit; commit passing state; declare done' },
     { title: 'Edit', detail: 'fresh editor cuts/refines against writer_sha; revert if it breaks green' },
@@ -464,126 +464,18 @@ function wasLaunched(overrides) {
   return typeof overrides.launched_at === 'string' && overrides.launched_at.trim() !== ''
 }
 
-// ---------------------------------------------------------------------------
-// Orchestration: writer -> entry gate -> editor -> exit gate (revert) -> deliver
-// ---------------------------------------------------------------------------
-// Merge any provided args over the default unit field-by-field: provided keys win,
-// unspecified keys fall back to DEFAULT_UNIT (so partial args are safe). The log
-// makes the resolved unit visible — if args didn't arrive, this shows the default.
-// NOTE: args arrives as a JSON-encoded STRING (the runtime serializes it when forwarding),
-// not a parsed object — normalize before merging, else everything falls back to DEFAULT_UNIT.
-let parsedArgs = args
-if (typeof parsedArgs === 'string') {
-  try { parsedArgs = JSON.parse(parsedArgs) } catch { parsedArgs = {} }
-}
-const overrides = (parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)) ? parsedArgs : {}
-if (!wasLaunched(overrides)) {
-  log('No launched_at in args: /forge launches this loop with impl_loop.py --branch, which prints it. Starting no agent.')
-  return { delivered: false, reason: 'not_launched' }
-}
-const unit = { ...DEFAULT_UNIT, ...overrides }
-log(`Unit: ${unit.unit_id} — ${unit.title}`)
-
-phase('Writer')
-const writer = await agent(writerPrompt(unit), { schema: WRITER_HANDOFF, label: `writer:${unit.unit_id}`, phase: 'Writer', model: unit.model })
-
-// Entry gate — purely mechanical: writer declared done AND machine checks pass.
-// The gate and the writer prompt read the same list through the same helper, so what the writer
-// was told to run and what the gate holds it to cannot drift apart.
-const staticRequired = staticCheckCommands(unit).length > 0
-
-// NOTE: named function, not an inline expression, so the JS shell tests can load and exercise it.
-// The gate is the only load-bearing branch here and its two subtleties — `static_ok !== false`
-// (absent is fine, explicit false is not) and the `!staticRequired ||` short-circuit — had no
-// coverage at all before this.
-//
-// It takes no null check on `writer` because it is only ever called below the abort that handles a
-// missing one. `writer.tests` is still guarded: the schema requires that field, but a guard costs
-// nothing and a missing one would read as a passing gate rather than a crash.
 function passesEntryGate(writer, staticRequired) {
   return !!(writer.mvi_claimed && writer.tests && writer.tests.passed && (!staticRequired || writer.static_ok !== false))
 }
 
-// Named for the same reason as passesEntryGate: so the JS shell tests can drive it.
 function skippedMutationCheckWithoutReason(writer) {
   return !!(writer.mutation_check && writer.mutation_check.performed === false && !writer.mutation_check.reason)
 }
 
-// Named for the same reason as passesEntryGate: so the JS shell tests can drive it.
-// Anything that is not a boolean counts as unreported: the gate lets every non-`false` value
-// through, so a `null` would otherwise open it and read as clean.
 function staticOkUnreported(writer, staticRequired) {
   return !!(staticRequired && typeof writer.static_ok !== 'boolean')
 }
 
-if (!writer) {
-  log('Writer agent failed to return a handoff — aborting.')
-  return { delivered: false, reason: 'writer_failed' }
-}
-// Computed below the abort, so `writer` is known to exist by here. Moving this line back above the
-// abort reintroduces the null case, and the entry-gate ordering test is what says so.
-const entryGate = passesEntryGate(writer, staticRequired)
-// A stuck writer stopped on purpose; that reads differently from a crash or a red test, so say it
-// out loud in the transcript — and say it whichever way the gate falls.
-if (writer.stuck) {
-  log(`Writer escalated (stopped deliberately): ${writer.stuck}`)
-}
-// `static_ok` absent passes the gate on purpose — a writer that never reached the static check
-// should not fail a unit over a missing field. But when static_checks ARE configured, absent and
-// "they all passed" are different facts, and the gate cannot tell them apart. Say which it was,
-// where the handoff has already landed, rather than tightening a gate that is deliberately loose.
-// Only when the gate opened: on a shut gate, "passed it as unknown" would read as if the unit got through.
-if (entryGate && staticOkUnreported(writer, staticRequired)) {
-  log(`Static checks are configured but the writer reported no boolean static_ok — the gate passed it as unknown, not as clean.`)
-}
-// A skipped mutation check has to say why. The schema can require `performed`, but it cannot say
-// "and when that is false, a reason is required" — JSON Schema expresses that only through if/then,
-// which this shell does not use. So the check lives here, where the handoff has already landed.
-// `{"performed": false}` with no reason is the exact shape this field exists to replace. It is a
-// transcript line only: it does not flag the unit or change the returned result.
-if (skippedMutationCheckWithoutReason(writer)) {
-  log('Writer skipped the mutation check and recorded no reason — one of not_configured, nothing_to_mutate, not_reached was required.')
-}
-if (!entryGate) {
-  // deliver_on_gate_fail: do not spin. Leave the writer's state, flag it.
-  log(`Entry gate failed (mvi_claimed=${writer.mvi_claimed}, tests.passed=${writer.tests?.passed}). Delivering flagged, no editor pass.`)
-  return { delivered: false, pendingCommentCheck: true, flagged: true, editorRan: false, writer }
-}
-
-// Config knob (editor.mandate="off" → editor_enabled=false, merged into args by /forge):
-// skip the editor pass entirely and deliver the writer's version.
-//
-// A unit that carried criteria is the exception, and it ships FLAGGED. With no editor there is
-// nobody to grade them, so `flagged: false` would report a clean unit for a run that was explicitly
-// asked to check something and checked nothing. That is the silent downgrade to an ungraded run the
-// spec refuses elsewhere — a mistyped `--spec` stops rather than quietly proceeding, and this is the
-// same failure arriving through config instead of a typo. A run with no criteria keeps shipping
-// unflagged: nothing was ever promised there, so nothing is being withheld.
-if (unit.editor_enabled === false) {
-  const promisedGrades = unitCriteria(unit).length > 0
-  log(promisedGrades
-    ? `editor_enabled=false (mandate off) but the unit carried ${unitCriteria(unit).length} acceptance criterion(a) — nobody graded them, so this ships FLAGGED. Turn the editor mandate on, or run without criteria.`
-    : `editor_enabled=false (mandate off) — delivering the writer's version, no editor pass.`)
-  return { delivered: false, pendingCommentCheck: true, flagged: promisedGrades, editorRan: false, finalVersion: 'writer', writer }
-}
-
-phase('Edit')
-const editor = await agent(editorPrompt(unit, writer), { schema: EDITOR_HANDOFF, label: `editor:${unit.unit_id}`, phase: 'Edit', model: EDITOR_MODEL })
-
-// Exit gate — tests green, authoritative MVI verdict, AND every acceptance criterion the unit
-// carried confirmed by a matching pass. A revert does not fail the gate: writer_sha still holds a
-// green, usable unit, so the reverted case ships the writer's version rather than flagging it.
-// `editHeld` below only decides which version gets reported as final; it is not a gate input.
-const editHeld = !!(editor && editor.tests && editor.tests.passed && !editor.reverted)
-
-// One grade per acceptance criterion the unit carried — empty on a spec-less run, and empty rather
-// than a crash if the editor returns something that isn't a list.
-const criteriaVerdicts = (editor && Array.isArray(editor.criteria_verdicts)) ? editor.criteria_verdicts : []
-
-// The criteria the gate could not confirm. Matching each criterion by its own text is what makes
-// this a check rather than a count: three verdicts that all name the same easy criterion would pass
-// a unit whose other two were never looked at. A pass also has to carry evidence, or the field the
-// schema requires costs nothing to fill. Extra verdicts nobody asked for are ignored, not punished.
 function unconfirmedCriteria(criteria, verdicts) {
   return criteria.filter((criterion) => {
     const graded = verdicts.filter((entry) =>
@@ -594,76 +486,20 @@ function unconfirmedCriteria(criteria, verdicts) {
   })
 }
 
-// NOTE: a named function, not an inline expression, so the JS shell tests can exercise the gate
-// itself and not merely the rule it calls. That distinction is load-bearing — with the gate inline,
-// neutralizing the criteria check left every test in both suites green.
 function passesExitGate(editor, unconfirmed) {
   return !!(editor && editor.tests && editor.tests.passed && editor.mvi_verdict && !unconfirmed.length)
 }
 
-const criteria = unitCriteria(unit)
-const unconfirmed = unconfirmedCriteria(criteria, criteriaVerdicts)
-const exitGate = passesExitGate(editor, unconfirmed)
-
-// Safety net: if the editor broke green but did not revert itself, force the revert.
-if (editor && editor.tests && editor.tests.passed === false && !editor.reverted) {
-  log(`Editor left red code without reverting — forcing reset to ${writer.writer_sha}.`)
-  // The preamble rides along because this agent also re-runs the test command, which `git -C`
-  // could never have reached — without the `cd` it would confirm green against the wrong tree.
-  await agent(
-    [
-      ...workDirPreamble(unit),
-      `Run \`${gitIn(unit)} reset --hard ${writer.writer_sha}\` to restore the writer's passing state for ${unit.unit_id}, then confirm \`${unit.test_command}\` passes. Return a one-line confirmation.`,
-    ].join('\n'),
-    { label: `revert:${unit.unit_id}`, phase: 'Edit' },
-  )
-  // The tree is now back at writer_sha; reflect that in the payload so the log/return don't misreport.
-  editor.reverted = true
-}
-
-// Safety net: if the editor kept its edits but didn't commit them, commit now so delivery is complete.
-// NOTE: `git commit -am` stages only tracked, modified files — intentional. The editor's contract is to
-// refine/cut EXISTING files; a new file is out-of-contract, so it's left uncommitted to surface (not
-// silently swept in via `git add -A`). One exception: with an observe command, the editor stages a file
-// the command generated for one of the unit's own new files (a `.meta`, say) itself, via `git add`.
-// Widen this only if editors are ever allowed to create files.
-if (editHeld && editor && !editor.committed) {
-  log(`Editor kept edits but did not commit — committing now.`)
-  await agent(
-    [
-      ...workDirPreamble(unit),
-      `Run \`${gitIn(unit)} commit -am "editor: ${unit.unit_id}"\` to commit the editor's kept changes for ${unit.unit_id}. If git reports nothing to commit, say so. Return a one-line confirmation.`,
-    ].join('\n'),
-    { label: `commit:${unit.unit_id}`, phase: 'Edit' },
-  )
-  // Reflect the safety-net commit in the payload.
-  editor.committed = true
-}
-
-// Pure aggregation, extracted into a named function so the reviewerConcerns contract is
-// unit-testable without running the workflow. The Workflow sandbox can't be imported (no fs/module
-// access), so .claude/workflows/tests/workflow-shells.test.mjs loads THIS function from source and
-// exercises it — the test drives the real code, not a copy.
 function collectReviewerConcerns(editor) {
   return (editor && Array.isArray(editor.unresolved_concerns)) ? editor.unresolved_concerns : []
 }
-const reviewerConcerns = collectReviewerConcerns(editor)
-if (reviewerConcerns.length) {
-  log(`Editor logged ${reviewerConcerns.length} unresolved concern(s) → ${concernsDisplayPath(unit)}`)
-}
-if (unconfirmed.length) {
-  // Name them: this is the reason the unit ships flagged. Each verdict and its evidence ride out in
-  // the payload, so the report can say whether a criterion failed, was ungradeable, or went ungraded.
-  log(`Criteria not confirmed (${unconfirmed.length}/${criteria.length}): ${unconfirmed.join(' | ')}`)
-}
-log(`Done. editorRan=${!!editor} editHeld=${editHeld} mvi_verdict=${editor?.mvi_verdict} reverted=${editor?.reverted} committed=${editor?.committed} concerns=${reviewerConcerns.length} criteria=${criteriaVerdicts.length}`)
-return {
-  delivered: false, pendingCommentCheck: true,
-  flagged: !exitGate,                // delivered, but editor couldn't confirm a usable green unit
-  editorRan: true,
-  finalVersion: editHeld ? 'editor' : 'writer',
-  reviewerConcerns,                  // valid-but-unactionable critiques the one-way loop would otherwise lose
-  criteriaVerdicts,                  // per-criterion grade + the evidence the editor checked
-  writer,
-  editor,
-}
+
+// ---------------------------------------------------------------------------
+// Orchestration: writer -> entry gate -> editor -> exit gate (revert) -> deliver
+// ---------------------------------------------------------------------------
+// Merge any provided args over the default unit field-by-field: provided keys win,
+// unspecified keys fall back to DEFAULT_UNIT (so partial args are safe). The log
+// makes the resolved unit visible — if args didn't arrive, this shows the default.
+// NOTE: args arrives as a JSON-encoded STRING (the runtime serializes it when forwarding),
+// not a parsed object — normalize before merging, else everything falls back to DEFAULT_UNIT.
+throw Error('Use /forge or run_phase.py forge to run the writer and editor on opposite runtimes.')

@@ -11,7 +11,7 @@ Its job is to hold the two things Studio cannot work out for itself: what this p
 
 ## 2. Studio location
 - Studio root: set via the `STUDIO_ROOT` environment variable (e.g., `export STUDIO_ROOT="/path/to/studio"`).
-- Use `/run-phase`, `/run-studio-phase`, `/spec`, `/forge` and `/studio-setup` for Claude Code workflows. To build a spec unit with Codex from a terminal, run `python .studio/source/run_phase.py forge --runtime codex --spec <slug> --unit <unit_id>`.
+- Use `/run-phase`, `/run-studio-phase`, `/spec`, `/forge` and `/studio-setup` for Claude Code workflows. In Codex, follow the matching file under `.claude/commands/`. Studio runs the advocate on the starting host and the reviewer on the opposite host. To build with a Codex writer and Claude editor from a terminal, run `python .studio/source/run_phase.py forge --runtime codex --spec <slug> --unit <unit_id>`.
 - Artifacts land in this repo under `.studio/output/`. Override with `STUDIO_ARTIFACT_ROOT` if you need them elsewhere.
 
 ## 3. Canon
@@ -23,6 +23,7 @@ The documents that count as authoritative here, so an agent has the full picture
 
 ## 4. Maintenance
 - Update the Studio path here if the repo moves or `STUDIO_ROOT` changes.
+- For the first cross-provider rollout, run `python studio/run_phase.py update --target <project>` from the updated Studio source checkout to install routing and Codex workflow guidance together.
 - Each session opens with a short brief, automatically. A SessionStart hook nudges you to run `/studio-update` when your installed Studio falls behind upstream, and names one unit an approved spec under `.studio/specs/` planned that nothing ever built, with the `/forge` command that continues it. Quiet when there is neither. Turn it off with `studio update --no-hook` or an empty `.studio/update-check.off`.
 - Studio's specs and their evidence files under `.studio/specs/` are **tracked docs meant to be committed** — unlike `.studio/output/` and `.studio/knowledge/`, which must not be. If your `.gitignore` ignores `.studio/`, git silently refuses to track them, and the obvious one-line fix does not work: git cannot re-include a file whose parent directory is excluded, so `!.studio/specs/` under a `.studio/` rule does nothing. Use this form:
 

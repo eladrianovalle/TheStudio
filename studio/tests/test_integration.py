@@ -10,7 +10,7 @@ import time
 import pytest
 
 import run_phase
-from conftest import _seed_studio_root, make_prepare_args, make_finalize_args
+from conftest import record_fixture_roles, _seed_studio_root, make_prepare_args, make_finalize_args
 
 
 @pytest.fixture
@@ -87,6 +87,7 @@ def test_finalize_updates_index(temp_studio_root):
     (run_dir / "contrarian_1.md").write_text("# Contrarian\n\nVERDICT: APPROVED")
     (run_dir / "summary.md").write_text("# Summary\n\nCompleted successfully")
 
+    record_fixture_roles(run_dir)
     run_phase.finalize_run(make_finalize_args(phase="design", run_id=run_id))
 
     index_content = (temp_studio_root / "output" / "index.md").read_text()
@@ -104,6 +105,7 @@ def test_rerun_detection(temp_studio_root):
         "# Contrarian\n\nVERDICT: REJECTED\n\n1. Too complex\n2. Operational overhead"
     )
 
+    record_fixture_roles(run_dir_1)
     run_phase.finalize_run(make_finalize_args(phase="tech", run_id=run_id_1, verdict="REJECTED"))
     time.sleep(1)  # avoid timestamp collision
 
@@ -122,6 +124,7 @@ def test_scopes_and_rerun_together(temp_studio_root):
     (run_dir_1 / "summary.md").write_text("# Summary\n\nRejected")
     (run_dir_1 / "contrarian_1.md").write_text("VERDICT: REJECTED\n\n1. Bad approach")
 
+    record_fixture_roles(run_dir_1)
     run_phase.finalize_run(make_finalize_args(phase="tech", run_id=run_id_1, verdict="REJECTED"))
     time.sleep(1)
 
@@ -140,6 +143,7 @@ def test_full_workflow_prepare_finalize(temp_studio_root):
     (run_dir / "contrarian_1.md").write_text("# Contrarian\n\nVERDICT: APPROVED")
     (run_dir / "summary.md").write_text("# Summary\n\nAPI design approved")
 
+    record_fixture_roles(run_dir)
     run_phase.finalize_run(make_finalize_args(phase="tech", run_id=run_id, iterations_run=1))
 
     with open(run_dir / "run.json") as f:

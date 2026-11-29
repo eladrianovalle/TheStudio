@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 
+from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
 from impl_loop import check_command, gate_command, load_knobs, project_config_root, validate_work_dir
 from stats import build_plan_section, parse_build_plan, parse_frontmatter, UNIT_OPENER
@@ -22,8 +23,7 @@ def add_parser(subparsers):
     parser.add_argument("--branch")
     parser.add_argument("--work-dir")
     parser.add_argument("--test")
-    parser.add_argument("--runtime", choices=["codex", "claude"], default="claude",
-                        help="Default runtime for both roles (default: claude).")
+    parser.add_argument("--runtime", choices=RUNTIMES, help="Starting runtime for the writer.")
     for role in ("writer", "editor"):
         parser.add_argument(f"--{role}-runtime", choices=["codex", "claude"],
                             help=f"Override the runtime for the {role} only.")
@@ -124,13 +124,21 @@ def run(args):
             ["git", "check-ref-format", "--branch", target], capture_output=True).returncode:
         raise ValueError(f"Invalid or protected branch: {target}")
     base_sha = subprocess.check_output(["git", "-C", cwd, "rev-parse", "HEAD"], text=True).strip()
+    writer = args.writer_runtime or args.runtime
+    if writer is None:
+        writer = opposite_runtime(args.editor_runtime) if args.editor_runtime else starting_runtime()
+    editor = args.editor_runtime or opposite_runtime(writer)
+    if editor == writer:
+        raise ValueError("Forge requires different writer and editor runtimes.")
+    if not knobs["editor_enabled"]:
+        raise ValueError("Forge requires an independent editor. Set [editor] mandate to 'contrarian'.")
     plan = {**knobs, **unit, "test_command": args.test or gate_command(config.resolve(), base_sha), "gate": gate,
             "branch": target, "starting_branch": branch, "work_dir": str(cwd),
             "base_sha": base_sha,
             "launched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "check_command": check_command(cwd),
-            "roles": {role: {"runtime": getattr(args, f"{role}_runtime") or args.runtime,
-                             "model": getattr(args, f"{role}_model")} for role in ("writer", "editor")}}
+            "roles": {"writer": {"runtime": writer, "model": args.writer_model},
+                      "editor": {"runtime": editor, "model": args.editor_model}}}
     if args.plan:
         print(json.dumps(plan, indent=2))
         return

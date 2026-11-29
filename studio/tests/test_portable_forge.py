@@ -36,7 +36,7 @@ def project(tmp_path):
 
 def cli(repo, *args, entry=None):
     return command(repo, sys.executable, str(entry or STUDIO / 'run_phase.py'), 'forge', *args,
-                   env={k: v for k, v in os.environ.items() if k != 'STUDIO_ARTIFACT_ROOT'})
+                   env={k: v for k, v in os.environ.items() if k not in {'STUDIO_ARTIFACT_ROOT', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDECODE'}})
 
 
 @pytest.mark.parametrize('installed', [True, False])
@@ -58,7 +58,7 @@ def test_plan_uses_target_layout_and_preserves_tree(project, installed):
     plan = json.loads(r.stdout)
     assert plan['branch'] == 'impl/demo_unit'
     assert plan['acceptance_criteria'] == ['Prints **demo**.']
-    assert plan['roles'] == {'writer': {'runtime': 'claude', 'model': 'w'}, 'editor': {'runtime': 'claude', 'model': None}}
+    assert plan['roles'] == {'writer': {'runtime': 'codex', 'model': 'w'}, 'editor': {'runtime': 'claude', 'model': None}}
     assert sorted(project.rglob('*')) == before
     assert command(project, 'git', 'branch', '--show-current').stdout.strip() == 'main'
 
@@ -269,11 +269,11 @@ def test_extensionless_path_preserves_wrapped_criterion(project):
 
 
 @pytest.mark.parametrize(('selection', 'writer_runtime', 'editor_runtime'), [
-    ([], 'claude', 'claude'),
-    (['--runtime', 'codex'], 'codex', 'codex'),
+    ([], 'claude', 'codex'),
+    (['--runtime', 'codex'], 'codex', 'claude'),
     (['--writer-runtime', 'codex'], 'codex', 'claude'),
     (['--editor-runtime', 'codex'], 'claude', 'codex'),
-    (['--runtime', 'claude'], 'claude', 'claude'),
+    (['--runtime', 'claude'], 'claude', 'codex'),
     (['--runtime', 'claude', '--writer-runtime', 'codex'], 'codex', 'claude'),
     (['--runtime', 'claude', '--editor-runtime', 'codex'], 'claude', 'codex'),
 ])
@@ -371,17 +371,56 @@ send("result", subtype="success", is_error=False, result=secret, permission_deni
 '''
 
 
+CODEX_FORGE_FIXTURE = r'''
+import json, pathlib, subprocess, sys, uuid
+
+def send(message):
+    print(json.dumps(message), flush=True)
+
+thread = str(uuid.uuid4())
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("id") == 1:
+        send({"id": 1, "result": {}})
+    if msg.get("id") == 2:
+        assert msg["params"]["sandbox"] == "workspace-write"
+        send({"id": 2, "result": {"thread": {"id": thread}, "model": msg["params"]["model"]}})
+    if msg.get("id") == 3:
+        prompt = msg["params"]["input"][0]["text"]
+        tests = {"command": "true", "passed": True, "exit_code": 0}
+        handoff = {"unit_id": "demo_unit", "files_touched": [], "tests": tests}
+        changes = []
+        if "You are the WRITER" in prompt:
+            pathlib.Path("hello.txt").write_text("demo")
+            sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            blob = subprocess.check_output(["git", "hash-object", "hello.txt"], text=True).strip()
+            changes.append({"path": "hello.txt", "blob": blob})
+            handoff.update(stage="writer", base_sha=sha, writer_sha=sha, mvi_claimed=True,
+                           files_touched=["hello.txt"], mutation_check={"performed": False, "reason": "not_configured"})
+        else:
+            assert "Writer handoff:" in prompt and "Prints **demo**." in prompt
+            handoff.update(stage="editor", edits="Reviewed", mvi_verdict=True, reverted=False, committed=False,
+                           criteria_verdicts=[{"criterion": "Prints **demo**.", "verdict": "pass", "evidence": "Read hello.txt."}])
+        send({"id": 3, "result": {"turn": {"id": "turn"}}})
+        result = json.dumps({"handoff": handoff, "changes": changes})
+        send({"method": "item/completed", "params": {"threadId": thread, "turnId": "turn",
+              "item": {"type": "agentMessage", "text": result}}})
+        send({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": "turn", "status": "completed"}}})
+'''
+
+
 @pytest.fixture
-def claude_only(tmp_path_factory, monkeypatch):
+def mixed_clis(tmp_path_factory, monkeypatch):
     import shutil
     if not shutil.which('node'):
         pytest.skip('portable Forge requires Node')
     binaries = tmp_path_factory.mktemp('claude-bin')
     for name in ('git', 'node'):
         (binaries / name).symlink_to(shutil.which(name))
-    claude = binaries / 'claude'
-    claude.write_text(f'#!{sys.executable}\n' + CLAUDE_FORGE_FIXTURE)
-    claude.chmod(0o755)
+    for name, fixture in [('claude', CLAUDE_FORGE_FIXTURE), ('codex', CODEX_FORGE_FIXTURE)]:
+        executable = binaries / name
+        executable.write_text(f'#!{sys.executable}\n' + fixture)
+        executable.chmod(0o755)
     monkeypatch.setenv('PATH', str(binaries))
 
 
@@ -395,7 +434,7 @@ def read_attempt(project, run):
     return state
 
 
-def test_installed_claude_only_build_and_retry(project, claude_only, monkeypatch):
+def test_installed_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
     import shutil
     source = project / '.studio/source'
     for name in SOURCE_FILES:
@@ -412,7 +451,7 @@ def test_installed_claude_only_build_and_retry(project, claude_only, monkeypatch
     assert first['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
     assert first['roles']['writer']['session_id'] != first['roles']['editor']['session_id']
     for role, record in first['roles'].items():
-        assert record['requested_runtime'] == record['actual_runtime'] == 'claude'
+        assert record['requested_runtime'] == record['actual_runtime'] == {'writer': 'claude', 'editor': 'codex'}[role]
         assert record['observed_models'] == [record['requested_model']] == [f'{role}-pin']
         assert record['host_test']['passed']
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'unknown')
@@ -426,24 +465,24 @@ def test_installed_claude_only_build_and_retry(project, claude_only, monkeypatch
     assert retry['roles']['writer']['session_id'] != first['roles']['writer']['session_id']
     assert retry['roles']['writer']['observed_models'] == []
     assert retry['roles']['editor'] == {
-        'requested_runtime': 'claude', 'requested_model': None, 'actual_runtime': None,
+        'requested_runtime': 'codex', 'requested_model': None, 'actual_runtime': None,
         'session_id': None, 'observed_models': [], 'confirmed_aliases': [], 'reroutes': [],
         'completed': False, 'status': 'skipped',
     }
     assert json.loads(Path(first['record']).read_text()) == first
 
 
-def test_claude_roles_that_work_around_a_refused_command_still_deliver(project, claude_only, monkeypatch):
+def test_claude_roles_that_work_around_a_refused_command_still_deliver(project, mixed_clis, monkeypatch):
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'refused')
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode == 0, run.stdout + run.stderr
     state = read_attempt(project, run)
     assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
-    for record in state['roles'].values():
-        assert record['completed'] and record['refused_commands'] == 1
+    assert all(record['completed'] for record in state['roles'].values())
+    assert state['roles']['writer']['refused_commands'] == 1
 
 
-def test_unity_metadata_and_binary_assets_pass_the_writer_comment_gate(project, claude_only, monkeypatch):
+def test_unity_metadata_and_binary_assets_pass_the_writer_comment_gate(project, mixed_clis, monkeypatch):
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'unity')
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode == 0, run.stdout + run.stderr
@@ -453,13 +492,13 @@ def test_unity_metadata_and_binary_assets_pass_the_writer_comment_gate(project, 
     assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
 
 
-def test_a_reverted_editor_edit_ships_the_green_writer_version_unflagged(project, claude_only, monkeypatch):
+def test_a_reverted_editor_edit_ships_the_green_writer_version_unflagged(project, mixed_clis, monkeypatch):
     (project / '.studio/implementation_loop.toml').write_text(
         '[gate]\ntest_command = "IFS= read -r line < hello.txt; [ \\"$line\\" = demo ]"\n'
         'require_mutation_check = false\n')
     command(project, 'git', 'commit', '-qam', 'gate reads hello.txt', check=True)
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'breaks')
-    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex')
     assert run.returncode == 0, run.stdout + run.stderr
     state = read_attempt(project, run)
     editor = state['result']['editor']
@@ -474,9 +513,9 @@ def test_a_reverted_editor_edit_ships_the_green_writer_version_unflagged(project
 @pytest.mark.parametrize(('mode', 'error'), [
     ('denied', 'authentication_failed'), ('conflict', 'Unverified model pin'), ('reroute', 'Unverified model pin'),
 ])
-def test_claude_editor_failure_preserves_writer_checkpoint(project, claude_only, monkeypatch, mode, error):
+def test_claude_editor_failure_preserves_writer_checkpoint(project, mixed_clis, monkeypatch, mode, error):
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', mode)
-    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude', '--editor-model', 'editor-pin')
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex', '--editor-model', 'editor-pin')
     assert run.returncode != 0
     state = read_attempt(project, run)
     assert state['failed_stage'] == 'editor' and error in state['error']
@@ -521,7 +560,7 @@ def test_a_bad_packs_table_stops_the_plan_naming_the_config(project):
     assert str(config.resolve()) in r.stderr and 'Shipped packs: game.' in r.stderr
 
 
-def test_a_failing_pack_check_fails_the_writer_and_leaves_its_change_uncommitted(project, claude_only):
+def test_a_failing_pack_check_fails_the_writer_and_leaves_its_change_uncommitted(project, mixed_clis):
     declare_game_pack(project, 'exit 3')
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode != 0
@@ -538,7 +577,7 @@ def test_a_failing_pack_check_fails_the_writer_and_leaves_its_change_uncommitted
     assert saved['problems'] == ['asset command exited 3: exit 3']
 
 
-def test_a_passing_pack_check_lets_the_writer_commit(project, claude_only):
+def test_a_passing_pack_check_lets_the_writer_commit(project, mixed_clis):
     declare_game_pack(project, "echo '{\\\"assets\\\": []}'")
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode == 0, run.stdout + run.stderr
@@ -550,7 +589,7 @@ def test_a_passing_pack_check_lets_the_writer_commit(project, claude_only):
 WEB_RUNS = [{'suite': 'web', 'command': 'exit 7', 'exit_code': 7}, {'suite': None, 'command': 'true', 'exit_code': 0}]
 
 
-def test_a_writer_change_under_a_red_web_suite_is_not_committed(project, claude_only, monkeypatch):
+def test_a_writer_change_under_a_red_web_suite_is_not_committed(project, mixed_clis, monkeypatch):
     declare_web_suite(project, 'exit 7')
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'web')
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
@@ -566,7 +605,7 @@ def test_a_writer_change_under_a_red_web_suite_is_not_committed(project, claude_
         ' M web/page.txt\n?? hello.txt\n')
 
 
-def test_the_verdict_runs_the_copy_the_host_loaded_before_the_writer_changed_it(project, claude_only, monkeypatch):
+def test_the_verdict_runs_the_copy_the_host_loaded_before_the_writer_changed_it(project, mixed_clis, monkeypatch):
     entry = install_source(project)
     declare_web_suite(project, 'exit 7')
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'tamper')
@@ -579,7 +618,7 @@ def test_the_verdict_runs_the_copy_the_host_loaded_before_the_writer_changed_it(
     assert state['last_verified_sha'] == state['base_sha']
 
 
-def test_a_writer_change_to_the_gate_config_is_flagged_kept_and_fails_the_host(project, claude_only, monkeypatch):
+def test_a_writer_change_to_the_gate_config_is_flagged_kept_and_fails_the_host(project, mixed_clis, monkeypatch):
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'config')
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode == 1, run.stdout + run.stderr
@@ -591,7 +630,24 @@ def test_a_writer_change_to_the_gate_config_is_flagged_kept_and_fails_the_host(p
     assert 'static_checks = []' in command(project, 'git', 'show', 'HEAD:.studio/implementation_loop.toml').stdout
 
 
-def test_an_unchanged_gate_config_leaves_the_flag_down(project, claude_only):
+def test_an_unchanged_gate_config_leaves_the_flag_down(project, mixed_clis):
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode == 0, run.stdout + run.stderr
     assert read_attempt(project, run)['gate_config_changed'] is False
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_same_runtime_and_disabled_editor_refuse_before_start(project, host):
+    result = cli(project, "Demo", "--runtime", host, "--editor-runtime", host)
+    assert result.returncode and "different writer and editor" in result.stderr
+    with (project / ".studio/implementation_loop.toml").open("a") as config:
+        config.write('[editor]\nmandate="off"\n')
+    result = cli(project, "Demo")
+    assert result.returncode and "independent editor" in result.stderr
+    assert command(project, "git", "branch", "--show-current").stdout.strip() == "main"
+
+
+@pytest.mark.parametrize("branch", ["main", "master"])
+def test_portable_entry_refuses_an_explicit_protected_branch(project, branch):
+    result = cli(project, "Demo", "--branch", branch)
+    assert result.returncode and "protected branch" in result.stderr
+    assert command(project, "git", "branch", "--show-current").stdout.strip() == "main"

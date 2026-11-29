@@ -1,6 +1,7 @@
 """Shared fixtures for Studio tests."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -156,3 +157,17 @@ def make_finalize_args(**overrides) -> SimpleNamespace:
     }
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
+
+def record_fixture_roles(run_dir):
+    author = json.loads((run_dir / "run.json").read_text())["advocate_runtime"]
+    reviewer = "codex" if author == "claude" else "claude"
+    records = run_dir / ".roles"
+    records.mkdir(exist_ok=True)
+    for advocate in [*run_dir.glob("advocate*.md"), *run_dir.glob("integrator-advocate*.md")]:
+        contrarian = advocate.with_name(advocate.name.replace("advocate", "contrarian", 1))
+        for path, runtime in ((advocate, author), (contrarian, reviewer)):
+            record = {"run_id": run_dir.name, "artifact": path.name, "runtime": runtime,
+                      "session_id": f"fixture-{path.stem}", "body": path.read_text()}
+            if path == contrarian:
+                record["reviewed_sha256"] = hashlib.sha256(advocate.read_bytes()).hexdigest()
+            (records / (path.name + ".json")).write_text(json.dumps(record))

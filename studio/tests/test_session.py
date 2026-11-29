@@ -8,7 +8,7 @@ from __future__ import annotations
 import run_phase
 from decision_points import DecisionPoint, save_decisions_json
 from session import build_session_record
-from conftest import make_finalize_args, make_prepare_args
+from conftest import record_fixture_roles, make_finalize_args, make_prepare_args
 
 
 def _decision(priority, answer=None, answered_by=None):
@@ -174,6 +174,7 @@ def test_finalize_writes_session_json(studio_root, monkeypatch, capsys):
         _decision("P1", answer="guessed", answered_by="assumption"),
     ])
 
+    record_fixture_roles(run_dir)
     run_phase.finalize_run(make_finalize_args(run_id=run_id))
     finalize_output = capsys.readouterr().out
 

@@ -370,7 +370,11 @@ Notes on what was cut vs the first draft:
   *not* part of that signal: an escalating writer reports whatever the suite actually did, including a
   green result it never got to influence, because `stuck` is what says it was blocked.
 
-## The executor shell (Claude-specific, disposable)
+## Production executor
+
+Plain `/forge` and the CLI use the portable host. It starts the writer on the selected runtime and the editor on the opposite runtime. It checks the recorded runtime for each role before accepting the handoff. A provider failure stops the run at its last verified checkpoint.
+
+## Native workflow used for cadence evaluation
 
 A thin Claude Code Workflow script: **orchestration only**. Every prompt, gate criterion, and
 parameter is read from the config above; nothing about the loop's logic is hardcoded. Per MVI

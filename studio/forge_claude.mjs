@@ -14,7 +14,7 @@ function modelId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,255}$/.test(value);
 }
 
-export async function runClaude({ cwd, prompt, schema, model, execution, commands = [] }) {
+export async function runClaude({ cwd, prompt, schema, model, execution, commands = [], readOnly = false }) {
   const sessionId = randomUUID();
   const requestId = randomUUID();
   Object.assign(execution, {
@@ -24,11 +24,11 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
   const args = [
     '--print', '--verbose', '--no-session-persistence', '--session-id', sessionId,
     '--input-format', 'stream-json', '--output-format', 'stream-json',
-    '--json-schema', JSON.stringify(schema), '--permission-mode', 'acceptEdits',
+    '--json-schema', JSON.stringify(schema), '--permission-mode', readOnly ? 'dontAsk' : 'acceptEdits',
     '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local',
-    '--tools', 'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput',
-    '--allowedTools', 'Bash(git hash-object -- *)',
-    ...commands.map(command => `Bash(${command})`),
+    '--tools', readOnly ? 'Read,Grep,Glob,StructuredOutput' : 'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput',
+    '--allowedTools', ...(readOnly ? ['Read', 'Grep', 'Glob', 'StructuredOutput'] :
+      ['Bash(git hash-object -- *)', ...commands.map(command => `Bash(${command})`)]),
   ];
   if (model) args.push('--model', model);
   const child = spawn('claude', args, { cwd, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -101,11 +101,11 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
     throw new Error('Claude role result missing or unsuccessful');
   }
   const output = terminal.structured_output;
-  if (!output || !output.handoff || typeof output.handoff !== 'object' ||
-      Array.isArray(output.handoff) || !Array.isArray(output.changes)) {
+  if (!readOnly && (!output || !output.handoff || typeof output.handoff !== 'object' ||
+      Array.isArray(output.handoff) || !Array.isArray(output.changes))) {
     throw new Error('Claude returned an unusable structured handoff');
   }
   execution.observed_models = [...models];
   execution.completed = true;
-  return { handoff: output.handoff, changes: output.changes };
+  return readOnly ? output : { handoff: output.handoff, changes: output.changes };
 }

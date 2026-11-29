@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
-export async function runCodex({cwd, prompt, schema, model, execution}) {
+export async function runCodex({cwd, prompt, schema, model, execution, readOnly = false}) {
   const child = spawn('codex', ['app-server'], {cwd, stdio: ['pipe', 'pipe', 'ignore']})
   child.stdin.on('error', () => {}) // An early exit is reported by the process listener.
   return new Promise((resolve, reject) => {
@@ -63,7 +63,7 @@ export async function runCodex({cwd, prompt, schema, model, execution}) {
         if (msg.id === 1) {
           send({method: 'initialized'})
           send({id: 2, method: 'thread/start', params: {cwd, model, approvalPolicy: 'never',
-            sandbox: 'workspace-write', ephemeral: true}})
+            sandbox: readOnly ? 'read-only' : 'workspace-write', ephemeral: true}})
         } else if (msg.id === 2) {
           thread = msg.result.thread.id
           execution.session_id = thread

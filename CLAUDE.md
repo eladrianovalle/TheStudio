@@ -154,7 +154,7 @@ and propose the exact item and destination before you write. A repository with n
 
 ## What This Is
 
-TheGameStudio is an **instruction generator** for structured advocate/contrarian debates in game development workflows. It produces run directories with instructions that an AI assistant (Claude Code is the supported path) executes, then packages results as versioned artifacts. There is no AI runtime. All intelligence lives in the assistant's execution.
+TheGameStudio is an **instruction generator** for structured advocate/contrarian debates in game development workflows. It prepares run instructions and dispatches advocates and contrarians in separate Claude Code and Codex sessions. Use the generated `debate-role` commands for proposals and reviews, and the portable `forge` host for code.
 
 ## Running a Studio Phase (Claude Code)
 
