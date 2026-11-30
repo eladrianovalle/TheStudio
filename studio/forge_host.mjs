@@ -215,6 +215,15 @@ export async function forge(unit, runtimes = adapters) {
     validateChanges([])
     return summary(restored)
   }
+  function setAside(changes) {
+    const entries = validateChanges(changes)
+    if (!entries.length) return null
+    const message = 'forge rejected writer ' + state.attempt
+    git('stash', 'push', '--include-untracked', '-m', message, '--', ...entries.map(entry => entry.slice(3)))
+    validateChanges([])
+    state.roles.writer.stashed_as = message
+    return message
+  }
   function checkComments(changes) {
     const paths = changes.map(change => change.path)
     if (!paths.length) return git('rev-parse', checkpoint + '^{tree}').trim()
@@ -338,18 +347,32 @@ export async function forge(unit, runtimes = adapters) {
       }
       const reply = await adapter({cwd, model: req.model, schema, execution: record, prompt: portablePrompt,
         commands: claude ? claudeCommands(unit, stage, writer) : undefined})
-      const handoff = handoffValue(reply?.handoff, options.schema)
-      if (handoff.unit_id !== unit.unit_id || handoff.stage !== stage ||
-          (stage === 'writer' && (handoff.base_sha !== checkpoint || handoff.writer_sha !== checkpoint))) {
-        throw Error('Wrong handoff identity')
-      }
-      validateChanges(reply.changes)
-      const paths = reply.changes.map(c => c.path)
-      if (paths.some(p => !handoff.files_touched?.includes(p))) throw Error('Changes absent from handoff.files_touched')
-      try { checkIdentity(record) } catch (err) {
-        if (stage === 'editor') recover(reply.changes)
+      let handoff
+      try {
+        handoff = handoffValue(reply?.handoff, options.schema)
+        if (handoff.unit_id !== unit.unit_id || handoff.stage !== stage ||
+            (stage === 'writer' && (handoff.base_sha !== checkpoint || handoff.writer_sha !== checkpoint))) {
+          throw Error('Wrong handoff identity')
+        }
+        validateChanges(reply.changes)
+        if (reply.changes.some(c => !handoff.files_touched?.includes(c.path))) {
+          throw Error('Changes absent from handoff.files_touched')
+        }
+        checkIdentity(record)
+      } catch (err) {
+        record.rejected_reply = reply ?? null
+        try {
+          if (stage === 'editor') recover(reply?.changes)
+          else {
+            const stashed = setAside(reply?.changes)
+            if (stashed) err.message += '; the writer\'s files are stashed as "' + stashed + '" (see git stash list)'
+          }
+        } catch (cleanup) {
+          if (cleanup.message !== err.message) err.message += '; ' + cleanup.message
+        }
         throw err
       }
+      const paths = reply.changes.map(c => c.path)
       const verified = verdict()
       validateChanges(reply.changes)
       const reportedPass = handoff.tests.passed && handoff.tests.exit_code === 0

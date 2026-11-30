@@ -142,6 +142,40 @@ for (const scenario of ['pass', 'separate pins', 'missing grade', 'red writer', 
   })
 }
 
+for (const scenario of ['verified writer', 'unverified writer']) {
+  test('a rejected ' + scenario + ' reply is recorded and the next run can start', async () => {
+    const {cwd, git, unit} = fixture()
+    let calls = 0
+    const rejected = async ({execution}) => {
+      calls++
+      Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true, session_id: 'rejected'})
+      writeFileSync(join(cwd, 'hello.txt'), 'pass')
+      const blob = scenario === 'verified writer' ? git('hash-object', 'hello.txt') : 'incorrect'
+      return {changes: [{path: 'hello.txt', blob}],
+        handoff: {...writer, unit_id: 'guessed', base_sha: unit.base_sha, writer_sha: unit.base_sha}}
+    }
+    const state = await forge(unit, {codex: rejected, claude: rejected})
+    assert.equal(calls, 1)
+    assert.equal(state.failed_stage, 'writer')
+    assert.match(state.error, /^Wrong handoff identity/)
+    const journal = JSON.parse(readFileSync(state.record, 'utf8'))
+    assert.equal(journal.roles.writer.rejected_reply.handoff.unit_id, 'guessed')
+    assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+    if (scenario === 'unverified writer') {
+      assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+      assert.equal(git('stash', 'list'), '')
+      return
+    }
+    assert.equal(git('status', '--porcelain'), '')
+    assert.match(git('stash', 'list'), new RegExp(state.attempt))
+    assert.match(state.error, /git stash list/)
+    const retry = await forge(unit, {codex: rejected, claude: rejected})
+    assert.equal(calls, 2)
+    assert.equal(retry.failed_stage, 'writer')
+    git('stash', 'pop', '-q', 'stash@{1}')
+    assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+  })
+}
 
 test('branch switch rejects an intervening commit before dispatch', async () => {
   const {cwd, git, unit} = fixture()

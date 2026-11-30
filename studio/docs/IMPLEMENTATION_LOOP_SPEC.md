@@ -369,11 +369,15 @@ Notes on what was cut vs the first draft:
 Both `/forge` and `run_phase.py forge` use `studio/forge_host.mjs`. The host calls
 `runLoop` from `studio/forge_loop.mjs` with an agent callback that launches the writer on the
 selected runtime and the editor on the opposite runtime. Each agent edits the worktree and
-returns a structured handoff. The host verifies the role's identity and changed files, runs the
-configured gates, and makes the Git commits. If an editor change fails its tests or the editor
-requests recovery, the host rolls back the verified editor changes and tests the restored writer
-checkpoint. The host writes both role handoffs and the attempt record under
-`.studio/output/impl_loop/<unit_id>/`.
+returns a structured handoff. The host tells each role the unit ID and stage its handoff must
+return. It then verifies the role's identity and changed files, runs the configured gates, and
+makes the Git commits. If an editor change fails its tests or the editor requests recovery, the
+host rolls back the verified editor changes and tests the restored writer checkpoint. If the host
+rejects a role's reply, it saves the reply in the attempt record, because headless sessions keep
+no transcript. A rejected editor's verified changes are rolled back the same way. A rejected
+writer's verified files are stashed, which leaves the tree clean for the next run, and the error
+names the stash. Files that don't match the reply stay where they are. The host writes both role
+handoffs and the attempt record under `.studio/output/impl_loop/<unit_id>/`.
 
 ### Cadence evaluation and the generated Claude Workflow
 
