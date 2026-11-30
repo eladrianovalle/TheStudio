@@ -107,7 +107,11 @@ export function claudeCommands(unit, stage, writer) {
   } else {
     commands.push(`${git} diff ${writer.base_sha}..${writer.writer_sha}`)
   }
-  return commands.filter(command => command && !command.includes('{paths}'))
+  const allowed = commands.filter(command => command && !command.includes('{paths}'))
+  if (!/^[\w@%+=:,./-]+$/.test(unit.work_dir)) return allowed
+  const unquotedGit = 'git -C ' + unit.work_dir
+  const unquoted = allowed.filter(command => command.startsWith(git)).map(command => unquotedGit + command.slice(git.length))
+  return [...allowed, ...unquoted]
 }
 
 function checkIdentity(record) {

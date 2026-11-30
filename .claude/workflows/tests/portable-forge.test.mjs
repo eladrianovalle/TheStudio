@@ -322,6 +322,17 @@ test('a Claude role may run the observe command with the arguments its prompt as
   assert.deepEqual(plain.filter(command => command.endsWith(' *') && !command.startsWith('git ')), [])
 })
 
+test('a Claude writer may run git in a plain worktree path with or without quotes', () => {
+  const unit = {work_dir: '/work/tree', test_command: 'pytest -q', static_checks: [], require_mutation_check: false}
+  const plain = claudeCommands(unit, 'writer')
+  assert.ok(plain.includes('git -C "/work/tree" rev-parse HEAD'))
+  assert.ok(plain.includes('git -C /work/tree rev-parse HEAD'))
+  assert.ok(plain.includes('git -C /work/tree hash-object -- *'))
+  const spaced = claudeCommands({...unit, work_dir: '/work/my tree'}, 'writer')
+  assert.ok(spaced.includes('git -C "/work/my tree" rev-parse HEAD'))
+  assert.ok(!spaced.some(command => command.startsWith('git -C /work/my tree')))
+})
+
 test('the writer verdict, the editor verdict and the recovery all run the routed gate', async () => {
   const {cwd, git, unit} = fixture()
   const check = 'test "$(cat hello.txt)" = pass'
