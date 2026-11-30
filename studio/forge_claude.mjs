@@ -14,21 +14,46 @@ function modelId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,255}$/.test(value);
 }
 
+function withoutQuotes(command) {
+  return command.replace(/["']/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function summarizeRefusal(denial, tools, approved) {
+  const toolName = denial?.tool_name;
+  const command = denial?.tool_input?.command;
+  const summary = { tool: tools.includes(toolName) ? toolName : null, program: null, near_miss: null };
+  if (typeof command !== 'string') return summary;
+  const typedProgram = command.trim().split(/\s+/)[0];
+  if (approved.some(allowed => allowed.split(' ')[0] === typedProgram)) summary.program = typedProgram;
+  const typed = withoutQuotes(command);
+  for (const allowed of approved) {
+    const wildcard = allowed.endsWith(' *');
+    const fixed = withoutQuotes(wildcard ? allowed.slice(0, -2) : allowed);
+    if (typed === fixed || (wildcard && typed.startsWith(fixed + ' '))) {
+      summary.near_miss = allowed;
+      break;
+    }
+  }
+  return summary;
+}
+
 export async function runClaude({ cwd, prompt, schema, model, execution, commands = [], readOnly = false }) {
   const sessionId = randomUUID();
   const requestId = randomUUID();
   Object.assign(execution, {
     actual_runtime: null, session_id: null, completed: false,
-    observed_models: [], reroutes: [], confirmed_aliases: [], refused_commands: 0,
+    observed_models: [], reroutes: [], confirmed_aliases: [], refused_commands: [],
   });
+  const tools = readOnly ? 'Read,Grep,Glob,StructuredOutput' : 'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput';
+  const approved = readOnly ? [] : ['git hash-object -- *', ...commands];
   const args = [
     '--print', '--verbose', '--no-session-persistence', '--session-id', sessionId,
     '--input-format', 'stream-json', '--output-format', 'stream-json',
     '--json-schema', JSON.stringify(schema), '--permission-mode', readOnly ? 'dontAsk' : 'acceptEdits',
     '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local',
-    '--tools', readOnly ? 'Read,Grep,Glob,StructuredOutput' : 'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput',
+    '--tools', tools,
     '--allowedTools', ...(readOnly ? ['Read', 'Grep', 'Glob', 'StructuredOutput'] :
-      ['Bash(git hash-object -- *)', ...commands.map(command => `Bash(${command})`)]),
+      approved.map(command => `Bash(${command})`)),
   ];
   if (model) args.push('--model', model);
   const child = spawn('claude', args, { cwd, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -93,7 +118,9 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
   }
   const code = await closed;
   if (launchError) throw new Error('Claude executable unavailable');
-  if (Array.isArray(terminal?.permission_denials)) execution.refused_commands = terminal.permission_denials.length;
+  if (Array.isArray(terminal?.permission_denials)) {
+    execution.refused_commands = terminal.permission_denials.map(denial => summarizeRefusal(denial, tools.split(','), approved));
+  }
   if (failure) throw new Error(failure);
   if (assistantError && (code !== 0 || terminal?.is_error)) throw new Error('Claude: ' + assistantError);
   if (code !== 0) throw new Error('Claude process exited without success');

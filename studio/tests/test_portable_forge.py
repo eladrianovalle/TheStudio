@@ -479,7 +479,7 @@ def test_claude_roles_that_work_around_a_refused_command_still_deliver(project, 
     state = read_attempt(project, run)
     assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
     assert all(record['completed'] for record in state['roles'].values())
-    assert state['roles']['writer']['refused_commands'] == 1
+    assert state['roles']['writer']['refused_commands'] == [{'tool': 'Bash', 'program': None, 'near_miss': None}]
 
 
 def test_unity_metadata_and_binary_assets_pass_the_writer_comment_gate(project, mixed_clis, monkeypatch):

@@ -46,20 +46,22 @@ let result, error;
 try {
   result = await runClaude({cwd:process.cwd(), prompt:process.env.ROLE_PROMPT,
                             schema:JSON.parse(process.env.ROLE_SCHEMA),
-                            model:process.env.PIN || null, execution});
+                            model:process.env.PIN || null, execution,
+                            commands:JSON.parse(process.env.ROLE_COMMANDS || "[]")});
 } catch (e) { error = e.message; }
 console.log(JSON.stringify({result, error, execution}));
 '''
 
 
-def run(tmp_path, events, pin=None, exit_code=0, install=True):
+def run(tmp_path, events, pin=None, exit_code=0, install=True, commands=()):
     fake = tmp_path / "claude"
     if install:
         fake.write_text(f"#!{sys.executable}\n" + FAKE_CLI)
         fake.chmod(0o755)
     env = {**os.environ, "PATH": str(tmp_path), "ADAPTER": ADAPTER.as_uri(),
            "ROLE_PROMPT": "build sample", "ROLE_SCHEMA": '{"type":"object"}',
-           "PIN": pin or "", "CLAUDE_EXIT": str(exit_code), "CLAUDE_FIXTURE": json.dumps(events)}
+           "PIN": pin or "", "CLAUDE_EXIT": str(exit_code), "CLAUDE_FIXTURE": json.dumps(events),
+           "ROLE_COMMANDS": json.dumps(list(commands))}
     proc = subprocess.run([NODE, "--input-type=module", "-e", DRIVER], cwd=tmp_path,
                           env=env, capture_output=True, text=True, check=True, timeout=10)
     assert SECRET not in proc.stdout + proc.stderr
@@ -102,7 +104,7 @@ def test_correlates_provider_alias_and_role_turns(tmp_path):
                          "observed_models": [default, fallback],
                          "reroutes": [{"from": default, "to": fallback}],
                          "confirmed_aliases": [{"alias": "sonnet", "model": default}],
-                         "refused_commands": 0, "session_id": execution["session_id"]}
+                         "refused_commands": [], "session_id": execution["session_id"]}
     args = json.loads((tmp_path / "called.json").read_text())
     assert args[args.index("--session-id") + 1] == execution["session_id"]
     assert args[args.index("--model") + 1] == "sonnet"
@@ -145,22 +147,38 @@ def test_failures_do_not_publish_a_completed_identity(tmp_path, events, exit_cod
     assert reply["execution"]["observed_models"] == []
 
 
-def test_refused_commands_are_counted_without_failing_a_completed_role(tmp_path):
+def test_refused_commands_are_recorded_without_failing_a_completed_role(tmp_path):
     refusals = [{"tool_name": "Bash", "tool_input": {"command": SECRET}}] * 2
     reply = run(tmp_path, [assistant("claude-sonnet-5-5"),
                            {"type": "system", "subtype": "permission_denied", "message": SECRET},
                            result(permission_denials=refusals)])
     assert reply["result"] == ENVELOPE
     assert reply["execution"]["completed"]
-    assert reply["execution"]["refused_commands"] == 2
+    assert reply["execution"]["refused_commands"] == [{"tool": "Bash", "program": None, "near_miss": None}] * 2
 
 
-def test_refused_commands_are_counted_when_the_role_fails(tmp_path):
+def test_refused_commands_are_recorded_when_the_role_fails(tmp_path):
     reply = run(tmp_path, [assistant("claude-sonnet-5-5"),
                            result(structured_output=None, permission_denials=[{"tool_input": SECRET}])])
     assert "handoff" in reply["error"]
     assert not reply["execution"]["completed"]
-    assert reply["execution"]["refused_commands"] == 1
+    assert reply["execution"]["refused_commands"] == [{"tool": None, "program": None, "near_miss": None}]
+
+
+def test_a_refused_command_is_summarized_only_in_words_from_the_approved_list(tmp_path):
+    approved = ['git -C "/work/tree" rev-parse HEAD', 'git -C "/work/tree" status *']
+    typed = ["git -C /work/tree rev-parse HEAD",
+             "git -C '/work/tree'  status --short && curl -H " + SECRET,
+             "python3 -c " + SECRET,
+             SECRET]
+    refusals = [{"tool_name": "Bash", "tool_input": {"command": command}} for command in typed]
+    reply = run(tmp_path, [assistant("claude-sonnet-5-5"), result(permission_denials=refusals)], commands=approved)
+    assert reply["execution"]["refused_commands"] == [
+        {"tool": "Bash", "program": "git", "near_miss": approved[0]},
+        {"tool": "Bash", "program": "git", "near_miss": approved[1]},
+        {"tool": "Bash", "program": None, "near_miss": None},
+        {"tool": "Bash", "program": None, "near_miss": None},
+    ]
 
 
 def test_unavailable_executable_retains_unknown_actual_runtime(tmp_path):
