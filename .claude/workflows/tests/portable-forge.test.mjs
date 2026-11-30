@@ -142,6 +142,40 @@ for (const scenario of ['pass', 'separate pins', 'missing grade', 'red writer', 
   })
 }
 
+for (const scenario of ['verified writer', 'unverified writer']) {
+  test('a rejected ' + scenario + ' reply is recorded and the next run can start', async () => {
+    const {cwd, git, unit} = fixture()
+    let calls = 0
+    const rejected = async ({execution}) => {
+      calls++
+      Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true, session_id: 'rejected'})
+      writeFileSync(join(cwd, 'hello.txt'), 'pass')
+      const blob = scenario === 'verified writer' ? git('hash-object', 'hello.txt') : 'incorrect'
+      return {changes: [{path: 'hello.txt', blob}],
+        handoff: {...writer, unit_id: 'guessed', base_sha: unit.base_sha, writer_sha: unit.base_sha}}
+    }
+    const state = await forge(unit, {codex: rejected, claude: rejected})
+    assert.equal(calls, 1)
+    assert.equal(state.failed_stage, 'writer')
+    assert.match(state.error, /^Wrong handoff identity/)
+    const journal = JSON.parse(readFileSync(state.record, 'utf8'))
+    assert.equal(journal.roles.writer.rejected_reply.handoff.unit_id, 'guessed')
+    assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+    if (scenario === 'unverified writer') {
+      assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+      assert.equal(git('stash', 'list'), '')
+      return
+    }
+    assert.equal(git('status', '--porcelain'), '')
+    assert.match(git('stash', 'list'), new RegExp(state.attempt))
+    assert.match(state.error, /git stash list/)
+    const retry = await forge(unit, {codex: rejected, claude: rejected})
+    assert.equal(calls, 2)
+    assert.equal(retry.failed_stage, 'writer')
+    git('stash', 'pop', '-q', 'stash@{1}')
+    assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+  })
+}
 
 test('branch switch rejects an intervening commit before dispatch', async () => {
   const {cwd, git, unit} = fixture()
@@ -207,6 +241,7 @@ for (const writerRuntime of ['codex', 'claude']) {
         assert.equal(execution.session_id, null)
         assert.deepEqual(execution.observed_models, [])
         assert.match(prompt, /Works\./)
+        assert.ok(prompt.includes('unit_id ' + JSON.stringify(unit.unit_id) + ' and stage ' + JSON.stringify(stage)))
         Object.assign(execution, {actual_runtime: runtime, completed: true, session_id: session,
           observed_models: [model]})
         if (stage === 'writer') {
@@ -285,6 +320,44 @@ test('a Claude role may run the observe command with the arguments its prompt as
   }
   const plain = claudeCommands({...unit, observe_command: ''}, 'editor', {base_sha: 'a', writer_sha: 'b'})
   assert.deepEqual(plain.filter(command => command.endsWith(' *') && !command.startsWith('git ')), [])
+})
+
+test('a Claude role may run an approved command without quotes around plain paths', () => {
+  const gate = '"/usr/bin/python3" "/work/tree/gate_routes.py" --base abc'
+  const unit = {work_dir: '/work/tree', test_command: gate, static_checks: ['test "$(cat x)" = pass'],
+    require_mutation_check: false}
+  const plain = claudeCommands(unit, 'writer')
+  assert.ok(plain.includes('git -C "/work/tree" rev-parse HEAD'))
+  assert.ok(plain.includes('git -C /work/tree rev-parse HEAD'))
+  assert.ok(plain.includes('git -C /work/tree hash-object -- *'))
+  assert.ok(plain.includes(gate))
+  assert.ok(plain.includes('/usr/bin/python3 /work/tree/gate_routes.py --base abc'))
+  assert.ok(plain.includes('test "$(cat x)" = pass'))
+  assert.ok(!plain.includes('test $(cat x) = pass'))
+  const spaced = claudeCommands({...unit, work_dir: '/work/my tree'}, 'writer')
+  assert.ok(spaced.includes('git -C "/work/my tree" rev-parse HEAD'))
+  assert.ok(!spaced.some(command => command.startsWith('git -C /work/my tree')))
+})
+
+test('a Claude role keeps quotes that are part of the approved program text', () => {
+  const unit = {work_dir: '/work/tree', static_checks: [], require_mutation_check: false}
+  const singleQuoted = `python3 -c 'assert not "False"'`
+  const commands = claudeCommands({...unit, test_command: singleQuoted}, 'writer')
+  assert.ok(commands.includes(singleQuoted))
+  assert.ok(!commands.includes(`python3 -c 'assert not False'`))
+  const pathInsideSingleQuotes = `sh -c 'cat "/work/tree/out.txt"'`
+  const quotedPath = claudeCommands({...unit, test_command: pathInsideSingleQuotes}, 'writer')
+  assert.ok(!quotedPath.includes(`sh -c 'cat /work/tree/out.txt'`))
+  const escaped = 'grep -F \\"/work/tree/a\\" "/work/tree/log"'
+  const withEscapes = claudeCommands({...unit, test_command: escaped}, 'writer')
+  assert.ok(withEscapes.includes('grep -F \\"/work/tree/a\\" /work/tree/log'))
+  assert.ok(!withEscapes.includes('grep -F \\/work/tree/a\\ /work/tree/log'))
+  const assignment = '"X=/work/tree" ./gate'
+  assert.ok(!claudeCommands({...unit, test_command: assignment}, 'writer').includes('X=/work/tree ./gate'))
+  const heredoc = 'node <<\'JSEND\'\nrequire(\'node:assert\').notEqual("/path/", "/path/")\nJSEND'
+  assert.deepEqual(claudeCommands({...unit, test_command: heredoc}, 'writer').filter(c => c.startsWith('node')), [heredoc])
+  const localized = 'test $"a/b" = /b'
+  assert.deepEqual(claudeCommands({...unit, test_command: localized}, 'writer').filter(c => c.startsWith('test')), [localized])
 })
 
 test('the writer verdict, the editor verdict and the recovery all run the routed gate', async () => {

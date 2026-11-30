@@ -71,7 +71,7 @@ function handoffValue(value, schema) {
 const changesSchema = {type: 'array', items: {type: 'object', additionalProperties: false,
   required: ['path', 'blob'], properties: {path: {type: 'string'}, blob: {anyOf: [{type: 'string'}, {type: 'null'}]}}}}
 
-function rolePrompt(prompt, stage, checkpoint, writer) {
+function rolePrompt(prompt, stage, unitId, checkpoint, writer) {
   // Keep the common mandate, unit, criteria, read scope and gate instructions. The native
   // agent owns commits and recovery; the portable host performs those operations itself.
   if (stage === 'writer') {
@@ -86,6 +86,7 @@ function rolePrompt(prompt, stage, checkpoint, writer) {
         'The host persists concerns from your structured response.')
     prompt += '\nWriter handoff: ' + JSON.stringify(writer) + '\nReturn committed=false; the host commits after testing.'
   }
+  prompt += '\nIn the handoff, return unit_id ' + JSON.stringify(unitId) + ' and stage ' + JSON.stringify(stage) + ' exactly.'
   return prompt + '\nWork directly in the supplied directory. Leave Git refs and the index alone. ' +
     'Write zero comments in code and tests, including documentation comments and explanatory docstrings. ' +
     'The host owns staging, commits, recovery and all run records. Return the structured envelope. ' +
@@ -106,7 +107,36 @@ export function claudeCommands(unit, stage, writer) {
   } else {
     commands.push(`${git} diff ${writer.base_sha}..${writer.writer_sha}`)
   }
-  return commands.filter(command => command && !command.includes('{paths}'))
+  const allowed = commands.filter(command => command && !command.includes('{paths}'))
+  return [...allowed, ...allowed.map(unquotedSpelling).filter(Boolean)]
+}
+
+function unquotedSpelling(command) {
+  if (command.includes("$'") || command.includes('$"') || command.includes('<<')) return null
+  let spelling = '', changed = false
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]
+    if (c === '\\') {
+      spelling += command.slice(i, i + 2)
+      i++
+    } else if (c === "'") {
+      const end = command.indexOf("'", i + 1)
+      if (end < 0) return null
+      spelling += command.slice(i, end + 1)
+      i = end
+    } else if (c === '"') {
+      let end = i + 1
+      while (end < command.length && command[end] !== '"') end += command[end] === '\\' ? 2 : 1
+      const part = command.slice(i + 1, end)
+      if (end >= command.length || !/^[\w@%+:,./-]+$/.test(part) || !part.includes('/')) return null
+      spelling += part
+      changed = true
+      i = end
+    } else {
+      spelling += c
+    }
+  }
+  return changed ? spelling : null
 }
 
 function checkIdentity(record) {
@@ -213,6 +243,15 @@ export async function forge(unit, runtimes = adapters) {
     if (!restored.passed) throw Error('Restored writer checkpoint failed its test')
     validateChanges([])
     return summary(restored)
+  }
+  function setAside(changes) {
+    const entries = validateChanges(changes)
+    if (!entries.length) return null
+    const message = 'forge rejected writer ' + state.attempt
+    git('stash', 'push', '--include-untracked', '-m', message, '--', ...entries.map(entry => entry.slice(3)))
+    validateChanges([])
+    state.roles.writer.stashed_as = message
+    return message
   }
   function checkComments(changes) {
     const paths = changes.map(change => change.path)
@@ -330,25 +369,39 @@ export async function forge(unit, runtimes = adapters) {
       const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
         properties: {handoff: transportSchema(options.schema), changes: changesSchema}}
       const claude = req.runtime === 'claude'
-      let portablePrompt = rolePrompt(prompt, stage, checkpoint, writer)
+      let portablePrompt = rolePrompt(prompt, stage, unit.unit_id, checkpoint, writer)
       if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
         portablePrompt += '\nThe host expands and runs static checks containing {paths}. ' +
           'Run any other configured static checks yourself.'
       }
       const reply = await adapter({cwd, model: req.model, schema, execution: record, prompt: portablePrompt,
         commands: claude ? claudeCommands(unit, stage, writer) : undefined})
-      const handoff = handoffValue(reply?.handoff, options.schema)
-      if (handoff.unit_id !== unit.unit_id || handoff.stage !== stage ||
-          (stage === 'writer' && (handoff.base_sha !== checkpoint || handoff.writer_sha !== checkpoint))) {
-        throw Error('Wrong handoff identity')
-      }
-      validateChanges(reply.changes)
-      const paths = reply.changes.map(c => c.path)
-      if (paths.some(p => !handoff.files_touched?.includes(p))) throw Error('Changes absent from handoff.files_touched')
-      try { checkIdentity(record) } catch (err) {
-        if (stage === 'editor') recover(reply.changes)
+      let handoff
+      try {
+        handoff = handoffValue(reply?.handoff, options.schema)
+        if (handoff.unit_id !== unit.unit_id || handoff.stage !== stage ||
+            (stage === 'writer' && (handoff.base_sha !== checkpoint || handoff.writer_sha !== checkpoint))) {
+          throw Error('Wrong handoff identity')
+        }
+        validateChanges(reply.changes)
+        if (reply.changes.some(c => !handoff.files_touched?.includes(c.path))) {
+          throw Error('Changes absent from handoff.files_touched')
+        }
+        checkIdentity(record)
+      } catch (err) {
+        record.rejected_reply = reply ?? null
+        try {
+          if (stage === 'editor') recover(reply?.changes)
+          else {
+            const stashed = setAside(reply?.changes)
+            if (stashed) err.message += '; the writer\'s files are stashed as "' + stashed + '" (see git stash list)'
+          }
+        } catch (cleanup) {
+          if (cleanup.message !== err.message) err.message += '; ' + cleanup.message
+        }
         throw err
       }
+      const paths = reply.changes.map(c => c.path)
       const verified = verdict()
       validateChanges(reply.changes)
       const reportedPass = handoff.tests.passed && handoff.tests.exit_code === 0
