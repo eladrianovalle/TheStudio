@@ -170,6 +170,14 @@ def test_invalid_specs_stop_before_dispatch(project, spec, expected):
     assert r.returncode and expected in r.stderr
 
 
+def test_the_generated_workflow_carries_no_comments_about_the_loop_it_no_longer_runs():
+    import generate_forge
+    lines = generate_forge.render().rstrip('\n').split('\n')
+    assert lines[-1].startswith('throw Error(')
+    before_throw = [line for line in lines[:-1] if line.strip()][-1]
+    assert not before_throw.lstrip().startswith('//')
+
+
 def test_workflow_generation_and_historical_editor_profile():
     import generate_forge
     assert generate_forge.render() == generate_forge.WORKFLOW.read_text()

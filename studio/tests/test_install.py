@@ -108,6 +108,26 @@ class TestInstallStudio:
         update_studio(target_dir, studio_dir, fetch=False, install_hook=False, install_finish_check=False)
         assert guide.read_text().startswith(original) and ".claude/commands/" in guide.read_text()
 
+    def test_the_codex_pointer_follows_existing_guidance_after_one_blank_line(self, target_dir, studio_dir):
+        guide = target_dir / "AGENTS.md"
+        for original in ("# Local instructions\nUse the project gate.\n", "# Local instructions\nUse the project gate."):
+            guide.write_text(original)
+            install_studio(target_dir, studio_dir, install_hook=False, install_finish_check=False)
+            assert guide.read_text().startswith("# Local instructions\nUse the project gate.\n\nRead `CLAUDE.md` first")
+
+    def test_the_codex_pointer_sends_codex_to_claude_md_and_replaces_the_earlier_pointer(self, target_dir, studio_dir):
+        guide = target_dir / "AGENTS.md"
+        earlier = ("For Studio's `/spec`, `/forge`, `/run-phase` and `/run-studio-phase`, follow the matching "
+                   "file in `.claude/commands/` and use `.studio/source/run_phase.py`.")
+        guide.write_text("# Local instructions\n\n" + earlier + "\n\nKeep this line.\n")
+        install_studio(target_dir, studio_dir, install_hook=False, install_finish_check=False)
+        lines = guide.read_text().splitlines()
+        assert lines[0] == "# Local instructions" and lines[-1] == "Keep this line."
+        studio_lines = [line for line in lines if "`.claude/commands/`" in line]
+        assert len(studio_lines) == 1 and lines.index(studio_lines[0]) == 2
+        assert studio_lines[0].startswith("Read `CLAUDE.md` first")
+        assert "missing" in studio_lines[0]
+
     def test_a_source_with_no_commands_leaves_no_empty_commands_dir(self, tmp_path, studio_dir):
         """An install that ships no slash command must not leave the directory behind.
 
