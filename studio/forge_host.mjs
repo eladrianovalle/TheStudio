@@ -71,7 +71,7 @@ function handoffValue(value, schema) {
 const changesSchema = {type: 'array', items: {type: 'object', additionalProperties: false,
   required: ['path', 'blob'], properties: {path: {type: 'string'}, blob: {anyOf: [{type: 'string'}, {type: 'null'}]}}}}
 
-function rolePrompt(prompt, stage, checkpoint, writer) {
+function rolePrompt(prompt, stage, unitId, checkpoint, writer) {
   // Keep the common mandate, unit, criteria, read scope and gate instructions. The native
   // agent owns commits and recovery; the portable host performs those operations itself.
   if (stage === 'writer') {
@@ -86,6 +86,7 @@ function rolePrompt(prompt, stage, checkpoint, writer) {
         'The host persists concerns from your structured response.')
     prompt += '\nWriter handoff: ' + JSON.stringify(writer) + '\nReturn committed=false; the host commits after testing.'
   }
+  prompt += '\nIn the handoff, return unit_id ' + JSON.stringify(unitId) + ' and stage ' + JSON.stringify(stage) + ' exactly.'
   return prompt + '\nWork directly in the supplied directory. Leave Git refs and the index alone. ' +
     'Write zero comments in code and tests, including documentation comments and explanatory docstrings. ' +
     'The host owns staging, commits, recovery and all run records. Return the structured envelope. ' +
@@ -330,7 +331,7 @@ export async function forge(unit, runtimes = adapters) {
       const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
         properties: {handoff: transportSchema(options.schema), changes: changesSchema}}
       const claude = req.runtime === 'claude'
-      let portablePrompt = rolePrompt(prompt, stage, checkpoint, writer)
+      let portablePrompt = rolePrompt(prompt, stage, unit.unit_id, checkpoint, writer)
       if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
         portablePrompt += '\nThe host expands and runs static checks containing {paths}. ' +
           'Run any other configured static checks yourself.'
