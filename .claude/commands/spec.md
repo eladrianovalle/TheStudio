@@ -1,6 +1,6 @@
 ---
 description: "Use before building any non-trivial feature, to settle its architecture before code exists. Runs a discovery plus advocate/contrarian debate and writes the tracked spec the build then follows, with acceptance criteria /forge reads directly. Triggers include 'map out the architecture for X', 'write the spec for X', 'how should we build X', and noticing that a plan contains a feature nobody has designed yet. Produces a document, not code. Skip it for one-line fixes and obvious tweaks; use /forge to build what it specifies."
-argument-hint: '"<feature>" [--ticket <id>] [--id <slug>] [--max-iterations N] [--plan]'
+argument-hint: '"<feature>" [--ticket <id>] [--id <slug>] [--max-iterations N] [--runtime <claude|codex>] [--plan]'
 ---
 
 # Spec: Map a Feature's Architecture Before You Build It
@@ -29,12 +29,15 @@ This is the front door to a feature. When the user says "let's `/spec` a feature
 - Optional `--max-iterations N`: total debate budget (default **2**). The tech phase paces this as
   a discovery scope then a depth scope (see below), so 2 gives exactly one unknowns-surfacing pass
   and one finalize pass. Raise it only for genuinely thorny architecture.
+- Optional `--runtime <claude|codex>`: the provider that writes the proposal. It defaults to the
+  tool you are running in. The contrarian always runs on the other provider.
 - Optional `--plan`: echo the resolved plan (slug, ticket, path, framing) and STOP. No debate.
 
 ## The shape of this run
 
-This is a **single advocate / single contrarian** pass (the `tech` phase — *not* the multi-role
-scoped studio debate), and it's deliberately **discovery-forward**. The tech phase paces one
+This is a **single advocate / single contrarian** pass, with the two sides on different providers:
+Claude and Codex review each other here just as they do in `/forge`. It runs the `tech` phase, *not*
+the multi-role scoped studio debate, and it's deliberately **discovery-forward**. The tech phase paces one
 advocate/contrarian pair across scopes, which happens to front-load discovery exactly the way a
 spec wants:
 
@@ -90,6 +93,8 @@ python ".studio/source/run_phase.py" prepare --phase tech \
   --text "Architecture spec for: <feature>. Map the components, data flow, interfaces/contracts, data model, failure modes, and dependencies. Surface the architectural unknowns first; prefer the simplest structure that works and cut speculative scope." \
   --max-iterations <N> --json
 ```
+
+If the user passed `--runtime`, add it to this command.
 
 Parse the final stdout line for `run_id`, `run_dir`, and `instructions`. Then **read
 `instructions.md` in the run dir and follow it as the authority on procedure** — it encodes the

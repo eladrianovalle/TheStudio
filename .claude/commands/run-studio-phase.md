@@ -1,6 +1,6 @@
 ---
 description: "Use for a question that cuts across the whole studio rather than one specialty: runs a multi-role advocate/contrarian debate through three scoped tiers, alignment then depth then polish, and ends with an integrator duel. Triggers include 'get the whole team on this' and 'debate this across roles'. Heavier than /run-phase, so reach for that one when a single discipline owns the question."
-argument-hint: '--text "<idea>" [--roles +role -role] [--role-pack <name>] [--max-iterations N] [--no-scopes]'
+argument-hint: '--text "<idea>" [--roles +role -role] [--role-pack <name>] [--max-iterations N] [--no-scopes] [--runtime <claude|codex>]'
 ---
 
 # Studio Phase Run (Multi-Role)
@@ -11,6 +11,7 @@ Execute a multi-role advocate/contrarian debate across disciplines using a three
 
 - `$ARGUMENTS`: Required. Format: `--text "your idea or objective"`
 - Optional: `--role-pack <name>` (default: studio_core), `--roles +role -role`, `--max-iterations N` (default 6 across all scopes)
+- Optional: `--runtime <claude|codex>`: the provider that writes the proposals. It defaults to the tool you are running in. The contrarian always runs on the other provider.
 - Optional: `--no-scopes` to use flat mode (all roles at full depth, no tiers)
 
 ## Instructions
