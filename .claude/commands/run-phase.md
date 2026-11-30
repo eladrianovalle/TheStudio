@@ -1,6 +1,6 @@
 ---
 description: "Use to pressure-test one decision through a structured advocate/contrarian debate in a single discipline: market, design, or tech. Triggers include 'debate this', 'pressure-test this idea', and 'what are we missing about X'. Use /run-studio-phase when the question cuts across several disciplines, and /spec when the question is a feature's architecture, which is this machinery already aimed at producing a spec."
-argument-hint: '--phase <market|design|tech> --text "<idea>" [--max-iterations N]'
+argument-hint: '--phase <market|design|tech> --text "<idea>" [--max-iterations N] [--runtime <claude|codex>]'
 ---
 
 # Studio Phase Run
@@ -11,6 +11,7 @@ Execute a structured advocate/contrarian debate for game development decisions.
 
 - `$ARGUMENTS`: Required. Format: `--phase <market|design|tech> --text "your idea or objective"`
 - Optional: `--max-iterations N` (default 3)
+- Optional: `--runtime <claude|codex>`: the provider that writes the proposals. It defaults to the tool you are running in. The contrarian always runs on the other provider.
 
 ## Instructions
 
