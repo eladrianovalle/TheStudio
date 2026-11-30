@@ -108,6 +108,13 @@ class TestInstallStudio:
         update_studio(target_dir, studio_dir, fetch=False, install_hook=False, install_finish_check=False)
         assert guide.read_text().startswith(original) and ".claude/commands/" in guide.read_text()
 
+    def test_the_codex_pointer_follows_existing_guidance_after_one_blank_line(self, target_dir, studio_dir):
+        guide = target_dir / "AGENTS.md"
+        for original in ("# Local instructions\nUse the project gate.\n", "# Local instructions\nUse the project gate."):
+            guide.write_text(original)
+            install_studio(target_dir, studio_dir, install_hook=False, install_finish_check=False)
+            assert guide.read_text().startswith("# Local instructions\nUse the project gate.\n\nFor Studio's ")
+
     def test_a_source_with_no_commands_leaves_no_empty_commands_dir(self, tmp_path, studio_dir):
         """An install that ships no slash command must not leave the directory behind.
 

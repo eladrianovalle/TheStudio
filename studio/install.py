@@ -1213,7 +1213,13 @@ def _install_codex_workflow_guide(target: Path) -> None:
     content = agents.read_text(encoding="utf-8") if agents.exists() else ""
     if guide not in content:
         with agents.open("a", encoding="utf-8") as stream:
-            stream.write(("\n\n" if content else "") + guide + "\n")
+            if not content:
+                separator = ""
+            elif content.endswith("\n"):
+                separator = "\n"
+            else:
+                separator = "\n\n"
+            stream.write(separator + guide + "\n")
 
 
 def install_studio(
