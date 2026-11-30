@@ -339,6 +339,23 @@ test('a Claude role may run an approved command without quotes around plain path
   assert.ok(!spaced.some(command => command.startsWith('git -C /work/my tree')))
 })
 
+test('a Claude role keeps quotes that are part of the approved program text', () => {
+  const unit = {work_dir: '/work/tree', static_checks: [], require_mutation_check: false}
+  const singleQuoted = `python3 -c 'assert not "False"'`
+  const commands = claudeCommands({...unit, test_command: singleQuoted}, 'writer')
+  assert.ok(commands.includes(singleQuoted))
+  assert.ok(!commands.includes(`python3 -c 'assert not False'`))
+  const pathInsideSingleQuotes = `sh -c 'cat "/work/tree/out.txt"'`
+  const quotedPath = claudeCommands({...unit, test_command: pathInsideSingleQuotes}, 'writer')
+  assert.ok(!quotedPath.includes(`sh -c 'cat /work/tree/out.txt'`))
+  const escaped = 'grep -F \\"/work/tree/a\\" "/work/tree/log"'
+  const withEscapes = claudeCommands({...unit, test_command: escaped}, 'writer')
+  assert.ok(withEscapes.includes('grep -F \\"/work/tree/a\\" /work/tree/log'))
+  assert.ok(!withEscapes.includes('grep -F \\/work/tree/a\\ /work/tree/log'))
+  const assignment = '"X=/work/tree" ./gate'
+  assert.ok(!claudeCommands({...unit, test_command: assignment}, 'writer').includes('X=/work/tree ./gate'))
+})
+
 test('the writer verdict, the editor verdict and the recovery all run the routed gate', async () => {
   const {cwd, git, unit} = fixture()
   const check = 'test "$(cat hello.txt)" = pass'
