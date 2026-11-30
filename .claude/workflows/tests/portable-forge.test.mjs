@@ -354,6 +354,10 @@ test('a Claude role keeps quotes that are part of the approved program text', ()
   assert.ok(!withEscapes.includes('grep -F \\/work/tree/a\\ /work/tree/log'))
   const assignment = '"X=/work/tree" ./gate'
   assert.ok(!claudeCommands({...unit, test_command: assignment}, 'writer').includes('X=/work/tree ./gate'))
+  const heredoc = 'node <<\'JSEND\'\nrequire(\'node:assert\').notEqual("/path/", "/path/")\nJSEND'
+  assert.deepEqual(claudeCommands({...unit, test_command: heredoc}, 'writer').filter(c => c.startsWith('node')), [heredoc])
+  const localized = 'test $"a/b" = /b'
+  assert.deepEqual(claudeCommands({...unit, test_command: localized}, 'writer').filter(c => c.startsWith('test')), [localized])
 })
 
 test('the writer verdict, the editor verdict and the recovery all run the routed gate', async () => {

@@ -112,7 +112,7 @@ export function claudeCommands(unit, stage, writer) {
 }
 
 function unquotedSpelling(command) {
-  if (command.includes("$'")) return null
+  if (command.includes("$'") || command.includes('$"') || command.includes('<<')) return null
   let spelling = '', changed = false
   for (let i = 0; i < command.length; i++) {
     const c = command[i]
