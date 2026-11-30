@@ -494,12 +494,4 @@ function collectReviewerConcerns(editor) {
   return (editor && Array.isArray(editor.unresolved_concerns)) ? editor.unresolved_concerns : []
 }
 
-// ---------------------------------------------------------------------------
-// Orchestration: writer -> entry gate -> editor -> exit gate (revert) -> deliver
-// ---------------------------------------------------------------------------
-// Merge any provided args over the default unit field-by-field: provided keys win,
-// unspecified keys fall back to DEFAULT_UNIT (so partial args are safe). The log
-// makes the resolved unit visible — if args didn't arrive, this shows the default.
-// NOTE: args arrives as a JSON-encoded STRING (the runtime serializes it when forwarding),
-// not a parsed object — normalize before merging, else everything falls back to DEFAULT_UNIT.
 throw Error('Use /forge or run_phase.py forge to run the writer and editor on opposite runtimes.')

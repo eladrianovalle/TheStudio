@@ -1203,23 +1203,34 @@ def _inject_principles_into_claude_md(target: Path, studio_dir: Path) -> None:
         claude_md.write_text("\n".join(lines), encoding="utf-8")
 
 
+_CODEX_GUIDE_MARKER = "follow the matching file in `.claude/commands/`"
+
+
 def _install_codex_workflow_guide(target: Path) -> None:
     commands = target / ".claude/commands"
     if not all((commands / name).is_file() for name in ("spec.md", "forge.md", "run-phase.md", "run-studio-phase.md")):
         return
     agents = target / "AGENTS.md"
-    guide = ("For Studio's `/spec`, `/forge`, `/run-phase` and `/run-studio-phase`, follow the matching "
-             "file in `.claude/commands/` and use `.studio/source/run_phase.py`.")
+    guide = ("Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/spec`, `/forge`, "
+             "`/run-phase` and `/run-studio-phase`, " + _CODEX_GUIDE_MARKER + " and use "
+             "`.studio/source/run_phase.py`. Those files are a local Studio install: if they are missing, "
+             "Studio is not set up in this checkout.")
     content = agents.read_text(encoding="utf-8") if agents.exists() else ""
-    if guide not in content:
-        with agents.open("a", encoding="utf-8") as stream:
-            if not content:
-                separator = ""
-            elif content.endswith("\n"):
-                separator = "\n"
-            else:
-                separator = "\n\n"
-            stream.write(separator + guide + "\n")
+    lines = content.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if _CODEX_GUIDE_MARKER in line:
+            lines[index] = guide + "\n"
+            updated = "".join(lines)
+            if updated != content:
+                agents.write_text(updated, encoding="utf-8")
+            return
+    if not content:
+        separator = ""
+    elif content.endswith("\n"):
+        separator = "\n"
+    else:
+        separator = "\n\n"
+    agents.write_text(content + separator + guide + "\n", encoding="utf-8")
 
 
 def install_studio(
