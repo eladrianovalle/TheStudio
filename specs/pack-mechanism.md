@@ -226,11 +226,9 @@ config file and the shipped packs, before any agent starts.
 
 **Who decides the verdict.** State this limit word for word in `ASSET_PIPELINE.md`:
 
-> Studio code runs `check-packs` only on the portable host, and only on the writer's change, while the
-> loop runs. On the native workflow the loop's verdict is the writer's own report, and a missing report
-> passes. After a native run, `/forge`'s report step runs `impl_loop.py --check`, which runs the pack
-> check itself on the final tree, editor changes included, and reports `packs-failed` when it fails.
-> On the portable host, changes the editor makes are not re-checked.
+> `/forge` runs every build on the portable host, and the host runs `check-packs` on the writer's
+> change while the loop runs. Changes the editor keeps are not re-checked yet; Studio issue #306 tracks
+> adding that check.
 
 On the portable host (`run_phase.py forge`), the host runs every static check without a `{paths}`
 token itself and leaves the writer's change uncommitted when one fails. The writer prompt also names
@@ -238,7 +236,7 @@ every static check, so the writer runs `check-packs` too and sees the doc path i
 that host the asset command therefore runs twice per writer pass; accept it.
 
 Enforcement-layer unit 6 (`forge_post_loop_check`) runs on the final tree after the editor. Adding a
-`packs-failed` problem to its `--check` closes both gaps above. Issue
+`packs-failed` problem to its `--check` closes the gap above. Issue
 [#292](https://github.com/eladrianovalle/TheStudio/issues/292) adds it to that unit; it is not built here.
 
 ### At session start
@@ -342,8 +340,8 @@ on an unbuilt enforcement-layer unit.
 
 ## Risks & Open Questions
 
-- **The enforcement limit is real.** Until the unit-6 amendment lands, the native workflow trusts the
-  writer and nobody re-checks the editor. The limit is stated rather than hidden, and the enforced-rules
+- **The enforcement limit is real.** Until the unit-6 amendment lands, nobody re-checks the changes the
+  editor keeps. The limit is stated rather than hidden, and the enforced-rules
   row claims only `check-packs`.
 - **A repository can report weak limits.** The limits are the repository's by decision. Only review
   catches a budget set to infinity.
@@ -385,7 +383,7 @@ What gets built: `impl_loop.load_knobs()`, both call sites switched to it, `[pac
 - [ ] `LoopConfig` gains no field, and `test_doc_parity.py` passes unchanged.
 - [ ] An unknown pack, a route outside the pack's routes, or a missing `asset_command` makes `impl_loop.py` exit 1, with or without `--branch`, naming the config file and the shipped packs.
 - [ ] A portable-host test whose pack command exits 1 sets `static_ok` to false and leaves the writer's change uncommitted.
-- [ ] `ASSET_PIPELINE.md` carries the three-clause limit from this spec word for word, and says the asset command must leave the working tree unchanged.
+- [ ] `ASSET_PIPELINE.md` carries the verdict limit from this spec word for word, and says the asset command must leave the working tree unchanged.
 
 **Out of scope:** re-checking the editor's changes; the native workflow's verdict; the unit-6 amendment.
 

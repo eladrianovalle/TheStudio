@@ -139,8 +139,8 @@ def quoted_lines(text: str) -> str:
 
 def test_the_game_doc_states_the_verdict_limit_word_for_word_from_the_spec():
     spec_limit = quoted_lines(SPEC.read_text(encoding="utf-8"))
-    assert spec_limit.startswith("Studio code runs `check-packs` only on the portable host")
-    assert spec_limit.endswith("changes the editor makes are not re-checked.")
+    assert spec_limit.startswith("`/forge` runs every build on the portable host")
+    assert spec_limit.endswith("Studio issue #306 tracks adding that check.")
     assert quoted_lines(GAME_DOC.read_text(encoding="utf-8")) == spec_limit
 
 
