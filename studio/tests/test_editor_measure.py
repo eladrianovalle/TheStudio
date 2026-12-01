@@ -950,15 +950,19 @@ def test_run_exits_2_naming_why_the_provider_is_not_ready_and_touches_nothing(ca
     assert not checkout_root.exists() or not list(checkout_root.iterdir())
 
 
-def test_run_builds_launches_each_tree_through_the_host_and_records_nothing_when_a_launch_fails(history, checkout_root, case_dirs, capsys, tmp_path, monkeypatch):
+@pytest.mark.parametrize("host_error", ["Replayed writer handoff does not match this tree", None])
+def test_run_builds_launches_each_tree_through_the_host_and_records_nothing_when_a_launch_fails(host_error, history, checkout_root, case_dirs, capsys, tmp_path, monkeypatch):
     cases, patches = case_dirs
     write_case(cases, "greeter_one", defect_case(history))
     host = tmp_path / "host.mjs"
+    state = {"roles": {"editor": {"status": "completed"}}}
+    if host_error:
+        state["error"] = host_error
     host.write_text(
         "import { readFileSync, writeFileSync } from 'node:fs'\n"
         "const input = JSON.parse(readFileSync(0, 'utf8'))\n"
         "writeFileSync(process.cwd() + '/../seen.json', JSON.stringify({argv: process.argv.slice(2), input}))\n"
-        "console.log(JSON.stringify({error: 'Replayed writer handoff does not match this tree', roles: {}}))\n"
+        f"console.log(JSON.stringify({json.dumps(state)}))\n"
         "process.exitCode = 1\n"
     )
     monkeypatch.setattr(editor_measure, "explain_unready_provider", lambda provider: None)
@@ -969,7 +973,8 @@ def test_run_builds_launches_each_tree_through_the_host_and_records_nothing_when
                                whole_suite=f"{PYTHON} run_checks.py")
 
     assert code == 1
-    assert "greeter_one: the editor's run ended without a result: Replayed writer handoff does not match" in capsys.readouterr().err
+    reason = host_error or "replay-editor exited 1"
+    assert f"greeter_one: the editor's run ended without a result: {reason}" in capsys.readouterr().err
     assert not (cases.parent / "results.json").exists()
     manifest = manifest_in(history, checkout_root)
     tree = tree_in(checkout_root, "greeter_one")
@@ -978,7 +983,7 @@ def test_run_builds_launches_each_tree_through_the_host_and_records_nothing_when
     assert seen["input"] == {"unit": manifest["cases"][0]["plan"], "writer": manifest["cases"][0]["writer"]}
     token = Path(manifest["trees"]).name
     launch = history["repo"] / "studio/output/editor_measure" / token / "launches" / "greeter_one.json"
-    assert measurement.read(launch)["error"].startswith("Replayed writer handoff")
+    assert measurement.read(launch)["error"] == reason
 
 
 # --- the command line -------------------------------------------------------

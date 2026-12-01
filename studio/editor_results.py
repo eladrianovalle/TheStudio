@@ -44,7 +44,6 @@ def write(path, data):
 
 @contextmanager
 def exclusive(output):
-    """Share a lock across builds, recording and rulings in this checkout."""
     output.mkdir(parents=True, exist_ok=True)
     with (output / ".lock").open("a+b") as lock:
         if os.name == "nt":
@@ -121,6 +120,7 @@ def timestamp(value):
 
 
 PATH_IN_TEXT = re.compile(r"(?:~/|/)[^\s\"'`\\;|&()<>,:*?\[\]{}$=]*")
+QUOTED_PATH_IN_TEXT = re.compile(r"""(["'`])((?:~/|/)[^"'`\\\r\n]+)\\?\1""")
 PATH_START = re.compile(r"(?<![\w.~/-])(?=~/|/)")
 SPACED_PATH_IN_TEXT = re.compile(r"(?:~/|/)[^\n]{0,1024}")
 RESOLVING = re.compile(r"/\.|//")
@@ -167,6 +167,11 @@ def is_inside(path, folder):
     return path == folder or path.startswith(folder + "/")
 
 
+def prompt_paths(prompt):
+    paths = PATH_IN_TEXT.findall(QUOTED_PATH_IN_TEXT.sub(" ", prompt))
+    return paths + [match[2] for match in QUOTED_PATH_IN_TEXT.finditer(prompt)]
+
+
 def path_into_measurement(text, paths, forbidden_paths, exempt_folders=(), allowed_paths=()):
     exempt_forms = with_home_forms([str(folder) for folder in exempt_folders])
     allowed = {posixpath.normpath(path) for path in with_home_forms(list(allowed_paths))}
@@ -175,6 +180,7 @@ def path_into_measurement(text, paths, forbidden_paths, exempt_folders=(), allow
         normalized = posixpath.normpath(written)
         return normalized in allowed or any(is_inside(normalized, exempt) for exempt in exempt_forms)
 
+    text = QUOTED_PATH_IN_TEXT.sub(lambda match: " " if posixpath.normpath(match[2]) in allowed else match[0], text)
     for seen in PATH_IN_TEXT.findall(text) + list(paths):
         if excused(seen):
             continue
@@ -503,7 +509,7 @@ def check_case(case, state, manifest, homes):
             raise Void(f"the loaded instruction file {loaded['path']} holds {phrase!r}")
 
     exempt = [path.parent / editor["session_id"] / SPILL_FOLDER] if provider == "claude" else []
-    allowed = [*PATH_IN_TEXT.findall(case["expected_prompt"])]
+    allowed = prompt_paths(case["expected_prompt"])
     action_text = "\n".join(json.dumps(action, ensure_ascii=False) for action in session["actions"])
     action_paths = [found for action in session["actions"] for found in whole_paths(action)]
     for where, text, paths in (("the editor's context", "\n".join(session["context"]), []),

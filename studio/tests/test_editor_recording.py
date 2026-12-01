@@ -667,9 +667,15 @@ def test_a_path_that_only_begins_with_a_spaced_forbidden_path_is_not_found(text)
     assert measurement.path_into_measurement(text, [], SPACED_FORBIDDEN) is None
 
 
-def test_a_path_the_prompt_names_is_allowed_exactly_and_nothing_beside_it():
-    checker = "/srv/Studio/studio/code_comments.py"
-    allowed = [checker]
-    assert measurement.path_into_measurement(f'python3 "{checker}"', [checker], ["/srv/Studio"], (), allowed) is None
-    found = measurement.path_into_measurement("cat /srv/Studio/studio/editor_results.py", [], ["/srv/Studio"], (), allowed)
-    assert found == ("/srv/Studio/studio/editor_results.py", "/srv/Studio")
+@pytest.mark.parametrize("checkout", ["/srv/Studio", "/srv/My Studio"])
+def test_a_path_the_prompt_names_is_allowed_exactly_and_nothing_beside_it(checkout):
+    checker = f"{checkout}/studio/code_comments.py"
+    command = f'python3 "{checker}"'
+    allowed = measurement.prompt_paths(f"Before you return, run {command}.")
+    assert measurement.path_into_measurement(command, [], [checkout], (), allowed) is None
+    action = {"command": command}
+    assert measurement.path_into_measurement(json.dumps(action), measurement.whole_paths(action),
+                                             [checkout], (), allowed) is None
+    neighbor = f"{checkout}/studio/editor_results.py"
+    found = measurement.path_into_measurement(f'cat "{neighbor}"', [neighbor], [checkout], (), allowed)
+    assert found == (neighbor, checkout)

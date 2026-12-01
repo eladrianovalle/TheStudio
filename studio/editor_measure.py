@@ -155,17 +155,9 @@ def enclosing_work_tree(root: Path) -> str | None:
     return result.stdout.strip()
 
 
-def claude_config_dir() -> Path:
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
-
-
 def worktree_paths(source_repo: Path) -> list[str]:
     listing = _git(source_repo, "worktree", "list", "--porcelain")
     return [line[len("worktree "):] for line in listing.splitlines() if line.startswith("worktree ")]
-
-
-def codex_home() -> Path:
-    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
 def claude_temp_folder() -> Path:
@@ -176,10 +168,10 @@ def is_within(path: Path, folder: Path) -> bool:
     return path == folder or folder in path.parents
 
 
-def forbidden_paths(source_repo: Path) -> list[str]:
+def forbidden_paths(source_repo: Path, homes: dict[str, Path]) -> list[str]:
     forbidden = [
         str(source_repo), *worktree_paths(source_repo),
-        str(claude_config_dir() / "projects") + "/", str(codex_home() / "sessions") + "/",
+        str(homes["claude"] / "projects") + "/", str(homes["codex"] / "sessions") + "/",
     ]
     return measurement.with_home_forms(forbidden)
 
@@ -259,22 +251,13 @@ def require_history(source_repo: Path, name: str, case: dict) -> None:
 
 
 def start_tree(tree: Path, case: dict, source_repo: Path) -> None:
-    """Make a fresh repository at ``tree`` holding the writer commit on the unit's branch.
-
-    A tree left by an earlier build is removed first. Fetching a commit by its id brings
-    only that commit and its ancestors, so nothing later than it arrives except tree_sha,
-    which strip_history removes once its tree has been taken.
-    """
-    if tree.exists():
-        shutil.rmtree(tree)
-    tree.parent.mkdir(parents=True, exist_ok=True)
-
+    tree.mkdir()
     branch = f"impl/{case['unit_id']}"
     commits = [case["writer_sha"]]
     if case.get("tree_sha"):
         commits.append(case["tree_sha"])
 
-    _git(tree.parent, "init", "--quiet", f"--initial-branch={branch}", tree.name)
+    _git(tree, "init", "--quiet", f"--initial-branch={branch}")
     _git(tree, "fetch", "--quiet", "--no-tags", str(source_repo), *commits)
     _git(tree, "checkout", "--quiet", "-B", branch, case["writer_sha"])
 
@@ -653,7 +636,7 @@ def editor_plan(case: dict, tree: Path, writer: dict, provider: str, pinned_mode
 # --- the build command ------------------------------------------------------
 
 
-def build_case(case_path: Path, trees: Path, patches_dir: Path, source_repo: Path, whole_suite: str) -> tuple[Path, dict]:
+def build_case(case_path: Path, trees: Path, patches_dir: Path, source_repo: Path, whole_suite: str) -> dict:
     name = case_path.stem
     problem = explain_bad_location(name, "tree name")
     if problem is not None:
@@ -680,21 +663,22 @@ def build_case(case_path: Path, trees: Path, patches_dir: Path, source_repo: Pat
         prove_probe(tree, source_repo, name, case)
         if case["source"] == "plant":
             prove_unplanted(tree, name, case, patches_dir, source_repo)
-        return tree, writer_handoff(tree, case, tests)
+        writer = writer_handoff(tree, case, tests)
+        return {**case, "name": name, "tree": str(tree), "head": writer["writer_sha"], "writer": writer}
     except subprocess.CalledProcessError as error:
         command = " ".join(shlex.quote(part) for part in error.cmd)
         raise CaseRefused(f"case {name}: `{command}` failed:\n{(error.stderr or '').strip()}") from error
 
 
 def build_cases(case_paths: list[Path], trees: Path, patches_dir: Path, source_repo: Path,
-                whole_suite: str) -> list[tuple[Path, Path, dict]]:
+                whole_suite: str) -> list[dict]:
     pool = ThreadPoolExecutor(max_workers=BUILD_WORKERS)
     try:
         builds = [
-            (case_path, pool.submit(build_case, case_path, trees, patches_dir, source_repo, whole_suite))
+            pool.submit(build_case, case_path, trees, patches_dir, source_repo, whole_suite)
             for case_path in case_paths
         ]
-        return [(case_path, *pending.result()) for case_path, pending in builds]
+        return [pending.result() for pending in builds]
     finally:
         pool.shutdown(cancel_futures=True)
 
@@ -725,7 +709,8 @@ def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, who
         print(f"editor_measure build: no case files in {cases_dir}; nothing to build")
         return 0, None
 
-    for instructions in (claude_config_dir() / "CLAUDE.md", codex_home() / "AGENTS.md"):
+    homes = measurement.provider_homes()
+    for instructions in (homes["claude"] / "CLAUDE.md", homes["codex"] / "AGENTS.md"):
         problem = explain_instruction_tell(instructions)
         if problem is not None:
             print(f"editor_measure build: {problem}", file=sys.stderr)
@@ -750,7 +735,7 @@ def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, who
 
     built_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
-        built = build_cases(case_paths, trees, patches_dir, source_repo, whole_suite)
+        rows = build_cases(case_paths, trees, patches_dir, source_repo, whole_suite)
     except (HistoryMissing, CaseRefused) as error:
         shutil.rmtree(trees, ignore_errors=True)
         folder.rmdir()
@@ -762,13 +747,9 @@ def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, who
 
     knobs = measurement.settings()
     pinned_model = knobs["editor_models"][provider]
-    rows = []
-    for case_path, tree, writer in built:
-        case = load_case(case_path)
-        plan = editor_plan(case, tree, writer, provider, pinned_model, knobs, built_at)
-        rows.append({**case, "name": case_path.stem, "tree": str(tree), "head": writer["writer_sha"],
-                     "plan": plan, "writer": writer})
-        print(f"built {case_path.stem} at {tree} (head {writer['writer_sha']})")
+    for row in rows:
+        row["plan"] = editor_plan(row, Path(row["tree"]), row["writer"], provider, pinned_model, knobs, built_at)
+        print(f"built {row['name']} at {row['tree']} (head {row['head']})")
     rendered = measurement.render_editor([
         {"unit": row["plan"], "writer": row["writer"], "checkpoint": row["writer"]["writer_sha"],
          "runtime": provider, "model": pinned_model}
@@ -785,7 +766,7 @@ def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, who
         "cases_fingerprint": measurement.cases_fingerprint(cases_dir, patches_dir),
         "built_at": built_at,
         "trees": str(trees),
-        "forbidden_paths": forbidden_paths(source_repo.resolve()),
+        "forbidden_paths": forbidden_paths(source_repo.resolve(), homes),
         "cases": rows,
     }
     measurement.write(folder / "manifest.json", manifest)
@@ -808,6 +789,8 @@ def launch_case(case: dict, folder: Path) -> None:
         state = json.loads(result.stdout)
     except ValueError:
         state = {"error": result.stderr.strip() or f"replay-editor exited {result.returncode} without a state"}
+    if result.returncode and not state.get("error"):
+        state["error"] = result.stderr.strip() or f"replay-editor exited {result.returncode}"
     measurement.write(folder / "launches" / f"{case['name']}.json", state)
     print(f"launched {case['name']}: {'failed' if state.get('error') else 'finished'}")
 
