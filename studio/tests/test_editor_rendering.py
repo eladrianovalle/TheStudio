@@ -1,6 +1,4 @@
-import json
 import shutil
-import subprocess
 
 import pytest
 
@@ -9,15 +7,11 @@ import editor_results as measurement
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="the renderer runs in node")
 
 
-def test_renders_pinned_prompt_and_unbuilt_runner_spawns_nothing():
+def test_renders_the_pinned_prompt():
     fixture = measurement.read(measurement.WORKFLOWS / "tests/fixtures/prompts-no-work-dir.json")
     rendered = measurement.node("render", [fixture])
     assert rendered["prompts"] == [fixture["editor_prompt"]]
     assert rendered["schema"]["type"] == "object" and rendered["model"] == "opus"
-    runner = (measurement.DATASET / "measure-runner.js").read_text().removeprefix("export ")
-    harness = "const run = new (Object.getPrototypeOf(async()=>{}).constructor)(" + json.dumps(runner) + "); run().then(v=>console.log(JSON.stringify(v)))"
-    output = subprocess.check_output(["node", "-e", harness], text=True)
-    assert json.loads(output) == {"done": False, "reason": "not_built"}
 
 
 def test_fingerprint_tracks_behavior_and_gate_source(tmp_path):

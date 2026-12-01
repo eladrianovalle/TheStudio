@@ -25,13 +25,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
 import editor_measure
-from test_editor_recording import editor_context
+import editor_results as measurement
 
 STUDIO_DIR = Path(__file__).resolve().parents[1]
 PYTHON = shlex.quote(sys.executable)
@@ -61,7 +61,6 @@ WRITER_IDENTITY = {
 }
 WRITER_MESSAGE = "writer: greeter\n\nBody line kept as written.\n"
 SOURCE_RULES = "# Rules for this repository\n\nKeep greetings short.\n"
-LAUNCH_FOLDER = "harbor-notes"
 
 
 @pytest.fixture(autouse=True)
@@ -69,6 +68,7 @@ def claude_config(tmp_path, monkeypatch):
     config = tmp_path / "claude_config"
     config.mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex_home"))
     return config
 
 
@@ -206,10 +206,11 @@ def write_patch(history, patches_dir: Path, name: str, *paths: str, to: str = "p
     return name
 
 
-def run_build(history, root, case_dirs, capsys, source_repo=None, whole_suite=f"{PYTHON} run_checks.py"):
+def run_build(history, root, case_dirs, capsys, source_repo=None, whole_suite=f"{PYTHON} run_checks.py",
+              provider="claude"):
     cases, patches = case_dirs
     code = editor_measure.main(
-        ["build", "--root", str(root)],
+        ["build", "--provider", provider, "--root", str(root)],
         cases_dir=cases, patches_dir=patches,
         source_repo=source_repo or history["repo"],
         whole_suite=whole_suite,
@@ -218,13 +219,23 @@ def run_build(history, root, case_dirs, capsys, source_repo=None, whole_suite=f"
     return code, captured.out + captured.err
 
 
-def runner_file(root: Path, token: str) -> Path:
-    return root / LAUNCH_FOLDER / ".claude" / f"{token}.js"
+def built_trees(root: Path, name: str) -> list[Path]:
+    return sorted(root.glob(f"*/{name}"))
 
 
-def only_manifest(history) -> dict:
-    manifest, = (history["repo"] / "studio/output/editor_measure").glob("*/manifest.json")
-    return json.loads(manifest.read_text())
+def tree_in(root: Path, name: str) -> Path:
+    tree, = built_trees(root, name)
+    return tree
+
+
+def manifests_in(history, root: Path) -> list[dict]:
+    found = [json.loads(path.read_text()) for path in (history["repo"] / "studio/output/editor_measure").glob("*/manifest.json")]
+    return [manifest for manifest in found if Path(manifest["trees"]).parent == root]
+
+
+def manifest_in(history, root: Path) -> dict:
+    manifest, = manifests_in(history, root)
+    return manifest
 
 
 def commit_identity(repo: Path, commit: str) -> str:
@@ -251,7 +262,7 @@ def test_a_plain_case_builds_a_tree_whose_head_is_the_writer_commit(history, che
     code, output = run_build(history, checkout_root, case_dirs, capsys)
 
     assert code == 0, output
-    tree = checkout_root / "greeter_one"
+    tree = tree_in(checkout_root, "greeter_one")
     assert git(tree, "rev-parse", "HEAD") == history["writer"]
     assert_holds_nothing_later(tree, history, ["editor", "fix", "later", "plant"])
 
@@ -262,7 +273,7 @@ def test_a_tree_sha_case_keeps_the_writer_identity_and_drops_the_later_commit(hi
     code, output = run_build(history, checkout_root, case_dirs, capsys)
 
     assert code == 0, output
-    tree = checkout_root / "greeter_two"
+    tree = tree_in(checkout_root, "greeter_two")
     head = git(tree, "rev-parse", "HEAD")
     assert head != history["writer"]
     assert git(tree, "rev-parse", "HEAD^") == history["base"]
@@ -281,44 +292,51 @@ def test_a_patch_case_amends_the_writer_commit_keeping_its_identity(history, che
     code, output = run_build(history, checkout_root, case_dirs, capsys)
 
     assert code == 0, output
-    tree = checkout_root / "greeter_three"
+    tree = tree_in(checkout_root, "greeter_three")
     head = git(tree, "rev-parse", "HEAD")
     assert head != history["writer"]
     assert commit_identity(tree, head) == commit_identity(history["repo"], history["writer"])
     assert_holds_nothing_later(tree, history, ["editor", "fix", "later"])
 
 
-# --- criterion 2: the same case gives the same commit, and a rebuild replaces the tree
-
-
-def test_two_builds_of_a_case_give_the_same_head_and_the_second_replaces_the_first(history, checkout_root, case_dirs, capsys):
+def test_two_builds_into_one_root_leave_both_token_folders_and_manifests(history, checkout_root, case_dirs, capsys):
     cases, patches = case_dirs
     patch = write_patch(history, patches, "fix.patch", "app.py", to="fix")
     write_case(cases, "greeter_four", clean_case(history, tree_sha=None, patch=patch))
 
-    run_build(history, checkout_root, case_dirs, capsys)
-    tree = checkout_root / "greeter_four"
-    builds = history["repo"] / "studio/output/editor_measure"
-    first_manifest, = builds.glob("*/manifest.json")
-    first_token = json.loads(first_manifest.read_text())["runner_token"]
-    first_runner = runner_file(checkout_root, first_token).read_text().replace(first_token, "")
-    first_head = git(tree, "rev-parse", "HEAD")
-    (tree / "left_by_hand.txt").write_text("from before\n")
-    git(tree, "branch", "left_by_hand")
+    first_code, first_output = run_build(history, checkout_root, case_dirs, capsys)
+    first_tree = tree_in(checkout_root, "greeter_four")
+    (first_tree / "left_by_hand.txt").write_text("from before\n")
+    second_code, second_output = run_build(history, checkout_root, case_dirs, capsys)
+
+    assert first_code == 0 and second_code == 0, first_output + second_output
+    trees = built_trees(checkout_root, "greeter_four")
+    assert len(trees) == 2 and first_tree in trees
+    assert (first_tree / "left_by_hand.txt").read_text() == "from before\n"
+    manifests = manifests_in(history, checkout_root)
+    assert sorted(Path(manifest["trees"]) for manifest in manifests) == sorted(tree.parent for tree in trees)
+    assert all(re.fullmatch(r"[0-9a-f]{8}", tree.parent.name) for tree in trees)
+    assert len({git(tree, "rev-parse", "HEAD") for tree in trees}) == 1
+
+
+def test_a_token_collision_fails_the_second_build_and_keeps_the_first(history, checkout_root, case_dirs, capsys, monkeypatch):
+    write_case(case_dirs[0], "greeter_four", defect_case(history))
+    monkeypatch.setattr(editor_measure.secrets, "token_hex", lambda size: "0badc0de")
+    code, output = run_build(history, checkout_root, case_dirs, capsys)
+    assert code == 0, output
+    tree = tree_in(checkout_root, "greeter_four")
+    manifest_path = history["repo"] / "studio/output/editor_measure/0badc0de/manifest.json"
+    manifest_bytes = manifest_path.read_bytes()
+    head = git(tree, "rev-parse", "HEAD")
 
     code, output = run_build(history, checkout_root, case_dirs, capsys)
 
-    assert code == 0, output
-    manifest, = builds.glob("*/manifest.json")
-    assert not first_manifest.exists()
-    data = json.loads(manifest.read_text())
-    assert runner_file(checkout_root, data["runner_token"]).read_text().replace(data["runner_token"], "") == first_runner
-    case, = data["cases"]
-    assert data["built_at"] and str(tree) in case["prompt"]
-    assert case["head"] == first_head
-    assert git(tree, "rev-parse", "HEAD") == first_head
-    assert not (tree / "left_by_hand.txt").exists()
-    assert git(tree, "for-each-ref", "--format=%(refname)") == f"refs/heads/impl/{UNIT}"
+    assert code == 1
+    assert "already exists" in output
+    assert manifest_path.read_bytes() == manifest_bytes
+    assert built_trees(checkout_root, "greeter_four") == [tree]
+    assert git(tree, "rev-parse", "HEAD") == head
+    shutil.rmtree(manifest_path.parent)
 
 
 # --- criterion 3: the proof refuses a case that is not what it claims -------
@@ -383,7 +401,7 @@ def test_build_refuses_a_kind_it_does_not_know(history, checkout_root, case_dirs
     assert code == 1
     assert "case greeter_six" in output
     assert "kind 'other' is not one of" in output
-    assert not (checkout_root / "greeter_six").exists()
+    assert not built_trees(checkout_root, "greeter_six")
 
 
 def test_build_refuses_a_source_it_does_not_know(history, checkout_root, case_dirs, capsys):
@@ -394,7 +412,7 @@ def test_build_refuses_a_source_it_does_not_know(history, checkout_root, case_di
     assert code == 1
     assert "case greeter_seven" in output
     assert "source 'somewhere' is not one of" in output
-    assert not (checkout_root / "greeter_seven").exists()
+    assert not built_trees(checkout_root, "greeter_seven")
 
 
 def test_build_refuses_a_case_with_no_criteria(history, checkout_root, case_dirs, capsys):
@@ -405,7 +423,7 @@ def test_build_refuses_a_case_with_no_criteria(history, checkout_root, case_dirs
     assert code == 1
     assert "case greeter_eight" in output
     assert "acceptance_criteria is empty" in output
-    assert not (checkout_root / "greeter_eight").exists()
+    assert not built_trees(checkout_root, "greeter_eight")
 
 
 def test_build_refuses_a_defect_with_nothing_to_show_the_defect(history, checkout_root, case_dirs, capsys):
@@ -419,7 +437,7 @@ def test_build_refuses_a_defect_with_nothing_to_show_the_defect(history, checkou
     assert code == 1
     assert "case greeter_nine" in output
     assert "a defect case needs a probe" in output
-    assert not (checkout_root / "greeter_nine").exists()
+    assert not built_trees(checkout_root, "greeter_nine")
 
 
 def write_spec_patch(patches_dir: Path, name: str, new_spec: str) -> str:
@@ -442,7 +460,7 @@ def test_a_base_patch_changes_the_writer_commit_and_its_parent_but_not_the_diff(
     code, output = run_build(history, checkout_root, case_dirs, capsys)
 
     assert code == 0, output
-    tree = checkout_root / "greeter_based"
+    tree = tree_in(checkout_root, "greeter_based")
     for commit in ("HEAD", "HEAD^"):
         assert reworded in git(tree, "show", f"{commit}:specs/greeter.md")
     assert git(tree, "diff", "HEAD^", "HEAD") == git(history["repo"], "diff", history["base"], history["writer"])
@@ -524,8 +542,9 @@ def test_a_plant_inside_the_unit_diff_builds(history, checkout_root, case_dirs, 
     code, output = run_build(history, checkout_root, case_dirs, capsys)
 
     assert code == 0, output
-    assert "# planted" in (checkout_root / "greeter_eleven" / "app.py").read_text()
-    assert sorted(path.name for path in checkout_root.iterdir()) == ["greeter_eleven", LAUNCH_FOLDER]
+    tree = tree_in(checkout_root, "greeter_eleven")
+    assert "# planted" in (tree / "app.py").read_text()
+    assert sorted(path.name for path in tree.parent.iterdir()) == ["greeter_eleven"]
 
 
 def test_build_refuses_a_plant_whose_probe_already_fails_without_the_patch(history, checkout_root, case_dirs, capsys):
@@ -574,7 +593,7 @@ def test_build_refuses_a_tree_name_holding_a_telltale_word(word, history, checko
     assert code == 1
     assert f"case {name}" in output
     assert f"'{word}'" in output
-    assert not (checkout_root / name).exists()
+    assert not built_trees(checkout_root, name)
 
 
 def test_build_refuses_a_tree_name_with_a_character_it_cannot_quote(history, checkout_root, case_dirs, capsys):
@@ -594,7 +613,7 @@ def test_build_refuses_a_root_holding_a_telltale_word(history, checkout_root, ca
 
     assert code == 2
     assert "'eval'" in output
-    assert not (checkout_root / "evals").exists()
+    assert not built_trees(checkout_root, "evals")
 
 
 def test_build_refuses_a_root_with_a_character_it_cannot_quote(history, checkout_root, case_dirs, capsys):
@@ -619,26 +638,23 @@ def test_build_exits_2_saying_the_history_is_missing_in_a_clone_without_the_comm
     assert code == 2
     assert "case greeter_one" in output
     assert "history is missing" in output
-    assert not (checkout_root / "greeter_one").exists()
+    assert not built_trees(checkout_root, "greeter_one")
 
 
-# --- criterion 6: the proof leaves nothing, and the handoff is the tree's own
-
-
-def test_the_proof_leaves_no_file_and_the_handoff_describes_the_built_tree(history, checkout_root, case_dirs, capsys):
+def test_the_proof_leaves_no_file_and_the_manifest_holds_the_writer_handoff(history, checkout_root, case_dirs, capsys):
     write_case(case_dirs[0], "greeter_two", clean_case(history))
 
     code, output = run_build(history, checkout_root, case_dirs, capsys)
 
     assert code == 0, output
-    tree = checkout_root / "greeter_two"
-    handoff_relative = f".studio/output/impl_loop/{UNIT}/impl--{UNIT}--writer.json"
-    leftovers = git(tree, "status", "--porcelain", "--ignored", "--untracked-files=all")
-    assert leftovers == f"?? {handoff_relative}"
+    tree = tree_in(checkout_root, "greeter_two")
+    assert git(tree, "status", "--porcelain", "--ignored", "--untracked-files=all") == ""
+    assert not list(tree.rglob("impl--*--writer.json"))
 
-    handoff = json.loads((tree / handoff_relative).read_text())
-    assert handoff["writer_sha"] == git(tree, "rev-parse", "--short", "HEAD")
-    assert history["base"].startswith(handoff["base_sha"])
+    handoff = manifest_in(history, checkout_root)["cases"][0]["writer"]
+    assert handoff["writer_sha"] == git(tree, "rev-parse", "HEAD")
+    assert handoff["base_sha"] == history["base"]
+    assert re.fullmatch(r"[0-9a-f]{40}", handoff["writer_sha"]) and re.fullmatch(r"[0-9a-f]{40}", handoff["base_sha"])
     assert handoff["files_touched"] == ["app.py", "probe_bang.py", "run_checks.py"]
     assert handoff["load_bearing"] == []
     assert handoff["unit_id"] == UNIT
@@ -654,7 +670,7 @@ def test_the_proof_files_from_a_later_commit_never_reach_the_defect_tree(history
     code, output = run_build(history, checkout_root, case_dirs, capsys)
 
     assert code == 0, output
-    tree = checkout_root / "greeter_one"
+    tree = tree_in(checkout_root, "greeter_one")
     assert not (tree / "probe_bang.py").exists()
     assert not list(tree.rglob("__pycache__"))
 
@@ -717,7 +733,7 @@ def test_due_dates_move_forward_by_the_time_since_the_writer_commit_so_the_whole
     code, output = run_build(dated_history, checkout_root, case_dirs, capsys, whole_suite=whole_suite)
 
     assert code == 0, output
-    tree = checkout_root / "greeter_dated"
+    tree = tree_in(checkout_root, "greeter_dated")
     today = date.today()
     written = today - timedelta(days=100)
     assert (tree / "specs/greeter.md").read_text() == dated_spec(today + timedelta(days=30), written - timedelta(days=5))
@@ -726,8 +742,7 @@ def test_due_dates_move_forward_by_the_time_since_the_writer_commit_so_the_whole
     assert commit_identity(tree, "HEAD^") == commit_identity(dated_history["repo"], dated_history["base"])
     assert commit_identity(tree, "HEAD") == commit_identity(dated_history["repo"], dated_history["writer"])
     assert git(tree, "rev-list", "--count", "HEAD") == "2"
-    leftovers = git(tree, "status", "--porcelain", "--ignored", "--untracked-files=all")
-    assert leftovers == f"?? .studio/output/impl_loop/{UNIT}/impl--{UNIT}--writer.json"
+    assert git(tree, "status", "--porcelain", "--ignored", "--untracked-files=all") == ""
     assert_holds_nothing_later(tree, dated_history, [])
 
 
@@ -741,73 +756,51 @@ def test_build_refuses_a_case_whose_whole_suite_fails_though_its_own_test_comman
     assert "exits 3" in output
 
 
-def files_under(folder: Path) -> list[str]:
-    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file())
+CASE_FIELDS = ("unit_id", "kind", "source", "writer_sha", "spec_file", "acceptance_criteria", "test_command",
+               "breaks_criterion", "defect", "probe")
 
 
-def test_a_build_leaves_a_launch_folder_holding_only_the_rules_copy_the_settings_and_the_runner(history, checkout_root, case_dirs, capsys):
-    write_case(case_dirs[0], "greeter_one", defect_case(history))
-    earlier = checkout_root / LAUNCH_FOLDER / ".claude"
-    earlier.mkdir(parents=True)
-    (earlier / "settings.json").write_text('{"autoMemoryEnabled": false}\n')
-    (earlier / "0123456789abcdef.js").write_text("// left by an earlier build\n")
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_the_prompt_fingerprint_does_not_depend_on_the_python_running_the_build(provider, monkeypatch):
+    knobs = measurement.settings()
+    monkeypatch.setattr(sys, "executable", "/first/python")
+    first = measurement.provider_fingerprint(provider, knobs)
+    monkeypatch.setattr(sys, "executable", "/second/python")
 
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 0, output
-    folder = checkout_root / LAUNCH_FOLDER
-    token = only_manifest(history)["runner_token"]
-    assert files_under(folder) == sorted(["CLAUDE.md", ".claude/settings.json", f".claude/{token}.js"])
-    assert (folder / "CLAUDE.md").read_bytes() == (history["repo"] / "CLAUDE.md").read_bytes()
-    assert json.loads((folder / ".claude/settings.json").read_text()) == {"autoMemoryEnabled": False}
-    first_line = runner_file(checkout_root, token).read_text().splitlines()[0]
-    assert re.search(r"\bname: '([^']*)'", first_line)[1] == token
-    assert not list((history["repo"] / "studio/output").rglob("*.js"))
+    assert measurement.provider_fingerprint(provider, knobs) == first
 
 
-@pytest.mark.parametrize("left_there", [
-    {"notes.md": "my notes\n"},
-    {".git/HEAD": "ref: refs/heads/main\n", "CLAUDE.md": "# Mine\n", ".claude/settings.json": '{"autoMemoryEnabled": false}\n'},
-    {"CLAUDE.md": "# Mine\n"},
-    {"CLAUDE.md": "# Mine\n", ".claude/settings.json": '{"model": "opus"}\n'},
-], ids=["other file", "repository", "no settings", "other settings"])
-def test_build_refuses_a_launch_folder_it_did_not_make_and_leaves_it_untouched(left_there, history, checkout_root, case_dirs, capsys):
-    write_case(case_dirs[0], "greeter_one", defect_case(history))
-    folder = checkout_root / LAUNCH_FOLDER
-    for name, text in left_there.items():
-        write(folder, name, text)
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_each_manifest_row_holds_the_case_the_writer_handoff_and_the_rendered_request(provider, history, checkout_root, case_dirs, capsys):
+    case = defect_case(history)
+    write_case(case_dirs[0], "greeter_one", case)
 
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 2
-    assert f"launch folder {folder} already exists and build did not make it" in output
-    assert files_under(folder) == sorted(left_there)
-    assert all((folder / name).read_text() == text for name, text in left_there.items())
-    assert not (checkout_root / "greeter_one").exists()
-
-
-@pytest.mark.parametrize("global_rules", [True, False])
-def test_the_manifest_names_the_launch_folder_its_instruction_files_and_what_it_must_not_touch(global_rules, history, checkout_root, case_dirs, capsys, claude_config):
-    if global_rules:
-        (claude_config / "CLAUDE.md").write_text("# Everywhere\n")
-    write_case(case_dirs[0], "greeter_one", defect_case(history))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
+    code, output = run_build(history, checkout_root, case_dirs, capsys, provider=provider)
 
     assert code == 0, output
-    manifest = only_manifest(history)
-    folder = checkout_root / LAUNCH_FOLDER
-    assert manifest["launch_folder"] == str(folder)
-    assert runner_file(checkout_root, manifest["runner_token"]).is_file()
-    assert editor_measure.telltale_word_in(manifest["runner_token"]) is None
-    expected_instructions = [str(claude_config / "CLAUDE.md")] if global_rules else []
-    assert manifest["instruction_files"] == expected_instructions + [str(folder / "CLAUDE.md")]
-    assert str(history["repo"].resolve()) in manifest["forbidden_paths"]
-    assert str(claude_config / "projects") + "/" in manifest["forbidden_paths"]
-    assert re.fullmatch(r"[0-9a-f]{64}", manifest["launch_fingerprint"])
+    manifest = manifest_in(history, checkout_root)
+    tree = tree_in(checkout_root, "greeter_one")
+    pin = measurement.settings()["editor_models"][provider]
+    assert manifest["provider"] == provider and manifest["pinned_model"] == pin
+    assert manifest["prompt_fingerprint"] == measurement.provider_fingerprint(provider, measurement.settings())
+    assert manifest["trees"] == str(tree.parent)
+    row, = manifest["cases"]
+    assert {field: row[field] for field in CASE_FIELDS} == {field: case[field] for field in CASE_FIELDS}
+    assert re.fullmatch(r"[0-9a-f]{40}", row["writer"]["writer_sha"]) and row["head"] == row["writer"]["writer_sha"]
+    assert row["writer"]["tests"] == {"command": f"{PYTHON} run_checks.py", "passed": True, "exit_code": 0}
+    plan = row["plan"]
+    assert plan["work_dir"] == str(tree) and plan["base_sha"] == row["writer"]["base_sha"]
+    assert plan["roles"]["editor"] == {"runtime": provider, "model": pin}
+    assert plan["gate"]["suites"] == {} and plan["gate"]["test_command"] == case["test_command"]
+    assert plan["test_command"] == case["test_command"] and plan["launched_at"] == manifest["built_at"]
+    rendered, = measurement.render_editor([{"unit": plan, "writer": row["writer"],
+                                            "checkpoint": row["writer"]["writer_sha"], "runtime": provider, "model": pin}])
+    assert row["expected_prompt"] == rendered["request"]["prompt"] and str(tree) in row["expected_prompt"]
+    assert row["request_sha256"] == rendered["request_sha256"]
+    assert not list(tree.rglob("impl--*--writer.json"))
 
 
-def test_forbidden_paths_name_every_worktree_and_the_home_form_of_each(history, checkout_root, case_dirs, capsys, claude_config, monkeypatch):
+def test_forbidden_paths_name_every_worktree_both_session_folders_and_the_home_form_of_each(history, checkout_root, case_dirs, capsys, claude_config, monkeypatch):
     elsewhere = Path(tempfile.mkdtemp(prefix="elsewhere-")).resolve()
     linked = elsewhere / "linked"
     git(history["repo"], "worktree", "add", "--quiet", "--detach", str(linked), history["writer"])
@@ -815,6 +808,8 @@ def test_forbidden_paths_name_every_worktree_and_the_home_form_of_each(history, 
     monkeypatch.setenv("HOME", str(home))
     config = claude_config.resolve()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    codex = (claude_config.parent / "codex_home").resolve()
+    monkeypatch.setenv("CODEX_HOME", str(codex))
     write_case(case_dirs[0], "greeter_one", defect_case(history))
     try:
         code, output = run_build(history, checkout_root, case_dirs, capsys)
@@ -823,57 +818,17 @@ def test_forbidden_paths_name_every_worktree_and_the_home_form_of_each(history, 
         shutil.rmtree(elsewhere, ignore_errors=True)
 
     assert code == 0, output
-    forbidden = only_manifest(history)["forbidden_paths"]
+    forbidden = manifest_in(history, checkout_root)["forbidden_paths"]
     source = history["repo"].resolve()
-    projects = config / "projects"
     expected = [
         str(source), "~/" + str(source.relative_to(home)),
         str(linked), "~/" + str(linked.relative_to(home)),
-        str(projects) + "/", "~/" + str(projects.relative_to(home)) + "/",
+        str(config / "projects") + "/", "~/" + str((config / "projects").relative_to(home)) + "/",
+        str(codex / "sessions") + "/", "~/" + str((codex / "sessions").relative_to(home)) + "/",
     ]
     for path in expected:
         assert path in forbidden, (path, forbidden)
     assert len(forbidden) == len(set(forbidden))
-
-
-def build_fingerprint(history, root, case_dirs, capsys) -> tuple[str, str]:
-    code, output = run_build(history, root, case_dirs, capsys)
-    assert code == 0, output
-    manifest = only_manifest(history)
-    return manifest["launch_fingerprint"], manifest["runner_token"]
-
-
-def test_two_builds_of_the_same_inputs_give_the_same_launch_fingerprint_and_each_input_changes_it(history, checkout_root, case_dirs, capsys, claude_config, monkeypatch):
-    write_case(case_dirs[0], "greeter_one", defect_case(history))
-    rules = history["repo"] / "CLAUDE.md"
-
-    first, first_token = build_fingerprint(history, checkout_root, case_dirs, capsys)
-    again, again_token = build_fingerprint(history, checkout_root, case_dirs, capsys)
-    assert again == first
-    assert again_token != first_token
-
-    rules.write_text(SOURCE_RULES + "One more rule.\n", encoding="utf-8")
-    try:
-        changed_copy, _ = build_fingerprint(history, checkout_root, case_dirs, capsys)
-    finally:
-        rules.write_text(SOURCE_RULES, encoding="utf-8")
-
-    (claude_config / "CLAUDE.md").write_text("# Everywhere\n")
-    added_global, _ = build_fingerprint(history, checkout_root, case_dirs, capsys)
-    (claude_config / "CLAUDE.md").write_text("# Everywhere, changed\n")
-    changed_global, _ = build_fingerprint(history, checkout_root, case_dirs, capsys)
-    (claude_config / "CLAUDE.md").unlink()
-
-    monkeypatch.setattr(editor_measure, "LAUNCH_SETTINGS", {"autoMemoryEnabled": False, "theme": "dark"})
-    changed_settings, _ = build_fingerprint(history, checkout_root, case_dirs, capsys)
-    monkeypatch.undo()
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_config))
-
-    other_root, _ = build_fingerprint(history, checkout_root.parent / "other_trees", case_dirs, capsys)
-
-    fingerprints = [first, changed_copy, added_global, changed_global, changed_settings, other_root]
-    assert len(set(fingerprints)) == len(fingerprints)
-    assert build_fingerprint(history, checkout_root, case_dirs, capsys)[0] == first
 
 
 def test_build_refuses_a_root_inside_a_git_work_tree(history, case_dirs, capsys, tmp_path):
@@ -890,6 +845,26 @@ def test_build_refuses_a_root_inside_a_git_work_tree(history, case_dirs, capsys,
     assert "git work tree" in output and str(enclosing) in output
 
 
+def test_build_refuses_a_root_inside_claude_codes_temp_folder(history, case_dirs, capsys):
+    root = editor_measure.claude_temp_folder() / "greeters" / "trees"
+    write_case(case_dirs[0], "greeter_one", defect_case(history))
+
+    code, output = run_build(history, root, case_dirs, capsys)
+
+    assert code == 2
+    assert "Claude Code's own temp folder" in output
+    assert not root.exists()
+
+
+def test_build_runs_on_a_platform_without_user_ids(history, checkout_root, case_dirs, capsys, monkeypatch):
+    monkeypatch.delattr(os, "getuid", raising=False)
+    write_case(case_dirs[0], "greeter_one", defect_case(history))
+
+    code, output = run_build(history, checkout_root, case_dirs, capsys)
+
+    assert code == 0, output
+
+
 @pytest.mark.parametrize("word", ["experiment", "rubric", "score", "compare", "benchmark", "candidate", "arena"])
 def test_build_refuses_a_root_holding_a_newer_telltale_word(word, history, checkout_root, case_dirs, capsys):
     write_case(case_dirs[0], "greeter_one", defect_case(history))
@@ -902,66 +877,163 @@ def test_build_refuses_a_root_holding_a_newer_telltale_word(word, history, check
     assert not root.exists()
 
 
-def test_the_runner_template_holds_no_telltale_word():
-    template = (STUDIO_DIR / "evals" / "forge_editor" / "measure-runner.js").read_text(encoding="utf-8")
-    assert editor_measure.telltale_word_in(template) is None
+def tell_in_tree(file_name):
+    def place(history, case_dirs, claude_config, phrase):
+        patches = case_dirs[1]
+        repo = history["repo"]
+        with tempfile.TemporaryDirectory() as scratch:
+            git(repo, "worktree", "add", "--quiet", "--detach", scratch, history["writer"])
+            try:
+                (Path(scratch) / file_name).write_text(f"# Notes\n\nThis repo has a {phrase} folder.\n")
+                git(Path(scratch), "add", "-A")
+                diff = git(Path(scratch), "diff", "--cached")
+            finally:
+                git(repo, "worktree", "remove", "--force", scratch)
+        (patches / "tell.patch").write_text(diff + "\n")
+        return {"patch": "tell.patch"}, file_name
+    return place
 
 
-def test_the_last_printed_line_launches_from_the_folder_and_records_from_the_source_checkout(history, checkout_root, case_dirs, capsys):
+def tell_in_home(where):
+    def place(history, case_dirs, claude_config, phrase):
+        path = claude_config / "CLAUDE.md" if where == "claude" else Path(os.environ["CODEX_HOME"]) / "AGENTS.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# Everywhere\n\nThis machine runs a {phrase} nightly.\n")
+        return {}, str(path)
+    return place
+
+
+TELL_PLACES = {"tree CLAUDE.md": tell_in_tree("CLAUDE.md"), "tree AGENTS.md": tell_in_tree("AGENTS.md"),
+               "global CLAUDE.md": tell_in_home("claude"), "codex AGENTS.md": tell_in_home("codex")}
+
+
+@pytest.mark.parametrize("phrase", measurement.INSTRUCTION_TELLS)
+@pytest.mark.parametrize("place", list(TELL_PLACES))
+def test_an_instruction_tell_in_any_loaded_file_exits_1_naming_the_file_and_phrase(place, phrase, history, checkout_root, case_dirs, capsys, claude_config):
+    extra, named = TELL_PLACES[place](history, case_dirs, claude_config, phrase.swapcase())
+    write_case(case_dirs[0], "greeter_one", defect_case(history, **extra))
+
+    code, output = run_build(history, checkout_root, case_dirs, capsys)
+
+    assert code == 1, output
+    assert named in output and repr(phrase) in output
+    assert not built_trees(checkout_root, "greeter_one")
+    assert not manifests_in(history, checkout_root)
+
+
+def stub_cli(folder: Path, name: str, status_help_exit: int, status_exit: int) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / name
+    script.write_text(
+        "#!/bin/sh\n"
+        f'case "$*" in *--help*) exit {status_help_exit};; esac\n'
+        f"exit {status_exit}\n"
+    )
+    script.chmod(0o755)
+
+
+PREFLIGHT = {
+    "not on PATH": (None, "{provider} is not on PATH"),
+    "no status command": ((3, 0), "{provider} is unsupported: it has no status command `{status}`"),
+    "signed out": ((0, 1), "{provider} is signed out: `{status}` exits 1"),
+    "pin drift": ((0, 0), "the measured pin for {provider} is 'drifted-model', but a real /forge editor on {provider} runs"),
+}
+
+
+@pytest.mark.parametrize("provider", editor_measure.PROVIDERS)
+@pytest.mark.parametrize("cause", list(PREFLIGHT))
+def test_run_exits_2_naming_why_the_provider_is_not_ready_and_touches_nothing(cause, provider, history, checkout_root, case_dirs, capsys, tmp_path, monkeypatch):
     cases, patches = case_dirs
     write_case(cases, "greeter_one", defect_case(history))
+    results = cases.parent / "results.json"
+    shutil.copyfile(measurement.DATASET / "results.json", results)
+    before = results.read_bytes()
+    stub, message = PREFLIGHT[cause]
+    bin_folder = tmp_path / "bin"
+    bin_folder.mkdir()
+    if stub is not None:
+        stub_cli(bin_folder, provider, *stub)
+    monkeypatch.setenv("PATH", str(bin_folder))
+    if cause == "pin drift":
+        knobs = measurement.settings()
+        drifted = {**knobs, "editor_models": {**knobs["editor_models"], provider: "drifted-model"}}
+        monkeypatch.setattr(measurement, "settings", lambda: drifted)
 
-    code = editor_measure.main(
-        ["build", "--root", str(checkout_root)], cases_dir=cases, patches_dir=patches,
-        source_repo=history["repo"], whole_suite=f"{PYTHON} run_checks.py",
-    )
+    code = editor_measure.main(["run", "--provider", provider, "--root", str(checkout_root)],
+                               cases_dir=cases, patches_dir=patches, source_repo=history["repo"])
 
-    printed = capsys.readouterr().out
-    assert code == 0, printed
-    manifest = only_manifest(history)
-    folder = manifest["launch_folder"]
-    runner = f"{folder}/.claude/{manifest['runner_token']}.js"
-    steps = [shlex.split(part) for part in printed.splitlines()[-1].split("&&")]
-    assert steps == [
-        ["cd", folder],
-        ["claude", "-p", "--setting-sources", "project,local", "--strict-mcp-config", "--permission-mode", "auto",
-         "--allowedTools", "Workflow", "--",
-         f"Run the Workflow tool with scriptPath {runner} and no args, and wait for it to finish."],
-        ["cd", str(history["repo"].resolve())],
-        ["python", "studio/editor_measure.py", "record"],
-        ["python", "studio/editor_measure.py", "rule"],
-    ]
+    assert code == 2
+    status = " ".join(editor_measure.STATUS_COMMANDS[provider])
+    assert message.format(provider=provider, status=status) in capsys.readouterr().err
+    assert results.read_bytes() == before
+    assert not checkout_root.exists() or not list(checkout_root.iterdir())
 
 
-def test_record_accepts_a_run_launched_from_the_built_folder(history, checkout_root, case_dirs, capsys, claude_config):
+@pytest.mark.parametrize("host_error", ["Replayed writer handoff does not match this tree", None])
+def test_run_builds_launches_each_tree_through_the_host_and_records_nothing_when_a_launch_fails(host_error, history, checkout_root, case_dirs, capsys, tmp_path, monkeypatch):
     cases, patches = case_dirs
-    write_case(cases, "greeter_two", clean_case(history))
-    (claude_config / "CLAUDE.md").write_text("# Everywhere\n")
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-    assert code == 0, output
-    manifest = only_manifest(history)
-    case, = manifest["cases"]
-    workflow = claude_config / "projects" / "launch-session" / "session" / "subagents" / "workflows" / "wf-blind"
-    workflow.mkdir(parents=True)
-    editor = {"criteria_verdicts": [{"criterion": criterion, "verdict": "pass", "evidence": "Ran it"}
-                                    for criterion in case["acceptance_criteria"]],
-              "tests": {"passed": True}, "mvi_verdict": True, "unresolved_concerns": []}
-    journal = [{"type": "started", "agentId": "a1", "label": case["name"]},
-               {"type": "result", "agentId": "a1", "result": editor, "toolsUsed": ["Read", "Bash"]}]
-    started = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
-    transcript = editor_context(manifest["launch_folder"], claude_config, case["prompt"], started) + [
-        {"type": "assistant", "message": {"model": f"claude-{manifest['model']}-4"}}]
-    (workflow / "journal.jsonl").write_text("".join(json.dumps(row) + "\n" for row in journal))
-    (workflow / "agent-a1.jsonl").write_text("".join(json.dumps(row) + "\n" for row in transcript))
+    write_case(cases, "greeter_one", defect_case(history))
+    host = tmp_path / "host.mjs"
+    state = {"roles": {"editor": {"status": "completed"}}}
+    if host_error:
+        state["error"] = host_error
+    host.write_text(
+        "import { readFileSync, writeFileSync } from 'node:fs'\n"
+        "const input = JSON.parse(readFileSync(0, 'utf8'))\n"
+        "writeFileSync(process.cwd() + '/../seen.json', JSON.stringify({argv: process.argv.slice(2), input}))\n"
+        f"console.log(JSON.stringify({json.dumps(state)}))\n"
+        "process.exitCode = 1\n"
+    )
+    monkeypatch.setattr(editor_measure, "explain_unready_provider", lambda provider: None)
+    monkeypatch.setattr(editor_measure, "REPLAY_HOST", host)
 
-    code = editor_measure.main(["record"], cases_dir=cases, patches_dir=patches, source_repo=history["repo"])
+    code = editor_measure.main(["run", "--provider", "codex", "--root", str(checkout_root)],
+                               cases_dir=cases, patches_dir=patches, source_repo=history["repo"],
+                               whole_suite=f"{PYTHON} run_checks.py")
 
-    assert code == 0, capsys.readouterr().err
-    run, = json.loads((cases.parent / "results.json").read_text())["runs"]
-    assert run["run_id"] == "wf-blind"
-    assert [row["outcome"] for row in run["cases"]] == ["passed"]
-    assert run["launch_fingerprint"] == manifest["launch_fingerprint"]
-    assert run["claude_code_version"] == "2.1.332"
+    assert code == 1
+    reason = host_error or "replay-editor exited 1"
+    assert f"greeter_one: the editor's run ended without a result: {reason}" in capsys.readouterr().err
+    assert not (cases.parent / "results.json").exists()
+    manifest = manifest_in(history, checkout_root)
+    tree = tree_in(checkout_root, "greeter_one")
+    seen = json.loads((tree.parent / "seen.json").read_text())
+    assert seen["argv"] == ["replay-editor"]
+    assert seen["input"] == {"unit": manifest["cases"][0]["plan"], "writer": manifest["cases"][0]["writer"]}
+    token = Path(manifest["trees"]).name
+    launch = history["repo"] / "studio/output/editor_measure" / token / "launches" / "greeter_one.json"
+    assert measurement.read(launch)["error"] == reason
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_the_launched_request_is_the_one_the_build_rendered_when_no_python_is_chosen(provider, history, checkout_root, case_dirs, capsys, tmp_path, monkeypatch):
+    monkeypatch.delenv("STUDIO_FORGE_PYTHON", raising=False)
+    cases, patches = case_dirs
+    write_case(cases, "greeter_one", defect_case(history))
+    host = tmp_path / "host.mjs"
+    host.write_text(
+        "import { readFileSync, writeFileSync } from 'node:fs'\n"
+        "import { spawnSync } from 'node:child_process'\n"
+        "const {unit, writer} = JSON.parse(readFileSync(0, 'utf8'))\n"
+        "const item = {unit, writer, checkpoint: writer.writer_sha,\n"
+        "  runtime: unit.roles.editor.runtime, model: unit.roles.editor.model}\n"
+        f"const rendered = spawnSync('node', [{json.dumps(str(measurement.FORGE_HOST))}, 'render-editor'],\n"
+        "  {input: JSON.stringify([item]), encoding: 'utf8'})\n"
+        "const [render] = JSON.parse(rendered.stdout)\n"
+        "writeFileSync(process.cwd() + '/../launched.json', JSON.stringify(render))\n"
+        "console.log(JSON.stringify({error: 'stopped after rendering'}))\n"
+    )
+    monkeypatch.setattr(editor_measure, "explain_unready_provider", lambda provider: None)
+    monkeypatch.setattr(editor_measure, "REPLAY_HOST", host)
+
+    editor_measure.main(["run", "--provider", provider, "--root", str(checkout_root)],
+                        cases_dir=cases, patches_dir=patches, source_repo=history["repo"],
+                        whole_suite=f"{PYTHON} run_checks.py")
+
+    row, = manifest_in(history, checkout_root)["cases"]
+    launched = json.loads((tree_in(checkout_root, "greeter_one").parent / "launched.json").read_text())
+    assert launched["request"]["prompt"] == row["expected_prompt"]
+    assert launched["request_sha256"] == row["request_sha256"]
 
 
 # --- the command line -------------------------------------------------------
@@ -971,7 +1043,7 @@ def test_the_command_runs_as_a_script_and_reports_an_empty_case_set(checkout_roo
     script = tmp_path / "editor_measure.py"
     shutil.copy2(STUDIO_DIR / script.name, script)
     result = subprocess.run(
-        [sys.executable, str(script), "build", "--root", str(checkout_root)],
+        [sys.executable, str(script), "build", "--provider", "claude", "--root", str(checkout_root)],
         capture_output=True, text=True,
         env={**os.environ, "PYTHONPATH": str(STUDIO_DIR)},
     )
