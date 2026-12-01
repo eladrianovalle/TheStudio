@@ -313,6 +313,11 @@ for (const offender of ['writer', 'editor']) {
     const {cwd, git, unit} = fixture()
     unit.test_command = 'true'
     unit.gate.test_command = 'true'
+    const originalPython = process.env.STUDIO_FORGE_PYTHON
+    const bin = join(mkdtempSync(join(tmpdir(), 'forge-python-')), 'python env')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'python3'), '#!/bin/sh\nexec python3 "$@"\n', {mode: 0o755})
+    process.env.STUDIO_FORGE_PYTHON = join(bin, 'python3')
     const checks = []
     const adapter = async ({prompt, execution}) => {
       Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
@@ -330,14 +335,19 @@ for (const offender of ['writer', 'editor']) {
         handoff: {...(role === 'writer' ? {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha} : editor),
           files_touched: ['app.py']}}
     }
-    const state = await forge(unit, {codex: adapter, claude: adapter})
-    assert.equal(state.error, undefined)
-    assert.equal(state.result.delivered, true)
-    const caught = checks.find(entry => entry.role === offender)
-    assert.match(caught.before, /app\.py:1: agent-added code comment/)
-    assert.equal(caught.after, '')
-    for (const stage of ['writer', 'editor']) {
-      assert.ok(claudeCommands(unit, stage, {base_sha: 'a', writer_sha: 'b'}).includes(commentCheckCommand(unit)))
+    try {
+      const state = await forge(unit, {codex: adapter, claude: adapter})
+      assert.equal(state.error, undefined)
+      assert.equal(state.result.delivered, true)
+      const caught = checks.find(entry => entry.role === offender)
+      assert.match(caught.before, /app\.py:1: agent-added code comment/)
+      assert.equal(caught.after, '')
+      for (const stage of ['writer', 'editor']) {
+        assert.ok(claudeCommands(unit, stage, {base_sha: 'a', writer_sha: 'b'}).includes(commentCheckCommand(unit)))
+      }
+    } finally {
+      if (originalPython === undefined) delete process.env.STUDIO_FORGE_PYTHON
+      else process.env.STUDIO_FORGE_PYTHON = originalPython
     }
   })
 }
