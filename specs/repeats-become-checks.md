@@ -115,8 +115,8 @@ the repository's id gives two worktrees of one repository one queue.
 | Row | Fields |
 |---|---|
 | `finding` | `finding_id` (`<node id>:<sha256 of the finding text>`), `pr`, `url`, `created_at`, `section`, `text`, `rule_key` or null, `class_id` or null, `judge_model`, `prompt_sha` |
-| `class` | `class_id`, `sentence`, `check_kind`, `representative` (a `finding_id`), `minted_from` |
-| `issue` | `key` (`class_id` or `rule_key`), `type` (`proposal` or `hole`), `number`, `state` (`open`, `declined`, `built`), `pr_number` |
+| `class` | `class_id`, `sentence`, `check_kind`, `representative` (a `finding_id`), `minted_from`, `judge_model`, `prompt_sha` |
+| `issue` | `key` (`class_id` or `rule_key` for a proposal, `<rule_key>@<generation>` for a hole), `type` (`proposal` or `hole`), `number`, `state` (`open`, `declined`, `built`), `pr_number` |
 
 `rule_key` is the first 12 hex characters of the rule sentence's SHA-256. An edited sentence orphans
 its assignments, which are judged again.
@@ -169,21 +169,33 @@ class; one pointing at an unmatched finding mints a class holding both.
 ### Counting, holes and the gate
 
 - **A repeat** is a class or listed rule with findings on two distinct PRs. Several findings on one
-  PR are all kept as evidence but give one vote. The report ranks by distinct PRs, then Must fix
-  count, and shows Must fix and Consider separately.
+  PR are all kept as evidence but give one vote. The report ranks by distinct PRs with at least
+  one Must fix finding, then by distinct PRs overall, so a class seen only in Consider items never
+  outranks one the reviewer called a Must fix. Must fix and Consider counts are shown separately.
 - **A hole** is a finding assigned to an ENFORCED rule where the revision the review examined already
   contained that rule's row and enforcer. Where a review does not identify its revision, or history
   is unavailable, the occurrence stays in the report with enforcement status unknown and opens
   nothing. One verified escape opens a hole issue.
+- **Hole generations.** A hole issue's key carries a generation: the number of merged repairs of
+  that rule (built hole issues) the reviewed revision contains. A built hole issue closes with its
+  PR. An escape on a revision that lacks the repair adds evidence to the issue it belongs to; an
+  escape past the repaired enforcer is the next generation and opens a new hole issue.
 - **The gate:** `detect` opens nothing unless the judge's results file exists, matches the current
   model, prompt and labelled set, is fresh, and passes the bar. The report never needs the gate.
+- **Provenance:** every assignment and class records the `judge_model` and `prompt_sha` that made
+  it. `detect` counts only assignments and classes made under the model and prompt the passing
+  results file measured. After either changes, older assignments stay in the report, marked as made
+  by an earlier judge, and are judged again before they count toward any issue; a class keeps only
+  the findings that the re-judging still places in it.
 
 ### Build and publish
 
 1. Refuse unless the issue is open, the approve label is present now, its most recent application
    was by `owner_login`, and the ledger's class matches the marker's sentence and check kind.
 2. Reconcile any existing `guardrail/issue-<N>` branch or PR first; a PR awaiting merge is not built
-   again, and a rule already enforced closes the loop instead.
+   again. A proposal whose rule has meanwhile become ENFORCED on the default branch is closed with a
+   comment instead of built. A hole issue concerns an ENFORCED rule by definition and always goes on
+   to strengthen its enforcer.
 3. Create a worktree from the repository's default branch (resolved as `/correct` resolves it).
 4. Run `claude -p "/correct …"` with the sentence, every occurrence URL and an explicit request to
    enforce it now (its "nowhere" branch otherwise allows deferring). The builder and every command
@@ -247,7 +259,8 @@ the `/correct` command, and the scheduling mechanism of `specs/verify-skill.md`.
 - **The labelled set is small** (60 pairs and the same findings' rule labels). A pass bounds the error
   only roughly; the results file shows the raw counts and denominators so the owner can judge.
 - **Consider items outnumber Must fix about four to one** (555 to 136 across 466 reviews since
-  2026-07-08). The report keeps them apart so a noisy Consider class does not outrank a real Must fix.
+  2026-07-08). The ranking puts Must fix evidence first, so a noisy Consider class does not outrank
+  a real Must fix, but Consider-only classes still reach the threshold and can still be proposed.
 - **The one free-text field** (`proposed_sentence`) reaches a public issue. It is length-limited,
   URL-free, and read by the owner before any build.
 
@@ -274,7 +287,7 @@ Detection rests on a model's judgment, so a passing pytest cannot say it works.
 their tests. Rule assignment only; no example matching yet.
 
 **Acceptance criteria:**
-- [ ] `repeats report` lists every current `NOT_YET_ENFORCED` rule, zero-hit rules included, ranked by distinct PRs, with Must fix and Consider counts apart and each hit linked to its PR and quoted.
+- [ ] `repeats report` lists every current `NOT_YET_ENFORCED` rule, zero-hit rules included, ranked by distinct PRs with a Must fix finding and then by distinct PRs overall, with Must fix and Consider counts apart and each hit linked to its PR and quoted.
 - [ ] The rule table is read with `ast` and never imported, and the report runs with only the standard library installed, in Studio and through `.studio/source/run_phase.py` on an install fixture with no rule table.
 - [ ] A second run judges only new or edited findings: an unchanged finding keeps its assignment, and an edited review invalidates exactly the findings whose text changed.
 - [ ] Every invalid judge answer shape is refused by a test and writes no ledger row.
@@ -297,9 +310,10 @@ their tests. Rule assignment only; no example matching yet.
 **Acceptance criteria:**
 - [ ] A class reaching two distinct PRs opens exactly one issue with its marker, the quoted occurrences and the check kind; a further PR updates that issue's body and opens nothing.
 - [ ] A crash right after issue creation, overlapping manual and scheduled runs, and a deleted ledger each end with one issue per key.
-- [ ] An escape opens a hole issue only when the reviewed revision contained the rule's row and enforcer; an escape with no known revision stays in the report as status unknown.
+- [ ] An escape opens a hole issue only when the reviewed revision contained the rule's row and enforcer, and an escape past a merged repair opens the next generation's issue; an escape with no known revision stays in the report as status unknown.
 - [ ] A declined (closed, unlabelled) issue is never proposed again.
 - [ ] `detect` refuses to open anything while the results file is missing, stale or below the bar, and `report` still runs.
+- [ ] An assignment or class made under a model or prompt other than the measured one counts toward no issue until it is judged again.
 
 **Out of scope:** builds.
 
@@ -310,6 +324,7 @@ their tests. Rule assignment only; no example matching yet.
 - [ ] A withdrawn label, a label most recently applied by someone else, and a label on a closed issue each build nothing.
 - [ ] A vacuous proof, a wrong table move, and a diff touching the reviewer, the responder, `.github/` or a settings file each end with nothing pushed and a comment on the issue saying why.
 - [ ] One run publishes at most one branch and one PR, and a branch or PR that already exists for the issue is reconciled rather than duplicated.
+- [ ] An approved hole issue is built to strengthen its rule's existing enforcer, while an approved proposal whose rule became ENFORCED in the meantime is closed with a comment and built no further.
 - [ ] `studio/docs/CLAUDE_CODE_USAGE.md` documents the daily job, its settings file and how to turn builds on.
 
 **Out of scope:** builds in installed repositories whose rule table the host cannot verify (they stay off).
