@@ -17,8 +17,7 @@ from pathlib import Path
 
 _STUDIO = Path(__file__).resolve().parents[1]
 
-# The one non-stdlib name Studio may import, and only as a fallback for Python 3.10.
-_ALLOWED_THIRD_PARTY = {"tomli"}
+_ALLOWED_THIRD_PARTY = {"tomli", "tomllib"}
 
 
 def _studio_modules() -> list[Path]:

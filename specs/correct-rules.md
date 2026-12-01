@@ -553,7 +553,7 @@ Totals: 9 listed, 1 by design, 1 proxy, 0 judge, 18 person, 3 fact, 4 personal; 
 | Pull requests target the main branch. | listed | 1 | NOT_YET_ENFORCED |
 | After a spec ships, every heading its evidence file started with stays, and each one holds the author's own report. | listed | 1 | ENFORCED |
 | Code is written for humans. | listed | 1 | JUDGED |
-| The suite runs in CI on Python 3.10, the oldest version Studio supports. | by design | 1 | NOT_YET_ENFORCED |
+| The suite runs in CI on the oldest Python Studio supports, as `studio/pyproject.toml` states it. | by design | 1 | NOT_YET_ENFORCED |
 | A pull request that changes a command file or a CLI subcommand also changes the usage docs. | proxy | 1 | NOT_YET_ENFORCED |
 | A count or fact a decision rests on is checked at its source, over a stated time window and without the checker's own runs, before the decision is made or put to the user. | person | 3 | `specs/judged-rules.md` Appendix A |
 | A reviewer concern recovered from an old `/forge` record is re-checked against the current tree before anyone acts on it, and one that would overturn a recorded human decision goes to a person first. | person | 1 | this appendix |

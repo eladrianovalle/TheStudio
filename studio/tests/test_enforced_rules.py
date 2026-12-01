@@ -302,6 +302,12 @@ ENFORCED: list[EnforcedRule] = [
         enforcer="studio/command_guard.py::policy_decision",
         proof="studio/tests/test_command_guard.py::test_pr_base_denies_a_pull_request_aimed_at_another_branch",
     ),
+    EnforcedRule(
+        rule="The suite runs in CI on the oldest Python Studio supports, as `studio/pyproject.toml` states it.",
+        stated_in="CLAUDE.md",
+        enforcer="studio/tests/test_ci_python.py::test_ci_runs_the_suite_on_the_oldest_python_studio_supports",
+        proof="studio/tests/test_ci_python.py::test_ci_runs_the_suite_on_the_oldest_python_studio_supports",
+    ),
 ]
 
 
@@ -354,13 +360,12 @@ NOT_YET_ENFORCED: list[str] = [
     "An `/unstale` run creates no new document and only adds to the changelog.",
     "The counts the docs state match the code.",
     "An approved spec is a tracked file under the specs directory.",
-    "The suite runs in CI on Python 3.10, the oldest version Studio supports.",
     "A pull request that changes a command file or a CLI subcommand also changes the usage docs.",
 ]
 
 # Rose once, on purpose, from 20 to 52 when specs/judged-rules.md sorted the rules an audit found
 # unchecked. This number only goes down from here.
-NOT_YET_ENFORCED_COUNT = 49
+NOT_YET_ENFORCED_COUNT = 48
 
 
 class JudgedRule(NamedTuple):
