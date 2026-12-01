@@ -5,7 +5,7 @@ import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync} from 'n
 import {tmpdir} from 'node:os'
 import {delimiter, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {forge, claudeCommands} from '../../../studio/forge_host.mjs'
+import {forge, claudeCommands, commentCheckCommand} from '../../../studio/forge_host.mjs'
 import {runLoop} from '../../../studio/forge_loop.mjs'
 
 const native = readFileSync(new URL('../implementation-loop.js', import.meta.url), 'utf8')
@@ -308,6 +308,50 @@ for (const offender of ['writer', 'editor']) {
   })
 }
 
+for (const offender of ['writer', 'editor']) {
+  test('the ' + offender + ' can find and delete its own comment with the check its prompt names', async () => {
+    const {cwd, git, unit} = fixture()
+    unit.test_command = 'true'
+    unit.gate.test_command = 'true'
+    const originalPython = process.env.STUDIO_FORGE_PYTHON
+    const bin = join(mkdtempSync(join(tmpdir(), 'forge-python-')), 'python env')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'python3'), '#!/bin/sh\nexec python3 "$@"\n', {mode: 0o755})
+    process.env.STUDIO_FORGE_PYTHON = join(bin, 'python3')
+    const checks = []
+    const adapter = async ({prompt, execution}) => {
+      Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
+      const role = existsSync(join(cwd, 'app.py')) ? 'editor' : 'writer'
+      const command = prompt.match(/Before you return, run (.+) and fix what it names until it prints nothing\./)[1]
+      const check = () => {
+        try { execFileSync('sh', ['-c', command], {cwd, stdio: 'pipe'}); return '' }
+        catch (failure) { return String(failure.stderr) }
+      }
+      writeFileSync(join(cwd, 'app.py'), role === offender ? 'x = 2 # note\n' : 'x = 1\n')
+      const before = check()
+      writeFileSync(join(cwd, 'app.py'), role === 'writer' ? 'x = 1\n' : 'x = 2\n')
+      checks.push({role, before, after: check()})
+      return {changes: [{path: 'app.py', blob: git('hash-object', 'app.py')}],
+        handoff: {...(role === 'writer' ? {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha} : editor),
+          files_touched: ['app.py']}}
+    }
+    try {
+      const state = await forge(unit, {codex: adapter, claude: adapter})
+      assert.equal(state.error, undefined)
+      assert.equal(state.result.delivered, true)
+      const caught = checks.find(entry => entry.role === offender)
+      assert.match(caught.before, /app\.py:1: agent-added code comment/)
+      assert.equal(caught.after, '')
+      for (const stage of ['writer', 'editor']) {
+        assert.ok(claudeCommands(unit, stage, {base_sha: 'a', writer_sha: 'b'}).includes(commentCheckCommand(unit)))
+      }
+    } finally {
+      if (originalPython === undefined) delete process.env.STUDIO_FORGE_PYTHON
+      else process.env.STUDIO_FORGE_PYTHON = originalPython
+    }
+  })
+}
+
 test('a Claude role may run the observe command with the arguments its prompt asks for', () => {
   const unit = {work_dir: '/repo', test_command: 'pytest -q', observe_command: 'node tools/capture.mjs',
     static_checks: [], require_mutation_check: false}
@@ -419,3 +463,40 @@ for (const failure of Object.keys(runnerStubs)) {
     }
   })
 }
+
+for (const [label, startedAt, unitId, starts] of [
+  ['the record this launch wrote', '2026-11-26T00:00:00+00:00', 'demo', true],
+  ['an unchecked record from an earlier launch', '2026-11-25T00:00:00+00:00', 'demo', false],
+  ['an unchecked record for another unit', '2026-11-26T00:00:00+00:00', 'other', false],
+]) {
+  test('the host ' + (starts ? 'starts over ' : 'refuses ') + label, async () => {
+    const {cwd, git, unit} = fixture()
+    const gitDir = git('rev-parse', '--absolute-git-dir')
+    writeFileSync(join(gitDir, 'studio-forge.json'), JSON.stringify({unit_id: unitId, branch: 'feature', tree: cwd,
+      base_sha: unit.base_sha, test_command: 'true', pack_check: null, started_at: startedAt, checked_at: null,
+      problems: []}))
+    let called = false
+    const adapter = async () => { called = true; throw Error('stop after dispatch') }
+    const state = await forge(unit, {codex: adapter, claude: adapter})
+    assert.equal(called, starts)
+    assert.ok(existsSync(join(gitDir, 'studio-forge.json')))
+    if (!starts) {
+      assert.equal(state.failed_stage, 'preflight')
+      assert.match(state.error, /^unchecked-loop/)
+    }
+  })
+}
+
+test('a launch that stops before dispatch removes its own record and no other', async () => {
+  for (const [startedAt, kept] of [['2026-11-26T00:00:00+00:00', false], ['2026-11-25T00:00:00+00:00', true]]) {
+    const {cwd, git, unit} = fixture()
+    const record = join(git('rev-parse', '--absolute-git-dir'), 'studio-forge.json')
+    writeFileSync(record, JSON.stringify({unit_id: 'demo', branch: 'feature', tree: cwd, base_sha: unit.base_sha,
+      test_command: 'true', pack_check: null, started_at: startedAt, checked_at: null, problems: []}))
+    writeFileSync(join(cwd, 'stray.txt'), 'uncommitted')
+    const state = await forge(unit, {codex: () => assert.fail('unexpected dispatch')})
+    assert.equal(state.failed_stage, 'preflight')
+    assert.match(state.error, kept ? /^unchecked-loop/ : /^dirty-tree/)
+    assert.equal(existsSync(record), kept)
+  }
+})
