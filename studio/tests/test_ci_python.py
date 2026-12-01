@@ -13,6 +13,7 @@ def oldest_supported_python(pyproject_text: str) -> str:
 def ci_python_versions(workflow_text: str) -> list[str]:
     versions = []
     for line in workflow_text.splitlines():
+        line = line.split("#", 1)[0]
         if "python-version" in line:
             versions += re.findall(r"\d+\.\d+", line)
     return versions
