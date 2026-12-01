@@ -857,7 +857,7 @@ def test_build_refuses_a_root_inside_claude_codes_temp_folder(history, case_dirs
 
 
 def test_build_runs_on_a_platform_without_user_ids(history, checkout_root, case_dirs, capsys, monkeypatch):
-    monkeypatch.delattr(os, "getuid")
+    monkeypatch.delattr(os, "getuid", raising=False)
     write_case(case_dirs[0], "greeter_one", defect_case(history))
 
     code, output = run_build(history, checkout_root, case_dirs, capsys)
