@@ -1001,6 +1001,26 @@ def test_ask_before_merge_asks_only_where_someone_can_answer(policy_repository, 
     )
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh --repo eladrianovalle/TheStudio pr merge 12 --squash",
+        "gh pr --repo eladrianovalle/TheStudio merge 12 --squash",
+        "gh -R eladrianovalle/TheStudio pr merge 12 --squash",
+        "gh pr --repo=eladrianovalle/TheStudio merge 12 --squash",
+        "gh pr -Releadrianovalle/TheStudio merge 12 --squash",
+    ],
+)
+def test_ask_before_merge_asks_when_the_repository_is_named_before_the_verb(policy_repository, command):
+    write(policy_repository["policy"], "ask_before_merge = true\n")
+
+    decision = policy_guard(policy_repository, command, policy_repository["main"])
+
+    assert decision is not None
+    assert decision["permissionDecision"] == "ask"
+    assert decision["permissionDecisionReason"].startswith("Studio guard (ask-before-merge): ")
+
+
 def test_ask_before_merge_set_false_prints_nothing(policy_repository):
     write(policy_repository["policy"], "ask_before_merge = false\n")
 
@@ -1020,6 +1040,12 @@ def test_ask_before_merge_set_false_prints_nothing(policy_repository):
         "gh pr edit 12 -B develop",
         "gh pr edit 12 --base main -Bdevelop",
         "gh pr create --base main --base develop",
+        "gh pr create -fBdevelop",
+        "gh pr create -fB develop",
+        "gh pr create -dfB=develop",
+        "gh pr edit 12 -B main -fBdevelop",
+        "gh --repo eladrianovalle/TheStudio pr create --base develop",
+        "gh pr -R eladrianovalle/TheStudio create -fBdevelop",
     ],
 )
 def test_pr_base_denies_a_pull_request_aimed_at_another_branch(policy_repository, command):
@@ -1051,6 +1077,9 @@ def test_pr_base_denies_a_pull_request_aimed_at_another_branch(policy_repository
         "gh pr edit 12 -B main",
         "gh pr edit 12 --base develop -Bmain",
         "gh pr edit 12 --add-label '--base=develop'",
+        "gh pr create -fBmain",
+        "gh pr create -ft-Bdevelop",
+        "gh --repo eladrianovalle/TheStudio pr create --base main",
         "gh pr merge 12",
     ],
 )

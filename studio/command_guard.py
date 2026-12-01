@@ -204,9 +204,30 @@ def guarded_commands(text: str, cwd: str) -> list[FoundCommand]:
         candidates = [last_directory] if straight_chain and last_directory is not None else directories
         if words[0] == "git":
             found.append(FoundCommand("git", candidates, words[1:]))
-        if words[:2] == ["gh", "pr"] and len(words) > 2 and words[2] in POLICY_PR_VERBS:
-            found.append(FoundCommand("gh", candidates, words[2:]))
+        if words[0] == "gh":
+            verb_and_arguments = gh_pr_verb_and_arguments(words[1:])
+            if verb_and_arguments is not None:
+                found.append(FoundCommand("gh", candidates, verb_and_arguments))
     return found
+
+
+def gh_pr_verb_and_arguments(arguments: list[str]) -> list[str] | None:
+    options_before_verb = []
+    subcommands = []
+    remaining = iter(arguments)
+    for word in remaining:
+        if not word.startswith("-"):
+            subcommands.append(word)
+            if len(subcommands) == 2:
+                break
+            continue
+        options_before_verb.append(word)
+        takes_next_word = word.startswith("--") or len(word) == 2
+        if takes_next_word and "=" not in word:
+            options_before_verb.append(next(remaining, ""))
+    if len(subcommands) < 2 or subcommands[0] != "pr" or subcommands[1] not in POLICY_PR_VERBS:
+        return None
+    return [subcommands[1], *options_before_verb, *remaining]
 
 
 def without_git_options(directory: str, arguments: list[str]) -> tuple[str, list[str]]:
@@ -496,14 +517,24 @@ def pr_option_value(arguments: list[str], options: set[str]) -> str | None:
     for word in remaining:
         if word == "--":
             break
-        option, equals, value = word.partition("=")
-        if option in PR_VALUE_OPTIONS:
-            if not equals:
-                value = next(remaining, "")
-            if option in options:
-                result = value
-        elif word[:2] in options:
-            result = word[2:]
+        if word.startswith("--"):
+            option, equals, value = word.partition("=")
+            if option in PR_VALUE_OPTIONS:
+                if not equals:
+                    value = next(remaining, "")
+                if option in options:
+                    result = value
+        elif word.startswith("-"):
+            for position in range(1, len(word)):
+                option = "-" + word[position]
+                attached = word[position + 1 :]
+                if option in PR_VALUE_OPTIONS:
+                    value = attached.removeprefix("=") if attached else next(remaining, "")
+                    if option in options:
+                        result = value
+                    break
+                if attached.startswith("="):
+                    break
     return result
 
 
