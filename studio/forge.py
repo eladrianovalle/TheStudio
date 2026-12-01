@@ -143,13 +143,13 @@ def run(args):
     if args.plan:
         print(json.dumps(plan, indent=2))
         return
+    node = shutil.which("node")
+    if not node:
+        raise ValueError("Forge host requires Node.js")
     plan["launched_at"] = open_loop_record(
         cwd, unit_id=unit["unit_id"], branch=target, base_sha=base_sha, test_command=gate["test_command"],
         pack_check=pack_check_command(config), suites=gate["suites"], gate_config=gate_config,
         gate_config_sha256=gate["gate_config_sha256"])
-    node = shutil.which("node")
-    if not node:
-        raise ValueError("Forge host requires Node.js")
     host = Path(__file__).with_name("forge_host.mjs")
     result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd,
                             env={**os.environ, "STUDIO_FORGE_PYTHON": sys.executable})

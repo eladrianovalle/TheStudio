@@ -169,7 +169,7 @@ export async function forge(unit, runtimes = adapters) {
     if (err.code === 'EEXIST') throw Error('A Forge run owns this worktree (' + lock + ')')
     throw err
   }
-  let stage = 'preflight', recordPath, writer
+  let stage = 'preflight', recordPath, writer, dispatched = false
   const output = '.studio/output/impl_loop/' + unit.unit_id + '/'
   const dir = join(cwd, output)
   const handoffPath = role => join(dir, 'impl--' + unit.unit_id + '--' + role + '.json')
@@ -298,6 +298,15 @@ export async function forge(unit, runtimes = adapters) {
     checkpoint = next
     validateChanges([])
   }
+  const isThisLaunch = record => typeof record.started_at === 'string' &&
+    record.unit_id === unit.unit_id && record.started_at === unit.launched_at
+  function dropUndispatchedRecord() {
+    // No role ran, so --check has nothing to check and the retry must not be refused.
+    let record
+    try { record = JSON.parse(readFileSync(loopRecord, 'utf8')) }
+    catch { return }
+    if (record?.checked_at === null && isThisLaunch(record)) unlinkSync(loopRecord)
+  }
   function refuseUncheckedLoop() {
     if (!existsSync(loopRecord)) return
     let record
@@ -314,8 +323,7 @@ export async function forge(unit, runtimes = adapters) {
       throw Error('unreadable-record: ' + loopRecord + ' is there but cannot be read as a /forge loop record. ' +
         'A /forge run may still be holding this tree, so nothing was launched. Once no /forge run is using it, remove it and run Forge again.')
     }
-    const thisLaunch = record.unit_id === unit.unit_id && record.started_at === unit.launched_at
-    if (record.checked_at === null && !thisLaunch) {
+    if (record.checked_at === null && !isThisLaunch(record)) {
       throw Error('unchecked-loop: the /forge run of ' + record.unit_id + ' on ' + record.branch + ', started ' +
         record.started_at + ', was never checked. Check it before launching another:\n\n    ' + unit.check_command)
     }
@@ -375,6 +383,7 @@ export async function forge(unit, runtimes = adapters) {
         portablePrompt += '\nThe host expands and runs static checks containing {paths}. ' +
           'Run any other configured static checks yourself.'
       }
+      dispatched = true
       const reply = await adapter({cwd, model: req.model, schema, execution: record, prompt: portablePrompt,
         commands: claude ? claudeCommands(unit, stage, writer) : undefined})
       let handoff
@@ -458,8 +467,12 @@ export async function forge(unit, runtimes = adapters) {
     try {
       if (recordPath) saveJson(recordPath, state)
     } finally {
-      closeSync(fd)
-      unlinkSync(lock)
+      try {
+        if (!dispatched) dropUndispatchedRecord()
+      } finally {
+        closeSync(fd)
+        unlinkSync(lock)
+      }
     }
   }
   return state

@@ -243,6 +243,32 @@ def test_an_unchecked_native_launch_refuses_the_portable_run(project, tmp_path_f
     assert record_file.exists()
 
 
+@pytest.mark.parametrize('failure', ['no node', 'dirty tree'])
+def test_a_launch_that_stops_before_dispatch_leaves_no_record_and_allows_the_retry(
+        project, tmp_path_factory, monkeypatch, failure):
+    import shutil
+    record_file = project / '.git' / 'studio-forge.json'
+    node = shutil.which('node')
+    binaries = tmp_path_factory.mktemp('bin')
+    (binaries / 'git').symlink_to(shutil.which('git'))
+    if failure == 'dirty tree':
+        (binaries / 'node').symlink_to(node)
+        (project / 'stray.txt').write_text('uncommitted')
+    monkeypatch.setenv('PATH', str(binaries))
+    r = cli(project, 'Build a demo')
+    assert r.returncode
+    assert ('requires Node.js' in r.stderr) if failure == 'no node' else ('dirty-tree' in r.stdout)
+    assert not record_file.exists()
+    if failure == 'no node':
+        (binaries / 'node').symlink_to(node)
+    else:
+        (project / 'stray.txt').unlink()
+    retry = cli(project, 'Build a demo')
+    assert 'unchecked-loop' not in retry.stdout + retry.stderr
+    assert 'executable missing' in json.loads(retry.stdout)['error']
+    assert not record_file.exists()
+
+
 def test_missing_writer_is_stage_scoped(project, tmp_path_factory, monkeypatch):
     import shutil
     binaries = tmp_path_factory.mktemp('bin')
