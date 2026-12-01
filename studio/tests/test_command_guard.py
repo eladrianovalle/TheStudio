@@ -480,6 +480,12 @@ def worktree_with_artifact(repository):
         "cd {main} && (cd {elsewhere}) && git worktree remove --force ../feature",
         "cd {main}; (cd /; git status); git worktree remove ../feature",
         "cd {main} && echo $(cd / && pwd) && git worktree remove ../feature",
+        "cd {main} && (cd /) && (git worktree remove --force ../feature)",
+        "cd {main} && (cd /)&&(git worktree remove --force ../feature)",
+        "cd {main} && cd / | git worktree remove ../feature",
+        "cd {main} && true | cd / ; git worktree remove ../feature",
+        "cd {main} && cd / & git worktree remove ../feature",
+        "git -C {main} 2\\\n>/dev/null worktree remove --force ../feature",
     ],
 )
 def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_artifact, command):
@@ -494,12 +500,20 @@ def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_art
     assert "reviewer-concerns/unit.md" in reason
 
 
-def test_a_number_apart_from_a_redirection_is_still_the_worktree_name(repository):
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git worktree remove --force 2 2>/dev/null",
+        "git worktree remove --force \\2>/dev/null",
+        "git worktree remove --force '2'>/dev/null",
+    ],
+)
+def test_a_number_that_is_not_a_descriptor_is_still_the_worktree_name(repository, command):
     numbered = repository["main"].parent / "2"
     git(repository["main"], "worktree", "add", "-q", "-b", "numbered", str(numbered))
     write(numbered / "reviewer-concerns" / "unit.md")
 
-    reason = denial_reason("git worktree remove --force 2 2>/dev/null", repository["main"])
+    reason = denial_reason(command, repository["main"])
 
     assert f"{numbered} holds run artifacts" in reason
 

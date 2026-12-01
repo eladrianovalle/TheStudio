@@ -116,7 +116,7 @@ def shell_tokens(text: str) -> list[tuple[str, bool]]:
             index = operator_end
         else:
             word, word_end = word_at(text, index)
-            raw = text[index:word_end]
+            raw = text[index:word_end].replace("\\\n", "")
             if not (
                 raw.isascii() and raw.isdigit() and text[word_end : word_end + 1] in ("<", ">")
             ):
@@ -125,18 +125,33 @@ def shell_tokens(text: str) -> list[tuple[str, bool]]:
     return tokens
 
 
-def commands_in(tokens: list[tuple[str, bool]]) -> list[tuple[int, list[str]]]:
-    commands: list[tuple[int, list[str]]] = [(0, [])]
-    depth = 0
+def commands_in(tokens: list[tuple[str, bool]]) -> list[tuple[tuple[int, ...], list[str]]]:
+    commands: list[tuple[tuple[int, ...], list[str]]] = [((), [])]
+    open_scopes: list[int] = []
+    scopes_opened = 0
     skip_redirect_target = False
     for token, is_operator in tokens:
         if is_operator:
             if any(character in REDIRECT_CHARACTERS for character in token):
                 skip_redirect_target = True
-            else:
-                depth = max(0, depth + token.count("(") - token.count(")"))
-                if any(character in SEPARATOR_CHARACTERS for character in token):
-                    commands.append((depth, []))
+                continue
+            for character in token:
+                if character == "(":
+                    scopes_opened += 1
+                    open_scopes.append(scopes_opened)
+                elif character == ")" and open_scopes:
+                    open_scopes.pop()
+            next_scope = tuple(open_scopes)
+            control = token.strip("()")
+            if control in ("|", "|&", "&"):
+                scopes_opened += 1
+                previous_scope, previous_words = commands[-1]
+                commands[-1] = (previous_scope + (scopes_opened,), previous_words)
+            if control in ("|", "|&"):
+                scopes_opened += 1
+                next_scope = next_scope + (scopes_opened,)
+            if any(character in SEPARATOR_CHARACTERS for character in token):
+                commands.append((next_scope, []))
             continue
         if skip_redirect_target:
             skip_redirect_target = False
@@ -144,10 +159,10 @@ def commands_in(tokens: list[tuple[str, bool]]) -> list[tuple[int, list[str]]]:
         if not commands[-1][1] and ASSIGNMENT.match(token):
             continue
         commands[-1][1].append(token)
-    return [(depth, words) for depth, words in commands if words]
+    return [(scope, words) for scope, words in commands if words]
 
 
-def commands_of(text: str) -> list[tuple[int, list[str]]]:
+def commands_of(text: str) -> list[tuple[tuple[int, ...], list[str]]]:
     return commands_in(shell_tokens(text))
 
 
@@ -157,18 +172,23 @@ def joined_directory(base: str, relative: str) -> str:
 
 def git_commands(text: str, cwd: str) -> list[tuple[str, list[str]]]:
     found = []
-    directories = [cwd]
-    for depth, words in commands_of(text):
-        del directories[depth + 1 :]
-        directories += [directories[-1]] * (depth + 1 - len(directories))
+    directories: dict[tuple[int, ...], str] = {(): cwd}
+    for scope, words in commands_of(text):
+        directory = directory_in_scope(directories, scope)
         if words[0] == "cd":
             destinations = [word for word in words[1:] if not word.startswith("-")]
             if destinations:
-                directories[-1] = joined_directory(directories[-1], destinations[0])
+                directories[scope] = joined_directory(directory, destinations[0])
             continue
         if words[0] == "git":
-            found.append((directories[-1], words[1:]))
+            found.append((directory, words[1:]))
     return found
+
+
+def directory_in_scope(directories: dict[tuple[int, ...], str], scope: tuple[int, ...]) -> str:
+    while scope not in directories:
+        scope = scope[:-1]
+    return directories[scope]
 
 
 def without_git_options(directory: str, arguments: list[str]) -> tuple[str, list[str]]:
