@@ -5,7 +5,7 @@ import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync} from 'n
 import {tmpdir} from 'node:os'
 import {delimiter, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {forge, claudeCommands} from '../../../studio/forge_host.mjs'
+import {forge, claudeCommands, commentCheckCommand} from '../../../studio/forge_host.mjs'
 import {runLoop} from '../../../studio/forge_loop.mjs'
 
 const native = readFileSync(new URL('../implementation-loop.js', import.meta.url), 'utf8')
@@ -305,6 +305,50 @@ for (const offender of ['writer', 'editor']) {
     assert.equal(git('rev-parse', 'HEAD'), state.last_verified_sha)
     assert.equal(git('diff', '--cached', '--name-only'), '')
     if (offender === 'writer') assert.equal(state.roles.editor.status, 'skipped')
+  })
+}
+
+for (const offender of ['writer', 'editor']) {
+  test('the ' + offender + ' can find and delete its own comment with the check its prompt names', async () => {
+    const {cwd, git, unit} = fixture()
+    unit.test_command = 'true'
+    unit.gate.test_command = 'true'
+    const originalPython = process.env.STUDIO_FORGE_PYTHON
+    const bin = join(mkdtempSync(join(tmpdir(), 'forge-python-')), 'python env')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'python3'), '#!/bin/sh\nexec python3 "$@"\n', {mode: 0o755})
+    process.env.STUDIO_FORGE_PYTHON = join(bin, 'python3')
+    const checks = []
+    const adapter = async ({prompt, execution}) => {
+      Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
+      const role = existsSync(join(cwd, 'app.py')) ? 'editor' : 'writer'
+      const command = prompt.match(/Before you return, run (.+) and fix what it names until it prints nothing\./)[1]
+      const check = () => {
+        try { execFileSync('sh', ['-c', command], {cwd, stdio: 'pipe'}); return '' }
+        catch (failure) { return String(failure.stderr) }
+      }
+      writeFileSync(join(cwd, 'app.py'), role === offender ? 'x = 2 # note\n' : 'x = 1\n')
+      const before = check()
+      writeFileSync(join(cwd, 'app.py'), role === 'writer' ? 'x = 1\n' : 'x = 2\n')
+      checks.push({role, before, after: check()})
+      return {changes: [{path: 'app.py', blob: git('hash-object', 'app.py')}],
+        handoff: {...(role === 'writer' ? {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha} : editor),
+          files_touched: ['app.py']}}
+    }
+    try {
+      const state = await forge(unit, {codex: adapter, claude: adapter})
+      assert.equal(state.error, undefined)
+      assert.equal(state.result.delivered, true)
+      const caught = checks.find(entry => entry.role === offender)
+      assert.match(caught.before, /app\.py:1: agent-added code comment/)
+      assert.equal(caught.after, '')
+      for (const stage of ['writer', 'editor']) {
+        assert.ok(claudeCommands(unit, stage, {base_sha: 'a', writer_sha: 'b'}).includes(commentCheckCommand(unit)))
+      }
+    } finally {
+      if (originalPython === undefined) delete process.env.STUDIO_FORGE_PYTHON
+      else process.env.STUDIO_FORGE_PYTHON = originalPython
+    }
   })
 }
 

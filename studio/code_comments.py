@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import tokenize
 
 try:
@@ -286,6 +287,30 @@ def check_trees(repo, base, target):
         ]))
 
 
+def check_working_tree(repo, base):
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()
+    with tempfile.TemporaryDirectory() as temporary:
+        objects = os.path.join(temporary, "objects")
+        os.mkdir(objects)
+        isolated = {
+            "GIT_INDEX_FILE": os.path.join(temporary, "index"),
+            "GIT_OBJECT_DIRECTORY": objects,
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.path.join(common, "objects"),
+        }
+        saved = {name: os.environ.get(name) for name in isolated}
+        os.environ.update(isolated)
+        try:
+            git(repo, "read-tree", "HEAD")
+            git(repo, "add", "-A")
+            check_trees(repo, base, git(repo, "write-tree").decode().strip())
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+
 def finalize(repo, base, branch, candidate):
     if candidate.get("delivered") is not False or candidate.get("pendingCommentCheck") is not True:
         raise ValueError("Expected a pending Forge result")
@@ -324,9 +349,12 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--tree")
     mode.add_argument("--finalize-branch")
+    mode.add_argument("--working-tree", action="store_true")
     args = parser.parse_args()
     if args.tree:
         check_trees(args.repo, args.base, args.tree)
+    elif args.working_tree:
+        check_working_tree(args.repo, args.base)
     else:
         print(json.dumps(finalize(args.repo, args.base, args.finalize_branch, json.load(sys.stdin))))
 
