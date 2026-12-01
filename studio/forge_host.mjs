@@ -190,6 +190,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   if (unit.roles.writer.runtime === unit.roles.editor.runtime || unit.editor_enabled === false) {
     throw Error('Forge requires an editor on the opposite runtime')
   }
+  let checkpoint = replay ? replay.writer?.writer_sha : unit.base_sha
+  if (replay && typeof checkpoint !== 'string') throw Error('Replayed writer handoff is missing its writer SHA')
   const cwd = unit.work_dir
   const git = (...args) => execFileSync('git', ['--literal-pathspecs', ...args],
     {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024})
@@ -211,7 +213,6 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   const output = '.studio/output/impl_loop/' + unit.unit_id + '/'
   const dir = join(cwd, output)
   const handoffPath = role => join(dir, 'impl--' + unit.unit_id + '--' + role + '.json')
-  let checkpoint = replay ? replay.writer.writer_sha : unit.base_sha
   function ensureLocation(expected = unit.branch) {
     if (branch() !== expected || head() !== checkpoint) throw Error('Branch or HEAD moved; preserving checkout')
   }
@@ -368,9 +369,9 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   }
   try {
     refuseUncheckedLoop()
-    ensureLocation(unit.starting_branch)
+    ensureLocation(replay ? unit.branch : unit.starting_branch)
     if (status().length) throw Error('dirty-tree: commit or stash existing changes before running Forge')
-    if (unit.starting_branch !== unit.branch) {
+    if (!replay && unit.starting_branch !== unit.branch) {
       const exists = git('branch', '--list', unit.branch).trim()
       if (exists && git('rev-parse', 'refs/heads/' + unit.branch).trim() !== checkpoint) {
         throw Error('Target branch has a different HEAD. Check it out first and repeat the plan so its spec and gate config are used.')
@@ -407,6 +408,18 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     }
     async function agent(prompt, options) {
       stage = options.label.split(':')[0]
+      if (replay && stage === 'writer') {
+        const handoff = handoffValue(replay.writer, options.schema)
+        const parent = git('rev-parse', 'HEAD^').trim()
+        if (handoff.unit_id !== unit.unit_id || handoff.stage !== 'writer' ||
+            handoff.base_sha !== unit.base_sha || unit.base_sha !== parent ||
+            handoff.writer_sha !== checkpoint || checkpoint !== head()) {
+          throw Error('Replayed writer handoff does not match this tree')
+        }
+        writer = handoff
+        saveJson(handoffPath('writer'), handoff)
+        return handoff
+      }
       const req = unit.roles[stage]
       const record = state.roles[stage]
       record.status = 'running'
@@ -479,24 +492,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       save()
       return handoff
     }
-    function replayWriter(options) {
-      stage = 'writer'
-      const handoff = handoffValue(replay.writer, options.schema)
-      const parent = git('rev-parse', 'HEAD^').trim()
-      if (handoff.unit_id !== unit.unit_id || handoff.stage !== 'writer' ||
-          handoff.base_sha !== unit.base_sha || unit.base_sha !== parent ||
-          handoff.writer_sha !== checkpoint || checkpoint !== head()) {
-        throw Error('Replayed writer handoff does not match this tree')
-      }
-      writer = handoff
-      saveJson(handoffPath('writer'), handoff)
-      return handoff
-    }
-    async function replayAgent(prompt, options) {
-      if (options.label.split(':')[0] === 'writer') return replayWriter(options)
-      return agent(prompt, options)
-    }
-    state.result = await runLoop(unit, {agent: replay ? replayAgent : agent, log: () => {}, phase: () => {}})
+    state.result = await runLoop(unit, {agent, log: () => {}, phase: () => {}})
     if (state.result.pendingCommentCheck) {
       state.result.pendingCommentCheck = false
       state.result.delivered = true

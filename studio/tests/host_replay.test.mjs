@@ -137,6 +137,8 @@ for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'c
   test('a ' + editorRuntime + ' replay hands the editor what a real run did, plus persistSession', async () => {
     const fixture = tree()
     const {cwd, git, unit} = fixture
+    unit.starting_branch = 'fixture-base'
+    git('branch', '-m', unit.starting_branch)
     unit.roles = {writer: {runtime: writerRuntime, model: null}, editor: {runtime: editorRuntime, model: 'editor-pin'}}
     const realCalls = []
     const real = await forge(unit, {claude: spy(realCalls, fixture)('claude'), codex: spy(realCalls, fixture)('codex')})
@@ -187,6 +189,18 @@ test('replay-editor runs a flagged editor with no writer executable on PATH and 
   assert.equal(calls.length, 1)
   assert.ok(!calls[0].includes('--no-session-persistence'))
   assert.equal(calls[0][calls[0].indexOf('--model') + 1], 'opus')
+})
+
+test('replay-editor rejects a missing writer handoff without blocking a retry', () => {
+  const fixture = tree()
+  const writer = writerCommit(fixture)
+  const {env, record} = replayEnvironment()
+  const run = input => runHost(['replay-editor'], input, {cwd: fixture.cwd, env})
+  assert.equal(run({unit: fixture.unit}).status, 1)
+  assert.deepEqual(records(record), [])
+  const retry = run({unit: fixture.unit, writer})
+  assert.equal(retry.status, 0, retry.stderr || retry.stdout)
+  assert.equal(records(record).length, 1)
 })
 
 for (const mismatch of ['writer_sha is not HEAD', 'both bases skip a commit', 'unit_id', 'stage']) {
