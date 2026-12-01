@@ -454,6 +454,9 @@ VOID_VARIANTS = {
     "a codex function call naming a sibling rollout": (
         "codex", lambda rows, places: codex_function_call(
             "exec", json.dumps({"cmd": sibling_rollout(places)}))(rows, places), None, "a tool input names "),
+    "a codex MCP call written with brackets": (
+        "codex", appended(codex_tool_call(lambda p: 'await tools["mcp__miro__board_list"]({})')), None,
+        "the editor called an MCP tool"),
     "a codex MCP call": (
         "codex", appended(codex_tool_call(lambda p: "await tools.mcp__miro__board_list({})")), None,
         "the editor called an MCP tool"),
@@ -733,7 +736,18 @@ def test_a_path_the_prompt_names_is_allowed_exactly_and_nothing_beside_it(checko
 TEMPLATE_STRING_COMMANDS = {
     "ends a template string": 'const cmds = [`pwd`,\n`ls -l "{path}"`\n]; await Promise.allSettled(cmds)',
     "ends the last template string in a list": 'const jobs = [`pwd`, `test -f "{path}"`]; await Promise.allSettled(jobs)',
+    "ends a bracketed argument list": 'const args = ["-l", "{path}"]; await tools.exec_command({{cmd: "ls " + args.join(" ")}})',
 }
+
+
+def test_a_closing_bracket_inside_the_quotes_is_part_of_a_different_file():
+    checkout = "/srv/Studio"
+    checker = f"{checkout}/studio/code_comments.py"
+    allowed = measurement.prompt_paths(f'Before you return, run python3 "{checker}".')
+    action = {"command": f'cat "{checker}]"'}
+    found = measurement.path_into_measurement(json.dumps(action), measurement.whole_paths(action),
+                                              [checkout], (), allowed)
+    assert found == (f"{checker}]", checkout)
 
 
 @pytest.mark.parametrize("shape", list(TEMPLATE_STRING_COMMANDS))

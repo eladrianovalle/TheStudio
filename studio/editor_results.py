@@ -129,7 +129,7 @@ QUOTED_PATH_IN_TEXT = re.compile(r"""(["'`])((?:~/|/)[^"'`\\\r\n]+)\\?\1""")
 PATH_START = re.compile(r"(?<![\w.~/-])(?=~/|/)")
 SPACED_PATH_IN_TEXT = re.compile(r"(?:~/|/)[^\n]{0,1024}")
 RESOLVING = re.compile(r"/\.|//")
-PATH_CLOSING_DELIMITERS = "`])}"
+SHELL_PUNCTUATION = "();<>|&`[]{}"
 
 
 def decoded_strings(value):
@@ -146,13 +146,13 @@ def decoded_strings(value):
 def whole_paths(value):
     for text in decoded_strings(value):
         words = [text]
-        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=SHELL_PUNCTUATION)
         lexer.whitespace_split = True
         try:
             words += list(lexer)
         except ValueError:
             pass
-        yield from (word.rstrip(PATH_CLOSING_DELIMITERS) for word in words if word.startswith(("/", "~/")))
+        yield from (word for word in words if word.startswith(("/", "~/")))
 
 
 def with_home_forms(paths):
@@ -319,7 +319,7 @@ CODEX_EVENTS = {"task_started", "task_complete", "token_count", "thread_settings
 CODEX_EVENT_ITEMS = {"UserMessage", "AgentMessage", "Reasoning", "CommandExecution", "FileChange"}
 CODEX_RESPONSE_ITEMS = {"additional_tools", "message", "reasoning", "custom_tool_call", "custom_tool_call_output",
                         "function_call", "function_call_output"}
-CODEX_MCP_CALL = re.compile(r"\bmcp__\w+?__\w+\s*\(")
+CODEX_MCP_CALL = re.compile(r"\bmcp__\w+?__\w+[\"'`]?\s*\]?\s*\(")
 CODEX_MESSAGE_BLOCKS = {"input_text", "output_text"}
 
 
