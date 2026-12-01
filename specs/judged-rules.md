@@ -480,8 +480,9 @@ They are tolerances, not rates, and the providers are never compared with each o
    an older baseline with an unruled row fails, naming that run. The current run's missed count is at
    most `max_missed` and its false alarms at most `max_false_alarms`.
 4. **Judge and link.** `judge` equals `studio/forge_loop.mjs::editorPrompt`, and the file has marks
-   for every provider if and only if the editor's `JUDGED` row names it, so setting the marks and
-   lowering `JUDGED_WITHOUT_MEASUREMENT_COUNT` are one commit.
+   for every provider if and only if the editor's `JUDGED` row names it, so the marks and the row's
+   results link land in one commit. The editor's row already counted as measured under the single
+   mark, so `JUDGED_WITHOUT_MEASUREMENT_COUNT` does not move.
 
 The gate reads only what was recorded, so it never needs either CLI or a sign-in. The assertions
 that need the rendered request skip where node is not installed; CI has node.
@@ -512,16 +513,13 @@ baseline is two of those. Beside the tokens is the person's time: about 8 ruling
 | Mandate | The loop's copy drifts from the debates' | The equality test fails |
 | Build | A case's tests are not green on today's Python, or a probe does not fail on its defect | The build stops and names the case; it is fixed or dropped, which moves the cases fingerprint |
 | Build | Shallow clone, or node not installed | The build exits 2 and says which is missing |
-| Runner | Launched unbuilt, or by name | `not_built`, no agent |
-| Runner | An agent dies, or a turn falls back to another model | The case is void; `record` writes nothing and names it; the run is launched again whole |
-| Runner | Many test commands at once collide on something outside their trees | Unchecked. Would show as editors reporting red tests on clean cases |
+| Launch | An editor's session fails, or reports a model the host did not observe | The case is void; `record` writes nothing and names it; the run is launched again whole |
+| Launch | Many test commands at once collide on something outside their trees | Unchecked. Would show as editors reporting red tests on clean cases |
 | Record | An editor's context or tool input names the main checkout, a worktree or Claude Code's session transcripts | The case is void; `record` writes nothing and names the path. A relative path or `$HOME` is not caught; Verification checks for it |
-| Record | An editor started outside the launch folder, or a Claude Code release stops printing the starting-folder line | The case is void; `record` names the folder it saw, or says the line is missing |
-| Record | An editor loaded other instruction files than the launch's (auto memory, a stray `CLAUDE.md`), or a release changes how they are printed | The case is void; `record` names the extra or missing files, or says there were none |
-| Record | An editor was shown a git status | The case is void; `record` says its context held `Current branch:` |
-| Record | An editor listed, searched or opened the runner | The case is void; `record` names the runner it saw |
-| Record | A run launched before the newest build is recorded after it | Its transcripts' prompts or start times do not match the manifest; every case is void, `record` writes nothing and says why |
-| Record | Claude Code changes where or how it writes the journal | `record` finds no journal matching the build and says what it looked for. Nothing can be recorded until it is fixed |
+| Record | An editor's saved session started outside its case tree | The case is void; `record` names the folder it saw |
+| Record | An instruction file the editor loaded mentions the measurement, or the saved session has no record of the instructions it loaded | The case is void; `record` names the file and phrase, or says the record is missing |
+| Record | A session older than the build, an extra user message, or a prompt or request digest that differs from the build's | The case is void; `record` writes nothing and says which |
+| Record | A CLI release writes a session entry the reader does not know | Every case holding it is void, naming the entry and the CLI version. Nothing is recorded until the reader learns the entry; the launched run is then recorded again with `record --run <id>` |
 | Scoring | Many rows need a ruling | The suite stays red until they are made; `rule` lets the user finish later |
 | Gate | A provider's mark names a run of the other provider, a run with no `provider`, the same run twice, or a baseline with an unruled row | The suite fails, naming the provider and, for an unruled row, the run |
 | Gate | The editor's prompt, permissions, exit gate or pin changes on a branch | The suite is red there, naming each provider whose fingerprint moved, until that provider is measured. `/forge` in this repository cannot pass its entry gate on that branch |
