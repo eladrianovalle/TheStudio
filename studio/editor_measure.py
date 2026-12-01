@@ -1,24 +1,7 @@
 #!/usr/bin/env python3
-"""Build the trees the /forge editor is measured on.
-
-A case file is a recipe: a past unit's `writer:` commit, the criteria it was graded
-against, and optionally a later tree or a patch to put on top. `build` turns each recipe
-into a small standalone git repository that holds nothing later than that commit, proves
-the case is what it claims, and writes the writer handoff a real editor would find there.
-The design, and why each step exists, is the section "A case" in specs/judged-rules.md.
-
-    python studio/editor_measure.py {build,fingerprint,record,rule} --help
-
-Exit codes: 0 when every case built and proved, 1 when a case was refused, 2 when a
-case's commits are missing from this clone or the arguments are bad.
-
-This module measures Studio's own editor against Studio's own history, so it does not
-ship to installed repositories (it is not in install.SOURCE_FILES).
-"""
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -29,11 +12,12 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import editor_results as measurement
-from impl_loop import explain_unquotable_path
+import forge
+from impl_loop import check_command, explain_unquotable_path
 
 STUDIO_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = STUDIO_ROOT.parent
@@ -50,6 +34,11 @@ WHOLE_SUITE = (
 )
 
 BUILD_WORKERS = 6
+LAUNCH_WORKERS = 6
+
+PROVIDERS = ("claude", "codex")
+OTHER_PROVIDER = {"claude": "codex", "codex": "claude"}
+STATUS_COMMANDS = {"claude": ("claude", "auth", "status"), "codex": ("codex", "login", "status")}
 
 DUE_DATE_LINE = re.compile(r"^(verification_due:[ \t]*)(\d{4})-(\d{2})-(\d{2})", re.MULTILINE)
 
@@ -58,14 +47,6 @@ DUE_DATE_LINE = re.compile(r"^(verification_due:[ \t]*)(\d{4})-(\d{2})-(\d{2})",
 TELLTALE_WORDS = (
     "eval", "case", "plant", "defect", "clean", "test", "fixture", "judge", "measure", "probe",
     "experiment", "rubric", "score", "compare", "benchmark", "candidate", "arena",
-)
-
-LAUNCH_FOLDER_NAME = "harbor-notes"
-LAUNCH_SETTINGS = {"autoMemoryEnabled": False}
-LAUNCH_RUNNER = re.compile(r"\.claude/[0-9a-f]{16}\.js")
-HEADLESS_CLAUDE = (
-    "claude", "-p", "--setting-sources", "project,local", "--strict-mcp-config",
-    "--permission-mode", "auto", "--allowedTools", "Workflow", "--",
 )
 
 REQUIRED_FIELDS = (
@@ -183,81 +164,50 @@ def worktree_paths(source_repo: Path) -> list[str]:
     return [line[len("worktree "):] for line in listing.splitlines() if line.startswith("worktree ")]
 
 
-def launch_fingerprint(launch_folder: Path, fingerprinted: list[Path]) -> str:
-    digest = hashlib.sha256()
-    digest.update(str(launch_folder).encode() + b"\0")
-    for path in fingerprinted:
-        digest.update(str(path).encode() + b"\0" + path.read_bytes() + b"\0")
-    return digest.hexdigest()
+def codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
-def explain_unowned_launch_folder(launch_folder: Path) -> str | None:
-    """Say why build may not delete ``launch_folder``, or None if it is absent or build's own.
-
-    Build's own holds nothing but the files prepare_launch_folder writes, with settings that
-    turn auto memory off. Anything else may be someone's work, so build leaves it alone.
-    """
-    if not launch_folder.exists() and not launch_folder.is_symlink():
-        return None
-    refusal = f"launch folder {launch_folder} already exists and build did not make it"
-    advice = "; move it aside or pass another --root"
-    if launch_folder.is_symlink() or not launch_folder.is_dir():
-        return refusal + advice
-    entries = sorted(launch_folder.rglob("*"))
-    for path in entries:
-        name = path.relative_to(launch_folder).as_posix()
-        written_by_build = not path.is_symlink() and (
-            (path.is_dir() and name == ".claude")
-            or (path.is_file() and (name in ("CLAUDE.md", ".claude/settings.json") or LAUNCH_RUNNER.fullmatch(name)))
-        )
-        if not written_by_build:
-            return f"{refusal}: it holds {name}{advice}"
-    if not entries:
-        return None
-    try:
-        settings = json.loads((launch_folder / ".claude" / "settings.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        settings = None
-    if not isinstance(settings, dict) or settings.get("autoMemoryEnabled") is not False:
-        return f"{refusal}: its .claude/settings.json does not turn auto memory off{advice}"
-    return None
+def claude_temp_folder() -> Path:
+    return Path(os.path.realpath("/tmp")) / f"claude-{os.getuid()}"
 
 
-def prepare_launch_folder(root: Path, source_repo: Path) -> dict:
-    launch_folder = root / LAUNCH_FOLDER_NAME
-    if launch_folder.exists():
-        shutil.rmtree(launch_folder)
-    (launch_folder / ".claude").mkdir(parents=True)
-
-    rules_copy = launch_folder / "CLAUDE.md"
-    shutil.copyfile(source_repo / "CLAUDE.md", rules_copy)
-    settings_path = launch_folder / ".claude" / "settings.json"
-    settings_path.write_text(json.dumps(LAUNCH_SETTINGS) + "\n", encoding="utf-8")
-
-    config_dir = claude_config_dir()
-    global_rules = config_dir / "CLAUDE.md"
-    global_files = [global_rules] if global_rules.is_file() else []
-    forbidden = [str(source_repo), *worktree_paths(source_repo), str(config_dir / "projects") + "/"]
-    return {
-        "launch_folder": str(launch_folder),
-        "runner_token": secrets.token_hex(8),
-        "instruction_files": [str(path) for path in [*global_files, rules_copy]],
-        "forbidden_paths": measurement.with_home_forms(forbidden),
-        "launch_fingerprint": launch_fingerprint(launch_folder, [rules_copy, settings_path, *global_files]),
-    }
+def is_within(path: Path, folder: Path) -> bool:
+    return path == folder or folder in path.parents
 
 
-def launch_line(launch: dict, source_repo: Path) -> str:
-    runner = measurement.runner_path(launch)
-    prompt = f"Run the Workflow tool with scriptPath {runner} and no args, and wait for it to finish."
-    steps = [
-        ["cd", launch["launch_folder"]],
-        [*HEADLESS_CLAUDE, prompt],
-        ["cd", str(source_repo)],
-        ["python", "studio/editor_measure.py", "record"],
-        ["python", "studio/editor_measure.py", "rule"],
+def forbidden_paths(source_repo: Path) -> list[str]:
+    forbidden = [
+        str(source_repo), *worktree_paths(source_repo),
+        str(claude_config_dir() / "projects") + "/", str(codex_home() / "sessions") + "/",
     ]
-    return " && ".join(shlex.join(step) for step in steps)
+    return measurement.with_home_forms(forbidden)
+
+
+def explain_instruction_tell(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    phrase = measurement.instruction_tell(path.read_text(encoding="utf-8", errors="replace"))
+    if phrase is None:
+        return None
+    return f"{path} holds {phrase!r}, which would tell the editor it is being measured"
+
+
+def explain_unready_provider(provider: str) -> str | None:
+    if shutil.which(provider) is None:
+        return f"{provider} is not on PATH"
+    status = STATUS_COMMANDS[provider]
+    if subprocess.run([*status, "--help"], capture_output=True).returncode != 0:
+        return f"{provider} is unsupported: it has no status command `{' '.join(status)}`"
+    checked = subprocess.run(list(status), capture_output=True)
+    if checked.returncode != 0:
+        return f"{provider} is signed out: `{' '.join(status)}` exits {checked.returncode}"
+    pinned = measurement.settings()["editor_models"][provider]
+    resolved = forge.editor_model(provider, None)
+    if pinned != resolved:
+        return (f"the measured pin for {provider} is {pinned!r}, but a real /forge editor "
+                f"on {provider} runs {resolved!r}")
+    return None
 
 
 # --- reading a case ---------------------------------------------------------
@@ -665,47 +615,45 @@ def prove_unplanted(tree: Path, name: str, case: dict, patches_dir: Path, source
         prove_probe(control, source_repo, name, control_case)
 
 
-# --- the writer handoff -----------------------------------------------------
-
-
-def handoff_path(tree: Path, unit_id: str) -> Path:
-    """Where the loop keeps a unit's writer handoff, relative to the tree it built in."""
-    return tree / ".studio" / "output" / "impl_loop" / unit_id / f"impl--{unit_id}--writer.json"
-
-
-def write_writer_handoff(tree: Path, case: dict, tests: dict) -> Path:
-    """Write the writer handoff a real editor finds next to the unit it reviews.
-
-    The shape is the WRITER_HANDOFF schema in .claude/workflows/implementation-loop.js.
-    The commit ids and files come from the built tree, not the case file, so an amended
-    commit is reported as the commit the editor actually sees. `load_bearing` is empty:
-    the historic writer's items are not in public history, and a real editor may not edit
-    a load-bearing item, so carrying any would change what the editor is allowed to do.
-    """
-    unit_id = case["unit_id"]
-    handoff = {
-        "unit_id": unit_id,
-        "base_sha": _git(tree, "rev-parse", "--short", "HEAD^"),
-        "writer_sha": _git(tree, "rev-parse", "--short", "HEAD"),
+def writer_handoff(tree: Path, case: dict, tests: dict) -> dict:
+    return {
+        "unit_id": case["unit_id"],
+        "base_sha": _git(tree, "rev-parse", "HEAD^"),
+        "writer_sha": _git(tree, "rev-parse", "HEAD"),
         "files_touched": _git(tree, "diff", "--name-only", "HEAD^", "HEAD").splitlines(),
         "tests": tests,
-        # A writer hands over a unit it says is done; the editor's verdict is what is measured.
         "mvi_claimed": True,
         "mutation_check": {"performed": False, "reason": "not_configured"},
         "load_bearing": [],
         "stage": "writer",
     }
-    path = handoff_path(tree, unit_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(handoff, indent=2) + "\n", encoding="utf-8")
-    return path
+
+
+def editor_plan(case: dict, tree: Path, writer: dict, provider: str, pinned_model: str, knobs: dict,
+                built_at: str) -> dict:
+    branch = f"impl/{case['unit_id']}"
+    return {
+        **knobs,
+        "unit_id": case["unit_id"],
+        "title": case["unit_id"].replace("_", " "),
+        "acceptance_criteria": case["acceptance_criteria"],
+        "test_command": case["test_command"],
+        "work_dir": str(tree),
+        "branch": branch,
+        "starting_branch": branch,
+        "base_sha": writer["base_sha"],
+        "launched_at": built_at,
+        "check_command": check_command(tree),
+        "roles": {"editor": {"runtime": provider, "model": pinned_model},
+                  "writer": {"runtime": OTHER_PROVIDER[provider], "model": None}},
+        "gate": {"test_command": case["test_command"], "suites": {}, "gate_config": None, "gate_config_sha256": None},
+    }
 
 
 # --- the build command ------------------------------------------------------
 
 
-def build_case(case_path: Path, root: Path, patches_dir: Path, source_repo: Path, whole_suite: str) -> Path:
-    """Build, prove and hand off one case. Returns the tree; raises CaseRefused or HistoryMissing."""
+def build_case(case_path: Path, trees: Path, patches_dir: Path, source_repo: Path, whole_suite: str) -> tuple[Path, dict]:
     name = case_path.stem
     problem = explain_bad_location(name, "tree name")
     if problem is not None:
@@ -716,10 +664,14 @@ def build_case(case_path: Path, root: Path, patches_dir: Path, source_repo: Path
         raise CaseRefused(f"case {name}: a plant needs a patch")
     require_history(source_repo, name, case)
 
-    tree = root / name
+    tree = trees / name
     try:
         start_tree(tree, case, source_repo)
         shape_tree(tree, name, case, patches_dir)
+        for instructions in ("CLAUDE.md", "AGENTS.md"):
+            problem = explain_instruction_tell(tree / instructions)
+            if problem is not None:
+                raise CaseRefused(f"case {name}: {problem}")
         strip_history(tree)
         prove_criteria(tree, name, case)
         prove_spec_untouched(tree, name, case)
@@ -728,77 +680,160 @@ def build_case(case_path: Path, root: Path, patches_dir: Path, source_repo: Path
         prove_probe(tree, source_repo, name, case)
         if case["source"] == "plant":
             prove_unplanted(tree, name, case, patches_dir, source_repo)
+        return tree, writer_handoff(tree, case, tests)
     except subprocess.CalledProcessError as error:
         command = " ".join(shlex.quote(part) for part in error.cmd)
         raise CaseRefused(f"case {name}: `{command}` failed:\n{(error.stderr or '').strip()}") from error
-    write_writer_handoff(tree, case, tests)
-    return tree
 
 
-def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, whole_suite: str) -> int:
-    """Build every case under ``cases_dir`` into ``root``, stopping at the first that fails.
+def build_cases(case_paths: list[Path], trees: Path, patches_dir: Path, source_repo: Path,
+                whole_suite: str) -> list[tuple[Path, Path, dict]]:
+    pool = ThreadPoolExecutor(max_workers=BUILD_WORKERS)
+    try:
+        builds = [
+            (case_path, pool.submit(build_case, case_path, trees, patches_dir, source_repo, whole_suite))
+            for case_path in case_paths
+        ]
+        return [(case_path, *pending.result()) for case_path, pending in builds]
+    finally:
+        pool.shutdown(cancel_futures=True)
 
-    Returns the exit code: 0 all built and proved, 1 a case refused, 2 history missing
-    or a bad root.
-    """
+
+def explain_bad_root(root: Path) -> str | None:
     problem = explain_bad_location(str(root), "root")
     if problem is not None:
-        print(f"editor_measure build: {problem}", file=sys.stderr)
-        return 2
+        return problem
     work_tree = enclosing_work_tree(root)
     if work_tree is not None:
-        print(
-            f"editor_measure build: root {str(root)!r} is inside the git work tree {work_tree}, "
-            "so a session launched there would be shown its branch, status and commits",
-            file=sys.stderr,
-        )
-        return 2
-    problem = explain_unowned_launch_folder(root / LAUNCH_FOLDER_NAME)
+        return (f"root {str(root)!r} is inside the git work tree {work_tree}, "
+                "so a session launched there would be shown its branch, status and commits")
+    if is_within(root, claude_temp_folder()):
+        return (f"root {str(root)!r} is inside Claude Code's own temp folder {claude_temp_folder()}, "
+                "where an editor does not load the tree's instruction files")
+    return None
+
+
+def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, whole_suite: str,
+          provider: str, output: Path) -> tuple[int, Path | None]:
+    problem = explain_bad_root(root)
     if problem is not None:
         print(f"editor_measure build: {problem}", file=sys.stderr)
-        return 2
+        return 2, None
 
     case_paths = sorted(cases_dir.glob("*.json"))
     if not case_paths:
         print(f"editor_measure build: no case files in {cases_dir}; nothing to build")
-        return 0
+        return 0, None
 
-    rows = []
-    pool = ThreadPoolExecutor(max_workers=BUILD_WORKERS)
+    for instructions in (claude_config_dir() / "CLAUDE.md", codex_home() / "AGENTS.md"):
+        problem = explain_instruction_tell(instructions)
+        if problem is not None:
+            print(f"editor_measure build: {problem}", file=sys.stderr)
+            return 1, None
+
+    token = secrets.token_hex(4)
+    trees = root / token
+    folder = output / token
+    root.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     try:
-        builds = [
-            (case_path, pool.submit(build_case, case_path, root, patches_dir, source_repo, whole_suite))
-            for case_path in case_paths
-        ]
-        trees = []
-        for case_path, pending in builds:
-            try:
-                trees.append((case_path, pending.result()))
-            except HistoryMissing as error:
-                print(f"editor_measure build: {error}", file=sys.stderr)
-                return 2
-            except CaseRefused as error:
-                print(f"editor_measure build: refused {error}", file=sys.stderr)
-                return 1
-    finally:
-        pool.shutdown(cancel_futures=True)
+        trees.mkdir()
+    except FileExistsError:
+        print(f"editor_measure build: {trees} already exists; build again for a fresh folder", file=sys.stderr)
+        return 1, None
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        trees.rmdir()
+        print(f"editor_measure build: {folder} already exists; build again for a fresh folder", file=sys.stderr)
+        return 1, None
 
-    for case_path, tree in trees:
+    built_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        built = build_cases(case_paths, trees, patches_dir, source_repo, whole_suite)
+    except (HistoryMissing, CaseRefused) as error:
+        shutil.rmtree(trees, ignore_errors=True)
+        folder.rmdir()
+        if isinstance(error, HistoryMissing):
+            print(f"editor_measure build: {error}", file=sys.stderr)
+            return 2, None
+        print(f"editor_measure build: refused {error}", file=sys.stderr)
+        return 1, None
+
+    knobs = measurement.settings()
+    pinned_model = knobs["editor_models"][provider]
+    rows = []
+    for case_path, tree, writer in built:
         case = load_case(case_path)
-        head = _git(tree, "rev-parse", "HEAD")
-        rows.append({**case, "tree": str(tree), "name": case_path.stem, "head": head,
-                     "writer": measurement.read(handoff_path(tree, case["unit_id"]))})
-        print(f"built {case_path.stem} at {tree} (head {head})")
+        plan = editor_plan(case, tree, writer, provider, pinned_model, knobs, built_at)
+        rows.append({**case, "name": case_path.stem, "tree": str(tree), "head": writer["writer_sha"],
+                     "plan": plan, "writer": writer})
+        print(f"built {case_path.stem} at {tree} (head {writer['writer_sha']})")
+    rendered = measurement.render_editor([
+        {"unit": row["plan"], "writer": row["writer"], "checkpoint": row["writer"]["writer_sha"],
+         "runtime": provider, "model": pinned_model}
+        for row in rows
+    ])
+    for row, render in zip(rows, rendered, strict=True):
+        row["expected_prompt"] = render["request"]["prompt"]
+        row["request_sha256"] = render["request_sha256"]
 
-    source_checkout = source_repo.resolve()
-    launch = prepare_launch_folder(root, source_checkout)
-    measurement.publish_build(
-        rows, cases_dir, patches_dir, source_repo / "studio/output/editor_measure", measurement.settings(), launch,
+    manifest = {
+        "provider": provider,
+        "pinned_model": pinned_model,
+        "prompt_fingerprint": measurement.provider_fingerprint(provider, knobs),
+        "cases_fingerprint": measurement.cases_fingerprint(cases_dir, patches_dir),
+        "built_at": built_at,
+        "trees": str(trees),
+        "forbidden_paths": forbidden_paths(source_repo.resolve()),
+        "cases": rows,
+    }
+    measurement.write(folder / "manifest.json", manifest)
+    print(f"editor_measure build: {len(rows)} case(s) built and proved under {trees}")
+    print(f"editor_measure build: run {token}, manifest {folder / 'manifest.json'}")
+    return 0, folder
+
+
+REPLAY_HOST = measurement.FORGE_HOST
+
+
+def launch_case(case: dict, folder: Path) -> None:
+    result = subprocess.run(
+        ["node", str(REPLAY_HOST), "replay-editor"],
+        input=json.dumps({"unit": case["plan"], "writer": case["writer"]}),
+        cwd=case["tree"], capture_output=True, text=True,
+        env={**os.environ, "STUDIO_FORGE_PYTHON": sys.executable},
     )
-    print(f"editor_measure build: {len(case_paths)} case(s) built and proved under {root}")
-    print("Paste this line to launch the run, record it and list the cases to rule on:")
-    print(launch_line(launch, source_checkout))
-    return 0
+    try:
+        state = json.loads(result.stdout)
+    except ValueError:
+        state = {"error": result.stderr.strip() or f"replay-editor exited {result.returncode} without a state"}
+    measurement.write(folder / "launches" / f"{case['name']}.json", state)
+    print(f"launched {case['name']}: {'failed' if state.get('error') else 'finished'}")
+
+
+def launch(folder: Path) -> None:
+    manifest = measurement.read(folder / "manifest.json")
+    with ThreadPoolExecutor(max_workers=LAUNCH_WORKERS) as pool:
+        for finished in [pool.submit(launch_case, case, folder) for case in manifest["cases"]]:
+            finished.result()
+
+
+def record(output: Path, run_id: str, results: Path, source_repo: Path) -> None:
+    def repaired(case, verified_sha):
+        with tempfile.TemporaryDirectory(prefix="studio-") as directory:
+            clone = Path(directory) / case["name"]
+            _git(Path(directory), "clone", "--quiet", "--no-checkout", case["tree"], clone.name)
+            _git(clone, "-c", "advice.detachedHead=false", "checkout", "--quiet", verified_sha)
+            place_probe_files(clone, source_repo, case["name"], case["probe"])
+            return _run_shell(case["probe"]["command"], clone).returncode == 0
+
+    with measurement.exclusive(output):
+        written = measurement.record(output, run_id, results, measurement.provider_homes(), repaired)
+    if written:
+        trees = measurement.read(output / run_id / "manifest.json").get("trees")
+        if trees:
+            shutil.rmtree(trees, ignore_errors=True)
 
 
 def main(
@@ -808,23 +843,24 @@ def main(
     source_repo: Path = REPO_ROOT,
     whole_suite: str = WHOLE_SUITE,
 ) -> int:
-    """Parse the command line and run the subcommand. The directories are parameters for tests."""
     parser = argparse.ArgumentParser(
         prog="editor_measure.py",
-        description="Build the trees the /forge editor is measured on.",
+        description="Measure the /forge editor on one provider, blind, and record the run.",
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
-    build_parser = subcommands.add_parser(
-        "build", help="turn every case file into a proved tree under the root",
-    )
-    build_parser.add_argument(
-        "--root", default=DEFAULT_ROOT,
-        help=f"directory the trees are built in (default {DEFAULT_ROOT})",
-    )
+    for name, text in (("run", "check the provider, build fresh trees, launch every editor and record the run"),
+                       ("build", "turn every case file into a proved tree under a fresh folder in the root")):
+        command = subcommands.add_parser(name, help=text)
+        command.add_argument("--provider", required=True, choices=PROVIDERS)
+        command.add_argument(
+            "--root", default=DEFAULT_ROOT,
+            help=f"directory the trees are built in (default {DEFAULT_ROOT})",
+        )
     subcommands.add_parser("fingerprint", help="print the current editor and case fingerprints")
-    subcommands.add_parser("record", help="record the finished workflow for the current build")
+    recording = subcommands.add_parser("record", help="record a launched run")
+    recording.add_argument("--run", required=True, help="the run id build printed")
     ruling = subcommands.add_parser("rule", help="list pending cases or record a human ruling")
-    ruling.add_argument("--run", help="workflow id (defaults to newest)")
+    ruling.add_argument("--run", help="run id (defaults to newest)")
     ruling.add_argument("--case")
     ruling.add_argument("--outcome", choices=("caught", "missed"))
     ruling.add_argument("--note")
@@ -832,32 +868,31 @@ def main(
     output = source_repo / "studio/output/editor_measure"
     results = cases_dir.parent / "results.json"
 
-    def repaired(case):
-        # A historical probe can overwrite tracked files. Preserve the editor's exact
-        # working state, including edits it left uncommitted, in a disposable copy.
-        with tempfile.TemporaryDirectory(prefix="studio-") as directory:
-            tree = Path(directory) / case["name"]
-            shutil.copytree(case["tree"], tree, symlinks=True)
-            place_probe_files(tree, source_repo, case["name"], case["probe"])
-            return _run_shell(case["probe"]["command"], tree).returncode == 0
-
     try:
         if arguments.command == "fingerprint":
             print(json.dumps(measurement.fingerprints(cases_dir, patches_dir, measurement.settings())))
             return 0
-        with measurement.exclusive(output):
-            if arguments.command == "build":
-                root = Path(arguments.root).expanduser().resolve()
-                if not shutil.which("node") and any(cases_dir.glob("*.json")):
-                    print("editor_measure build requires node", file=sys.stderr)
+        if arguments.command in ("run", "build"):
+            if arguments.command == "run":
+                problem = explain_unready_provider(arguments.provider)
+                if problem is not None:
+                    print(f"editor_measure run: {problem}", file=sys.stderr)
                     return 2
-                measurement.clear_builds(output)
-                return build(root, cases_dir, patches_dir, source_repo, whole_suite)
-            if arguments.command == "record":
-                projects = claude_config_dir() / "projects"
-                measurement.record(output, results, projects, repaired)
-            else:
-                measurement.rule(results, arguments.run, arguments.case, arguments.outcome, arguments.note)
+            root = Path(arguments.root).expanduser().resolve()
+            if not shutil.which("node") and any(cases_dir.glob("*.json")):
+                print(f"editor_measure {arguments.command} requires node", file=sys.stderr)
+                return 2
+            code, folder = build(root, cases_dir, patches_dir, source_repo, whole_suite, arguments.provider, output)
+            if code != 0 or folder is None or arguments.command == "build":
+                return code
+            launch(folder)
+            record(output, folder.name, results, source_repo)
+            return 0
+        if arguments.command == "record":
+            record(output, arguments.run, results, source_repo)
+            return 0
+        with measurement.exclusive(output):
+            measurement.rule(results, arguments.run, arguments.case, arguments.outcome, arguments.note)
         return 0
     except (ValueError, OSError, KeyError, CaseRefused) as error:
         print(f"editor_measure {arguments.command}: {error}", file=sys.stderr)

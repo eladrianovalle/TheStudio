@@ -16,13 +16,7 @@ if (process.argv[2] === 'render') {
     model: loadConst(source, 'EDITOR_MODEL'),
     gate_source: gateNames.map(name => declarationSource(script, name, source)),
   }
-} else if (process.argv[2] === 'gate') {
-  const [unconfirmedCriteria, passesExitGate] = gateNames.map(name => loadFunction(source, name))
-  output = input.map(({ criteria, editor }) => {
-    const unconfirmed = unconfirmedCriteria(criteria, editor.criteria_verdicts || [])
-    return { unconfirmed, passed: passesExitGate(editor, unconfirmed) }
-  })
 } else {
-  throw new Error('Expected render or gate')
+  throw new Error('Expected render')
 }
 console.log(JSON.stringify(output))
