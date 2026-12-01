@@ -39,8 +39,10 @@ defects it caught and how many clean units it wrongly failed. From then on, chan
 prompt turns Studio's test suite red until the editor has been measured again.
 
 To make that measurement mean something, two things about the real editor become fixed: its whole
-prompt is one piece of text in one file, and it runs on a pinned model. `specs/blind-measurement.md`
-pins that model per provider and measures the editor on Claude and on Codex.
+prompt is one piece of text in one file, and it runs on a pinned model. The build plan below
+describes the original Claude workflow. Portable Forge reads each provider's pin from `[editor]`
+in `implementation_loop.toml` unless `--editor-model` overrides it. `specs/blind-measurement.md`
+describes how to measure the editor on Claude and on Codex.
 
 ## Architecture at a Glance
 
@@ -535,9 +537,8 @@ portable host and each provider's saved sessions. The enforcement-layer spec's
   that say whether its passes were earned. Planted defects top the set up.
 - **A test fails until the editor is re-measured** after a prompt change, at the real cost.
 - **The editor's model is pinned,** in real runs and in every measurement, so the numbers describe
-  the editor that actually runs. `specs/blind-measurement.md` pins it per provider from `[editor]`
-  in `implementation_loop.toml` (`claude_model = "opus"`, `codex_model = "gpt-6.2-sol"`) unless
-  `--editor-model` overrides it. The full case set followed from the cheaper model.
+  the editor that actually runs. The provider defaults are `claude_model = "opus"` and
+  `codex_model = "gpt-6.2-sol"`. The full case set followed from the cheaper model.
 - **The mandate is text in the loop script,** held equal to the debates' copy by a test. An agent
   retyping 450 words on every run would alter them.
 - **Measure first, set the mark after,** from two baseline runs, so the mark's slack is the spread

@@ -319,16 +319,12 @@ def test_plan_resolves_role_overrides_independently(project, selection, writer_r
     }
 
 
-@pytest.mark.parametrize(('selection', 'editor_runtime', 'pinned'), [
-    (['--editor-runtime', 'claude'], 'claude', 'opus'),
-    (['--editor-runtime', 'codex'], 'codex', 'gpt-6.2-sol'),
-])
-def test_plan_pins_the_editor_to_its_runtime_model_and_leaves_the_writer_unpinned(project, selection,
-                                                                                  editor_runtime, pinned):
+@pytest.mark.parametrize('editor_runtime', ['claude', 'codex'])
+def test_plan_pins_the_editor_to_its_runtime_model_and_leaves_the_writer_unpinned(project, editor_runtime):
+    selection = ['--editor-runtime', editor_runtime]
     plan = json.loads(cli(project, 'Build a demo', '--plan', *selection).stdout)
     assert plan['editor_models'] == {'claude': 'opus', 'codex': 'gpt-6.2-sol'}
     assert plan['roles']['editor'] == {'runtime': editor_runtime, 'model': plan['editor_models'][editor_runtime]}
-    assert plan['roles']['editor']['model'] == pinned
     assert plan['roles']['writer']['model'] is None
     overridden = json.loads(cli(project, 'Build a demo', '--plan', '--editor-model', 'X', *selection).stdout)
     assert overridden['roles']['editor'] == {'runtime': editor_runtime, 'model': 'X'}
@@ -338,7 +334,6 @@ def test_plan_pins_the_editor_to_its_runtime_model_and_leaves_the_writer_unpinne
 def test_plan_reads_the_editor_pin_from_the_project_config(project):
     (project / '.studio/implementation_loop.toml').write_text(
         '[gate]\ntest_command="true"\n[editor]\ncodex_model="gpt-project"\n')
-    command(project, 'git', 'commit', '-qam', 'pin codex', check=True)
     for runtime, pinned in (('codex', 'gpt-project'), ('claude', 'opus')):
         plan = json.loads(cli(project, 'Build a demo', '--plan', '--editor-runtime', runtime).stdout)
         assert plan['roles']['editor']['model'] == pinned == plan['editor_models'][runtime]
@@ -450,13 +445,16 @@ send("result", subtype="success", is_error=False, result=secret, permission_deni
 
 
 CODEX_FORGE_FIXTURE = r'''
-import json, pathlib, subprocess, sys, uuid
+import json, os, pathlib, subprocess, sys, uuid
 
 def send(message):
     print(json.dumps(message), flush=True)
 
 thread = str(uuid.uuid4())
 for line in sys.stdin:
+    if "CODEX_STUB_LOG" in os.environ:
+        with open(os.environ["CODEX_STUB_LOG"], "a") as log:
+            log.write(line)
     msg = json.loads(line)
     if msg.get("id") == 1:
         send({"id": 1, "result": {}})
@@ -612,30 +610,11 @@ def test_claude_editor_failure_preserves_writer_checkpoint(project, mixed_clis, 
     assert (project / 'hello.txt').read_text() == 'demo'
 
 
-CODEX_RECORDING_PREFIX = r'''
-import os, sys
-
-class Recorder:
-    def __init__(self, stream):
-        self.stream = stream
-
-    def __iter__(self):
-        for line in self.stream:
-            with open(os.environ["CODEX_STUB_LOG"], "a") as log:
-                log.write(line)
-            yield line
-
-sys.stdin = Recorder(sys.stdin)
-'''
-
-
 def test_a_default_codex_editor_starts_its_thread_on_the_pinned_model(project, mixed_clis, monkeypatch, tmp_path_factory):
-    binaries = Path(os.environ['PATH'])
-    (binaries / 'codex').write_text(f'#!{sys.executable}\n' + CODEX_RECORDING_PREFIX + CODEX_FORGE_FIXTURE)
     codex_home = tmp_path_factory.mktemp('codex-home')
     config = codex_home / 'config.toml'
     config.write_bytes(b'model = "gpt-interactive-default"\n')
-    log = tmp_path_factory.mktemp('codex-log') / 'messages.jsonl'
+    log = codex_home / 'messages.jsonl'
     monkeypatch.setenv('CODEX_HOME', str(codex_home))
     monkeypatch.setenv('CODEX_STUB_LOG', str(log))
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')

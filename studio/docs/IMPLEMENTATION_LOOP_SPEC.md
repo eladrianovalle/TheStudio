@@ -217,12 +217,11 @@ shallow-merges over (mirrors `persona_overrides.py` and `role_overrides.py`).
   loop script prints it into the editor's prompt in full (`editorMandate()` in
   `implementation-loop.js`), so the editor reads no file to find it. Those are the lines of
   `CONTRARIAN_MANDATE` that come before its FINDING-block format, which the editor has nowhere to
-  put, and a test fails if the two copies differ by one character. The editor's model is pinned per
-  provider by `[editor]` in `implementation_loop.toml` — `claude_model` when Claude edits,
-  `codex_model` when Codex edits — unless `--editor-model` overrides it, whatever model the session
-  or Codex's own config picks. `forge.editor_model` is the one place that resolves it. The writer's
-  model is untouched: it is `--writer-model` or the runtime's own default. With one code-specific bound, **behavior preservation**: the
-  editor may restructure and delete freely *as long as tests stay green*, and may not touch a
+  put, and a test fails if the two copies differ by one character. `forge.editor_model` reads the
+  selected provider's pin from `[editor]` in `implementation_loop.toml` unless `--editor-model`
+  overrides it. The writer uses its runtime's default unless `--writer-model` is supplied.
+  **Behavior preservation** lets the editor restructure and delete freely *as long as tests stay
+  green*. The editor may not touch a
   `load_bearing` item without escalating. The editor also renders the authoritative `mvi_verdict`
   at the exit gate, which can overturn the writer's claim. When the unit carries acceptance
   criteria, it grades each one first — `pass`, `fail`, or `unverifiable`, with the evidence it
@@ -308,8 +307,8 @@ observe_command = ""             # optional: the repo's command that captures th
 mandate = "contrarian"        # reuse CONTRARIAN_MANDATE; "off" disables the editor pass
 read_scope = "touched+importers"  # bound the editor's reads: diff + files_touched + direct importers
 output_budget = 400           # word cap on the editor's rationale (matches scope output budgets)
-claude_model = "opus"         # the editor's model when Claude edits
-codex_model = "gpt-6.2-sol"   # the editor's model when Codex edits
+claude_model = "opus"
+codex_model = "gpt-6.2-sol"
 ```
 
 **Declaring a pack adds a static check.** `/forge` reads the knobs through `impl_loop.load_knobs()`,
