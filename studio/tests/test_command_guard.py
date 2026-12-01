@@ -624,6 +624,8 @@ SWITCHING_COMMANDS = [
     "git switch other",
     "git checkout other",
     "git checkout -b brand-new",
+    "git checkout -bbrand-new",
+    "git checkout -Bbrand-new",
     "git checkout --detach",
     "git checkout -",
 ]
@@ -706,6 +708,19 @@ def test_the_branch_lock_follows_git_dash_c_and_cd(forge_tree, tmp_path):
     assert denial_reason(f"cd {tree} && git checkout other", tmp_path).startswith(
         "Studio guard (forge-branch-lock): "
     )
+
+
+def test_a_straight_cd_chain_out_of_the_forge_tree_is_judged_where_it_lands(forge_tree, tmp_path):
+    tree = forge_tree["tree"]
+    sibling = tmp_path / "sibling"
+    git(tree.parent / "main", "worktree", "add", "-q", "-b", "sibling", str(sibling))
+
+    assert_silent(f"cd {sibling} && git switch -c safe2", tree)
+    assert_silent(f"cd {sibling} && git push", tree)
+    assert denial_reason(f"cd {sibling} && cd - && git switch other", tree).startswith(
+        "Studio guard (forge-branch-lock): "
+    )
+    assert denial_reason(f"cd {sibling}; git switch other", tree).startswith("Studio guard (forge-branch-lock): ")
 
 
 def test_the_branch_lock_denies_checkout_that_would_create_a_tracking_branch(forge_tree):

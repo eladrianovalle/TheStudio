@@ -189,12 +189,17 @@ def guarded_commands(text: str, cwd: str) -> list[FoundCommand]:
             if destinations:
                 reached = [joined_directory(directory, destinations[0]) for directory in directories]
                 directories = list(dict.fromkeys(directories + reached))[: MAXIMUM_DIRECTORIES + 1]
-                last_directory = joined_directory(last_directory, destinations[0])
+            followable = destinations and not any(character in destinations[0] for character in "$`")
+            last_directory = (
+                joined_directory(last_directory, destinations[0])
+                if followable and last_directory is not None
+                else None
+            )
             continue
+        candidates = [last_directory] if straight_chain and last_directory is not None else directories
         if words[0] == "git":
-            found.append(FoundCommand("git", directories, words[1:]))
+            found.append(FoundCommand("git", candidates, words[1:]))
         if words[:3] == ["gh", "pr", "create"]:
-            candidates = [last_directory] if straight_chain else directories
             found.append(FoundCommand("gh", candidates, words[3:]))
     return found
 
@@ -404,7 +409,15 @@ def switches_branch(directory: str, verb_and_arguments: list[str]) -> bool:
         if separator + 1 < len(arguments):
             return False
         arguments = arguments[:separator]
-    options = {word.split("=", 1)[0] for word in arguments if word.startswith("-")}
+    options = set()
+    for word in arguments:
+        if word.startswith("--"):
+            options.add(word.split("=", 1)[0])
+        elif word.startswith("-"):
+            for character in word[1:]:
+                options.add("-" + character)
+                if character in "bB":
+                    break
     if options & RESTORING_CHECKOUT_OPTIONS:
         return False
     if options & SWITCHING_CHECKOUT_OPTIONS:
