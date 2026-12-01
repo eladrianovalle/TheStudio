@@ -314,7 +314,8 @@ export async function forge(unit, runtimes = adapters) {
       throw Error('unreadable-record: ' + loopRecord + ' is there but cannot be read as a /forge loop record. ' +
         'A /forge run may still be holding this tree, so nothing was launched. Once no /forge run is using it, remove it and run Forge again.')
     }
-    if (record.checked_at === null) {
+    const thisLaunch = record.unit_id === unit.unit_id && record.started_at === unit.launched_at
+    if (record.checked_at === null && !thisLaunch) {
       throw Error('unchecked-loop: the /forge run of ' + record.unit_id + ' on ' + record.branch + ', started ' +
         record.started_at + ', was never checked. Check it before launching another:\n\n    ' + unit.check_command)
     }

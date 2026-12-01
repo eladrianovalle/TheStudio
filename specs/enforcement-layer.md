@@ -272,8 +272,10 @@ and goes away with the worktree.
 | `checked_at` | `null` until a check runs and finds problems |
 | `problems` | What that check found, as plain sentences |
 
-**Lifecycle.** Only `impl_loop.py` writes it, in the one invocation that carries `--branch`, after
-every other launch check has passed and immediately before it prints the JSON. The write is a temp
+**Lifecycle.** Only `impl_loop.py`'s `open_loop_record` writes it. The native launch calls it in the one
+invocation that carries `--branch`, after every other launch check has passed and immediately before it
+prints the JSON; the portable launch (`run_phase.py forge`) calls it just before it starts the host, which
+starts over that record only when its `started_at` is the launch's own `launched_at`. The write is a temp
 file plus `os.replace`. A check that finds no problems deletes it. A check that finds problems keeps
 it, with `checked_at` and `problems` filled in. A stamped record can be checked again, and passing
 deletes it. The branch lock and `forge-commit-branch` apply only while `checked_at` is `null` and

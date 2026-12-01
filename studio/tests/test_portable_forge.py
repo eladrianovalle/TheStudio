@@ -234,11 +234,10 @@ def test_an_unchecked_native_launch_refuses_the_portable_run(project, tmp_path_f
     codex.chmod(0o755)
     monkeypatch.setenv('PATH', str(binaries))
     r = cli(project, 'Build a demo', '--runtime', 'codex')
-    state = json.loads(r.stdout)
-    assert r.returncode and state['failed_stage'] == 'preflight'
-    assert state['error'].startswith('unchecked-loop' if record == 'unchecked' else 'unreadable-record')
+    assert r.returncode
+    assert ('unchecked-loop' if record == 'unchecked' else 'unreadable-record') in r.stderr
     if record == 'unchecked':
-        assert '--check --work-dir' in state['error']
+        assert '--check --work-dir' in r.stderr
     assert not sentinel.exists()
     assert command(project, 'git', 'branch', '--show-current').stdout.strip() == 'main'
     assert record_file.exists()
@@ -462,7 +461,16 @@ def test_installed_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
         assert record['requested_runtime'] == record['actual_runtime'] == {'writer': 'claude', 'editor': 'codex'}[role]
         assert record['observed_models'] == [record['requested_model']] == [f'{role}-pin']
         assert record['host_test']['passed']
+    loop_record = project / '.git' / 'studio-forge.json'
+    launched = json.loads(loop_record.read_text())
+    assert (launched['unit_id'], launched['branch'], launched['checked_at']) == ('demo_unit', 'impl/demo_unit', None)
+    assert launched['base_sha'] == first['base_sha']
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'unknown')
+    refused = cli(project, *args, '--writer-model', 'writer-pin', entry=entry)
+    assert refused.returncode and 'unchecked-loop' in refused.stderr
+    checked = command(project, sys.executable, '-B', str(source / 'impl_loop.py'), '--check', '--work-dir', str(project))
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert not loop_record.exists()
     run = cli(project, *args, '--writer-model', 'writer-pin', entry=entry)
     assert run.returncode != 0
     retry = read_attempt(project, run)
