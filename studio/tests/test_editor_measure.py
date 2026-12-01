@@ -761,6 +761,16 @@ CASE_FIELDS = ("unit_id", "kind", "source", "writer_sha", "spec_file", "acceptan
 
 
 @pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_the_prompt_fingerprint_does_not_depend_on_the_python_running_the_build(provider, monkeypatch):
+    knobs = measurement.settings()
+    monkeypatch.setattr(sys, "executable", "/first/python")
+    first = measurement.provider_fingerprint(provider, knobs)
+    monkeypatch.setattr(sys, "executable", "/second/python")
+
+    assert measurement.provider_fingerprint(provider, knobs) == first
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
 def test_each_manifest_row_holds_the_case_the_writer_handoff_and_the_rendered_request(provider, history, checkout_root, case_dirs, capsys):
     case = defect_case(history)
     write_case(case_dirs[0], "greeter_one", case)
@@ -844,6 +854,15 @@ def test_build_refuses_a_root_inside_claude_codes_temp_folder(history, case_dirs
     assert code == 2
     assert "Claude Code's own temp folder" in output
     assert not root.exists()
+
+
+def test_build_runs_on_a_platform_without_user_ids(history, checkout_root, case_dirs, capsys, monkeypatch):
+    monkeypatch.delattr(os, "getuid")
+    write_case(case_dirs[0], "greeter_one", defect_case(history))
+
+    code, output = run_build(history, checkout_root, case_dirs, capsys)
+
+    assert code == 0, output
 
 
 @pytest.mark.parametrize("word", ["experiment", "rubric", "score", "compare", "benchmark", "candidate", "arena"])
@@ -984,6 +1003,37 @@ def test_run_builds_launches_each_tree_through_the_host_and_records_nothing_when
     token = Path(manifest["trees"]).name
     launch = history["repo"] / "studio/output/editor_measure" / token / "launches" / "greeter_one.json"
     assert measurement.read(launch)["error"] == reason
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_the_launched_request_is_the_one_the_build_rendered_when_no_python_is_chosen(provider, history, checkout_root, case_dirs, capsys, tmp_path, monkeypatch):
+    monkeypatch.delenv("STUDIO_FORGE_PYTHON", raising=False)
+    cases, patches = case_dirs
+    write_case(cases, "greeter_one", defect_case(history))
+    host = tmp_path / "host.mjs"
+    host.write_text(
+        "import { readFileSync, writeFileSync } from 'node:fs'\n"
+        "import { spawnSync } from 'node:child_process'\n"
+        "const {unit, writer} = JSON.parse(readFileSync(0, 'utf8'))\n"
+        "const item = {unit, writer, checkpoint: writer.writer_sha,\n"
+        "  runtime: unit.roles.editor.runtime, model: unit.roles.editor.model}\n"
+        f"const rendered = spawnSync('node', [{json.dumps(str(measurement.FORGE_HOST))}, 'render-editor'],\n"
+        "  {input: JSON.stringify([item]), encoding: 'utf8'})\n"
+        "const [render] = JSON.parse(rendered.stdout)\n"
+        "writeFileSync(process.cwd() + '/../launched.json', JSON.stringify(render))\n"
+        "console.log(JSON.stringify({error: 'stopped after rendering'}))\n"
+    )
+    monkeypatch.setattr(editor_measure, "explain_unready_provider", lambda provider: None)
+    monkeypatch.setattr(editor_measure, "REPLAY_HOST", host)
+
+    editor_measure.main(["run", "--provider", provider, "--root", str(checkout_root)],
+                        cases_dir=cases, patches_dir=patches, source_repo=history["repo"],
+                        whole_suite=f"{PYTHON} run_checks.py")
+
+    row, = manifest_in(history, checkout_root)["cases"]
+    launched = json.loads((tree_in(checkout_root, "greeter_one").parent / "launched.json").read_text())
+    assert launched["request"]["prompt"] == row["expected_prompt"]
+    assert launched["request_sha256"] == row["request_sha256"]
 
 
 # --- the command line -------------------------------------------------------

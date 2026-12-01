@@ -160,7 +160,9 @@ def worktree_paths(source_repo: Path) -> list[str]:
     return [line[len("worktree "):] for line in listing.splitlines() if line.startswith("worktree ")]
 
 
-def claude_temp_folder() -> Path:
+def claude_temp_folder() -> Path | None:
+    if not hasattr(os, "getuid"):
+        return None
     return Path(os.path.realpath("/tmp")) / f"claude-{os.getuid()}"
 
 
@@ -691,8 +693,9 @@ def explain_bad_root(root: Path) -> str | None:
     if work_tree is not None:
         return (f"root {str(root)!r} is inside the git work tree {work_tree}, "
                 "so a session launched there would be shown its branch, status and commits")
-    if is_within(root, claude_temp_folder()):
-        return (f"root {str(root)!r} is inside Claude Code's own temp folder {claude_temp_folder()}, "
+    temp_folder = claude_temp_folder()
+    if temp_folder is not None and is_within(root, temp_folder):
+        return (f"root {str(root)!r} is inside Claude Code's own temp folder {temp_folder}, "
                 "where an editor does not load the tree's instruction files")
     return None
 
@@ -783,7 +786,7 @@ def launch_case(case: dict, folder: Path) -> None:
         ["node", str(REPLAY_HOST), "replay-editor"],
         input=json.dumps({"unit": case["plan"], "writer": case["writer"]}),
         cwd=case["tree"], capture_output=True, text=True,
-        env={**os.environ, "STUDIO_FORGE_PYTHON": sys.executable},
+        env=measurement.host_environment(),
     )
     try:
         state = json.loads(result.stdout)

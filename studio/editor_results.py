@@ -5,6 +5,7 @@ import posixpath
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 from collections import Counter
 from contextlib import contextmanager
@@ -66,9 +67,13 @@ def node(command, payload, script=None):
     return json.loads(result.stdout)
 
 
-def render_editor(items, host=FORGE_HOST):
+def host_environment(python=None):
+    return {**os.environ, "STUDIO_FORGE_PYTHON": python or sys.executable}
+
+
+def render_editor(items, host=FORGE_HOST, python=None):
     result = subprocess.run(["node", str(host), "render-editor"], input=json.dumps(items),
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, env=host_environment(python))
     if result.returncode:
         raise ValueError(result.stderr)
     return json.loads(result.stdout)
@@ -99,7 +104,7 @@ def provider_fingerprint(provider, knobs, host=FORGE_HOST):
             "acceptance_criteria": ["The profile is visible."]}
     writer = fixture["writer"]
     rendered, = render_editor([{"unit": unit, "writer": writer, "checkpoint": writer["writer_sha"],
-                                "runtime": provider, "model": knobs["editor_models"][provider]}], host)
+                                "runtime": provider, "model": knobs["editor_models"][provider]}], host, "python3")
     return rendered["request_sha256"]
 
 
