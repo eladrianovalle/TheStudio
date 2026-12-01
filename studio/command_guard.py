@@ -39,10 +39,12 @@ PR_HEAD_OPTIONS = {"-H", "--head"}
 PR_BASE_OPTIONS = {"-B", "--base"}
 POLICY_PR_VERBS = ("create", "edit", "merge")
 POLICY_FILE_NAME = "guard.toml"
-PR_CREATE_VALUE_OPTIONS = PR_HEAD_OPTIONS | {
-    "-a", "--assignee", "-B", "--base", "-b", "--body", "-F", "--body-file",
+PR_VALUE_OPTIONS = PR_HEAD_OPTIONS | PR_BASE_OPTIONS | {
+    "-a", "--assignee", "-b", "--body", "-F", "--body-file",
     "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer",
     "-R", "--repo", "-T", "--template", "-t", "--title",
+    "--attach", "--recover", "--add-assignee", "--add-label", "--add-project", "--add-reviewer",
+    "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer",
 }
 LOOP_RECORD_NAME = "studio-forge.json"
 LOOP_RECORD_TEXT_FIELDS = ("unit_id", "branch", "tree", "started_at")
@@ -488,36 +490,26 @@ def push_branches(arguments: list[str]) -> set[str]:
     }
 
 
+def pr_option_value(arguments: list[str], options: set[str]) -> str | None:
+    result = None
+    remaining = iter(arguments)
+    for word in remaining:
+        if word == "--":
+            break
+        option, equals, value = word.partition("=")
+        if option in PR_VALUE_OPTIONS:
+            if not equals:
+                value = next(remaining, "")
+            if option in options:
+                result = value
+        elif word[:2] in options:
+            result = word[2:]
+    return result
+
+
 def pr_branches(arguments: list[str]) -> set[str]:
-    head = ""
-    remaining = iter(arguments)
-    for word in remaining:
-        if word == "--":
-            break
-        option, equals, value = word.partition("=")
-        if option in PR_CREATE_VALUE_OPTIONS:
-            if not equals:
-                value = next(remaining, "")
-            if option in PR_HEAD_OPTIONS:
-                head = value
-        elif word.startswith("-H"):
-            head = word[2:]
+    head = pr_option_value(arguments, PR_HEAD_OPTIONS)
     return {head.split(":", 1)[-1]} if head else set()
-
-
-def pr_base_argument(arguments: list[str]) -> str | None:
-    base = None
-    remaining = iter(arguments)
-    for word in remaining:
-        if word == "--":
-            break
-        option, equals, value = word.partition("=")
-        if option in PR_CREATE_VALUE_OPTIONS:
-            if not equals:
-                value = next(remaining, "")
-            if option in PR_BASE_OPTIONS:
-                base = value
-    return base
 
 
 def policy_path() -> Path:
@@ -596,7 +588,7 @@ def policy_decision(
             f"Merge `{shlex.join(['gh', 'pr', 'merge', *arguments])}`?",
         )
     expected_base = policy.get("pr_base")
-    base = pr_base_argument(arguments)
+    base = pr_option_value(arguments, PR_BASE_OPTIONS)
     if expected_base is None or base is None or base == expected_base:
         return None
     return Decision(

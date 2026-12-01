@@ -1013,10 +1013,12 @@ def test_ask_before_merge_set_false_prints_nothing(policy_repository):
         "gh pr create --base develop --fill",
         "gh pr create --base=develop --fill",
         "gh pr create -B develop --fill",
+        "gh pr create -Bdevelop --fill",
         "gh pr create --title 'x' -B develop",
         "gh pr edit 12 --base develop",
         "gh pr edit 12 --base=develop",
         "gh pr edit 12 -B develop",
+        "gh pr edit 12 --base main -Bdevelop",
     ],
 )
 def test_pr_base_denies_a_pull_request_aimed_at_another_branch(policy_repository, command):
@@ -1041,9 +1043,13 @@ def test_pr_base_denies_a_pull_request_aimed_at_another_branch(policy_repository
         "gh pr create --base=main",
         "gh pr create -B main",
         "gh pr create --title '--base develop'",
+        "gh pr create --attach '--base=develop'",
         "gh pr edit 12 --title 'new title'",
         "gh pr edit 12 --base main",
+        "gh pr edit 12 --base=main",
         "gh pr edit 12 -B main",
+        "gh pr edit 12 --base develop -Bmain",
+        "gh pr edit 12 --add-label '--base=develop'",
         "gh pr merge 12",
     ],
 )
