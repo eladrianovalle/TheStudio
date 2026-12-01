@@ -919,3 +919,249 @@ def test_the_lock_messages_tell_the_agent_what_to_do_and_never_print_the_check(f
         assert check not in message
         assert "--check" not in message
         assert "impl_loop.py" not in message
+
+
+@pytest.fixture
+def policy_repository(tmp_path):
+    main = tmp_path / "policy-main"
+    main.mkdir()
+    git(main, "init", "-q", "-b", "main")
+    write(main / ".gitignore", ".studio/\n")
+    write(main / "studio" / "command_guard.py", GUARD_SCRIPT.read_text(encoding="utf-8"))
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "initial")
+    worktree = tmp_path / "policy-worktree"
+    git(main, "worktree", "add", "-q", "-b", "feature", str(worktree))
+    other = tmp_path / "other-repository"
+    other.mkdir()
+    git(other, "init", "-q", "-b", "main")
+    return {
+        "main": main,
+        "worktree": worktree,
+        "other": other,
+        "script": main / "studio" / "command_guard.py",
+        "policy": main / "studio" / ".studio" / "guard.toml",
+    }
+
+
+BOTH_RULES_ON = 'ask_before_merge = true\npr_base = "main"\n'
+NO_PARSER_RUNNER = (
+    "import runpy, sys; sys.modules['tomllib'] = None; sys.modules['tomli'] = None; "
+    "runpy.run_path(sys.argv[1], run_name='__main__')"
+)
+
+
+def policy_guard(
+    repository: dict,
+    command: str,
+    cwd: Path,
+    permission_mode: str | None = "default",
+    without_toml_parser: bool = False,
+) -> dict | None:
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+    if permission_mode is not None:
+        payload["permission_mode"] = permission_mode
+    if without_toml_parser:
+        arguments = [sys.executable, "-c", NO_PARSER_RUNNER, str(repository["script"])]
+    else:
+        arguments = [sys.executable, str(repository["script"])]
+    completed = subprocess.run(arguments, input=json.dumps(payload), capture_output=True, text=True)
+    return decision_of(completed)
+
+
+def test_with_no_policy_file_merge_and_any_base_print_nothing(policy_repository):
+    for command in ("gh pr merge 12 --squash", "gh pr create --base other", "gh pr edit 12 --base other"):
+        assert policy_guard(policy_repository, command, policy_repository["main"]) is None
+
+
+@pytest.mark.parametrize(
+    "permission_mode, expected",
+    [
+        ("default", "ask"),
+        ("plan", "ask"),
+        ("acceptEdits", "ask"),
+        ("auto", "ask"),
+        ("bypassPermissions", "deny"),
+        ("dontAsk", "deny"),
+        (None, "deny"),
+    ],
+)
+def test_ask_before_merge_asks_only_where_someone_can_answer(policy_repository, permission_mode, expected):
+    write(policy_repository["policy"], "ask_before_merge = true\n")
+
+    decision = policy_guard(
+        policy_repository, "gh pr merge 12 --squash", policy_repository["main"], permission_mode
+    )
+
+    assert decision is not None
+    assert decision["permissionDecision"] == expected
+    assert decision["permissionDecisionReason"] == (
+        "Studio guard (ask-before-merge): This repository asks a person to approve every merge. "
+        "Merge `gh pr merge 12 --squash`?"
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh --repo eladrianovalle/TheStudio pr merge 12 --squash",
+        "gh pr --repo eladrianovalle/TheStudio merge 12 --squash",
+        "gh -R eladrianovalle/TheStudio pr merge 12 --squash",
+        "gh pr --repo=eladrianovalle/TheStudio merge 12 --squash",
+        "gh pr -Releadrianovalle/TheStudio merge 12 --squash",
+    ],
+)
+def test_ask_before_merge_asks_when_the_repository_is_named_before_the_verb(policy_repository, command):
+    write(policy_repository["policy"], "ask_before_merge = true\n")
+
+    decision = policy_guard(policy_repository, command, policy_repository["main"])
+
+    assert decision is not None
+    assert decision["permissionDecision"] == "ask"
+    assert decision["permissionDecisionReason"].startswith("Studio guard (ask-before-merge): ")
+
+
+def test_ask_before_merge_set_false_prints_nothing(policy_repository):
+    write(policy_repository["policy"], "ask_before_merge = false\n")
+
+    assert policy_guard(policy_repository, "gh pr merge 12", policy_repository["main"]) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --base develop --fill",
+        "gh pr create --base=develop --fill",
+        "gh pr create -B develop --fill",
+        "gh pr create -Bdevelop --fill",
+        "gh pr create --title 'x' -B develop",
+        "gh pr edit 12 --base develop",
+        "gh pr edit 12 --base=develop",
+        "gh pr edit 12 -B develop",
+        "gh pr edit 12 --base main -Bdevelop",
+        "gh pr create --base main --base develop",
+        "gh pr create -fBdevelop",
+        "gh pr create -fB develop",
+        "gh pr create -dfB=develop",
+        "gh pr edit 12 -B main -fBdevelop",
+        "gh --repo eladrianovalle/TheStudio pr create --base develop",
+        "gh pr -R eladrianovalle/TheStudio create -fBdevelop",
+    ],
+)
+def test_pr_base_denies_a_pull_request_aimed_at_another_branch(policy_repository, command):
+    write(policy_repository["policy"], 'pr_base = "main"\n')
+
+    decision = policy_guard(policy_repository, command, policy_repository["main"])
+
+    assert decision is not None
+    assert decision["permissionDecision"] == "deny"
+    assert decision["permissionDecisionReason"] == (
+        "Studio guard (pr-base): Pull requests in this repository target main; this one targets develop. "
+        "A fix to an open pull request is a commit on that pull request's branch, not a second pull "
+        "request aimed at it."
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --fill",
+        "gh pr create --base main --fill",
+        "gh pr create --base=main",
+        "gh pr create -B main",
+        "gh pr create --title '--base develop'",
+        "gh pr create --attach '--base=develop'",
+        "gh pr edit 12 --title 'new title'",
+        "gh pr edit 12 --base main",
+        "gh pr edit 12 --base=main",
+        "gh pr edit 12 -B main",
+        "gh pr edit 12 --base develop -Bmain",
+        "gh pr edit 12 --add-label '--base=develop'",
+        "gh pr create -fBmain",
+        "gh pr create -ft-Bdevelop",
+        "gh --repo eladrianovalle/TheStudio pr create --base main",
+        "gh pr merge 12",
+    ],
+)
+def test_pr_base_lets_main_or_no_base_through(policy_repository, command):
+    write(policy_repository["policy"], 'pr_base = "main"\n')
+
+    assert policy_guard(policy_repository, command, policy_repository["main"]) is None
+
+
+def test_a_worktree_with_no_studio_directory_gets_the_main_checkouts_policy(policy_repository):
+    write(policy_repository["policy"], BOTH_RULES_ON)
+    worktree = policy_repository["worktree"]
+    assert not (worktree / "studio" / ".studio").exists()
+
+    assert policy_guard(policy_repository, "gh pr merge 12", worktree)["permissionDecision"] == "ask"
+    create = policy_guard(policy_repository, "gh pr create --base develop", worktree)
+    assert create["permissionDecision"] == "deny"
+
+
+def test_an_installed_guard_reads_the_policy_beside_its_source_directory(policy_repository):
+    main = policy_repository["main"]
+    installed = {
+        "script": write(main / ".studio" / "source" / "command_guard.py", GUARD_SCRIPT.read_text(encoding="utf-8")),
+    }
+    write(main / ".studio" / "guard.toml", BOTH_RULES_ON)
+
+    assert policy_guard(installed, "gh pr merge 12", main)["permissionDecision"] == "ask"
+    assert policy_guard(installed, "gh pr create -B develop", main)["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["gh pr create --base develop", "gh pr edit 3 -B develop", "gh pr merge 3"],
+)
+def test_a_command_in_another_repository_gets_no_policy(policy_repository, command):
+    write(policy_repository["policy"], BOTH_RULES_ON)
+    other = policy_repository["other"]
+
+    assert policy_guard(policy_repository, command, other) is None
+    assert policy_guard(policy_repository, f"cd {other} && {command}", policy_repository["main"]) is None
+
+
+@pytest.mark.parametrize(
+    "policy_text",
+    ["ask_before_merge = \n", "pr_base = 3\n", 'ask_before_merge = "yes"\n'],
+)
+def test_a_policy_file_that_cannot_be_parsed_denies_both_commands_and_names_it(policy_repository, policy_text):
+    write(policy_repository["policy"], policy_text)
+    policy = str(policy_repository["policy"])
+
+    for command, rule in (("gh pr merge 12", "ask-before-merge"), ("gh pr create --fill", "pr-base")):
+        decision = policy_guard(policy_repository, command, policy_repository["main"])
+        assert decision["permissionDecision"] == "deny"
+        assert decision["permissionDecisionReason"].startswith(f"Studio guard ({rule}): {policy} ")
+
+
+def test_a_policy_file_with_no_toml_parser_denies_both_commands_and_names_it(policy_repository):
+    write(policy_repository["policy"], BOTH_RULES_ON)
+    policy = str(policy_repository["policy"])
+
+    for command in ("gh pr merge 12", "gh pr create --fill"):
+        decision = policy_guard(policy_repository, command, policy_repository["main"], without_toml_parser=True)
+        assert decision["permissionDecision"] == "deny"
+        reason = decision["permissionDecisionReason"]
+        assert policy in reason
+        assert "neither tomllib nor tomli can be imported" in reason
+
+
+def test_no_toml_parser_and_no_policy_file_prints_nothing(policy_repository):
+    for command in ("gh pr merge 12", "gh pr create --base develop"):
+        decision = policy_guard(policy_repository, command, policy_repository["main"], without_toml_parser=True)
+        assert decision is None
+
+
+def test_studios_own_repository_commits_its_policy_with_both_rules_on():
+    policy_file = STUDIO_DIR / ".studio" / "guard.toml"
+
+    assert policy_file.read_text(encoding="utf-8") == BOTH_RULES_ON
+    ignored = subprocess.run(
+        ["git", "-C", str(STUDIO_DIR), "check-ignore", "-q", str(policy_file)], capture_output=True
+    )
+    assert ignored.returncode == 1
+    assert denial_reason("gh pr create --base develop", STUDIO_DIR).startswith("Studio guard (pr-base): ")
+    merge = decision_of(run_guard("gh pr merge 12", STUDIO_DIR))
+    assert merge["permissionDecision"] == "ask"

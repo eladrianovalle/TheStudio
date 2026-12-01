@@ -1,0 +1,2 @@
+ask_before_merge = true
+pr_base = "main"

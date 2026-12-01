@@ -36,10 +36,15 @@ SWITCHING_CHECKOUT_OPTIONS = {"-b", "-B", "--detach", "--orphan"}
 RESTORING_CHECKOUT_OPTIONS = {"-p", "--patch", "--pathspec-from-file"}
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "-o", "--push-option"}
 PR_HEAD_OPTIONS = {"-H", "--head"}
-PR_CREATE_VALUE_OPTIONS = PR_HEAD_OPTIONS | {
-    "-a", "--assignee", "-B", "--base", "-b", "--body", "-F", "--body-file",
+PR_BASE_OPTIONS = {"-B", "--base"}
+POLICY_PR_VERBS = ("create", "edit", "merge")
+POLICY_FILE_NAME = "guard.toml"
+PR_VALUE_OPTIONS = PR_HEAD_OPTIONS | PR_BASE_OPTIONS | {
+    "-a", "--assignee", "-b", "--body", "-F", "--body-file",
     "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer",
     "-R", "--repo", "-T", "--template", "-t", "--title",
+    "--attach", "--recover", "--add-assignee", "--add-label", "--add-project", "--add-reviewer",
+    "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer",
 }
 LOOP_RECORD_NAME = "studio-forge.json"
 LOOP_RECORD_TEXT_FIELDS = ("unit_id", "branch", "tree", "started_at")
@@ -199,9 +204,30 @@ def guarded_commands(text: str, cwd: str) -> list[FoundCommand]:
         candidates = [last_directory] if straight_chain and last_directory is not None else directories
         if words[0] == "git":
             found.append(FoundCommand("git", candidates, words[1:]))
-        if words[:3] == ["gh", "pr", "create"]:
-            found.append(FoundCommand("gh", candidates, words[3:]))
+        if words[0] == "gh":
+            verb_and_arguments = gh_pr_verb_and_arguments(words[1:])
+            if verb_and_arguments is not None:
+                found.append(FoundCommand("gh", candidates, verb_and_arguments))
     return found
+
+
+def gh_pr_verb_and_arguments(arguments: list[str]) -> list[str] | None:
+    options_before_verb = []
+    subcommands = []
+    remaining = iter(arguments)
+    for word in remaining:
+        if not word.startswith("-"):
+            subcommands.append(word)
+            if len(subcommands) == 2:
+                break
+            continue
+        options_before_verb.append(word)
+        takes_next_word = word.startswith("--") or len(word) == 2
+        if takes_next_word and "=" not in word:
+            options_before_verb.append(next(remaining, ""))
+    if len(subcommands) < 2 or subcommands[0] != "pr" or subcommands[1] not in POLICY_PR_VERBS:
+        return None
+    return [subcommands[1], *options_before_verb, *remaining]
 
 
 def without_git_options(directory: str, arguments: list[str]) -> tuple[str, list[str]]:
@@ -485,21 +511,131 @@ def push_branches(arguments: list[str]) -> set[str]:
     }
 
 
-def pr_branches(arguments: list[str]) -> set[str]:
-    head = ""
+def pr_option_value(arguments: list[str], options: set[str]) -> str | None:
+    result = None
     remaining = iter(arguments)
     for word in remaining:
         if word == "--":
             break
-        option, equals, value = word.partition("=")
-        if option in PR_CREATE_VALUE_OPTIONS:
-            if not equals:
-                value = next(remaining, "")
-            if option in PR_HEAD_OPTIONS:
-                head = value
-        elif word.startswith("-H"):
-            head = word[2:]
+        if word.startswith("--"):
+            option, equals, value = word.partition("=")
+            if option in PR_VALUE_OPTIONS:
+                if not equals:
+                    value = next(remaining, "")
+                if option in options:
+                    result = value
+        elif word.startswith("-"):
+            for position in range(1, len(word)):
+                option = "-" + word[position]
+                attached = word[position + 1 :]
+                if option in PR_VALUE_OPTIONS:
+                    value = attached.removeprefix("=") if attached else next(remaining, "")
+                    if option in options:
+                        result = value
+                    break
+                if attached.startswith("="):
+                    break
+    return result
+
+
+def pr_branches(arguments: list[str]) -> set[str]:
+    head = pr_option_value(arguments, PR_HEAD_OPTIONS)
     return {head.split(":", 1)[-1]} if head else set()
+
+
+def policy_path() -> Path:
+    script_directory = Path(__file__).resolve().parent
+    if script_directory.name == "source" and script_directory.parent.name == ".studio":
+        return script_directory.parent / POLICY_FILE_NAME
+    return script_directory / ".studio" / POLICY_FILE_NAME
+
+
+def common_git_directory(directory: str) -> Path | None:
+    try:
+        output = git_output(directory, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    return Path(output.removesuffix("\n")).resolve()
+
+
+def belongs_to_guard_repository(directory: str) -> bool:
+    tree_git_directory = common_git_directory(directory)
+    if tree_git_directory is None:
+        return False
+    return tree_git_directory == common_git_directory(str(Path(__file__).resolve().parent))
+
+
+def toml_parser():
+    try:
+        import tomllib
+
+        return tomllib
+    except ImportError:
+        pass
+    try:
+        import tomli
+
+        return tomli
+    except ImportError:
+        raise ValueError("neither tomllib nor tomli can be imported to read it") from None
+
+
+def read_policy(path: Path) -> dict:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    policy = toml_parser().loads(text)
+    if "ask_before_merge" in policy and not isinstance(policy["ask_before_merge"], bool):
+        raise ValueError("its ask_before_merge is not true or false")
+    if "pr_base" in policy and not isinstance(policy["pr_base"], str):
+        raise ValueError("its pr_base is not text")
+    return policy
+
+
+def policy_decision(
+    directory: str, verb_and_arguments: list[str], permission_mode: str | None
+) -> Decision | None:
+    verb, arguments = verb_and_arguments[0], verb_and_arguments[1:]
+    if not belongs_to_guard_repository(directory):
+        return None
+    rule = "ask-before-merge" if verb == "merge" else "pr-base"
+    path = policy_path()
+    try:
+        policy = read_policy(path)
+    except (OSError, ValueError) as error:
+        return Decision(
+            "deny",
+            f"Studio guard ({rule}): {path} holds this repository's pull request policy but cannot be read "
+            f"({error}), so `gh pr {verb}` is stopped instead of going through unchecked. Fix or delete "
+            "that file, or ask the user to run the command.",
+        )
+    if verb == "merge":
+        if policy.get("ask_before_merge") is not True:
+            return None
+        return asking(
+            permission_mode,
+            "Studio guard (ask-before-merge): This repository asks a person to approve every merge. "
+            f"Merge `{shlex.join(['gh', 'pr', 'merge', *arguments])}`?",
+        )
+    expected_base = policy.get("pr_base")
+    base = pr_option_value(arguments, PR_BASE_OPTIONS)
+    if expected_base is None or base is None or base == expected_base:
+        return None
+    return Decision(
+        "deny",
+        f"Studio guard (pr-base): Pull requests in this repository target {expected_base}; this one targets "
+        f"{base}. A fix to an open pull request is a commit on that pull request's branch, not a second pull "
+        "request aimed at it.",
+    )
+
+
+def gh_decisions(directory: str, verb_and_arguments: list[str], permission_mode: str | None) -> list:
+    decisions = [policy_decision(directory, verb_and_arguments, permission_mode)]
+    if verb_and_arguments[0] == "create":
+        branches = pr_branches(verb_and_arguments[1:])
+        decisions.append(check_before_push_decision(directory, branches, permission_mode))
+    return decisions
 
 
 def check_before_push_decision(
@@ -576,15 +712,16 @@ def decision_for(command: str, cwd: str, permission_mode: str | None) -> Decisio
     for found in guarded_commands(command, cwd):
         for directory in found.directories:
             if found.program == "gh":
-                decision = check_before_push_decision(directory, pr_branches(found.arguments), permission_mode)
+                decisions = gh_decisions(directory, found.arguments, permission_mode)
             else:
-                decision = git_decision(found, directory, permission_mode)
-            if decision is None:
-                continue
-            if decision.kind == "deny":
-                return decision
-            if prompt is None:
-                prompt = decision
+                decisions = [git_decision(found, directory, permission_mode)]
+            for decision in decisions:
+                if decision is None:
+                    continue
+                if decision.kind == "deny":
+                    return decision
+                if prompt is None:
+                    prompt = decision
     return prompt
 
 

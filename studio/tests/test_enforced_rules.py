@@ -290,6 +290,18 @@ ENFORCED: list[EnforcedRule] = [
         enforcer="studio/command_guard.py::branch_lock_decision",
         proof="studio/tests/test_command_guard.py::test_a_live_record_denies_every_branch_switch",
     ),
+    EnforcedRule(
+        rule="An agent asks before merging.",
+        stated_in="specs/enforcement-layer.md",
+        enforcer="studio/command_guard.py::policy_decision",
+        proof="studio/tests/test_command_guard.py::test_ask_before_merge_asks_only_where_someone_can_answer",
+    ),
+    EnforcedRule(
+        rule="Pull requests target the main branch.",
+        stated_in="specs/enforcement-layer.md",
+        enforcer="studio/command_guard.py::policy_decision",
+        proof="studio/tests/test_command_guard.py::test_pr_base_denies_a_pull_request_aimed_at_another_branch",
+    ),
 ]
 
 
@@ -309,8 +321,6 @@ NOT_YET_ENFORCED: list[str] = [
     "A unit's criteria come from its spec, or the run stops.",
     "Criteria with the editor switched off stop the run.",
     "The finalize verdict is the debate's own.",
-    "An agent asks before merging.",
-    "Pull requests target the main branch.",
     # The 32 entries from the sort in specs/judged-rules.md, Appendix A, in its order.
     "`/forge` does not build against a spec that is not approved without the user's go-ahead on record.",
     "The static-check commands `/forge` passes have their paths filled in by code, and a command with no paths is dropped.",
@@ -350,7 +360,7 @@ NOT_YET_ENFORCED: list[str] = [
 
 # Rose once, on purpose, from 20 to 52 when specs/judged-rules.md sorted the rules an audit found
 # unchecked. This number only goes down from here.
-NOT_YET_ENFORCED_COUNT = 51
+NOT_YET_ENFORCED_COUNT = 49
 
 
 class JudgedRule(NamedTuple):
@@ -408,7 +418,7 @@ JUDGED: list[JudgedRule] = [
 
 JUDGED_WITHOUT_MEASUREMENT_COUNT = 6  # this number only goes down
 
-REFUSALS_WITHOUT_FIX_COUNT = 22
+REFUSALS_WITHOUT_FIX_COUNT = 24
 
 
 # ---------------------------------------------------------------------------
