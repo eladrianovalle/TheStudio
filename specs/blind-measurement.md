@@ -552,5 +552,9 @@ citation and the results link (decision 14).
 - [ ] `fingerprints()` computes each provider's fingerprint through `render-editor`; the gate no longer calls `node("render")` or checks `EDITOR_MODEL`; `NO_RECORDED_LAUNCH` is gone; and `test_editor_rendering.py` asserts the provider fingerprint moves under each change unit 4's digest criterion lists.
 - [ ] `specs/judged-rules.md`'s results-file, mark, gate and failure-table text, README, `CLAUDE_CODE_USAGE.md` and `ARCHITECTURE.md` describe per-provider runs and marks and this merge sequence, and `git grep -n -i "no recorded launch" -- README.md studio specs/judged-rules.md` finds nothing.
 
+**The owner's marks (2026-12-01):** each provider's mark is the worse of its two baseline runs.
+`claude`: `max_missed` 4, `max_false_alarms` 3, `baseline_runs` `c56ea04c` and `17165c0a`. `codex`:
+`max_missed` 5, `max_false_alarms` 1, `baseline_runs` `25d063a5` and `eb5275d1`. `set_on` 2026-12-01.
+
 **Out of scope:** the four baseline runs themselves and the choice of each mark. Those are the
 owner's, and the judged-rules Verification's transcript audit covers all four.
