@@ -121,6 +121,7 @@ export function claudeCommands(unit, stage, writer) {
 }
 
 function commandParts(command) {
+  if (/\\\n|\$[({']|`/.test(command)) return []
   const parts = []
   let start = 0
   for (let i = 0; i < command.length; i++) {
@@ -135,7 +136,7 @@ function commandParts(command) {
       i++
       while (i < command.length && command[i] !== '"') i += command[i] === '\\' ? 2 : 1
       if (i >= command.length) return []
-    } else if (c === '#' || c === ')' || c === '`' || (c === '<' && command[i + 1] === '<')) {
+    } else if (c === '#' || c === ')' || (c === '<' && command[i + 1] === '<')) {
       return []
     } else if (c === ';' || c === '|' || (c === '&' && command[i + 1] === '&')) {
       parts.push(command.slice(start, i))
