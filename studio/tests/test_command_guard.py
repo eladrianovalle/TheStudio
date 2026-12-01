@@ -466,6 +466,8 @@ def worktree_with_artifact(repository):
         "(cd {main} && git worktree remove ../feature)",
         "git status | cat\ngit -C {main} worktree remove ../feature 2>&1",
         "echo it's done\ngit -C {main} worktree remove ../feature",
+        "echo \"start with <<EOF\"\ngit -C {main} worktree remove ../feature",
+        "echo 'a ; b' && git -C {main} worktree remove ../feature",
     ],
 )
 def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_artifact, command):
@@ -490,6 +492,9 @@ def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_art
         "echo \"git worktree remove {worktree}\"",
         "git log --grep \"git worktree remove {worktree}\"",
         "git log --grep='git worktree remove {worktree}'",
+        "git commit -F - <<'END-NOTE'\ngit worktree remove {worktree}\nEND-NOTE",
+        "git commit -F - <<\"END.NOTE\"\ngit worktree remove {worktree}\nEND.NOTE",
+        "git status # ; git worktree remove {worktree}",
     ],
 )
 def test_a_mention_of_the_removal_is_not_a_removal(worktree_with_artifact, command):
@@ -518,6 +523,9 @@ def git_spy(tmp_path):
         "gh pr view 12",
         "ls -la",
         "echo git worktree remove x",
+        "echo 'see ; git worktree remove x'",
+        "echo \"a && git worktree remove x\"",
+        "ls # ; git worktree remove x",
     ],
 )
 def test_a_command_naming_no_guarded_verb_prints_nothing_and_starts_no_git(

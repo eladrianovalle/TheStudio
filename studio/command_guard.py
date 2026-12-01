@@ -14,7 +14,6 @@ if hasattr(signal, "SIGALRM"):
 
 ARTIFACT_DIRECTORIES = (".studio/output", "studio/output", "reviewer-concerns")
 MAXIMUM_NAMED_FILES = 5
-PUNCTUATION_CHARACTERS = "();<>|&\n"
 SEPARATOR_CHARACTERS = "\n;|(&"
 REDIRECT_CHARACTERS = "<>"
 GIT_OPTIONS_TAKING_A_VALUE = {
@@ -27,55 +26,101 @@ GIT_OPTIONS_TAKING_A_VALUE = {
     "--config-env",
 }
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-HEREDOC_START = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+OPERATOR_CHARACTERS = "();<>|&"
+WORD_BREAKS = " \t\r\n" + OPERATOR_CHARACTERS
 
 
-def without_heredoc_bodies(text: str) -> str:
-    kept_lines = []
-    pending_terminators: list[tuple[bool, str]] = []
-    for line in text.split("\n"):
-        if pending_terminators:
-            strips_tabs, terminator = pending_terminators[0]
-            candidate = line.lstrip("\t") if strips_tabs else line
-            if candidate == terminator:
-                pending_terminators.pop(0)
+def quoted_segment(text: str, start: int) -> tuple[str, int]:
+    quote = text[start]
+    content = []
+    index = start + 1
+    while index < len(text):
+        character = text[index]
+        if character == quote:
+            return "".join(content), index + 1
+        if quote == '"' and character == "\\" and index + 1 < len(text) and text[index + 1] in '"\\$`':
+            content.append(text[index + 1])
+            index += 2
             continue
-        kept_lines.append(line)
-        for match in HEREDOC_START.finditer(line):
-            pending_terminators.append((match.group(1) == "-", match.group(3)))
-    return "\n".join(kept_lines)
+        content.append(character)
+        index += 1
+    return quote, start + 1
 
 
-def tokens_of(text: str) -> list[str]:
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION_CHARACTERS)
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    return list(lexer)
+def word_at(text: str, start: int) -> tuple[str, int]:
+    content = []
+    index = start
+    while index < len(text) and text[index] not in WORD_BREAKS:
+        character = text[index]
+        if character in "'\"":
+            segment, index = quoted_segment(text, index)
+            content.append(segment)
+        elif character == "\\" and index + 1 < len(text):
+            content.append(text[index + 1])
+            index += 2
+        else:
+            content.append(character)
+            index += 1
+    return "".join(content), index
 
 
-def tokens_before_quotes_line_by_line(text: str) -> list[str]:
-    tokens = []
-    for line in text.split("\n"):
-        quote_positions = [line.index(quote) for quote in "'\"" if quote in line]
-        unquoted_part = line[: min(quote_positions, default=len(line))]
-        try:
-            tokens.extend(tokens_of(unquoted_part))
-        except ValueError:
-            pass
-        tokens.append("\n")
+def after_heredoc_bodies(text: str, start: int, pending: list[tuple[bool, str]]) -> int:
+    index = start
+    while pending and index < len(text):
+        line_end = text.find("\n", index)
+        line_end = len(text) if line_end == -1 else line_end
+        strips_tabs, delimiter = pending[0]
+        line = text[index:line_end]
+        if (line.lstrip("\t") if strips_tabs else line) == delimiter:
+            pending.pop(0)
+        index = line_end + 1
+    return index
+
+
+def shell_tokens(text: str) -> list[tuple[str, bool]]:
+    tokens: list[tuple[str, bool]] = []
+    pending_heredocs: list[tuple[bool, str]] = []
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if character == "\n":
+            tokens.append(("\n", True))
+            index = after_heredoc_bodies(text, index + 1, pending_heredocs)
+        elif character in " \t\r":
+            index += 1
+        elif character == "#":
+            line_end = text.find("\n", index)
+            index = len(text) if line_end == -1 else line_end
+        elif text.startswith("<<<", index):
+            tokens.append(("<<<", True))
+            index += 3
+        elif text.startswith("<<", index):
+            index += 2
+            strips_tabs = text.startswith("-", index)
+            if strips_tabs:
+                index += 1
+            while index < len(text) and text[index] in " \t":
+                index += 1
+            delimiter, index = word_at(text, index)
+            if delimiter:
+                pending_heredocs.append((strips_tabs, delimiter))
+        elif character in OPERATOR_CHARACTERS:
+            operator_end = index
+            while operator_end < len(text) and text[operator_end] in OPERATOR_CHARACTERS:
+                operator_end += 1
+            tokens.append((text[index:operator_end], True))
+            index = operator_end
+        else:
+            word, index = word_at(text, index)
+            tokens.append((word, False))
     return tokens
 
 
-def is_punctuation(token: str) -> bool:
-    return token != "" and all(character in PUNCTUATION_CHARACTERS for character in token)
-
-
-def commands_in(tokens: list[str]) -> list[list[str]]:
+def commands_in(tokens: list[tuple[str, bool]]) -> list[list[str]]:
     commands: list[list[str]] = [[]]
     skip_redirect_target = False
-    for token in tokens:
-        if is_punctuation(token):
+    for token, is_operator in tokens:
+        if is_operator:
             if any(character in REDIRECT_CHARACTERS for character in token):
                 skip_redirect_target = True
             elif any(character in SEPARATOR_CHARACTERS for character in token):
@@ -91,12 +136,7 @@ def commands_in(tokens: list[str]) -> list[list[str]]:
 
 
 def commands_of(text: str) -> list[list[str]]:
-    text = without_heredoc_bodies(text)
-    try:
-        tokens = tokens_of(text)
-    except ValueError:
-        tokens = tokens_before_quotes_line_by_line(text)
-    return commands_in(tokens)
+    return commands_in(shell_tokens(text))
 
 
 def joined_directory(base: str, relative: str) -> str:
