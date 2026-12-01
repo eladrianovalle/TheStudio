@@ -2115,6 +2115,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to the target project directory.",
     )
 
+    install_guard_parser = subparsers.add_parser(
+        "install-guard",
+        help="Register the command guard in a repository's .claude/settings.local.json. "
+             "For a Studio source checkout, which has no install step; install and "
+             "update register it everywhere else.",
+    )
+    install_guard_parser.add_argument(
+        "--target",
+        type=Path,
+        required=True,
+        help="Path to the repository whose settings get the guard.",
+    )
+
     update_parser = subparsers.add_parser(
         "update", help="Update installed Studio from source."
     )
@@ -3625,6 +3638,24 @@ def do_offload(args: argparse.Namespace) -> None:
         print(report)
 
 
+def _do_install_guard(args: argparse.Namespace) -> None:
+    from install import _install_command_guard_hook
+    target = Path(args.target).resolve()
+    script = target / "studio" / "command_guard.py"
+    if not script.is_file():
+        script = target / ".studio" / "source" / "command_guard.py"
+    if not script.is_file():
+        print(
+            f"No command_guard.py in {target / '.studio' / 'source'} or {target / 'studio'}; "
+            "registered nothing.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    if not _install_command_guard_hook(target, script):
+        sys.exit(f"Could not register the command guard in {target / '.claude' / 'settings.local.json'}.")
+    print(f"Registered the command guard: {script}")
+
+
 def _dispatch(args: argparse.Namespace) -> None:
     if args.command == "forge":
         import forge
@@ -3654,6 +3685,8 @@ def _dispatch(args: argparse.Namespace) -> None:
         _do_check_install(args)
     elif args.command == "check-updates":
         _do_check_updates(args)
+    elif args.command == "install-guard":
+        _do_install_guard(args)
     elif args.command == "update":
         _do_update(args)
     elif args.command == "show-clarity":

@@ -171,9 +171,13 @@ the start of the text, or after a newline, `;`, `&&`, `||`, `|` or `(`, past any
 be tokenized, it applies the same rule line by line, using only the words before the first quote
 character on each line. There is no whole-text search.
 
-**Which tree a command acts on.** For `git`: its `-C <dir>` if present, else the directory of the
-last `cd <dir>` earlier in the same command text, else the payload's `cwd`. For `gh`: the last `cd`,
-else `cwd`.
+**Which tree a command acts on.** For `git`: its `-C <dir>` if present, resolved from every directory
+the command could be in at that point, else those directories themselves. They start as the payload's `cwd`,
+and each earlier `cd <dir>` in the same command text adds its destination without dropping the
+directories before it, because a `cd` inside a subshell, a pipeline or a background job does not carry
+over. `worktree-artifacts` refuses when the removal from any of them would lose artifacts, and refuses
+a removal outright after more than 32 such directories, since it can't tell which worktree is meant.
+For `gh`: the last `cd`, else `cwd`.
 
 **Rules.**
 

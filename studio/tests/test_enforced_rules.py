@@ -278,6 +278,12 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_forge_post_loop_check.py::test_a_red_test_command_is_tests_failed_and_tells_the_user_what_to_do",
         retired_prose="final test status (`editor.tests` / `writer.tests`)",
     ),
+    EnforcedRule(
+        rule="No worktree removal deletes run artifacts that exist nowhere else.",
+        stated_in="specs/enforcement-layer.md",
+        enforcer="studio/command_guard.py::worktree_artifacts_message",
+        proof="studio/tests/test_command_guard.py::test_removal_is_denied_while_an_artifact_has_no_copy_in_the_main_checkout",
+    ),
 ]
 
 
@@ -298,7 +304,6 @@ NOT_YET_ENFORCED: list[str] = [
     "Criteria with the editor switched off stop the run.",
     "The finalize verdict is the debate's own.",
     "`/forge`'s commits land on its branch.",
-    "No worktree removal deletes run artifacts that exist nowhere else.",
     "An agent asks before merging.",
     "Pull requests target the main branch.",
     # The 32 entries from the sort in specs/judged-rules.md, Appendix A, in its order.
@@ -340,7 +345,7 @@ NOT_YET_ENFORCED: list[str] = [
 
 # Rose once, on purpose, from 20 to 52 when specs/judged-rules.md sorted the rules an audit found
 # unchecked. This number only goes down from here.
-NOT_YET_ENFORCED_COUNT = 53
+NOT_YET_ENFORCED_COUNT = 52
 
 
 class JudgedRule(NamedTuple):
@@ -398,7 +403,7 @@ JUDGED: list[JudgedRule] = [
 
 JUDGED_WITHOUT_MEASUREMENT_COUNT = 6  # this number only goes down
 
-REFUSALS_WITHOUT_FIX_COUNT = 20
+REFUSALS_WITHOUT_FIX_COUNT = 21
 
 
 # ---------------------------------------------------------------------------
