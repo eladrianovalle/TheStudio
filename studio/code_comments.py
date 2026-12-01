@@ -287,16 +287,28 @@ def check_trees(repo, base, target):
         ]))
 
 
-def working_tree(repo):
+def check_working_tree(repo, base):
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()
     with tempfile.TemporaryDirectory() as temporary:
-        environment = {**os.environ, "GIT_INDEX_FILE": os.path.join(temporary, "index")}
-
-        def staged(*args):
-            return subprocess.check_output(["git", "--no-replace-objects", "-C", repo, *args], env=environment)
-
-        staged("read-tree", "HEAD")
-        staged("add", "-A")
-        return staged("write-tree").decode().strip()
+        objects = os.path.join(temporary, "objects")
+        os.mkdir(objects)
+        isolated = {
+            "GIT_INDEX_FILE": os.path.join(temporary, "index"),
+            "GIT_OBJECT_DIRECTORY": objects,
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.path.join(common, "objects"),
+        }
+        saved = {name: os.environ.get(name) for name in isolated}
+        os.environ.update(isolated)
+        try:
+            git(repo, "read-tree", "HEAD")
+            git(repo, "add", "-A")
+            check_trees(repo, base, git(repo, "write-tree").decode().strip())
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
 
 def finalize(repo, base, branch, candidate):
@@ -342,7 +354,7 @@ def main():
     if args.tree:
         check_trees(args.repo, args.base, args.tree)
     elif args.working_tree:
-        check_trees(args.repo, args.base, working_tree(args.repo))
+        check_working_tree(args.repo, args.base)
     else:
         print(json.dumps(finalize(args.repo, args.base, args.finalize_branch, json.load(sys.stdin))))
 

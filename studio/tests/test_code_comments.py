@@ -207,3 +207,21 @@ def test_working_tree_check_passes_silently_when_comments_are_deleted(repo):
     result = run_working_tree_check(root, base)
     assert result.returncode == 0, result.stderr
     assert result.stdout == "" and result.stderr == ""
+
+
+def test_working_tree_check_writes_nothing_into_the_repository(repo):
+    root, commit = repo
+    base = commit({"example.py": "value = 1\n"})
+    (root / "example.py").write_text("value = 2  # reason\n")
+    objects = root / ".git" / "objects"
+    folders = [objects, *[path for path in objects.rglob("*") if path.is_dir()]]
+    for folder in folders:
+        folder.chmod(0o555)
+    try:
+        result = run_working_tree_check(root, base)
+    finally:
+        for folder in folders:
+            folder.chmod(0o755)
+    assert result.returncode == 1
+    assert "example.py:1: agent-added code comment" in result.stderr
+    assert "unable to create temporary file" not in result.stderr
