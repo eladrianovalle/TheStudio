@@ -61,6 +61,7 @@ def run_guard(
 
 def decision_of(completed: subprocess.CompletedProcess) -> dict | None:
     assert completed.returncode == 0, completed.stderr
+    assert completed.stderr == ""
     if completed.stdout.strip() == "":
         return None
     return json.loads(completed.stdout)["hookSpecificOutput"]
@@ -77,6 +78,7 @@ def denial_reason(command: str, cwd: Path) -> str:
 def assert_silent(command: str, cwd: Path) -> None:
     completed = run_guard(command, cwd)
     assert completed.returncode == 0, completed.stderr
+    assert completed.stderr == ""
     assert completed.stdout == ""
 
 
@@ -628,6 +630,8 @@ SWITCHING_COMMANDS = [
 RESTORING_COMMANDS = [
     "git checkout tracked.txt",
     "git checkout other tracked.txt",
+    "git checkout other -- tracked.txt",
+    "git checkout --patch other",
     "git checkout -- tracked.txt",
     "git checkout .",
     "git restore tracked.txt",
@@ -702,6 +706,15 @@ def test_the_branch_lock_follows_git_dash_c_and_cd(forge_tree, tmp_path):
     assert denial_reason(f"cd {tree} && git checkout other", tmp_path).startswith(
         "Studio guard (forge-branch-lock): "
     )
+
+
+def test_the_branch_lock_denies_checkout_that_would_create_a_tracking_branch(forge_tree):
+    tree = forge_tree["tree"]
+    git(tree, "remote", "add", "origin", ".")
+    git(tree, "update-ref", "refs/remotes/origin/upstream-only", "HEAD")
+
+    assert denial_reason("git checkout upstream-only", tree).startswith("Studio guard (forge-branch-lock): ")
+    assert_silent("git checkout --no-guess upstream-only", tree)
 
 
 @pytest.mark.parametrize("age", ["expired", "stamped"])
@@ -796,7 +809,16 @@ def test_a_push_from_another_branch_that_does_not_name_the_record_branch_prints_
         stamp(tree)
     git(tree, "switch", "-q", "other")
 
-    for command in ["git push", "git push origin other", "gh pr create --fill"]:
+    for command in [
+        "git push",
+        "git push origin other",
+        f"git push {FORGE_BRANCH} other",
+        f"git push --push-option {FORGE_BRANCH} origin other",
+        "gh pr create --fill",
+        f"gh pr create --title {FORGE_BRANCH}",
+        f"gh pr create --base={FORGE_BRANCH}",
+        f"gh pr create --body '--head={FORGE_BRANCH}'",
+    ]:
         assert_silent(command, tree)
 
 
@@ -808,6 +830,7 @@ def test_a_push_from_another_branch_that_does_not_name_the_record_branch_prints_
         f"git push origin +refs/heads/{FORGE_BRANCH}",
         f"gh pr create --head {FORGE_BRANCH}",
         f"gh pr create --head={FORGE_BRANCH}",
+        f"gh pr create -H owner:{FORGE_BRANCH}",
     ],
 )
 def test_a_push_naming_the_record_branch_from_another_branch_is_denied(forge_tree, command):
@@ -822,6 +845,26 @@ def test_no_record_means_no_decision(forge_tree):
 
     for command in PUSH_COMMANDS + SWITCHING_COMMANDS:
         assert_silent(command, forge_tree["tree"])
+
+
+def test_a_later_denial_takes_precedence_over_a_push_prompt(forge_tree):
+    tree = forge_tree["tree"]
+    stamp(tree)
+    write(tree / "reviewer-concerns" / "unit.md")
+    main = tree.parent / "main"
+
+    reason = denial_reason(f"git push; git -C {main} worktree remove {tree}", tree)
+
+    assert reason.startswith(RULE_PREFIX)
+
+
+def test_a_subshell_cd_does_not_hide_the_forge_tree_from_a_pr(forge_tree, tmp_path):
+    tree = forge_tree["tree"]
+
+    assert denial_reason(f"(cd {tmp_path}) && gh pr create --fill", tree).startswith(
+        "Studio guard (forge-check-before-push): "
+    )
+    assert_silent(f"cd {tmp_path} && gh pr create --fill", tree)
 
 
 def test_an_unreadable_record_asks_before_a_push_and_names_the_file(forge_tree):

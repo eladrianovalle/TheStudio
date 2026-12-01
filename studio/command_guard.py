@@ -32,8 +32,15 @@ GIT_OPTIONS_TAKING_A_VALUE = {
     "--super-prefix",
     "--config-env",
 }
-GUARDED_GIT_VERBS = {"worktree", "switch", "checkout", "commit", "push"}
 SWITCHING_CHECKOUT_OPTIONS = {"-b", "-B", "--detach", "--orphan"}
+RESTORING_CHECKOUT_OPTIONS = {"-p", "--patch", "--pathspec-from-file"}
+PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "-o", "--push-option"}
+PR_HEAD_OPTIONS = {"-H", "--head"}
+PR_CREATE_VALUE_OPTIONS = PR_HEAD_OPTIONS | {
+    "-a", "--assignee", "-B", "--base", "-b", "--body", "-F", "--body-file",
+    "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer",
+    "-R", "--repo", "-T", "--template", "-t", "--title",
+}
 LOOP_RECORD_NAME = "studio-forge.json"
 LOOP_RECORD_TEXT_FIELDS = ("unit_id", "branch", "tree", "started_at")
 BRANCH_LOCK_HOURS = 4
@@ -157,10 +164,6 @@ def commands_in(tokens: list[tuple[str, bool]]) -> list[list[str]]:
     return [words for words in commands if words]
 
 
-def commands_of(text: str) -> list[list[str]]:
-    return commands_in(shell_tokens(text))
-
-
 def joined_directory(base: str, relative: str) -> str:
     return os.path.normpath(os.path.join(base, os.path.expanduser(relative)))
 
@@ -168,15 +171,19 @@ def joined_directory(base: str, relative: str) -> str:
 class FoundCommand(NamedTuple):
     program: str
     directories: list[str]
-    last_directory: str
     arguments: list[str]
 
 
 def guarded_commands(text: str, cwd: str) -> list[FoundCommand]:
+    tokens = shell_tokens(text)
+    straight_chain = all(
+        not is_operator or token == "&&" or any(character in REDIRECT_CHARACTERS for character in token)
+        for token, is_operator in tokens
+    )
     found = []
     directories = [cwd]
     last_directory = cwd
-    for words in commands_of(text):
+    for words in commands_in(tokens):
         if words[0] == "cd":
             destinations = [word for word in words[1:] if not word.startswith("-")]
             if destinations:
@@ -184,8 +191,11 @@ def guarded_commands(text: str, cwd: str) -> list[FoundCommand]:
                 directories = list(dict.fromkeys(directories + reached))[: MAXIMUM_DIRECTORIES + 1]
                 last_directory = joined_directory(last_directory, destinations[0])
             continue
-        if words[0] in ("git", "gh"):
-            found.append(FoundCommand(words[0], directories, last_directory, words[1:]))
+        if words[0] == "git":
+            found.append(FoundCommand("git", directories, words[1:]))
+        if words[:3] == ["gh", "pr", "create"]:
+            candidates = [last_directory] if straight_chain else directories
+            found.append(FoundCommand("gh", candidates, words[3:]))
     return found
 
 
@@ -205,10 +215,8 @@ def without_git_options(directory: str, arguments: list[str]) -> tuple[str, list
     return directory, []
 
 
-def worktree_removal_path(directory: str, verb_and_arguments: list[str]) -> str | None:
-    if verb_and_arguments[:2] != ["worktree", "remove"]:
-        return None
-    arguments = iter(verb_and_arguments[2:])
+def worktree_removal_path(directory: str, removal_arguments: list[str]) -> str | None:
+    arguments = iter(removal_arguments)
     for word in arguments:
         if word == "--":
             word = next(arguments, "")
@@ -318,7 +326,8 @@ def checked_record_fields(path: Path) -> dict:
     started_at = datetime.fromisoformat(record["started_at"])
     if started_at.tzinfo is None:
         raise ValueError("its started_at has no time zone")
-    return {**record, "started_at": started_at}
+    record["started_at"] = started_at
+    return record
 
 
 def loop_record(directory: str) -> LoopRecord | None:
@@ -326,11 +335,11 @@ def loop_record(directory: str) -> LoopRecord | None:
         git_directory = git_output(directory, "rev-parse", "--absolute-git-dir")
     except subprocess.CalledProcessError:
         return None
-    path = Path(git_directory.strip()) / LOOP_RECORD_NAME
-    if not path.exists():
-        return None
+    path = Path(git_directory.removesuffix("\n")) / LOOP_RECORD_NAME
     try:
         return LoopRecord(path, checked_record_fields(path), None)
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError) as error:
         return LoopRecord(path, None, str(error))
 
@@ -359,29 +368,56 @@ def current_branch(directory: str) -> str:
 
 def resolves_to_commit(directory: str, argument: str) -> bool:
     completed = subprocess.run(
-        ["git", "-C", directory, "rev-parse", "--verify", "--quiet", argument + "^{commit}"],
+        ["git", "-C", directory, "rev-parse", "--verify", "--quiet", "--end-of-options", argument + "^{commit}"],
         capture_output=True,
     )
     return completed.returncode == 0
 
 
-def switches_branch(directory: str, verb_and_arguments: list[str]) -> bool:
-    verb = verb_and_arguments[0]
-    if verb == "switch":
-        return True
-    if verb != "checkout":
+def guesses_tracking_branch(directory: str, branch: str, arguments: list[str]) -> bool:
+    guess = next((word for word in reversed(arguments) if word in ("--guess", "--no-guess")), None)
+    if guess == "--no-guess" or os.path.lexists(os.path.join(directory, branch)):
         return False
-    positional = []
-    for word in verb_and_arguments[1:]:
-        if word == "--":
-            break
-        if word in SWITCHING_CHECKOUT_OPTIONS:
-            return True
-        if word == "-" or not word.startswith("-"):
-            positional.append(word)
+    try:
+        if guess is None and git_output(
+            directory, "config", "--type=bool", "--default", "true", "--get", "checkout.guess"
+        ).strip() == "false":
+            return False
+        refs = git_output(
+            directory, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{branch}"
+        ).splitlines()
+        refs = [ref for ref in refs if ref.endswith("/" + branch)]
+        if len(refs) <= 1:
+            return bool(refs)
+        remote = git_output(directory, "config", "--get", "checkout.defaultRemote").strip()
+        return f"refs/remotes/{remote}/{branch}" in refs
+    except subprocess.CalledProcessError:
+        return False
+
+
+def switches_branch(directory: str, verb_and_arguments: list[str]) -> bool:
+    if verb_and_arguments[0] == "switch":
+        return True
+    arguments = verb_and_arguments[1:]
+    if "--" in arguments:
+        separator = arguments.index("--")
+        if separator + 1 < len(arguments):
+            return False
+        arguments = arguments[:separator]
+    options = {word.split("=", 1)[0] for word in arguments if word.startswith("-")}
+    if options & RESTORING_CHECKOUT_OPTIONS:
+        return False
+    if options & SWITCHING_CHECKOUT_OPTIONS:
+        return True
+    positional = [word for word in arguments if word == "-" or not word.startswith("-")]
     if len(positional) != 1:
         return False
-    return positional[0] == "-" or resolves_to_commit(directory, positional[0])
+    target = positional[0]
+    return (
+        target == "-"
+        or resolves_to_commit(directory, target)
+        or guesses_tracking_branch(directory, target, arguments)
+    )
 
 
 def check_command(tree: str) -> str:
@@ -390,10 +426,8 @@ def check_command(tree: str) -> str:
 
 
 def branch_lock_decision(directory: str, verb_and_arguments: list[str]) -> Decision | None:
-    if not switches_branch(directory, verb_and_arguments):
-        return None
     fields = live_record_fields(directory)
-    if fields is None:
+    if fields is None or not switches_branch(directory, verb_and_arguments):
         return None
     return Decision(
         "deny",
@@ -420,20 +454,43 @@ def commit_branch_decision(directory: str) -> Decision | None:
     )
 
 
-def names_branch(arguments: list[str], branch: str) -> bool:
-    for word in arguments:
-        if word.startswith("-"):
-            candidates = [word.split("=", 1)[-1]]
-        else:
-            candidates = word.split(":")
-        for candidate in candidates:
-            if candidate.removeprefix("+").removeprefix("refs/heads/") == branch:
-                return True
-    return False
+def push_branches(arguments: list[str]) -> set[str]:
+    positional = []
+    remaining = iter(arguments)
+    for word in remaining:
+        if word == "--":
+            positional.extend(remaining)
+            break
+        if word in PUSH_VALUE_OPTIONS:
+            next(remaining, None)
+        elif not word.startswith("-"):
+            positional.append(word)
+    return {
+        ref.removeprefix("+").removeprefix("refs/heads/")
+        for refspec in positional[1:]
+        for ref in refspec.split(":", 1)
+    }
+
+
+def pr_branches(arguments: list[str]) -> set[str]:
+    head = ""
+    remaining = iter(arguments)
+    for word in remaining:
+        if word == "--":
+            break
+        option, equals, value = word.partition("=")
+        if option in PR_CREATE_VALUE_OPTIONS:
+            if not equals:
+                value = next(remaining, "")
+            if option in PR_HEAD_OPTIONS:
+                head = value
+        elif word.startswith("-H"):
+            head = word[2:]
+    return {head.split(":", 1)[-1]} if head else set()
 
 
 def check_before_push_decision(
-    directory: str, arguments: list[str], permission_mode: str | None
+    directory: str, branches: set[str], permission_mode: str | None
 ) -> Decision | None:
     record = loop_record(directory)
     if record is None:
@@ -446,7 +503,7 @@ def check_before_push_decision(
             "was checked. Push anyway?",
         )
     fields = record.fields
-    if current_branch(directory) != fields["branch"] and not names_branch(arguments, fields["branch"]):
+    if fields["branch"] not in branches and current_branch(directory) != fields["branch"]:
         return None
     if fields["checked_at"] is not None:
         problems = "; ".join(str(problem) for problem in fields["problems"])
@@ -472,13 +529,11 @@ def check_before_push_decision(
 
 
 def worktree_removal_decision(
-    found: FoundCommand, git_directory: str, verb_and_arguments: list[str]
+    directory: str, arguments: list[str], candidate_count: int
 ) -> Decision | None:
-    if verb_and_arguments[:2] != ["worktree", "remove"]:
-        return None
-    if len(found.directories) > MAXIMUM_DIRECTORIES:
+    if candidate_count > MAXIMUM_DIRECTORIES:
         return Decision("deny", UNFOLLOWABLE_REMOVAL)
-    removal_path = worktree_removal_path(git_directory, verb_and_arguments)
+    removal_path = worktree_removal_path(directory, arguments)
     if removal_path is None:
         return None
     message = worktree_artifacts_message(removal_path)
@@ -489,36 +544,35 @@ def worktree_removal_decision(
 
 def git_decision(found: FoundCommand, directory: str, permission_mode: str | None) -> Decision | None:
     git_directory, verb_and_arguments = without_git_options(directory, found.arguments)
-    if not verb_and_arguments or verb_and_arguments[0] not in GUARDED_GIT_VERBS:
+    if not verb_and_arguments:
         return None
     verb = verb_and_arguments[0]
-    if verb == "worktree":
-        return worktree_removal_decision(found, git_directory, verb_and_arguments)
+    if verb_and_arguments[:2] == ["worktree", "remove"]:
+        return worktree_removal_decision(git_directory, verb_and_arguments[2:], len(found.directories))
     if verb == "commit":
         return commit_branch_decision(git_directory)
     if verb == "push":
-        return check_before_push_decision(git_directory, verb_and_arguments[1:], permission_mode)
-    return branch_lock_decision(git_directory, verb_and_arguments)
-
-
-def gh_decision(found: FoundCommand, permission_mode: str | None) -> Decision | None:
-    if found.arguments[:2] != ["pr", "create"]:
-        return None
-    return check_before_push_decision(found.last_directory, found.arguments[2:], permission_mode)
+        return check_before_push_decision(git_directory, push_branches(verb_and_arguments[1:]), permission_mode)
+    if verb in ("switch", "checkout"):
+        return branch_lock_decision(git_directory, verb_and_arguments)
+    return None
 
 
 def decision_for(command: str, cwd: str, permission_mode: str | None) -> Decision | None:
+    prompt = None
     for found in guarded_commands(command, cwd):
-        if found.program == "gh":
-            decision = gh_decision(found, permission_mode)
-            if decision is not None:
-                return decision
-            continue
         for directory in found.directories:
-            decision = git_decision(found, directory, permission_mode)
-            if decision is not None:
+            if found.program == "gh":
+                decision = check_before_push_decision(directory, pr_branches(found.arguments), permission_mode)
+            else:
+                decision = git_decision(found, directory, permission_mode)
+            if decision is None:
+                continue
+            if decision.kind == "deny":
                 return decision
-    return None
+            if prompt is None:
+                prompt = decision
+    return prompt
 
 
 def hook_output(decision: Decision) -> dict:
