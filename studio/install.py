@@ -690,7 +690,7 @@ def _merge_hook_entry(
     handlers: list,
     enabled: bool,
     matcher: Optional[str] = None,
-) -> None:
+) -> bool:
     """Merge (or remove) one hook entry of ours in the target's settings.
 
     Writes ``<target>/.claude/settings.local.json`` — the per-user settings file,
@@ -726,7 +726,7 @@ def _merge_hook_entry(
                 f"  WARNING: {settings_path} is not a JSON object; "
                 f"left it untouched and skipped the {label}."
             )
-            return
+            return False
     else:
         data = {}
 
@@ -735,14 +735,14 @@ def _merge_hook_entry(
             f"  WARNING: {settings_path} has a non-object 'hooks'; "
             f"left it untouched and skipped the {label}."
         )
-        return
+        return False
     hooks = data.setdefault("hooks", {})
     if event in hooks and not isinstance(hooks[event], list):
         print(
             f"  WARNING: {settings_path} has a non-list 'hooks.{event}'; "
             f"left it untouched and skipped the {label}."
         )
-        return
+        return False
     entries = hooks.setdefault(event, [])
 
     # Find the group holding our own command (the one containing the marker).
@@ -754,11 +754,11 @@ def _merge_hook_entry(
             break
 
     if our_index is None and not enabled:
-        return  # Nothing of ours, and none wanted: leave the file as-is.
+        return True
 
     new_group = {"hooks": handlers}
     if matcher is not None:
-        new_group = {"matcher": matcher, "hooks": handlers}
+        new_group["matcher"] = matcher
 
     # Take out only our command. A user may have put their own hook in the same
     # group, and that hook, plus the group's matcher, has to survive; the group
@@ -792,7 +792,8 @@ def _merge_hook_entry(
             json.dumps(data, indent=2) + "\n", encoding="utf-8"
         )
     except OSError:
-        pass
+        return False
+    return True
 
 
 def _install_sessionstart_hook(target: Path, *, enabled: bool) -> None:
@@ -880,7 +881,7 @@ def _copy_finish_check(studio_dir: Path, target: Path) -> None:
     _copy_unmanifested_script(studio_dir, target, "finish_check.py")
 
 
-def _copy_unmanifested_script(studio_dir: Path, target: Path, name: str) -> None:
+def _copy_unmanifested_script(studio_dir: Path, target: Path, name: str) -> Optional[Path]:
     src = studio_dir / name
     if not src.is_file():
         return
@@ -888,33 +889,19 @@ def _copy_unmanifested_script(studio_dir: Path, target: Path, name: str) -> None
     dst.parent.mkdir(parents=True, exist_ok=True)
     # Skip when src and dst are the same file, exactly as the source-file copy
     # above does: update run from the installed copy would otherwise truncate it.
-    if dst.exists() and src.samefile(dst):
-        return
-    shutil.copy2(src, dst)
+    if not dst.exists() or not src.samefile(dst):
+        shutil.copy2(src, dst)
+    return dst
 
 
-_GUARD_MARKER = "command_guard.py"
-_GUARD_PATTERNS = ("Bash(git *)", "Bash(gh *)")
-
-
-def _copy_command_guard(studio_dir: Path, target: Path) -> None:
-    _copy_unmanifested_script(studio_dir, target, _GUARD_MARKER)
-
-
-def _command_guard_script(target: Path) -> Optional[Path]:
-    for candidate in (
-        target / ".studio" / "source" / _GUARD_MARKER,
-        target / "studio" / _GUARD_MARKER,
-    ):
-        if candidate.is_file():
-            return candidate
-    return None
+def _copy_command_guard(studio_dir: Path, target: Path) -> Optional[Path]:
+    return _copy_unmanifested_script(studio_dir, target, "command_guard.py")
 
 
 def _command_guard_repair(target: Path, script: Path) -> str:
     python = shlex.quote(sys.executable)
     quoted_target = shlex.quote(str(target))
-    if script == target / "studio" / _GUARD_MARKER:
+    if script == target / "studio" / "command_guard.py":
         run_phase = shlex.quote(str(target / "studio" / "run_phase.py"))
         return f"{python} {run_phase} install-guard --target {quoted_target}"
     run_phase = shlex.quote(str(target / ".studio" / "source" / "run_phase.py"))
@@ -926,7 +913,7 @@ def _command_guard_command(target: Path, script: Path) -> str:
     repair = _command_guard_repair(target, script)
     ways_out = (
         f"To repair it, re-run Studio's update: {repair}. To remove the guard instead, the "
-        f"user deletes the entries naming {_GUARD_MARKER} from {settings}."
+        f"user deletes the command guard entries naming command_guard.py from {settings}."
     )
 
     def missing_message(path: str) -> str:
@@ -948,12 +935,14 @@ def _command_guard_command(target: Path, script: Path) -> str:
     )
 
 
-def _install_command_guard_hook(target: Path) -> Optional[Path]:
-    script = _command_guard_script(target)
-    handlers = []
-    if script is not None:
-        command = _command_guard_command(target, script)
-        handlers = [
+def _install_command_guard_hook(target: Path, script: Path) -> bool:
+    command = _command_guard_command(target, script)
+    return _merge_hook_entry(
+        target,
+        event="PreToolUse",
+        marker="Studio guard (failed):",
+        label="command guard",
+        handlers=[
             {
                 "type": "command",
                 "command": command,
@@ -961,18 +950,11 @@ def _install_command_guard_hook(target: Path) -> Optional[Path]:
                 "timeout": 10,
                 "onFailure": "block",
             }
-            for pattern in _GUARD_PATTERNS
-        ]
-    _merge_hook_entry(
-        target,
-        event="PreToolUse",
-        marker=_GUARD_MARKER,
-        label="command guard",
-        handlers=handlers,
-        enabled=script is not None,
+            for pattern in ("Bash(git *)", "Bash(gh *)")
+        ],
+        enabled=True,
         matcher="Bash",
     )
-    return script
 
 
 @contextmanager
@@ -1367,7 +1349,6 @@ def install_studio(
     # The finish-check Stop hook's script. Copied beside the files above but kept
     # out of the manifest on purpose — _copy_finish_check says why.
     _copy_finish_check(studio_dir, target)
-    _copy_command_guard(studio_dir, target)
 
     # Copy slash commands verbatim (they use .studio/source/ paths directly).
     # mkdir inside the loop, like the workflows below: a source with no
@@ -1456,7 +1437,9 @@ def install_studio(
         install_finish_check and not (dot_studio / FINISH_CHECK_SENTINEL).exists()
     )
     _install_stop_hook(target, enabled=finish_check_enabled)
-    _install_command_guard_hook(target)
+    guard = _copy_command_guard(studio_dir, target)
+    if guard is not None:
+        _install_command_guard_hook(target, guard)
 
     return dot_studio
 
@@ -1662,7 +1645,6 @@ def update_studio(
         install_finish_check and not (dot_studio / FINISH_CHECK_SENTINEL).exists()
     )
     _install_stop_hook(target, enabled=finish_check_enabled)
-    _install_command_guard_hook(target)
 
     # Resolve the live source up front so both the check and the re-install copy
     # from upstream, not from the (possibly stale) installed snapshot (#20).
@@ -1729,8 +1711,9 @@ def update_studio(
         # entry on an install that had never had the script, and the up-to-date
         # return below would otherwise leave it unregistered.
         _install_stop_hook(target, enabled=finish_check_enabled)
-        _copy_command_guard(effective_dir, target)
-        _install_command_guard_hook(target)
+        guard = _copy_command_guard(effective_dir, target)
+        if guard is not None:
+            _install_command_guard_hook(target, guard)
 
         # Check what needs updating (explicit dir, so check_studio won't re-materialize).
         status = check_studio(target, effective_dir)

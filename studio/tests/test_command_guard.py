@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-import install
 from install import (
     _command_guard_command,
     install_studio,
@@ -108,7 +107,7 @@ def guard_groups(target: Path) -> list:
     return [
         group
         for group in groups
-        if any("command_guard.py" in handler.get("command", "") for handler in group["hooks"])
+        if any("Studio guard (failed):" in handler.get("command", "") for handler in group["hooks"])
     ]
 
 
@@ -149,7 +148,7 @@ def test_a_second_install_and_an_update_change_nothing(target_dir):
 
 def test_other_hooks_and_keys_are_left_as_they_were(target_dir):
     settings_path = target_dir / ".claude" / "settings.local.json"
-    user_group = {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-audit.sh"}]}
+    user_group = {"matcher": "Bash", "hooks": [{"type": "command", "command": "python tools/command_guard.py"}]}
     user_edit_group = {"matcher": "Edit", "hooks": [{"type": "command", "command": "lint.sh"}]}
     write(
         settings_path,
@@ -182,13 +181,15 @@ def test_other_hooks_and_keys_are_left_as_they_were(target_dir):
     assert len(guard_groups(target_dir)) == 1
 
 
-def test_nothing_is_written_when_the_source_has_no_script(target_dir, monkeypatch):
-    monkeypatch.setattr(install, "_copy_command_guard", lambda *_: None)
-    monkeypatch.setattr(install, "_install_stop_hook", lambda *_, **__: None)
-    monkeypatch.setattr(install, "_install_sessionstart_hook", lambda *_, **__: None)
+def test_nothing_is_written_when_the_source_has_no_script(target_dir, tmp_path):
+    source = install_studio(tmp_path / "upstream", STUDIO_DIR) / "source"
+    (source / "command_guard.py").unlink()
+    project_script = write(target_dir / "studio" / "command_guard.py", "unrelated")
 
-    install_studio(target_dir, STUDIO_DIR)
+    install_studio(target_dir, source, install_hook=False, install_finish_check=False)
+    update_studio(target_dir, source, install_hook=False, install_finish_check=False)
 
+    assert project_script.read_text() == "unrelated"
     assert not installed_guard(target_dir).exists()
     assert not (target_dir / ".claude" / "settings.local.json").exists()
 
@@ -205,6 +206,7 @@ def test_updating_an_otherwise_current_install_restores_a_deleted_script(target_
 
 
 def test_install_guard_registers_the_script_of_a_studio_source_checkout(target_dir):
+    write(installed_guard(target_dir), "old snapshot")
     source_script = write(target_dir / "studio" / "command_guard.py", GUARD_SCRIPT.read_text())
 
     completed = subprocess.run(
@@ -389,6 +391,21 @@ def test_only_the_files_with_no_copy_are_named(repository):
 
     assert "reviewer-concerns/only_here.md" in reason
     assert "copied.md" not in reason
+
+
+@pytest.mark.parametrize("destination", ["directory", "symlink"])
+def test_the_copy_must_be_a_file_that_survives_removal(repository, destination):
+    worktree, main = repository["worktree"], repository["main"]
+    relative = "reviewer-concerns/unit.md"
+    original = write(worktree / relative)
+    copy = main / relative
+    copy.parent.mkdir()
+    if destination == "directory":
+        copy.mkdir()
+    else:
+        copy.symlink_to(original)
+
+    assert relative in denial_reason(f"git worktree remove {worktree}", main)
 
 
 def test_running_the_copy_line_from_the_denial_lets_the_removal_through(repository):

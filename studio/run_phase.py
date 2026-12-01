@@ -3641,14 +3641,18 @@ def do_offload(args: argparse.Namespace) -> None:
 def _do_install_guard(args: argparse.Namespace) -> None:
     from install import _install_command_guard_hook
     target = Path(args.target).resolve()
-    script = _install_command_guard_hook(target)
-    if script is None:
+    script = target / "studio" / "command_guard.py"
+    if not script.is_file():
+        script = target / ".studio" / "source" / "command_guard.py"
+    if not script.is_file():
         print(
             f"No command_guard.py in {target / '.studio' / 'source'} or {target / 'studio'}; "
             "registered nothing.",
             file=sys.stderr,
         )
         sys.exit(1)
+    if not _install_command_guard_hook(target, script):
+        sys.exit(f"Could not register the command guard in {target / '.claude' / 'settings.local.json'}.")
     print(f"Registered the command guard: {script}")
 
 

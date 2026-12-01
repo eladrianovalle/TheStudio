@@ -71,25 +71,15 @@ def is_punctuation(token: str) -> bool:
     return token != "" and all(character in PUNCTUATION_CHARACTERS for character in token)
 
 
-def is_redirect(token: str) -> bool:
-    return any(character in REDIRECT_CHARACTERS for character in token)
-
-
-def is_separator(token: str) -> bool:
-    if is_redirect(token):
-        return False
-    return any(character in SEPARATOR_CHARACTERS for character in token)
-
-
 def commands_in(tokens: list[str]) -> list[list[str]]:
     commands: list[list[str]] = [[]]
     skip_redirect_target = False
     for token in tokens:
         if is_punctuation(token):
-            if is_separator(token):
-                commands.append([])
-            elif is_redirect(token):
+            if any(character in REDIRECT_CHARACTERS for character in token):
                 skip_redirect_target = True
+            elif any(character in SEPARATOR_CHARACTERS for character in token):
+                commands.append([])
             continue
         if skip_redirect_target:
             skip_redirect_target = False
@@ -146,31 +136,20 @@ def without_git_options(directory: str, arguments: list[str]) -> tuple[str, list
 def worktree_removal_path(directory: str, verb_and_arguments: list[str]) -> str | None:
     if verb_and_arguments[:2] != ["worktree", "remove"]:
         return None
-    positionals = [word for word in verb_and_arguments[2:] if not word.startswith("-")]
-    if not positionals:
-        return None
-    return joined_directory(directory, positionals[0])
-
-
-def git_output(directory: str, *arguments: str) -> str | None:
-    completed = subprocess.run(
-        ["git", "-C", directory, *arguments],
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
-        return None
-    return completed.stdout
-
-
-def main_checkout_of(worktree: str) -> Path | None:
-    listing = git_output(worktree, "worktree", "list", "--porcelain")
-    if listing is None:
-        return None
-    for line in listing.splitlines():
-        if line.startswith("worktree "):
-            return Path(line[len("worktree "):])
+    arguments = iter(verb_and_arguments[2:])
+    for word in arguments:
+        if word == "--":
+            word = next(arguments, "")
+        elif word.startswith("-"):
+            continue
+        if word:
+            return joined_directory(directory, word)
     return None
+
+
+def git_output(directory: str, *arguments: str) -> str:
+    output = subprocess.check_output(["git", "-C", directory, *arguments], stderr=subprocess.PIPE)
+    return os.fsdecode(output)
 
 
 def copy_command(worktree: Path, main_checkout: Path, missing: list[str]) -> str:
@@ -185,22 +164,29 @@ def copy_command(worktree: Path, main_checkout: Path, missing: list[str]) -> str
 
 
 def worktree_artifacts_message(worktree_path: str) -> str | None:
-    top_level = git_output(worktree_path, "rev-parse", "--show-toplevel")
-    if top_level is None or Path(top_level.strip()).resolve() != Path(worktree_path).resolve():
+    try:
+        top_level = git_output(worktree_path, "rev-parse", "--show-toplevel")
+    except subprocess.CalledProcessError:
+        return None
+    worktree = Path(worktree_path).resolve()
+    if Path(top_level.removesuffix("\n")).resolve() != worktree:
         return None
     listing = git_output(worktree_path, "ls-files", "--others", "-z", "--", *ARTIFACT_DIRECTORIES)
-    if listing is None:
-        return None
     untracked = [path for path in listing.split("\0") if path]
     if not untracked:
         return None
-    main_checkout = main_checkout_of(worktree_path)
-    if main_checkout is None:
+    worktrees = git_output(worktree_path, "worktree", "list", "--porcelain", "-z")
+    first = worktrees.split("\0", 1)[0]
+    if not first.startswith("worktree "):
+        raise ValueError("git returned no main checkout")
+    main_checkout = Path(first.removeprefix("worktree ")).resolve()
+    if main_checkout == worktree:
         return None
-    worktree = Path(worktree_path)
-    if main_checkout.resolve() == worktree.resolve():
-        return None
-    missing = [path for path in untracked if not (main_checkout / path).exists()]
+    missing = []
+    for path in untracked:
+        copy = main_checkout / path
+        if not copy.is_file() or copy.resolve().is_relative_to(worktree):
+            missing.append(path)
     if not missing:
         return None
     named = ", ".join(missing[:MAXIMUM_NAMED_FILES])
