@@ -129,6 +129,7 @@ QUOTED_PATH_IN_TEXT = re.compile(r"""(["'`])((?:~/|/)[^"'`\\\r\n]+)\\?\1""")
 PATH_START = re.compile(r"(?<![\w.~/-])(?=~/|/)")
 SPACED_PATH_IN_TEXT = re.compile(r"(?:~/|/)[^\n]{0,1024}")
 RESOLVING = re.compile(r"/\.|//")
+PATH_CLOSING_DELIMITERS = "`])}"
 
 
 def decoded_strings(value):
@@ -151,7 +152,7 @@ def whole_paths(value):
             words += list(lexer)
         except ValueError:
             pass
-        yield from (word for word in words if word.startswith(("/", "~/")))
+        yield from (word.rstrip(PATH_CLOSING_DELIMITERS) for word in words if word.startswith(("/", "~/")))
 
 
 def with_home_forms(paths):
@@ -243,6 +244,7 @@ CLAUDE_ATTACHMENTS = {
     "session_context": "setup_context",
     "date": "setup_context",
     "remote_session_change": "setup_context",
+    "silent_turn_reminder": "setup_context",
     "credential_org": "bookkeeping",
     "prompt_snapshot": "bookkeeping",
     "deferred_tools_record": "bookkeeping",
@@ -314,8 +316,10 @@ def read_claude(path, case_name):
 
 
 CODEX_EVENTS = {"task_started", "task_complete", "token_count", "thread_settings_applied", "item_completed"}
-CODEX_EVENT_ITEMS = {"UserMessage", "AgentMessage", "CommandExecution", "FileChange"}
-CODEX_RESPONSE_ITEMS = {"additional_tools", "message", "custom_tool_call", "custom_tool_call_output"}
+CODEX_EVENT_ITEMS = {"UserMessage", "AgentMessage", "Reasoning", "CommandExecution", "FileChange"}
+CODEX_RESPONSE_ITEMS = {"additional_tools", "message", "reasoning", "custom_tool_call", "custom_tool_call_output",
+                        "function_call", "function_call_output"}
+CODEX_MCP_CALL = re.compile(r"\bmcp__\w+?__\w+\s*\(")
 CODEX_MESSAGE_BLOCKS = {"input_text", "output_text"}
 
 
@@ -394,9 +398,11 @@ def read_codex(path, case_name):
                 raise unclassified(item_type)
             if item_type == "additional_tools":
                 session["context"] += list(decoded_strings(payload.get("tools")))
-            elif item_type == "custom_tool_call":
-                session["actions"].append({"name": payload.get("name"), "input": payload.get("input")})
-                if "mcp__" in str(payload.get("name")) + str(payload.get("input")):
+            elif item_type in ("custom_tool_call", "function_call"):
+                name = str(payload.get("name"))
+                tool_input = payload.get("input") if item_type == "custom_tool_call" else payload.get("arguments")
+                session["actions"].append({"name": name, "input": tool_input})
+                if name.startswith("mcp__") or CODEX_MCP_CALL.search(str(tool_input)):
                     session["mcp_used"] = True
             elif item_type == "message":
                 text = codex_message_text(payload, unclassified)

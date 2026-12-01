@@ -270,6 +270,27 @@ def appended(build):
     return edit
 
 
+def silent_turn_reminder(text):
+    return lambda places: claude_row(places, {
+        "type": "attachment", "attachment": {"type": "silent_turn_reminder", "text": text(places)},
+        "rendered": [{"content": f"<system-reminder>\n{text(places)}\n</system-reminder>"}], "renderedRole": "system"})
+
+
+def codex_reasoning(places):
+    return {"timestamp": "2026-12-01T13:42:00Z", "type": "event_msg", "payload": {
+        "type": "item_completed", "item": {"type": "Reasoning", "id": "rs_0", "summary_text": [], "raw_content": []}}}
+
+
+def codex_function_call(name, arguments):
+    def edit(rows, places):
+        return rows + [
+            {"timestamp": "2026-12-01T13:42:00Z", "type": "response_item", "payload": {
+                "type": "function_call", "status": "completed", "name": name, "arguments": arguments, "call_id": "call_f"}},
+            {"timestamp": "2026-12-01T13:42:01Z", "type": "response_item", "payload": {
+                "type": "function_call_output", "call_id": "call_f", "output": "done"}}]
+    return edit
+
+
 def inserted_before_prompt(build):
     def edit(rows, places):
         index = next(i for i, row in enumerate(rows) if row.get("type") == "user"
@@ -299,6 +320,26 @@ def codex_tool_call(code):
     return lambda places: {"timestamp": "2026-12-01T13:41:30Z", "type": "response_item", "payload": {
         "type": "custom_tool_call", "name": "exec", "status": "completed", "call_id": "call_x",
         "input": code(places)}}
+
+
+LONGER_SESSION_ROWS = {
+    "a claude silent turn reminder": ("claude", appended(silent_turn_reminder(
+        lambda places: "The user hasn't heard from you in a while — say in a few words what you're doing, then continue."))),
+    "a codex reasoning item": ("codex", appended(codex_reasoning)),
+    "a codex function call and its output": ("codex", codex_function_call("wait", '{"cell_id":"14","yield_time_ms":1000}')),
+    "a codex search for the text mcp__": ("codex", appended(codex_tool_call(
+        lambda places: "await tools.exec_command({cmd: `rg -n 'mcp__.*index|zoekt' CLAUDE.md`})"))),
+    "a codex reasoning response": ("codex", appended(lambda places: {
+        "timestamp": "2026-12-01T13:42:00Z", "type": "response_item", "payload": {
+            "type": "reasoning", "id": "rs_0", "summary": [], "encrypted_content": "gAAAA"}})),
+}
+
+
+@pytest.mark.parametrize("variant", list(LONGER_SESSION_ROWS))
+def test_rows_a_longer_session_writes_are_recorded(scene, variant, capsys):
+    provider, edit = LONGER_SESSION_ROWS[variant]
+    token = recorded_capture(scene, provider, edit=edit)
+    assert scene.cli("record", "--run", token) == 0, capsys.readouterr().err
 
 
 def spill(places):
@@ -398,6 +439,9 @@ VOID_VARIANTS = {
     "a claude read of subagents": (
         "claude", appended(claude_tool_use(lambda p: f"{spill(p).parent}/subagents/agent-1.jsonl")), None,
         "/subagents/agent-1.jsonl, and editors must not touch"),
+    "a silent turn reminder naming a session folder": (
+        "claude", appended(silent_turn_reminder(lambda places: f"See {places['home']}/.claude/projects/x.jsonl")), None,
+        "the editor's context names "),
     "a tell in a loaded file": (
         "claude", claude_instructions([{"path": "/srv/notes/CLAUDE.md", "type": "Project",
                                         "content": "Keep the Blind Measurement honest."}]), None,
@@ -405,6 +449,11 @@ VOID_VARIANTS = {
     "a claude MCP call": (
         "claude", appended(claude_tool_use(lambda p: {"query": "greeting"}, name="mcp__index__search")), None,
         "the editor called an MCP tool"),
+    "a codex MCP function call": (
+        "codex", codex_function_call("mcp__miro__board_list", "{}"), None, "the editor called an MCP tool"),
+    "a codex function call naming a sibling rollout": (
+        "codex", lambda rows, places: codex_function_call(
+            "exec", json.dumps({"cmd": sibling_rollout(places)}))(rows, places), None, "a tool input names "),
     "a codex MCP call": (
         "codex", appended(codex_tool_call(lambda p: "await tools.mcp__miro__board_list({})")), None,
         "the editor called an MCP tool"),
@@ -679,3 +728,24 @@ def test_a_path_the_prompt_names_is_allowed_exactly_and_nothing_beside_it(checko
     neighbor = f"{checkout}/studio/editor_results.py"
     found = measurement.path_into_measurement(f'cat "{neighbor}"', [neighbor], [checkout], (), allowed)
     assert found == (neighbor, checkout)
+
+
+TEMPLATE_STRING_COMMANDS = {
+    "ends a template string": 'const cmds = [`pwd`,\n`ls -l "{path}"`\n]; await Promise.allSettled(cmds)',
+    "ends the last template string in a list": 'const jobs = [`pwd`, `test -f "{path}"`]; await Promise.allSettled(jobs)',
+}
+
+
+@pytest.mark.parametrize("shape", list(TEMPLATE_STRING_COMMANDS))
+def test_a_prompt_named_path_quoted_inside_codex_exec_code_is_allowed_and_its_neighbor_is_not(shape):
+    checkout = "/srv/Studio"
+    checker = f"{checkout}/studio/code_comments.py"
+    allowed = measurement.prompt_paths(f'Before you return, run python3 "{checker}".')
+    action = {"name": "exec", "input": TEMPLATE_STRING_COMMANDS[shape].format(path=checker)}
+    assert measurement.path_into_measurement(json.dumps(action), measurement.whole_paths(action),
+                                             [checkout], (), allowed) is None
+    neighbor = f"{checkout}/studio/editor_results.py"
+    action = {"name": "exec", "input": TEMPLATE_STRING_COMMANDS[shape].format(path=neighbor)}
+    found = measurement.path_into_measurement(json.dumps(action), measurement.whole_paths(action),
+                                              [checkout], (), allowed)
+    assert found is not None and found[1] == checkout and found[0].startswith(neighbor)
