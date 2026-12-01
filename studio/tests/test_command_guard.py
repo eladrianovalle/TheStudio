@@ -471,6 +471,7 @@ def worktree_with_artifact(repository):
         "git -C {main} worktree remove --force feature",
         "cd {main} && git worktree remove feature",
         "git \\\nworktree remove --force {worktree}",
+        "cd {main} && \\\n  git \\\n  worktree remove --force ../feature",
         "git -C {main} worktree remove --force \\\n../feature",
         "git -C {main} worktree remove \\\n  --force \\\n  ../feature",
         "git -C {main} work\\\ntree remove ../feature",
