@@ -514,7 +514,9 @@ suites, gate_config, gate_config_sha256}` when it builds the plan, the last bein
 config, so an edit to an ignored config is flagged here too. `gate.test_command` is the configured command; `--test`
 fills it in only when the config names none, and otherwise only sets the top-level `test_command` the
 agents run. Without `--test`, that top-level `test_command` is the same `gate_routes.py --config` runner
-that `impl_loop.py --branch` prints, and the Claude role's allowed commands include it. `forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,
+that `impl_loop.py --branch` prints, and the Claude role's allowed commands include it. Claude Code approves each part of a
+compound command on its own, so the allowed commands also list each part of a configured command split at unquoted
+`&&`, `||`, `;` and `|`. `forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,
 and every verdict (the writer's, the editor's and the recovery test after a reverted edit) writes that
 copy to a temporary directory and runs `gate_routes.py --gate - --base <base_sha>` with `plan.gate` on
 stdin, so a writer that edits `gate_routes.py` or the config cannot change what judges it. The runner

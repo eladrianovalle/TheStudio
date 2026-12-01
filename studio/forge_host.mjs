@@ -115,8 +115,34 @@ export function claudeCommands(unit, stage, writer) {
   } else {
     commands.push(`${git} diff ${writer.base_sha}..${writer.writer_sha}`)
   }
-  const allowed = commands.filter(command => command && !command.includes('{paths}'))
+  const whole = commands.filter(command => command && !command.includes('{paths}'))
+  const allowed = [...new Set([...whole, ...whole.flatMap(commandParts)])]
   return [...allowed, ...allowed.map(unquotedSpelling).filter(Boolean)]
+}
+
+function commandParts(command) {
+  const parts = []
+  let start = 0
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]
+    if (c === '\\') {
+      i++
+    } else if (c === "'") {
+      const end = command.indexOf("'", i + 1)
+      if (end < 0) return []
+      i = end
+    } else if (c === '"') {
+      i++
+      while (i < command.length && command[i] !== '"') i += command[i] === '\\' ? 2 : 1
+      if (i >= command.length) return []
+    } else if (c === ';' || c === '|' || (c === '&' && command[i + 1] === '&')) {
+      parts.push(command.slice(start, i))
+      if (command[i + 1] === c) i++
+      start = i + 1
+    }
+  }
+  parts.push(command.slice(start))
+  return parts.map(part => part.trim()).filter(Boolean)
 }
 
 function unquotedSpelling(command) {
