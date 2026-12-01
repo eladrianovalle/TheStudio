@@ -366,6 +366,35 @@ test('a Claude role may run the observe command with the arguments its prompt as
   assert.deepEqual(plain.filter(command => command.endsWith(' *') && !command.startsWith('git ')), [])
 })
 
+test('a Claude role may run each part of a compound approved command', () => {
+  const unit = {work_dir: '/repo', test_command: 'npm run check && node --test "src/a b.test.mjs"',
+    static_checks: ['ruff check . ; mypy src || true', 'node lint.mjs | tee lint.log'],
+    require_mutation_check: false}
+  const commands = claudeCommands(unit, 'writer')
+  for (const part of ['npm run check', 'node --test "src/a b.test.mjs"', 'ruff check .', 'mypy src', 'true',
+    'node lint.mjs', 'tee lint.log']) {
+    assert.ok(commands.includes(part), part)
+  }
+  assert.ok(commands.includes(unit.test_command))
+  const quoted = claudeCommands({...unit, test_command: `sh -c 'a && b' ; echo "x || y"`, static_checks: []}, 'writer')
+  assert.ok(quoted.includes(`sh -c 'a && b'`))
+  assert.ok(quoted.includes('echo "x || y"'))
+  assert.ok(!quoted.includes('b'))
+  assert.ok(!quoted.includes('y"'))
+  for (const test_command of ['true # note; printf should-not-run; true',
+    "cat <<'END'\nsample; printf should-not-run; sample\nEND", '(true && printf grouped)',
+    'echo $(true; printf nested)', 'echo `true; printf nested`',
+    'case x in x) printf matched;; esac', "cat <\\\n<'END'\nsample; printf should-not-run; sample\nEND",
+    `printf '%s\\n' "$(printf '%s' "x; printf should-not-run; x")"`, 'echo "`echo "a; printf nested; b"`"',
+    'echo "${x:-"a; printf nested; b"}"', 'echo ${x:-a; printf nested; }', "echo $'a\\'; printf nested; \\\\' \\'"]) {
+    const unsplit = claudeCommands({...unit, test_command, static_checks: []}, 'writer')
+    assert.ok(unsplit.includes(test_command), test_command)
+    assert.ok(!unsplit.some(command => command !== test_command && command.startsWith('printf')), test_command)
+  }
+  const single = claudeCommands({...unit, test_command: 'pytest -q', static_checks: []}, 'writer')
+  assert.equal(single.filter(command => command === 'pytest -q').length, 1)
+})
+
 test('a Claude role may run an approved command without quotes around plain paths', () => {
   const gate = '"/usr/bin/python3" "/work/tree/gate_routes.py" --base abc'
   const unit = {work_dir: '/work/tree', test_command: gate, static_checks: ['test "$(cat x)" = pass'],
