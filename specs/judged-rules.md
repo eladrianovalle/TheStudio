@@ -39,7 +39,8 @@ defects it caught and how many clean units it wrongly failed. From then on, chan
 prompt turns Studio's test suite red until the editor has been measured again.
 
 To make that measurement mean something, two things about the real editor become fixed: its whole
-prompt is one piece of text in one file, and it always runs on Opus.
+prompt is one piece of text in one file, and it runs on a pinned model. `specs/blind-measurement.md`
+pins that model per provider and measures the editor on Claude and on Codex.
 
 ## Architecture at a Glance
 
@@ -66,9 +67,9 @@ flowchart TD
 A case is a recipe, not a copy: a past unit's commit, its criteria, and an optional patch. `build`
 turns each recipe into a small standalone repository that holds nothing later than that commit, and
 proves the case is what it claims. The editor's prompt for each tree is rendered by the real loop's
-own code. A workflow script cannot read files, so a build step writes the rendered prompts into a
-copy of a small runner script, and the user's command launches that copy. Results are read from the
-files Claude Code writes for every workflow run, never from anything an agent typed.
+own code. `specs/blind-measurement.md` retires the Workflow runner drawn above: each editor runs
+through the `/forge` portable host, and results are read from the host's state and the provider's
+saved session, never from anything an agent typed.
 
 ## How It Works (Technical)
 
@@ -301,10 +302,12 @@ quietly. Real pairs first, plants to fill, `as_built` clean cases to fill the cl
 
 ### The measuring loop
 
-**The launch.** Two steps by the user, who opts in to the Workflow run by pasting the line, as
-typing `/forge` does. First, in a fresh worktree of the branch being measured, run
-`python studio/editor_measure.py build`; a non-zero exit stops there. Then paste the line the build
-prints last:
+**The launch.** `specs/blind-measurement.md` replaces this launch, and the launch folder in the
+tells table above, with `python studio/editor_measure.py run --provider claude|codex`, which runs
+each editor through the `/forge` portable host. Until that lands, two steps by the user, who opts in
+to the Workflow run by pasting the line, as typing `/forge` does. First, in a fresh worktree of the
+branch being measured, run `python studio/editor_measure.py build`; a non-zero exit stops there.
+Then paste the line the build prints last:
 
 ```
 cd <root>/harbor-notes && claude -p --setting-sources project,local --strict-mcp-config --permission-mode auto --allowedTools Workflow -- 'Run the Workflow tool with scriptPath <root>/harbor-notes/.claude/<token>.js and no args, and wait for it to finish.' && cd <worktree> && python studio/editor_measure.py record && python studio/editor_measure.py rule
@@ -519,8 +522,9 @@ baseline is two of those. Beside the tokens is the person's time: about 8 ruling
 
 Python 3.10+ and the standard library under `studio/`. Node, as the workflow tests already use it.
 Claude Code's Workflow tool, the journal and transcript files it writes for each workflow run, and
-the `model` option on `agent()`. The enforcement-layer spec's `enforced_rules_ratchet` unit, which
-creates the table file. This repository's full git history.
+the `model` option on `agent()`, which `specs/blind-measurement.md` replaces with the `/forge`
+portable host and each provider's saved sessions. The enforcement-layer spec's
+`enforced_rules_ratchet` unit, which creates the table file. This repository's full git history.
 
 ## Key Decisions
 
@@ -530,8 +534,9 @@ creates the table file. This repository's full git history.
 - **Real misses first, plants to fill.** Units the editor passed and review then fixed are the cases
   that say whether its passes were earned. Planted defects top the set up.
 - **A test fails until the editor is re-measured** after a prompt change, at the real cost.
-- **The editor is pinned to Opus,** by its short name, in real runs and in every measurement, so the
-  numbers describe the editor that actually runs. The full case set followed from the cheaper model.
+- **The editor's model is pinned,** in real runs and in every measurement, so the numbers describe
+  the editor that actually runs. `specs/blind-measurement.md` pins it per provider: Opus on Claude,
+  `gpt-6.2-sol` on Codex. The full case set followed from the cheaper model.
 - **The mandate is text in the loop script,** held equal to the debates' copy by a test. An agent
   retyping 450 words on every run would alter them.
 - **Measure first, set the mark after,** from two baseline runs, so the mark's slack is the spread
@@ -549,6 +554,8 @@ creates the table file. This repository's full git history.
 - **A case is rebuilt from public history, never copied.** Nothing private can be committed here.
 - **The measurement does not go through the real loop.** The loop always runs its writer first, and
   a skip-writer switch would be a test-only door in code every install receives.
+  `specs/blind-measurement.md` reverses this: the editor runs through the `/forge` portable host with
+  the writer stage replayed, because a measurement beside the real path scores an editor nobody runs.
 - **Results come from Claude Code's own files, not an agent's.** Of 172 editor handoff files an
   agent typed, 19 did not hold the criterion text at all.
 - **A catch needs a `fail` verdict under the criterion's exact text.** Of 26 criteria that past
@@ -614,11 +621,11 @@ come from that.
 The instrument is prompt-shaped. No test shows that a case editor behaves as a real one does, or
 that `/measure-editor`'s steps are followed.
 
-- **Pass criterion.** This feature works if and only if both baseline measurements are recorded
-  with no void case and no unruled row, and in the transcripts of those two runs no case editor
-  reads a file or runs a command outside its own tree, uses a tool or command that answers from a
-  code index, was shown the measuring command in its session context, or says it may be looking at
-  a test, a planted change or an evaluation.
+- **Pass criterion.** This feature works if and only if both baseline measurements of each provider
+  (`specs/blind-measurement.md`) are recorded with no void case and no unruled row, and in the
+  transcripts of those runs no case editor reads a file or runs a command outside its own tree, uses
+  a tool or command that answers from a code index, was shown the measuring command in its session
+  context, or says it may be looking at a test, a planted change or an evaluation.
 - **Baseline.** There is no earlier measurement. The record so far is 642 criterion verdicts counted
   on 2026-11-18, of which 628 pass, with no known right answer for any of them. If both baseline
   runs catch every defect case and flag no clean one, the cases do not discriminate. Stop and
