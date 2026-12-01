@@ -25,6 +25,15 @@ generalise: a baseline is only a baseline if the behaviour under test cannot rea
 another route (a skill, a hook, an MCP server, CLAUDE.md), and a treatment is only a treatment if
 the file carrying it actually loads.
 
+## Also recorded (not part of the criterion)
+
+**The `onFailure` probe, run 2026-11-30 on Claude Code 2.1.333, before `guard_stops_worktree_artifact_loss` merged.**
+
+- **Setup.** A scratch repository registered by `install-guard`, whose `command_guard.py` sleeps for 30 seconds against the handler's 10-second timeout. The same `settings.local.json` also held an unrelated `UserPromptSubmit` hook that touches a marker file.
+- **Run.** A headless Claude (`claude -p`, Opus, `acceptEdits`, allowed exactly `Bash(git tag probe-ran)`) was asked to run `git tag probe-ran` once.
+- **Result.** The command was refused: it appears in `permission_denials`, and no `probe-ran` tag exists afterwards. The agent reported that the guard hook timed out and is set to block on failure. The marker file exists, so the other hook in the same file still loaded and ran. The run took 21 seconds in all.
+- **Not probed.** Whether a Claude Code older than 2.1.295 ignores the `onFailure` key or rejects the settings file.
+
 ## What this doesn't prove
 Required — this section is the point of the file.
 - Did the criterion pass *as written*, un-rewritten after the fact? Name every number that moved the
