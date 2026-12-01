@@ -10,7 +10,8 @@ import sys
 
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
-from impl_loop import check_command, gate_command, load_knobs, project_config_root, validate_work_dir
+from impl_loop import (check_command, gate_command, load_knobs, open_loop_record, pack_check_command,
+                       project_config_root, validate_work_dir)
 from stats import build_plan_section, parse_build_plan, parse_frontmatter, UNIT_OPENER
 
 
@@ -145,6 +146,10 @@ def run(args):
     node = shutil.which("node")
     if not node:
         raise ValueError("Forge host requires Node.js")
+    plan["launched_at"] = open_loop_record(
+        cwd, unit_id=unit["unit_id"], branch=target, base_sha=base_sha, test_command=gate["test_command"],
+        pack_check=pack_check_command(config), suites=gate["suites"], gate_config=gate_config,
+        gate_config_sha256=gate["gate_config_sha256"])
     host = Path(__file__).with_name("forge_host.mjs")
     result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd,
                             env={**os.environ, "STUDIO_FORGE_PYTHON": sys.executable})

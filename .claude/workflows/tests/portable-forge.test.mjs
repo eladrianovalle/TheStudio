@@ -463,3 +463,40 @@ for (const failure of Object.keys(runnerStubs)) {
     }
   })
 }
+
+for (const [label, startedAt, unitId, starts] of [
+  ['the record this launch wrote', '2026-11-26T00:00:00+00:00', 'demo', true],
+  ['an unchecked record from an earlier launch', '2026-11-25T00:00:00+00:00', 'demo', false],
+  ['an unchecked record for another unit', '2026-11-26T00:00:00+00:00', 'other', false],
+]) {
+  test('the host ' + (starts ? 'starts over ' : 'refuses ') + label, async () => {
+    const {cwd, git, unit} = fixture()
+    const gitDir = git('rev-parse', '--absolute-git-dir')
+    writeFileSync(join(gitDir, 'studio-forge.json'), JSON.stringify({unit_id: unitId, branch: 'feature', tree: cwd,
+      base_sha: unit.base_sha, test_command: 'true', pack_check: null, started_at: startedAt, checked_at: null,
+      problems: []}))
+    let called = false
+    const adapter = async () => { called = true; throw Error('stop after dispatch') }
+    const state = await forge(unit, {codex: adapter, claude: adapter})
+    assert.equal(called, starts)
+    assert.ok(existsSync(join(gitDir, 'studio-forge.json')))
+    if (!starts) {
+      assert.equal(state.failed_stage, 'preflight')
+      assert.match(state.error, /^unchecked-loop/)
+    }
+  })
+}
+
+test('a launch that stops before dispatch removes its own record and no other', async () => {
+  for (const [startedAt, kept] of [['2026-11-26T00:00:00+00:00', false], ['2026-11-25T00:00:00+00:00', true]]) {
+    const {cwd, git, unit} = fixture()
+    const record = join(git('rev-parse', '--absolute-git-dir'), 'studio-forge.json')
+    writeFileSync(record, JSON.stringify({unit_id: 'demo', branch: 'feature', tree: cwd, base_sha: unit.base_sha,
+      test_command: 'true', pack_check: null, started_at: startedAt, checked_at: null, problems: []}))
+    writeFileSync(join(cwd, 'stray.txt'), 'uncommitted')
+    const state = await forge(unit, {codex: () => assert.fail('unexpected dispatch')})
+    assert.equal(state.failed_stage, 'preflight')
+    assert.match(state.error, kept ? /^unchecked-loop/ : /^dirty-tree/)
+    assert.equal(existsSync(record), kept)
+  }
+})
