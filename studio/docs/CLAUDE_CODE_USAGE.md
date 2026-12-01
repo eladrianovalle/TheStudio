@@ -484,9 +484,13 @@ Override keys replace the base; unspecified keys inherit from the manifest. Vali
 
 In an installed project, run
 `python .studio/source/run_phase.py forge --spec <slug> --unit <unit_id>`
-to build using the current host as writer and the opposite runtime as editor. In the source checkout use `studio/run_phase.py`. Set `--runtime` to select the starting host explicitly. Pin a role's model
-with `--writer-model` or `--editor-model`; an explicit pin requires matching runtime evidence. Add `--plan`
-to inspect the target branch, selections and criteria without starting either role.
+to build using the current host as writer and the opposite runtime as editor. In the source checkout
+use `studio/run_phase.py`. Set `--runtime` to select the starting host explicitly.
+Forge reads the editor's pin from `[editor]` in `implementation_loop.toml`. The defaults are
+`claude_model = "opus"` and `codex_model = "gpt-6.2-sol"`. Use `--editor-model` to override the
+selected provider's pin for one run. The writer uses its runtime's default unless you supply
+`--writer-model`. Any pin requires matching runtime evidence. Add `--plan` to inspect the target
+branch, selections and criteria without starting either role.
 
 A build requires Node.js and the authenticated CLI for each enabled runtime. The
 host starts a fresh context for each role, runs the configured tests in the worktree

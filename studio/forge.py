@@ -10,8 +10,8 @@ import sys
 
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
-from impl_loop import (check_command, gate_command, load_knobs, open_loop_record, pack_check_command,
-                       project_config_root, validate_work_dir)
+from impl_loop import (check_command, gate_command, load_knobs, load_loop_config, open_loop_record,
+                       pack_check_command, project_config_root, runtime_knobs, validate_work_dir)
 from stats import build_plan_section, parse_build_plan, parse_frontmatter, UNIT_OPENER
 
 
@@ -103,6 +103,13 @@ def resolve_unit(args, cwd):
             "spec": str(path), "instructions": f"Implement only {unit.unit_id} in {path}. {title}".strip()}
 
 
+def editor_model(runtime, override, config_path=None, test_command_fallback=None):
+    if override:
+        return override
+    config = load_loop_config(config_path, test_command_fallback=test_command_fallback)
+    return runtime_knobs(config)["editor_models"][runtime]
+
+
 def run(args):
     root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
     cwd = validate_work_dir(args.work_dir or root, root)
@@ -139,7 +146,8 @@ def run(args):
             "launched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "check_command": check_command(cwd),
             "roles": {"writer": {"runtime": writer, "model": args.writer_model},
-                      "editor": {"runtime": editor, "model": args.editor_model}}}
+                      "editor": {"runtime": editor,
+                                 "model": editor_model(editor, args.editor_model, config, args.test)}}}
     if args.plan:
         print(json.dumps(plan, indent=2))
         return
