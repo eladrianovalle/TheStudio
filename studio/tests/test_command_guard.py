@@ -1019,6 +1019,7 @@ def test_ask_before_merge_set_false_prints_nothing(policy_repository):
         "gh pr edit 12 --base=develop",
         "gh pr edit 12 -B develop",
         "gh pr edit 12 --base main -Bdevelop",
+        "gh pr create --base main --base develop",
     ],
 )
 def test_pr_base_denies_a_pull_request_aimed_at_another_branch(policy_repository, command):
