@@ -58,7 +58,7 @@ flowchart TD
     Editors -->|"written by Claude Code"| Journal[("journal.jsonl<br/>agent transcripts")]
     Command -->|"3. record"| Record["editor_measure.py record<br/>scores, refuses a void run"]
     Journal --> Record
-    Record --> Results[("results.json<br/>runs, rulings, the mark")]
+    Record --> Results[("results.json<br/>runs, rulings, a mark per provider")]
     Command -->|"4. rule"| Rule["editor_measure.py rule<br/>the user's rulings"]
     Rule --> Results
     Results --> Gate["test_editor_measurement.py"]
@@ -87,11 +87,11 @@ saved session, never from anything an agent typed.
 | `studio/editor_measure.py` | new; not in `SOURCE_FILES` | `build`, `record`, `rule`, `fingerprint`. Does not ship to installed repositories. |
 | `studio/evals/forge_editor/cases/*.json`, `patches/*.patch` | new | The case set. |
 | `studio/evals/forge_editor/measure-runner.js` | new | The workflow script: one editor agent per built tree. |
-| `studio/evals/forge_editor/results.json` | written by the first measurement | Every measurement, the rulings on it, and the mark. |
+| `studio/evals/forge_editor/results.json` | written by the first measurement | Every measurement, the rulings on it, and one mark per provider. |
 | `.claude/commands/measure-editor.md` | new; this repository only | The user's opt-in to run the Workflow tool. |
 | `studio/tests/test_install.py` | names the one command that is never installed | |
 | `studio/tests/test_editor_measure.py` | new | Tests of the module against a throwaway repository. |
-| `studio/tests/test_editor_measurement.py` | new | The gate: the results file against today's prompt, model, cases and the mark. |
+| `studio/tests/test_editor_measurement.py` | new | The gate: for each provider, the results file against today's request, pin, cases and that provider's mark. |
 | `README.md`, `CLAUDE_CODE_USAGE.md`, `IMPLEMENTATION_LOOP_SPEC.md`, `ARCHITECTURE.md` | updated | |
 
 `scopes.py`, `impl_loop.py`, `forge.md` and `install.py` do not change. The runner sits under
@@ -132,7 +132,7 @@ labels by approving the spec.
 |---|---|
 | `rule` | The rule in one plain sentence |
 | `stated_in` | The command file or doc that states it |
-| `judge` | The prompt that carries the rule, as `file::name` (for the editor, `.claude/workflows/implementation-loop.js::editorPrompt`) |
+| `judge` | The prompt that carries the rule, as `file::name` (for the editor's measured rule, `studio/forge_loop.mjs::editorPrompt`) |
 | `results` | The tracked results file once a measurement and a mark exist, else `None` |
 
 `JUDGED_WITHOUT_MEASUREMENT_COUNT` sits beside it with the comment "this number only goes down". It
@@ -429,61 +429,70 @@ would have shipped unflagged.
 
 | Key | Holds |
 |---|---|
-| `judge` | `.claude/workflows/implementation-loop.js::editorPrompt` |
-| `mark` | `null`, or `max_missed`, `max_false_alarms`, `baseline_runs` (two run ids), `set_on` |
+| `judge` | `studio/forge_loop.mjs::editorPrompt` |
+| `mark` | `null`, or one entry per provider, `claude` and `codex`, each with `max_missed`, `max_false_alarms`, `baseline_runs` (two run ids of that provider), `set_on` |
 | `runs` | A list, oldest first. Nothing is removed. |
 
-Each run: `run_id` (the workflow id), `measured_on`, `prompt_fingerprint`, `cases_fingerprint`,
-`launch_fingerprint` (the build's hash of the launch folder's path, its `CLAUDE.md` copy, its
-settings and the global `CLAUDE.md`), `claude_code_version` (every version the case transcripts
-name, or null when none does), `model`, and `cases`, one row per case with `case`, `outcome`, the signals that produced it and, on
-a ruled row, a note. Totals are not stored; the test and the report derive them with one function.
+Each run: `run_id` (the run's token), `provider`, `pinned_model`, `model` (the id the provider
+reported), `cli_version`, `measured_on`, `prompt_fingerprint`, `cases_fingerprint`, and `cases`, one
+row per case with `case`, `outcome`, the signals that produced it and, on a ruled row, a note.
+Totals are not stored; the test and the report derive them with one function. Runs recorded before
+the per-provider measurement (`specs/blind-measurement.md`) keep their fields and have no
+`provider`, so the gate never reads one as a current run or a baseline; `rule --run <id>` still
+reads them.
 
 **What is fingerprinted.**
 
-- `prompt_fingerprint`: SHA-256 of the editor prompt rendered for one fixed reference unit, then
-  `EDITOR_HANDOFF` as JSON with sorted keys, then `EDITOR_MODEL`, then the source of
-  `unconfirmedCriteria`, `passesExitGate` and everything they call, as the loader reads it. It
-  moves when a word of `editorPrompt` or anything it calls changes, when the mandate changes, when
-  the schema changes, when the pinned model changes, when one of `read_scope`, `output_budget` and
-  `observe_command` changes, or when the gate that decides what "flagged" means changes. Outside
-  the two gate functions it does not move for a comment or a reformat, because it hashes what was
-  rendered; inside them it does, because they are hashed as source.
+- `prompt_fingerprint`, per provider: the `request_sha256` that `forge_host.mjs render-editor`
+  gives for one fixed reference unit on that provider, with its pinned model. It covers the wrapped
+  editor prompt, the transport schema, Claude's tool list, allowed commands, permission mode and
+  setting sources, Codex's approval policy and sandbox, the pinned model, one of `read_scope`,
+  `output_budget` and `observe_command`, and the source of `unconfirmedCriteria` and
+  `passesExitGate`. The reference unit names a fixed checkout path and a fixed comment-checker path,
+  so the fingerprint is the same in every checkout. A Codex permission change moves only Codex's
+  fingerprint, and a pin change moves only its provider's.
 - `cases_fingerprint`: SHA-256 over the bytes of every case file and patch, in name order.
 
-Not covered: which Opus version answered, the reasoning effort the session passed down, the writer
-prompt, and the prompt lines no case renders; the instruction files and the Claude Code version are
-recorded per run and compared nowhere.
+Not covered: which model version answered, the reasoning effort, the writer prompt, and the prompt
+lines no case renders; the instruction files and the CLI version are recorded per run and compared
+nowhere.
 
-**The mark.** Both baseline runs are recorded as ordinary runs. `record` prints the cases whose
-outcome differs between them; that count is the spread. The user then picks `max_missed` and
-`max_false_alarms` with both runs and the spread in front of them. They are tolerances, not rates.
+**The marks.** Each provider has its own mark, set from two baseline runs of that provider,
+recorded as ordinary runs. `report` prints the cases whose outcome differs from the previous run with
+the same provider, pin and fingerprints; that count is the spread. The user then picks each
+provider's `max_missed` and `max_false_alarms` with its two runs and the spread in front of them.
+They are tolerances, not rates, and the providers are never compared with each other.
 
 **What the gate asserts** (`test_editor_measurement.py`).
 
 *Before a first measurement exists.* The suite passes. The editor's `JUDGED` row has no results.
 
-*With at least one run.* The gate reads the newest run whose two fingerprints equal the ones
-computed now. No such run means "not measured" and fails, naming which fingerprint moved and
-`/measure-editor`. A prompt edited and then restored to a measured state finds its earlier run and
-passes with no new measurement. The run it reads must have exactly one row for each case in the
-set, none `needs_ruling`, a note on every ruled row, and a `model` that contains `EDITOR_MODEL`.
+*With marks,* for each provider in `[editor]`, and every failure names the provider:
 
-*With a mark.* Both baseline runs are in the file and share both fingerprints, and the run's missed
-count is at most `max_missed` and its false alarms at most `max_false_alarms`. When the run carries a
-`launch_fingerprint`, both baseline runs must carry one too, or the gate fails with "The mark was set
-from runs with no recorded launch. Record two baseline runs and set the mark again." The file has a mark
-if and only if the editor's `JUDGED` row names it, so setting the mark and lowering
-`JUDGED_WITHOUT_MEASUREMENT_COUNT` are one commit.
+1. **Current run.** The newest run of that provider whose pin, prompt fingerprint and cases
+   fingerprint equal the ones computed now. None fails with "`P` is not measured for the current
+   editor. Run `python studio/editor_measure.py run --provider P` from a terminal." A prompt edited
+   and then restored to a measured state finds its earlier run and passes with no new measurement.
+2. **Run shape.** Exactly one row for each case in the set, every outcome one of `caught`, `missed`,
+   `repaired`, `passed` or `false_alarm`, and a note on every ruled row.
+3. **Mark.** The provider's mark names two distinct baseline runs; both are in the file, both were
+   measured on that provider, both share their fingerprints, and both pass the run-shape check, so
+   an older baseline with an unruled row fails, naming that run. The current run's missed count is at
+   most `max_missed` and its false alarms at most `max_false_alarms`.
+4. **Judge and link.** `judge` equals `studio/forge_loop.mjs::editorPrompt`, and the file has marks
+   for every provider if and only if the editor's `JUDGED` row names it, so setting the marks and
+   lowering `JUDGED_WITHOUT_MEASUREMENT_COUNT` are one commit.
 
-The assertions that need the rendered prompt skip where node is not installed; CI has node.
+The gate reads only what was recorded, so it never needs either CLI or a sign-in. The assertions
+that need the rendered request skip where node is not installed; CI has node.
 
-**How an edit to the editor's prompt is made.** By hand, on its own branch, measured there with
-`/measure-editor`, and merged with its run in `results.json`. `/forge` cannot carry such an edit in
-this repository: its unit test command is the whole suite, the suite is red until the measurement is
-recorded, and only a user-typed command can measure. A `/forge` writer that finds it must change
-the editor's prompt stops and says so. Main cannot go red from an unmeasured edit, because main
-requires the test check before a merge.
+**How an edit to the editor is made.** By hand, on its own branch, measured there with
+`python studio/editor_measure.py run --provider P` for every provider whose fingerprint it moved, and
+merged with those runs in `results.json`. A new mark lands the same way, with its two baseline runs.
+`/forge` cannot carry such an edit in this repository: its unit test command is the whole suite, the
+suite is red until the measurement is recorded, and only a user-typed command can measure. A `/forge`
+writer that finds it must change the editor stops and says so. Main cannot go red from an unmeasured
+edit, because main requires the test check before a merge.
 
 ### Cost
 
@@ -514,11 +523,12 @@ baseline is two of those. Beside the tokens is the person's time: about 8 ruling
 | Record | A run launched before the newest build is recorded after it | Its transcripts' prompts or start times do not match the manifest; every case is void, `record` writes nothing and says why |
 | Record | Claude Code changes where or how it writes the journal | `record` finds no journal matching the build and says what it looked for. Nothing can be recorded until it is fixed |
 | Scoring | Many rows need a ruling | The suite stays red until they are made; `rule` lets the user finish later |
-| Gate | The run it reads has a recorded launch and the mark's baseline runs do not | The suite fails with "The mark was set from runs with no recorded launch. Record two baseline runs and set the mark again." |
-| Gate | The editor's prompt changes on a branch | The suite is red there until measured. `/forge` in this repository cannot pass its entry gate on that branch |
-| Gate | A prompt edit is reverted | The gate finds the earlier run for that prompt; no new measurement |
-| Gate | A newer Opus version answers | Nothing fails. The next measurement records the new id |
-| Results | Two branches each measure a prompt edit | They conflict in `results.json`, and once merged the prompt is one neither measured; the gate fails until it is |
+| Gate | A provider's mark names a run of the other provider, a run with no `provider`, the same run twice, or a baseline with an unruled row | The suite fails, naming the provider and, for an unruled row, the run |
+| Gate | The editor's prompt, permissions, exit gate or pin changes on a branch | The suite is red there, naming each provider whose fingerprint moved, until that provider is measured. `/forge` in this repository cannot pass its entry gate on that branch |
+| Gate | One provider's newest run is over its mark | The suite fails, naming that provider only |
+| Gate | An edit to the editor is reverted | The gate finds each provider's earlier run for that request; no new measurement |
+| Gate | A newer model version answers | Nothing fails. The next measurement records the new id |
+| Results | Two branches each measure an edit to the editor | They conflict in `results.json`, and once merged the request is one neither measured; the gate fails until each moved provider is measured |
 
 ### Dependencies
 

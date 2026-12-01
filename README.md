@@ -441,3 +441,5 @@ MIT. Reuse freely across your projects.
 ## Measuring the forge editor
 
 Measure one provider at a time, from a terminal, in a fresh Studio worktree of the branch being measured: `python studio/editor_measure.py run --provider claude` (or `--provider codex`). It checks that the provider's CLI is installed and signed in, builds the case trees under a new folder with a random name in `~/checkouts/`, starts the real `/forge` host on each tree with only the editor running, and records the run. A case whose editor could have seen the measurement voids the run, and nothing is written. Answer the cases that need a ruling with `python studio/editor_measure.py rule`. Measurements and the marks live in `studio/evals/forge_editor/results.json`.
+
+Each provider has its own mark, set from two baseline runs of that provider, and the test suite fails, naming the provider, when that provider's editor or the cases changed since its last run, or when that run is over its mark. A pull request that changes a provider's editor (its prompt, permissions, exit gate or pinned model) carries a fresh run for that provider; one that sets a mark carries its two baseline runs.

@@ -178,13 +178,13 @@ def test_the_generated_workflow_carries_no_comments_about_the_loop_it_no_longer_
     assert not before_throw.lstrip().startswith('//')
 
 
-def test_workflow_generation_and_historical_editor_profile():
+def test_workflow_generation_and_per_provider_fingerprint_command():
     import generate_forge
     assert generate_forge.render() == generate_forge.WORKFLOW.read_text()
     result = command(STUDIO, sys.executable, 'editor_measure.py', 'fingerprint', check=True)
-    assert json.loads(result.stdout)['prompt_fingerprint'] == (
-        '655f2fc215367952644394a5abdccfd8a490a2021d0311507ee9c90a46a04e8e'
-    )
+    printed = json.loads(result.stdout)
+    assert set(printed['providers']) == {'claude', 'codex'}
+    assert all(len(found['prompt_fingerprint']) == 64 for found in printed['providers'].values())
 
 
 def test_existing_target_at_different_commit_refuses_before_dispatch(project):

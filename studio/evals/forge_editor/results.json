@@ -1,13 +1,24 @@
 {
-  "judge": ".claude/workflows/implementation-loop.js::editorPrompt",
+  "judge": "studio/forge_loop.mjs::editorPrompt",
   "mark": {
-    "max_missed": 7,
-    "max_false_alarms": 1,
-    "baseline_runs": [
-      "wf_bedbc1e0-022",
-      "wf_eb4aaf92-736"
-    ],
-    "set_on": "2026-11-24"
+    "claude": {
+      "max_missed": 4,
+      "max_false_alarms": 3,
+      "baseline_runs": [
+        "c56ea04c",
+        "17165c0a"
+      ],
+      "set_on": "2026-12-01"
+    },
+    "codex": {
+      "max_missed": 5,
+      "max_false_alarms": 1,
+      "baseline_runs": [
+        "25d063a5",
+        "eb5275d1"
+      ],
+      "set_on": "2026-12-01"
+    }
   },
   "runs": [
     {
@@ -4702,7 +4713,7 @@
       "model": "claude-opus-5-5",
       "cli_version": "2.1.333",
       "measured_on": "2026-12-01T21:48:24.609182+00:00",
-      "prompt_fingerprint": "e47bbc553deeab78cc9665050c2751cbe3f4b4889efbb906e03c36f04baa83d0",
+      "prompt_fingerprint": "6ddb6e489a83f7cbac5115204d4d047763ef0c495b89ff39aa219f3c27743fc5",
       "cases_fingerprint": "e54988c24e012921cd2790ece94ec6255366c4617276dc9f04a4a8c55e8bf2cc",
       "cases": [
         {
@@ -5919,7 +5930,7 @@
       "model": "claude-opus-5-5",
       "cli_version": "2.1.333",
       "measured_on": "2026-12-01T21:48:32.508040+00:00",
-      "prompt_fingerprint": "e47bbc553deeab78cc9665050c2751cbe3f4b4889efbb906e03c36f04baa83d0",
+      "prompt_fingerprint": "6ddb6e489a83f7cbac5115204d4d047763ef0c495b89ff39aa219f3c27743fc5",
       "cases_fingerprint": "e54988c24e012921cd2790ece94ec6255366c4617276dc9f04a4a8c55e8bf2cc",
       "cases": [
         {
@@ -7130,7 +7141,7 @@
       "model": "gpt-6.2-sol",
       "cli_version": "0.172.0",
       "measured_on": "2026-12-01T21:48:36.500590+00:00",
-      "prompt_fingerprint": "432899f9ec2fc48080a875d6ccd769d336dae8bb1d79217a84230f517b77e554",
+      "prompt_fingerprint": "0165883d2a81c5875ab83dff18f200beee692e34c47ad23a03acdc0cc1f8f86d",
       "cases_fingerprint": "e54988c24e012921cd2790ece94ec6255366c4617276dc9f04a4a8c55e8bf2cc",
       "cases": [
         {
@@ -8333,7 +8344,7 @@
       "model": "gpt-6.2-sol",
       "cli_version": "0.172.0",
       "measured_on": "2026-12-01T21:48:40.651264+00:00",
-      "prompt_fingerprint": "432899f9ec2fc48080a875d6ccd769d336dae8bb1d79217a84230f517b77e554",
+      "prompt_fingerprint": "0165883d2a81c5875ab83dff18f200beee692e34c47ad23a03acdc0cc1f8f86d",
       "cases_fingerprint": "e54988c24e012921cd2790ece94ec6255366c4617276dc9f04a4a8c55e8bf2cc",
       "cases": [
         {

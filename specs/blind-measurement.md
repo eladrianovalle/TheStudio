@@ -197,6 +197,8 @@ stdout -> [{"request": {...}, "request_sha256": "…"}]
 `build` calls it once per case to store `expected_prompt` and `request_sha256` in the manifest.
 The gate (unit 6) calls it on the reference unit: the `prompts-no-work-dir.json` fixture with
 `work_dir "/studio/checkouts/reference"`, a fixed checkpoint, today's knobs and the provider's pin.
+It also sets `STUDIO_FORGE_COMMENT_CHECKER=/studio/code_comments.py`, because the editor prompt
+names the comment checker by the host's absolute path, which differs in every checkout.
 That request's digest is the provider's `prompt_fingerprint`. A Codex permission change therefore
 re-measures Codex only, and a pin change moves only its provider.
 

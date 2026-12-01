@@ -382,7 +382,7 @@ JUDGED: list[JudgedRule] = [
     JudgedRule(
         rule="A unit passes only when every acceptance criterion of its spec holds in the code.",
         stated_in=".claude/commands/forge.md",
-        judge=".claude/workflows/implementation-loop.js::editorPrompt",
+        judge="studio/forge_loop.mjs::editorPrompt",
         results="studio/evals/forge_editor/results.json",
     ),
     JudgedRule(
