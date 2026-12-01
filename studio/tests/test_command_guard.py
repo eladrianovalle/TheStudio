@@ -3,10 +3,12 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+from impl_loop import LOOP_RECORD_NAME, check_command, check_loop, open_loop_record
 from install import (
     _command_guard_command,
     install_studio,
@@ -38,13 +40,16 @@ def write(path: Path, text: str = "artifact\n") -> Path:
     return path
 
 
-def run_guard(command: str, cwd: Path, env: dict | None = None) -> subprocess.CompletedProcess:
+def run_guard(
+    command: str, cwd: Path, env: dict | None = None, permission_mode: str | None = "default"
+) -> subprocess.CompletedProcess:
     payload = {
         "tool_name": "Bash",
         "tool_input": {"command": command},
         "cwd": str(cwd),
-        "permission_mode": "default",
     }
+    if permission_mode is not None:
+        payload["permission_mode"] = permission_mode
     return subprocess.run(
         [sys.executable, str(GUARD_SCRIPT)],
         input=json.dumps(payload),
@@ -56,6 +61,7 @@ def run_guard(command: str, cwd: Path, env: dict | None = None) -> subprocess.Co
 
 def decision_of(completed: subprocess.CompletedProcess) -> dict | None:
     assert completed.returncode == 0, completed.stderr
+    assert completed.stderr == ""
     if completed.stdout.strip() == "":
         return None
     return json.loads(completed.stdout)["hookSpecificOutput"]
@@ -72,6 +78,7 @@ def denial_reason(command: str, cwd: Path) -> str:
 def assert_silent(command: str, cwd: Path) -> None:
     completed = run_guard(command, cwd)
     assert completed.returncode == 0, completed.stderr
+    assert completed.stderr == ""
     assert completed.stdout == ""
 
 
@@ -583,7 +590,7 @@ def git_spy(tmp_path):
     "command",
     [
         "git status",
-        "git commit -m 'git worktree remove x'",
+        "git log -m --grep='git worktree remove x'",
         "git worktree list",
         "git worktree add ../x",
         "gh pr view 12",
@@ -610,3 +617,305 @@ def test_the_git_spy_does_see_a_guarded_verb(git_spy, tmp_path):
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout == ""
     assert git_spy["log"].exists()
+
+
+FORGE_BRANCH = "impl/the_unit"
+SWITCHING_COMMANDS = [
+    "git switch other",
+    "git checkout other",
+    "git checkout -b brand-new",
+    "git checkout -bbrand-new",
+    "git checkout -Bbrand-new",
+    "git checkout --detach",
+    "git checkout -",
+]
+RESTORING_COMMANDS = [
+    "git checkout tracked.txt",
+    "git checkout other tracked.txt",
+    "git checkout other -- tracked.txt",
+    "git checkout --patch other",
+    "git checkout -- tracked.txt",
+    "git checkout .",
+    "git restore tracked.txt",
+]
+PUSH_COMMANDS = ["git push", "gh pr create --fill"]
+
+
+@pytest.fixture
+def forge_tree(tmp_path):
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init", "-q", "-b", "main")
+    write(main / "tracked.txt", "tracked\n")
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "initial")
+    git(main, "branch", "other")
+    tree = tmp_path / "forge"
+    git(main, "worktree", "add", "-q", "-b", FORGE_BRANCH, str(tree))
+    base_sha = git(tree, "rev-parse", "HEAD").strip()
+    open_loop_record(
+        tree,
+        unit_id="the_unit",
+        branch=FORGE_BRANCH,
+        base_sha=base_sha,
+        test_command="true",
+        pack_check=None,
+        suites={},
+        gate_config=None,
+    )
+    record_path = Path(git(tree, "rev-parse", "--absolute-git-dir").strip()) / LOOP_RECORD_NAME
+    assert record_path.is_file()
+    return {"tree": tree, "record": record_path}
+
+
+def expire(record_path: Path) -> None:
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    started = datetime.now(timezone.utc) - timedelta(hours=5)
+    record["started_at"] = started.isoformat(timespec="seconds")
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+
+
+def stamp(tree: Path) -> None:
+    assert check_loop(tree) == 1
+
+
+def recorded_check_command(record_path: Path) -> str:
+    return check_command(Path(json.loads(record_path.read_text(encoding="utf-8"))["tree"]))
+
+
+def guard_decision(command: str, cwd: Path, permission_mode: str | None = "default") -> dict | None:
+    return decision_of(run_guard(command, cwd, permission_mode=permission_mode))
+
+
+@pytest.mark.parametrize("command", SWITCHING_COMMANDS)
+def test_a_live_record_denies_every_branch_switch(forge_tree, command):
+    reason = denial_reason(command, forge_tree["tree"])
+
+    assert reason.startswith("Studio guard (forge-branch-lock): ")
+    assert "the_unit" in reason
+    assert git(forge_tree["tree"], "branch", "--show-current").strip() == FORGE_BRANCH
+
+
+@pytest.mark.parametrize("command", RESTORING_COMMANDS)
+def test_a_live_record_lets_file_restores_through(forge_tree, command):
+    assert_silent(command, forge_tree["tree"])
+
+
+def test_the_branch_lock_follows_git_dash_c_and_cd(forge_tree, tmp_path):
+    tree = forge_tree["tree"]
+
+    assert denial_reason(f"git -C {tree} switch other", tmp_path).startswith("Studio guard (forge-branch-lock): ")
+    assert denial_reason(f"cd {tree} && git checkout other", tmp_path).startswith(
+        "Studio guard (forge-branch-lock): "
+    )
+
+
+def test_a_straight_cd_chain_out_of_the_forge_tree_is_judged_where_it_lands(forge_tree, tmp_path):
+    tree = forge_tree["tree"]
+    sibling = tmp_path / "sibling"
+    git(tree.parent / "main", "worktree", "add", "-q", "-b", "sibling", str(sibling))
+
+    assert_silent(f"cd {sibling} && git switch -c safe2", tree)
+    assert_silent(f"cd {sibling} && git push", tree)
+    assert denial_reason(f"cd {sibling} && cd - && git switch other", tree).startswith(
+        "Studio guard (forge-branch-lock): "
+    )
+    assert denial_reason(f"cd {sibling}; git switch other", tree).startswith("Studio guard (forge-branch-lock): ")
+
+
+def test_the_branch_lock_denies_checkout_that_would_create_a_tracking_branch(forge_tree):
+    tree = forge_tree["tree"]
+    git(tree, "remote", "add", "origin", ".")
+    git(tree, "update-ref", "refs/remotes/origin/upstream-only", "HEAD")
+
+    assert denial_reason("git checkout upstream-only", tree).startswith("Studio guard (forge-branch-lock): ")
+    assert_silent("git checkout --no-guess upstream-only", tree)
+
+
+@pytest.mark.parametrize("age", ["expired", "stamped"])
+def test_an_expired_or_stamped_record_denies_no_switch(forge_tree, age):
+    if age == "expired":
+        expire(forge_tree["record"])
+    else:
+        stamp(forge_tree["tree"])
+
+    for command in SWITCHING_COMMANDS:
+        assert_silent(command, forge_tree["tree"])
+
+
+def test_a_live_record_denies_a_commit_once_the_tree_left_its_branch(forge_tree):
+    tree = forge_tree["tree"]
+    git(tree, "switch", "-q", "other")
+
+    reason = denial_reason("git commit -m 'work'", tree)
+
+    assert reason.startswith("Studio guard (forge-commit-branch): ")
+    assert FORGE_BRANCH in reason
+    assert "is now on other" in reason
+
+
+def test_a_live_record_lets_a_commit_on_its_own_branch_through(forge_tree):
+    assert_silent("git commit -m 'work'", forge_tree["tree"])
+
+
+@pytest.mark.parametrize("age", ["expired", "stamped"])
+def test_an_expired_or_stamped_record_lets_a_commit_off_its_branch_through(forge_tree, age):
+    tree = forge_tree["tree"]
+    if age == "expired":
+        expire(forge_tree["record"])
+    else:
+        stamp(tree)
+    git(tree, "switch", "-q", "other")
+
+    assert_silent("git commit -m 'work'", tree)
+
+
+@pytest.mark.parametrize("command", PUSH_COMMANDS)
+def test_a_live_never_checked_record_denies_the_push_without_printing_the_check(forge_tree, command):
+    reason = denial_reason(command, forge_tree["tree"])
+
+    assert reason.startswith("Studio guard (forge-check-before-push): ")
+    assert "this unit's check" in reason
+    assert "--check" not in reason
+    assert recorded_check_command(forge_tree["record"]) not in reason
+
+
+@pytest.mark.parametrize("command", PUSH_COMMANDS)
+def test_an_expired_never_checked_record_denies_the_push_and_prints_the_exact_check(forge_tree, command):
+    expire(forge_tree["record"])
+
+    reason = denial_reason(command, forge_tree["tree"])
+
+    assert reason.startswith("Studio guard (forge-check-before-push): ")
+    assert "Run `" + recorded_check_command(forge_tree["record"]) + "` first" in reason
+
+
+@pytest.mark.parametrize("command", PUSH_COMMANDS)
+@pytest.mark.parametrize(
+    "permission_mode, expected",
+    [
+        ("default", "ask"),
+        ("plan", "ask"),
+        ("acceptEdits", "ask"),
+        ("auto", "ask"),
+        ("bypassPermissions", "deny"),
+        ("dontAsk", "deny"),
+        (None, "deny"),
+    ],
+)
+def test_a_stamped_record_asks_only_where_someone_can_answer(forge_tree, command, permission_mode, expected):
+    stamp(forge_tree["tree"])
+
+    decision = guard_decision(command, forge_tree["tree"], permission_mode)
+
+    assert decision is not None
+    assert decision["permissionDecision"] == expected
+    reason = decision["permissionDecisionReason"]
+    assert reason.startswith("Studio guard (forge-check-before-push): The check on the_unit found: ")
+    assert "no-writer-commit" in reason
+
+
+@pytest.mark.parametrize("age", ["live", "expired", "stamped"])
+def test_a_push_from_another_branch_that_does_not_name_the_record_branch_prints_nothing(forge_tree, age):
+    tree = forge_tree["tree"]
+    if age == "expired":
+        expire(forge_tree["record"])
+    if age == "stamped":
+        stamp(tree)
+    git(tree, "switch", "-q", "other")
+
+    for command in [
+        "git push",
+        "git push origin other",
+        f"git push {FORGE_BRANCH} other",
+        f"git push --push-option {FORGE_BRANCH} origin other",
+        "gh pr create --fill",
+        f"gh pr create --title {FORGE_BRANCH}",
+        f"gh pr create --base={FORGE_BRANCH}",
+        f"gh pr create --body '--head={FORGE_BRANCH}'",
+    ]:
+        assert_silent(command, tree)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"git push origin {FORGE_BRANCH}",
+        f"git push -u origin {FORGE_BRANCH}:{FORGE_BRANCH}",
+        f"git push origin +refs/heads/{FORGE_BRANCH}",
+        f"gh pr create --head {FORGE_BRANCH}",
+        f"gh pr create --head={FORGE_BRANCH}",
+        f"gh pr create -H owner:{FORGE_BRANCH}",
+    ],
+)
+def test_a_push_naming_the_record_branch_from_another_branch_is_denied(forge_tree, command):
+    tree = forge_tree["tree"]
+    git(tree, "switch", "-q", "other")
+
+    assert denial_reason(command, tree).startswith("Studio guard (forge-check-before-push): ")
+
+
+def test_no_record_means_no_decision(forge_tree):
+    forge_tree["record"].unlink()
+
+    for command in PUSH_COMMANDS + SWITCHING_COMMANDS:
+        assert_silent(command, forge_tree["tree"])
+
+
+def test_a_later_denial_takes_precedence_over_a_push_prompt(forge_tree):
+    tree = forge_tree["tree"]
+    stamp(tree)
+    write(tree / "reviewer-concerns" / "unit.md")
+    main = tree.parent / "main"
+
+    reason = denial_reason(f"git push; git -C {main} worktree remove {tree}", tree)
+
+    assert reason.startswith(RULE_PREFIX)
+
+
+def test_a_subshell_cd_does_not_hide_the_forge_tree_from_a_pr(forge_tree, tmp_path):
+    tree = forge_tree["tree"]
+
+    assert denial_reason(f"(cd {tmp_path}) && gh pr create --fill", tree).startswith(
+        "Studio guard (forge-check-before-push): "
+    )
+    assert_silent(f"cd {tmp_path} && gh pr create --fill", tree)
+
+
+def test_an_unreadable_record_asks_before_a_push_and_names_the_file(forge_tree):
+    tree = forge_tree["tree"]
+    forge_tree["record"].write_text("{not json", encoding="utf-8")
+
+    for command in PUSH_COMMANDS:
+        decision = guard_decision(command, tree)
+        assert decision is not None
+        assert decision["permissionDecision"] == "ask"
+        assert str(forge_tree["record"]) in decision["permissionDecisionReason"]
+    assert guard_decision("git push", tree, "bypassPermissions")["permissionDecision"] == "deny"
+
+
+def test_an_unreadable_record_leaves_both_lock_rules_silent(forge_tree):
+    tree = forge_tree["tree"]
+    forge_tree["record"].write_text(json.dumps({"unit_id": "the_unit"}), encoding="utf-8")
+
+    for command in SWITCHING_COMMANDS:
+        assert_silent(command, tree)
+    git(tree, "switch", "-q", "other")
+    assert_silent("git commit -m 'work'", tree)
+
+
+def test_the_lock_messages_tell_the_agent_what_to_do_and_never_print_the_check(forge_tree):
+    tree = forge_tree["tree"]
+    check = recorded_check_command(forge_tree["record"])
+    branch_lock = denial_reason("git switch other", tree)
+    push = denial_reason("git push", tree)
+    git(tree, "switch", "-q", "other")
+    commit_branch = denial_reason("git commit -m 'work'", tree)
+
+    assert "restore files with `git restore <path>`, and never switch" in branch_lock
+    assert "Stop and tell the user" in commit_branch
+    assert "this unit's check" in push
+    for message in (branch_lock, commit_branch, push):
+        assert check not in message
+        assert "--check" not in message
+        assert "impl_loop.py" not in message

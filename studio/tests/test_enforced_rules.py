@@ -284,6 +284,12 @@ ENFORCED: list[EnforcedRule] = [
         enforcer="studio/command_guard.py::worktree_artifacts_message",
         proof="studio/tests/test_command_guard.py::test_removal_is_denied_while_an_artifact_has_no_copy_in_the_main_checkout",
     ),
+    EnforcedRule(
+        rule="`/forge`'s commits land on its branch.",
+        stated_in="specs/enforcement-layer.md",
+        enforcer="studio/command_guard.py::branch_lock_decision",
+        proof="studio/tests/test_command_guard.py::test_a_live_record_denies_every_branch_switch",
+    ),
 ]
 
 
@@ -303,7 +309,6 @@ NOT_YET_ENFORCED: list[str] = [
     "A unit's criteria come from its spec, or the run stops.",
     "Criteria with the editor switched off stop the run.",
     "The finalize verdict is the debate's own.",
-    "`/forge`'s commits land on its branch.",
     "An agent asks before merging.",
     "Pull requests target the main branch.",
     # The 32 entries from the sort in specs/judged-rules.md, Appendix A, in its order.
@@ -345,7 +350,7 @@ NOT_YET_ENFORCED: list[str] = [
 
 # Rose once, on purpose, from 20 to 52 when specs/judged-rules.md sorted the rules an audit found
 # unchecked. This number only goes down from here.
-NOT_YET_ENFORCED_COUNT = 52
+NOT_YET_ENFORCED_COUNT = 51
 
 
 class JudgedRule(NamedTuple):
@@ -403,7 +408,7 @@ JUDGED: list[JudgedRule] = [
 
 JUDGED_WITHOUT_MEASUREMENT_COUNT = 6  # this number only goes down
 
-REFUSALS_WITHOUT_FIX_COUNT = 21
+REFUSALS_WITHOUT_FIX_COUNT = 22
 
 
 # ---------------------------------------------------------------------------
