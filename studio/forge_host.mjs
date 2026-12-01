@@ -3,7 +3,7 @@ import { accessSync, constants, closeSync, existsSync, lstatSync, mkdirSync, mkd
 import { delimiter, join, isAbsolute, normalize } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runLoop } from './forge_loop.mjs'
 import { runCodex } from './forge_codex.mjs'
 import { runClaude } from './forge_claude.mjs'
@@ -71,7 +71,13 @@ function handoffValue(value, schema) {
 const changesSchema = {type: 'array', items: {type: 'object', additionalProperties: false,
   required: ['path', 'blob'], properties: {path: {type: 'string'}, blob: {anyOf: [{type: 'string'}, {type: 'null'}]}}}}
 
-function rolePrompt(prompt, stage, unitId, checkpoint, writer) {
+export function commentCheckCommand(unit) {
+  const python = process.env.STUDIO_FORGE_PYTHON || 'python3'
+  const checker = fileURLToPath(new URL('./code_comments.py', import.meta.url))
+  return `"${python}" "${checker}" --repo "${unit.work_dir}" --base HEAD --working-tree`
+}
+
+function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
   // Keep the common mandate, unit, criteria, read scope and gate instructions. The native
   // agent owns commits and recovery; the portable host performs those operations itself.
   if (stage === 'writer') {
@@ -89,6 +95,8 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer) {
   prompt += '\nIn the handoff, return unit_id ' + JSON.stringify(unitId) + ' and stage ' + JSON.stringify(stage) + ' exactly.'
   return prompt + '\nWork directly in the supplied directory. Leave Git refs and the index alone. ' +
     'Write zero comments in code and tests, including documentation comments and explanatory docstrings. ' +
+    'Do not reword an existing comment either: when your change makes one wrong, delete it. ' +
+    'Before you return, run ' + commentCheck + ' and fix what it names until it prints nothing. ' +
     'The host owns staging, commits, recovery and all run records. Return the structured envelope. ' +
     'For changes list ONLY files you personally changed with their final repository-relative path and ' +
     'exact blob from git hash-object -- <path> (null for a deletion). Recheck your changes before hashing. ' +
@@ -100,7 +108,7 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer) {
 export function claudeCommands(unit, stage, writer) {
   const git = `git -C "${unit.work_dir}"`
   const observe = unit.observe_command ? [unit.observe_command, unit.observe_command + ' *'] : []
-  const commands = [unit.test_command, ...observe, git + ' hash-object -- *', git + ' status *']
+  const commands = [unit.test_command, ...observe, commentCheckCommand(unit), git + ' hash-object -- *', git + ' status *']
   if (stage === 'writer') {
     commands.push(git + ' rev-parse --short HEAD', git + ' rev-parse HEAD', ...unit.static_checks)
     if (unit.require_mutation_check !== false) commands.push(unit.mutation_command)
@@ -378,7 +386,7 @@ export async function forge(unit, runtimes = adapters) {
       const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
         properties: {handoff: transportSchema(options.schema), changes: changesSchema}}
       const claude = req.runtime === 'claude'
-      let portablePrompt = rolePrompt(prompt, stage, unit.unit_id, checkpoint, writer)
+      let portablePrompt = rolePrompt(prompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit))
       if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
         portablePrompt += '\nThe host expands and runs static checks containing {paths}. ' +
           'Run any other configured static checks yourself.'
