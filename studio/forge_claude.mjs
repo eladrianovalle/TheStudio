@@ -37,25 +37,39 @@ function summarizeRefusal(denial, tools, approved) {
   return summary;
 }
 
-export async function runClaude({ cwd, prompt, schema, model, execution, commands = [], readOnly = false }) {
+function claudeTools(readOnly) {
+  return readOnly ? 'Read,Grep,Glob,StructuredOutput' : 'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput';
+}
+
+function claudeApproved(readOnly, commands) {
+  return readOnly ? [] : ['git hash-object -- *', ...commands];
+}
+
+export function claudeLaunch({ schema, model, commands = [], readOnly = false }) {
+  const args = [
+    '--print', '--verbose',
+    '--input-format', 'stream-json', '--output-format', 'stream-json',
+    '--json-schema', JSON.stringify(schema), '--permission-mode', readOnly ? 'dontAsk' : 'acceptEdits',
+    '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local',
+    '--tools', claudeTools(readOnly),
+    '--allowedTools', ...(readOnly ? ['Read', 'Grep', 'Glob', 'StructuredOutput'] :
+      claudeApproved(readOnly, commands).map(command => `Bash(${command})`)),
+  ];
+  if (model) args.push('--model', model);
+  return args;
+}
+
+export async function runClaude({ cwd, prompt, schema, model, execution, commands = [], readOnly = false, persistSession = false }) {
   const sessionId = randomUUID();
   const requestId = randomUUID();
   Object.assign(execution, {
     actual_runtime: null, session_id: null, completed: false,
     observed_models: [], reroutes: [], confirmed_aliases: [], refused_commands: [],
   });
-  const tools = readOnly ? 'Read,Grep,Glob,StructuredOutput' : 'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput';
-  const approved = readOnly ? [] : ['git hash-object -- *', ...commands];
-  const args = [
-    '--print', '--verbose', '--no-session-persistence', '--session-id', sessionId,
-    '--input-format', 'stream-json', '--output-format', 'stream-json',
-    '--json-schema', JSON.stringify(schema), '--permission-mode', readOnly ? 'dontAsk' : 'acceptEdits',
-    '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local',
-    '--tools', tools,
-    '--allowedTools', ...(readOnly ? ['Read', 'Grep', 'Glob', 'StructuredOutput'] :
-      approved.map(command => `Bash(${command})`)),
-  ];
-  if (model) args.push('--model', model);
+  const tools = claudeTools(readOnly);
+  const approved = claudeApproved(readOnly, commands);
+  const persistence = persistSession ? [] : ['--no-session-persistence'];
+  const args = [...persistence, '--session-id', sessionId, ...claudeLaunch({ schema, model, commands, readOnly })];
   const child = spawn('claude', args, { cwd, stdio: ['pipe', 'pipe', 'ignore'] });
   let launchError;
   child.once('error', error => { launchError = error.code; });

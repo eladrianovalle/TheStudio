@@ -1,12 +1,12 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { accessSync, constants, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, join, isAbsolute, normalize } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { runLoop } from './forge_loop.mjs'
-import { runCodex } from './forge_codex.mjs'
-import { runClaude } from './forge_claude.mjs'
+import { runLoop, editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate } from './forge_loop.mjs'
+import { codexThread, runCodex } from './forge_codex.mjs'
+import { claudeLaunch, runClaude } from './forge_claude.mjs'
 
 const adapters = {codex: runCodex, claude: runClaude}
 const commentChecker = readFileSync(new URL('./code_comments.py', import.meta.url))
@@ -148,6 +148,36 @@ function commandParts(command) {
   return parts.map(part => part.trim()).filter(Boolean)
 }
 
+function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkpoint, writer) {
+  const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
+    properties: {handoff: transportSchema(loopSchema), changes: changesSchema}}
+  const claude = runtime === 'claude'
+  let prompt = rolePrompt(loopPrompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit))
+  if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
+    prompt += '\nThe host expands and runs static checks containing {paths}. ' +
+      'Run any other configured static checks yourself.'
+  }
+  const commands = claude ? claudeCommands(unit, stage, writer) : undefined
+  const launch = claude ? claudeLaunch({schema, model, commands}) : codexThread({cwd: unit.work_dir, model})
+  return {prompt, schema, commands, launch}
+}
+
+function sortedKeys(key, value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  return Object.fromEntries(Object.keys(value).sort().map(name => [name, value[name]]))
+}
+
+function requestDigest(request) {
+  const gateSource = unconfirmedCriteria.toString() + '\n' + passesExitGate.toString()
+  const text = JSON.stringify({request, gate_source: gateSource}, sortedKeys)
+  return createHash('sha256').update(text).digest('hex')
+}
+
+function renderEditor({unit, writer, checkpoint, runtime, model}) {
+  const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer), EDITOR_HANDOFF, checkpoint, writer)
+  return {request, request_sha256: requestDigest(request)}
+}
+
 function unquotedSpelling(command) {
   if (command.includes("$'") || command.includes('$"') || command.includes('<<')) return null
   let spelling = '', changed = false
@@ -185,10 +215,12 @@ function checkIdentity(record) {
       record.reroutes.some(route => !matches(route.to))) throw Error('Unverified model pin ' + pin)
 }
 
-export async function forge(unit, runtimes = adapters) {
+export async function forge(unit, runtimes = adapters, replay = null) {
   if (unit.roles.writer.runtime === unit.roles.editor.runtime || unit.editor_enabled === false) {
     throw Error('Forge requires an editor on the opposite runtime')
   }
+  let checkpoint = replay ? replay.writer?.writer_sha : unit.base_sha
+  if (replay && typeof checkpoint !== 'string') throw Error('Replayed writer handoff is missing its writer SHA')
   const cwd = unit.work_dir
   const git = (...args) => execFileSync('git', ['--literal-pathspecs', ...args],
     {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024})
@@ -210,7 +242,6 @@ export async function forge(unit, runtimes = adapters) {
   const output = '.studio/output/impl_loop/' + unit.unit_id + '/'
   const dir = join(cwd, output)
   const handoffPath = role => join(dir, 'impl--' + unit.unit_id + '--' + role + '.json')
-  let checkpoint = unit.base_sha
   function ensureLocation(expected = unit.branch) {
     if (branch() !== expected || head() !== checkpoint) throw Error('Branch or HEAD moved; preserving checkout')
   }
@@ -367,9 +398,9 @@ export async function forge(unit, runtimes = adapters) {
   }
   try {
     refuseUncheckedLoop()
-    ensureLocation(unit.starting_branch)
+    ensureLocation(replay ? unit.branch : unit.starting_branch)
     if (status().length) throw Error('dirty-tree: commit or stash existing changes before running Forge')
-    if (unit.starting_branch !== unit.branch) {
+    if (!replay && unit.starting_branch !== unit.branch) {
       const exists = git('branch', '--list', unit.branch).trim()
       if (exists && git('rev-parse', 'refs/heads/' + unit.branch).trim() !== checkpoint) {
         throw Error('Target branch has a different HEAD. Check it out first and repeat the plan so its spec and gate config are used.')
@@ -397,6 +428,7 @@ export async function forge(unit, runtimes = adapters) {
     if (runtimes === adapters) {
       for (const role of ['writer', 'editor']) {
         if (role === 'editor' && unit.editor_enabled === false) continue
+        if (role === 'writer' && replay) continue
         stage = role
         const runtime = unit.roles[role].runtime
         if (!executable(runtime)) throw Error(runtime + ' executable missing')
@@ -405,6 +437,18 @@ export async function forge(unit, runtimes = adapters) {
     }
     async function agent(prompt, options) {
       stage = options.label.split(':')[0]
+      if (replay && stage === 'writer') {
+        const handoff = handoffValue(replay.writer, options.schema)
+        const parent = git('rev-parse', 'HEAD^').trim()
+        if (handoff.unit_id !== unit.unit_id || handoff.stage !== 'writer' ||
+            handoff.base_sha !== unit.base_sha || unit.base_sha !== parent ||
+            handoff.writer_sha !== checkpoint || checkpoint !== head()) {
+          throw Error('Replayed writer handoff does not match this tree')
+        }
+        writer = handoff
+        saveJson(handoffPath('writer'), handoff)
+        return handoff
+      }
       const req = unit.roles[stage]
       const record = state.roles[stage]
       record.status = 'running'
@@ -412,17 +456,11 @@ export async function forge(unit, runtimes = adapters) {
       validateChanges([])
       const adapter = runtimes[req.runtime]
       if (!adapter) throw Error('Unsupported runtime ' + req.runtime)
-      const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
-        properties: {handoff: transportSchema(options.schema), changes: changesSchema}}
-      const claude = req.runtime === 'claude'
-      let portablePrompt = rolePrompt(prompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit))
-      if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
-        portablePrompt += '\nThe host expands and runs static checks containing {paths}. ' +
-          'Run any other configured static checks yourself.'
-      }
+      const request = roleRequest(unit, stage, req.runtime, req.model, prompt, options.schema, checkpoint, writer)
+      record.request_sha256 = requestDigest(request)
       dispatched = true
-      const reply = await adapter({cwd, model: req.model, schema, execution: record, prompt: portablePrompt,
-        commands: claude ? claudeCommands(unit, stage, writer) : undefined})
+      const reply = await adapter({cwd, model: req.model, schema: request.schema, execution: record,
+        prompt: request.prompt, commands: request.commands, ...(replay && stage === 'editor' ? {persistSession: true} : {})})
       let handoff
       try {
         handoff = handoffValue(reply?.handoff, options.schema)
@@ -532,6 +570,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const input = readFileSync(0, 'utf8')
     if (process.argv[2] === 'debate-role') {
       console.log(JSON.stringify(await debateRole(process.argv[3], input)))
+    } else if (process.argv[2] === 'replay-editor') {
+      const {unit, writer} = JSON.parse(input)
+      const state = await forge(unit, adapters, {writer})
+      console.log(JSON.stringify(state, null, 2))
+      if (state.error || state.roles.editor.status !== 'completed') process.exitCode = 1
+    } else if (process.argv[2] === 'render-editor') {
+      console.log(JSON.stringify(JSON.parse(input).map(renderEditor)))
     } else {
       const state = await forge(JSON.parse(input))
       console.log(JSON.stringify(state, null, 2))
