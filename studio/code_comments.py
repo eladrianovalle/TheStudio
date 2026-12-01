@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import tokenize
 
 try:
@@ -286,6 +287,18 @@ def check_trees(repo, base, target):
         ]))
 
 
+def working_tree(repo):
+    with tempfile.TemporaryDirectory() as temporary:
+        environment = {**os.environ, "GIT_INDEX_FILE": os.path.join(temporary, "index")}
+
+        def staged(*args):
+            return subprocess.check_output(["git", "--no-replace-objects", "-C", repo, *args], env=environment)
+
+        staged("read-tree", "HEAD")
+        staged("add", "-A")
+        return staged("write-tree").decode().strip()
+
+
 def finalize(repo, base, branch, candidate):
     if candidate.get("delivered") is not False or candidate.get("pendingCommentCheck") is not True:
         raise ValueError("Expected a pending Forge result")
@@ -324,9 +337,12 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--tree")
     mode.add_argument("--finalize-branch")
+    mode.add_argument("--working-tree", action="store_true")
     args = parser.parse_args()
     if args.tree:
         check_trees(args.repo, args.base, args.tree)
+    elif args.working_tree:
+        check_trees(args.repo, args.base, working_tree(args.repo))
     else:
         print(json.dumps(finalize(args.repo, args.base, args.finalize_branch, json.load(sys.stdin))))
 

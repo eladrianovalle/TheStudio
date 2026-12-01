@@ -177,3 +177,33 @@ def test_forge_html_comments_in_git_changes(repo, html, expected_lines):
         ]
     else:
         check_trees(root, base, target)
+
+
+def run_working_tree_check(root, base):
+    checker = Path(__file__).resolve().parents[1] / "code_comments.py"
+    return subprocess.run(
+        [sys.executable, checker, "--repo", root, "--base", base, "--working-tree"],
+        capture_output=True, text=True,
+    )
+
+
+def test_working_tree_check_names_uncommitted_comments_and_leaves_the_index_alone(repo):
+    root, commit = repo
+    base = commit({"example.py": "value = 1\n"})
+    (root / "example.py").write_text("value = 1  # reason\n")
+    (root / "added.py").write_text("# note\nother = 2\n")
+    status_before = subprocess.check_output(["git", "-C", root, "status", "--porcelain"], text=True)
+    result = run_working_tree_check(root, base)
+    assert result.returncode == 1
+    assert "example.py:1: agent-added code comment" in result.stderr
+    assert "added.py:1: agent-added code comment" in result.stderr
+    assert subprocess.check_output(["git", "-C", root, "status", "--porcelain"], text=True) == status_before
+
+
+def test_working_tree_check_passes_silently_when_comments_are_deleted(repo):
+    root, commit = repo
+    base = commit({"example.py": "# old note\nvalue = 1\n"})
+    (root / "example.py").write_text("value = 2\n")
+    result = run_working_tree_check(root, base)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "" and result.stderr == ""
