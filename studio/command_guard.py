@@ -7,7 +7,9 @@ import shlex
 import signal
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 if hasattr(signal, "SIGALRM"):
     signal.alarm(8)
@@ -30,6 +32,12 @@ GIT_OPTIONS_TAKING_A_VALUE = {
     "--super-prefix",
     "--config-env",
 }
+GUARDED_GIT_VERBS = {"worktree", "switch", "checkout", "commit", "push"}
+SWITCHING_CHECKOUT_OPTIONS = {"-b", "-B", "--detach", "--orphan"}
+LOOP_RECORD_NAME = "studio-forge.json"
+LOOP_RECORD_TEXT_FIELDS = ("unit_id", "branch", "tree", "started_at")
+BRANCH_LOCK_HOURS = 4
+ASKING_PERMISSION_MODES = {"default", "plan", "acceptEdits", "auto"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 OPERATOR_CHARACTERS = "();<>|&"
 WORD_BREAKS = " \t\r\n" + OPERATOR_CHARACTERS
@@ -157,18 +165,27 @@ def joined_directory(base: str, relative: str) -> str:
     return os.path.normpath(os.path.join(base, os.path.expanduser(relative)))
 
 
-def git_commands(text: str, cwd: str) -> list[tuple[list[str], list[str]]]:
+class FoundCommand(NamedTuple):
+    program: str
+    directories: list[str]
+    last_directory: str
+    arguments: list[str]
+
+
+def guarded_commands(text: str, cwd: str) -> list[FoundCommand]:
     found = []
     directories = [cwd]
+    last_directory = cwd
     for words in commands_of(text):
         if words[0] == "cd":
             destinations = [word for word in words[1:] if not word.startswith("-")]
             if destinations:
                 reached = [joined_directory(directory, destinations[0]) for directory in directories]
                 directories = list(dict.fromkeys(directories + reached))[: MAXIMUM_DIRECTORIES + 1]
+                last_directory = joined_directory(last_directory, destinations[0])
             continue
-        if words[0] == "git":
-            found.append((directories, words[1:]))
+        if words[0] in ("git", "gh"):
+            found.append(FoundCommand(words[0], directories, last_directory, words[1:]))
     return found
 
 
@@ -270,34 +287,251 @@ def worktree_artifacts_message(worktree_path: str) -> str | None:
     )
 
 
-def decision_message(command: str, cwd: str) -> str | None:
-    for directories, git_arguments in git_commands(command, cwd):
-        for directory in directories:
-            git_directory, verb_and_arguments = without_git_options(directory, git_arguments)
-            if verb_and_arguments[:2] != ["worktree", "remove"]:
-                break
-            if len(directories) > MAXIMUM_DIRECTORIES:
-                return UNFOLLOWABLE_REMOVAL
-            removal_path = worktree_removal_path(git_directory, verb_and_arguments)
-            if removal_path is None:
-                break
-            message = worktree_artifacts_message(removal_path)
-            if message is not None:
-                return message
+class Decision(NamedTuple):
+    kind: str
+    message: str
+
+
+class LoopRecord(NamedTuple):
+    path: Path
+    fields: dict | None
+    unreadable_because: str | None
+
+
+def asking(permission_mode: str | None, message: str) -> Decision:
+    if permission_mode in ASKING_PERMISSION_MODES:
+        return Decision("ask", message)
+    return Decision("deny", message)
+
+
+def checked_record_fields(path: Path) -> dict:
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(record, dict):
+        raise ValueError("it does not hold a JSON object")
+    for name in LOOP_RECORD_TEXT_FIELDS:
+        if not isinstance(record.get(name), str):
+            raise ValueError(f"its {name} is missing or is not text")
+    if "checked_at" not in record or not (record["checked_at"] is None or isinstance(record["checked_at"], str)):
+        raise ValueError("its checked_at is missing or is neither text nor null")
+    if not isinstance(record.get("problems"), list):
+        raise ValueError("its problems is missing or is not a list")
+    started_at = datetime.fromisoformat(record["started_at"])
+    if started_at.tzinfo is None:
+        raise ValueError("its started_at has no time zone")
+    return {**record, "started_at": started_at}
+
+
+def loop_record(directory: str) -> LoopRecord | None:
+    try:
+        git_directory = git_output(directory, "rev-parse", "--absolute-git-dir")
+    except subprocess.CalledProcessError:
+        return None
+    path = Path(git_directory.strip()) / LOOP_RECORD_NAME
+    if not path.exists():
+        return None
+    try:
+        return LoopRecord(path, checked_record_fields(path), None)
+    except (OSError, ValueError) as error:
+        return LoopRecord(path, None, str(error))
+
+
+def lock_lifts_at(fields: dict) -> datetime:
+    return fields["started_at"] + timedelta(hours=BRANCH_LOCK_HOURS)
+
+
+def is_live(fields: dict) -> bool:
+    return fields["checked_at"] is None and datetime.now(timezone.utc) < lock_lifts_at(fields)
+
+
+def live_record_fields(directory: str) -> dict | None:
+    record = loop_record(directory)
+    if record is None or record.fields is None or not is_live(record.fields):
+        return None
+    return record.fields
+
+
+def current_branch(directory: str) -> str:
+    try:
+        return git_output(directory, "branch", "--show-current").strip()
+    except subprocess.CalledProcessError:
+        return ""
+
+
+def resolves_to_commit(directory: str, argument: str) -> bool:
+    completed = subprocess.run(
+        ["git", "-C", directory, "rev-parse", "--verify", "--quiet", argument + "^{commit}"],
+        capture_output=True,
+    )
+    return completed.returncode == 0
+
+
+def switches_branch(directory: str, verb_and_arguments: list[str]) -> bool:
+    verb = verb_and_arguments[0]
+    if verb == "switch":
+        return True
+    if verb != "checkout":
+        return False
+    positional = []
+    for word in verb_and_arguments[1:]:
+        if word == "--":
+            break
+        if word in SWITCHING_CHECKOUT_OPTIONS:
+            return True
+        if word == "-" or not word.startswith("-"):
+            positional.append(word)
+    if len(positional) != 1:
+        return False
+    return positional[0] == "-" or resolves_to_commit(directory, positional[0])
+
+
+def check_command(tree: str) -> str:
+    impl_loop_script = Path(__file__).resolve().parent / "impl_loop.py"
+    return shlex.join([sys.executable, str(impl_loop_script), "--check", "--work-dir", tree])
+
+
+def branch_lock_decision(directory: str, verb_and_arguments: list[str]) -> Decision | None:
+    if not switches_branch(directory, verb_and_arguments):
+        return None
+    fields = live_record_fields(directory)
+    if fields is None:
+        return None
+    return Decision(
+        "deny",
+        f"Studio guard (forge-branch-lock): A `/forge` loop for {fields['unit_id']} has been running in "
+        f"{fields['tree']} on {fields['branch']} since {fields['started_at'].isoformat()}. Switching branches "
+        "here would land its commits on the wrong branch. If you are that loop's own agent: restore files "
+        "with `git restore <path>`, and never switch. Otherwise work in another worktree. The lock lifts at "
+        f"{lock_lifts_at(fields).isoformat()}, or sooner when the user runs this unit's check.",
+    )
+
+
+def commit_branch_decision(directory: str) -> Decision | None:
+    fields = live_record_fields(directory)
+    if fields is None:
+        return None
+    branch_now = current_branch(directory)
+    if branch_now == fields["branch"]:
+        return None
+    return Decision(
+        "deny",
+        f"Studio guard (forge-commit-branch): {fields['tree']} is running `/forge` for {fields['unit_id']} on "
+        f"{fields['branch']} but is now on {branch_now or 'a detached HEAD'}. Do not commit here and do not "
+        "switch it back yourself. Stop and tell the user: something moved this checkout mid-run.",
+    )
+
+
+def names_branch(arguments: list[str], branch: str) -> bool:
+    for word in arguments:
+        if word.startswith("-"):
+            candidates = [word.split("=", 1)[-1]]
+        else:
+            candidates = word.split(":")
+        for candidate in candidates:
+            if candidate.removeprefix("+").removeprefix("refs/heads/") == branch:
+                return True
+    return False
+
+
+def check_before_push_decision(
+    directory: str, arguments: list[str], permission_mode: str | None
+) -> Decision | None:
+    record = loop_record(directory)
+    if record is None:
+        return None
+    if record.fields is None:
+        return asking(
+            permission_mode,
+            f"Studio guard (forge-check-before-push): {record.path} should hold this tree's /forge loop "
+            f"record but cannot be read ({record.unreadable_because}), so nothing can tell whether its unit "
+            "was checked. Push anyway?",
+        )
+    fields = record.fields
+    if current_branch(directory) != fields["branch"] and not names_branch(arguments, fields["branch"]):
+        return None
+    if fields["checked_at"] is not None:
+        problems = "; ".join(str(problem) for problem in fields["problems"])
+        return asking(
+            permission_mode,
+            f"Studio guard (forge-check-before-push): The check on {fields['unit_id']} found: {problems}. "
+            "Push anyway?",
+        )
+    if is_live(fields):
+        return Decision(
+            "deny",
+            f"Studio guard (forge-check-before-push): A `/forge` loop for {fields['unit_id']} has been running "
+            f"in {fields['tree']} on {fields['branch']} since {fields['started_at'].isoformat()} and has not "
+            "finished. The push waits for this unit's check, which `/forge` runs when the loop finishes; the "
+            "user can run it sooner if the loop has stopped.",
+        )
+    return Decision(
+        "deny",
+        f"Studio guard (forge-check-before-push): `/forge` built {fields['unit_id']} in {fields['tree']} and "
+        f"nothing has checked it. Run `{check_command(fields['tree'])}` first; it runs this repository's test "
+        "command itself.",
+    )
+
+
+def worktree_removal_decision(
+    found: FoundCommand, git_directory: str, verb_and_arguments: list[str]
+) -> Decision | None:
+    if verb_and_arguments[:2] != ["worktree", "remove"]:
+        return None
+    if len(found.directories) > MAXIMUM_DIRECTORIES:
+        return Decision("deny", UNFOLLOWABLE_REMOVAL)
+    removal_path = worktree_removal_path(git_directory, verb_and_arguments)
+    if removal_path is None:
+        return None
+    message = worktree_artifacts_message(removal_path)
+    if message is None:
+        return None
+    return Decision("deny", message)
+
+
+def git_decision(found: FoundCommand, directory: str, permission_mode: str | None) -> Decision | None:
+    git_directory, verb_and_arguments = without_git_options(directory, found.arguments)
+    if not verb_and_arguments or verb_and_arguments[0] not in GUARDED_GIT_VERBS:
+        return None
+    verb = verb_and_arguments[0]
+    if verb == "worktree":
+        return worktree_removal_decision(found, git_directory, verb_and_arguments)
+    if verb == "commit":
+        return commit_branch_decision(git_directory)
+    if verb == "push":
+        return check_before_push_decision(git_directory, verb_and_arguments[1:], permission_mode)
+    return branch_lock_decision(git_directory, verb_and_arguments)
+
+
+def gh_decision(found: FoundCommand, permission_mode: str | None) -> Decision | None:
+    if found.arguments[:2] != ["pr", "create"]:
+        return None
+    return check_before_push_decision(found.last_directory, found.arguments[2:], permission_mode)
+
+
+def decision_for(command: str, cwd: str, permission_mode: str | None) -> Decision | None:
+    for found in guarded_commands(command, cwd):
+        if found.program == "gh":
+            decision = gh_decision(found, permission_mode)
+            if decision is not None:
+                return decision
+            continue
+        for directory in found.directories:
+            decision = git_decision(found, directory, permission_mode)
+            if decision is not None:
+                return decision
     return None
 
 
-def deny(message: str) -> dict:
+def hook_output(decision: Decision) -> dict:
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": message,
+            "permissionDecision": decision.kind,
+            "permissionDecisionReason": decision.message,
         }
     }
 
 
-def read_payload(text: str) -> tuple[str, str]:
+def read_payload(text: str) -> tuple[str, str, str | None]:
     payload = json.loads(text)
     if not isinstance(payload, dict):
         raise ValueError("the hook input is not a JSON object")
@@ -307,14 +541,17 @@ def read_payload(text: str) -> tuple[str, str]:
     cwd = payload.get("cwd", os.getcwd())
     if not isinstance(cwd, str):
         raise ValueError("the hook input's cwd is not a string")
-    return tool_input["command"], cwd
+    permission_mode = payload.get("permission_mode")
+    if not (permission_mode is None or isinstance(permission_mode, str)):
+        raise ValueError("the hook input's permission_mode is not a string")
+    return tool_input["command"], cwd, permission_mode
 
 
 def main() -> None:
-    command, cwd = read_payload(sys.stdin.read())
-    message = decision_message(command, cwd)
-    if message is not None:
-        print(json.dumps(deny(message)))
+    command, cwd, permission_mode = read_payload(sys.stdin.read())
+    decision = decision_for(command, cwd, permission_mode)
+    if decision is not None:
+        print(json.dumps(hook_output(decision)))
 
 
 if __name__ == "__main__":
