@@ -580,6 +580,8 @@ class LoopConfig:
     mandate: str = "contrarian"
     read_scope: str = "touched+importers"
     output_budget: int = 400
+    claude_model: str = "opus"
+    codex_model: str = "gpt-6.2-sol"
 
     def __post_init__(self):
         if self.mandate not in VALID_MANDATES:
@@ -604,6 +606,10 @@ class LoopConfig:
             raise ValueError("gate.mutation_command must be a string")
         if not isinstance(self.observe_command, str):
             raise ValueError("gate.observe_command must be a string")
+        for name in ("claude_model", "codex_model"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"editor.{name} must be a non-empty string")
 
     @property
     def editor_enabled(self) -> bool:
@@ -766,6 +772,8 @@ def load_loop_config(
         mandate=editor.get("mandate", defaults.mandate),
         read_scope=editor.get("read_scope", defaults.read_scope),
         output_budget=editor.get("output_budget", defaults.output_budget),
+        claude_model=editor.get("claude_model", defaults.claude_model),
+        codex_model=editor.get("codex_model", defaults.codex_model),
     )
     _require_gate_commands(resolved, gate_file)
     return resolved
@@ -1002,6 +1010,7 @@ def runtime_knobs(config: LoopConfig) -> dict:
         "observe_command": config.observe_command,
         "read_scope": config.read_scope,
         "output_budget": config.output_budget,
+        "editor_models": {"claude": config.claude_model, "codex": config.codex_model},
     }
 
 

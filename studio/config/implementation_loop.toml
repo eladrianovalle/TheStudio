@@ -24,3 +24,5 @@ deliver_on_gate_fail = true
 mandate = "contrarian"        # reuse CONTRARIAN_MANDATE; "off" disables the editor pass
 read_scope = "touched+importers"  # bound the editor's reads: diff + files_touched + direct importers
 output_budget = 400           # word cap on the editor's rationale (matches scope output budgets)
+claude_model = "opus"
+codex_model = "gpt-6.2-sol"

@@ -535,8 +535,9 @@ portable host and each provider's saved sessions. The enforcement-layer spec's
   that say whether its passes were earned. Planted defects top the set up.
 - **A test fails until the editor is re-measured** after a prompt change, at the real cost.
 - **The editor's model is pinned,** in real runs and in every measurement, so the numbers describe
-  the editor that actually runs. `specs/blind-measurement.md` pins it per provider: Opus on Claude,
-  `gpt-6.2-sol` on Codex. The full case set followed from the cheaper model.
+  the editor that actually runs. `specs/blind-measurement.md` pins it per provider from `[editor]`
+  in `implementation_loop.toml` (`claude_model = "opus"`, `codex_model = "gpt-6.2-sol"`) unless
+  `--editor-model` overrides it. The full case set followed from the cheaper model.
 - **The mandate is text in the loop script,** held equal to the debates' copy by a test. An agent
   retyping 450 words on every run would alter them.
 - **Measure first, set the mark after,** from two baseline runs, so the mark's slack is the spread

@@ -58,7 +58,7 @@ def test_plan_uses_target_layout_and_preserves_tree(project, installed):
     plan = json.loads(r.stdout)
     assert plan['branch'] == 'impl/demo_unit'
     assert plan['acceptance_criteria'] == ['Prints **demo**.']
-    assert plan['roles'] == {'writer': {'runtime': 'codex', 'model': 'w'}, 'editor': {'runtime': 'claude', 'model': None}}
+    assert plan['roles'] == {'writer': {'runtime': 'codex', 'model': 'w'}, 'editor': {'runtime': 'claude', 'model': 'opus'}}
     assert sorted(project.rglob('*')) == before
     assert command(project, 'git', 'branch', '--show-current').stdout.strip() == 'main'
 
@@ -319,6 +319,51 @@ def test_plan_resolves_role_overrides_independently(project, selection, writer_r
     }
 
 
+@pytest.mark.parametrize(('selection', 'editor_runtime', 'pinned'), [
+    (['--editor-runtime', 'claude'], 'claude', 'opus'),
+    (['--editor-runtime', 'codex'], 'codex', 'gpt-6.2-sol'),
+])
+def test_plan_pins_the_editor_to_its_runtime_model_and_leaves_the_writer_unpinned(project, selection,
+                                                                                  editor_runtime, pinned):
+    plan = json.loads(cli(project, 'Build a demo', '--plan', *selection).stdout)
+    assert plan['editor_models'] == {'claude': 'opus', 'codex': 'gpt-6.2-sol'}
+    assert plan['roles']['editor'] == {'runtime': editor_runtime, 'model': plan['editor_models'][editor_runtime]}
+    assert plan['roles']['editor']['model'] == pinned
+    assert plan['roles']['writer']['model'] is None
+    overridden = json.loads(cli(project, 'Build a demo', '--plan', '--editor-model', 'X', *selection).stdout)
+    assert overridden['roles']['editor'] == {'runtime': editor_runtime, 'model': 'X'}
+    assert overridden['roles']['writer']['model'] is None
+
+
+def test_plan_reads_the_editor_pin_from_the_project_config(project):
+    (project / '.studio/implementation_loop.toml').write_text(
+        '[gate]\ntest_command="true"\n[editor]\ncodex_model="gpt-project"\n')
+    command(project, 'git', 'commit', '-qam', 'pin codex', check=True)
+    for runtime, pinned in (('codex', 'gpt-project'), ('claude', 'opus')):
+        plan = json.loads(cli(project, 'Build a demo', '--plan', '--editor-runtime', runtime).stdout)
+        assert plan['roles']['editor']['model'] == pinned == plan['editor_models'][runtime]
+
+
+def test_plan_takes_the_editor_model_from_forge_editor_model_only(project, monkeypatch, capsys):
+    import argparse
+    import forge
+    calls = []
+
+    def resolver(runtime, override, *rest):
+        calls.append((runtime, override))
+        return f'resolved-{runtime}-{override}'
+
+    monkeypatch.setattr(forge, 'editor_model', resolver)
+    monkeypatch.chdir(project)
+    parser = argparse.ArgumentParser()
+    forge.add_parser(parser.add_subparsers())
+    forge.run(parser.parse_args(['forge', 'Build a demo', '--plan', '--editor-runtime', 'codex', '--writer-model', 'w']))
+    plan = json.loads(capsys.readouterr().out)
+    assert calls == [('codex', None)]
+    assert plan['roles'] == {'writer': {'runtime': 'claude', 'model': 'w'},
+                             'editor': {'runtime': 'codex', 'model': 'resolved-codex-None'}}
+
+
 CLAUDE_FORGE_FIXTURE = r'''
 import json, os, pathlib, re, subprocess, sys
 
@@ -507,7 +552,7 @@ def test_installed_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
     assert retry['roles']['writer']['session_id'] != first['roles']['writer']['session_id']
     assert retry['roles']['writer']['observed_models'] == []
     assert retry['roles']['editor'] == {
-        'requested_runtime': 'codex', 'requested_model': None, 'actual_runtime': None,
+        'requested_runtime': 'codex', 'requested_model': 'gpt-6.2-sol', 'actual_runtime': None,
         'session_id': None, 'observed_models': [], 'confirmed_aliases': [], 'reroutes': [],
         'completed': False, 'status': 'skipped',
     }
@@ -565,6 +610,41 @@ def test_claude_editor_failure_preserves_writer_checkpoint(project, mixed_clis, 
     assert state['roles']['writer']['status'] == 'completed'
     assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'writer: demo_unit'
     assert (project / 'hello.txt').read_text() == 'demo'
+
+
+CODEX_RECORDING_PREFIX = r'''
+import os, sys
+
+class Recorder:
+    def __init__(self, stream):
+        self.stream = stream
+
+    def __iter__(self):
+        for line in self.stream:
+            with open(os.environ["CODEX_STUB_LOG"], "a") as log:
+                log.write(line)
+            yield line
+
+sys.stdin = Recorder(sys.stdin)
+'''
+
+
+def test_a_default_codex_editor_starts_its_thread_on_the_pinned_model(project, mixed_clis, monkeypatch, tmp_path_factory):
+    binaries = Path(os.environ['PATH'])
+    (binaries / 'codex').write_text(f'#!{sys.executable}\n' + CODEX_RECORDING_PREFIX + CODEX_FORGE_FIXTURE)
+    codex_home = tmp_path_factory.mktemp('codex-home')
+    config = codex_home / 'config.toml'
+    config.write_bytes(b'model = "gpt-interactive-default"\n')
+    log = tmp_path_factory.mktemp('codex-log') / 'messages.jsonl'
+    monkeypatch.setenv('CODEX_HOME', str(codex_home))
+    monkeypatch.setenv('CODEX_STUB_LOG', str(log))
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert read_attempt(project, run)['roles']['editor']['observed_models'] == ['gpt-6.2-sol']
+    messages = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [message['method'] for message in messages] == ['initialize', 'initialized', 'thread/start', 'turn/start']
+    assert messages[2]['params']['model'] == 'gpt-6.2-sol'
+    assert config.read_bytes() == b'model = "gpt-interactive-default"\n'
 
 
 def declare_game_pack(project, asset_command, static_checks='[]'):

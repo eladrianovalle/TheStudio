@@ -445,6 +445,7 @@ def test_runtime_knobs_default_config():
         "observe_command": "",
         "read_scope": "touched+importers",
         "output_budget": 400,
+        "editor_models": {"claude": "opus", "codex": "gpt-6.2-sol"},
     }
 
 
@@ -475,6 +476,7 @@ def test_runtime_knobs_reflects_loaded_override():
             "observe_command": "scripts/capture.sh",
             "read_scope": "touched",
             "output_budget": 250,
+            "editor_models": {"claude": "opus", "codex": "gpt-6.2-sol"},
         }
 
 
@@ -554,6 +556,24 @@ def test_shipped_config_matches_dataclass_defaults():
     assert data["editor"]["mandate"] == defaults.mandate
     assert data["editor"]["read_scope"] == defaults.read_scope
     assert data["editor"]["output_budget"] == defaults.output_budget
+    assert data["editor"]["claude_model"] == defaults.claude_model == "opus"
+    assert data["editor"]["codex_model"] == defaults.codex_model == "gpt-6.2-sol"
+
+
+@pytest.mark.parametrize(("table", "expected"), [
+    ('claude_model = "sonnet"\n', {"claude": "sonnet", "codex": "gpt-6.2-sol"}),
+    ('codex_model = "gpt-other"\n', {"claude": "opus", "codex": "gpt-other"}),
+])
+def test_a_project_file_setting_one_editor_model_keeps_the_other_default(tmp_path, table, expected):
+    config_path = tmp_path / "implementation_loop.toml"
+    config_path.write_text(_GATE + "[editor]\n" + table)
+    assert runtime_knobs(load_loop_config(config_path))["editor_models"] == expected
+
+
+@pytest.mark.parametrize("value", ["", "  ", 5])
+def test_an_editor_model_must_be_a_non_empty_string(value):
+    with pytest.raises(ValueError, match="editor.codex_model"):
+        LoopConfig(test_command="make test", codex_model=value)
 
 
 def test_shipped_config_is_still_installed_into_consuming_repos():
@@ -1722,6 +1742,8 @@ def test_declaring_a_pack_adds_no_loop_config_field():
         "mandate",
         "read_scope",
         "output_budget",
+        "claude_model",
+        "codex_model",
     ]
 
 
