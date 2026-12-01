@@ -516,7 +516,8 @@ fills it in only when the config names none, and otherwise only sets the top-lev
 agents run. Without `--test`, that top-level `test_command` is the same `gate_routes.py --config` runner
 that `impl_loop.py --branch` prints, and the Claude role's allowed commands include it. Claude Code approves each part of a
 compound command on its own, so the allowed commands also list each part of a configured command split at unquoted
-`&&`, `||`, `;` and `|`. `forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,
+`&&`, `||`, `;` and `|`. A command with an unquoted `#`, `<<`, `)` or backtick is not split, since a comment, heredoc
+body, group or substitution is not a standalone command. `forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,
 and every verdict (the writer's, the editor's and the recovery test after a reverted edit) writes that
 copy to a temporary directory and runs `gate_routes.py --gate - --base <base_sha>` with `plan.gate` on
 stdin, so a writer that edits `gate_routes.py` or the config cannot change what judges it. The runner

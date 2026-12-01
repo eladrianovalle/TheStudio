@@ -381,6 +381,14 @@ test('a Claude role may run each part of a compound approved command', () => {
   assert.ok(quoted.includes('echo "x || y"'))
   assert.ok(!quoted.includes('b'))
   assert.ok(!quoted.includes('y"'))
+  for (const test_command of ['true # note; printf should-not-run; true',
+    "cat <<'END'\nsample; printf should-not-run; sample\nEND", '(true && printf grouped)',
+    'echo $(true; printf nested)', 'echo `true; printf nested`',
+    'case x in x) printf matched;; esac']) {
+    const unsplit = claudeCommands({...unit, test_command, static_checks: []}, 'writer')
+    assert.ok(unsplit.includes(test_command), test_command)
+    assert.ok(!unsplit.some(command => command.startsWith('printf')), test_command)
+  }
   const single = claudeCommands({...unit, test_command: 'pytest -q', static_checks: []}, 'writer')
   assert.equal(single.filter(command => command === 'pytest -q').length, 1)
 })
