@@ -484,7 +484,11 @@ def worktree_with_artifact(repository):
         "cd {main} && (cd /)&&(git worktree remove --force ../feature)",
         "cd {main} && cd / | git worktree remove ../feature",
         "cd {main} && true | cd / ; git worktree remove ../feature",
-        "cd {main} && cd / & git worktree remove ../feature",
+        "cd {main}; cd / && true & git worktree remove --force ../feature; wait",
+        "cd {main}; (cd /) & git worktree remove --force ../feature",
+        "true |(cd {main} && git worktree remove --force ../feature)",
+        "true | (cd {main} && git worktree remove --force ../feature)",
+        "cd {main} && {{ cd / ; }} | cat ; git worktree remove ../feature",
         "git -C {main} 2\\\n>/dev/null worktree remove --force ../feature",
     ],
 )
@@ -498,6 +502,22 @@ def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_art
 
     assert reason.startswith(RULE_PREFIX)
     assert "reviewer-concerns/unit.md" in reason
+
+
+def test_a_removal_after_too_many_directory_changes_to_follow_is_refused(worktree_with_artifact):
+    hops = "; ".join(f"cd hop{number}" for number in range(8))
+    text = f"{hops}; git worktree remove --force ../feature"
+
+    reason = denial_reason(text, worktree_with_artifact["main"])
+
+    assert reason.startswith(RULE_PREFIX)
+    assert "on its own" in reason
+
+
+def test_a_command_with_many_directory_changes_and_no_removal_is_allowed(worktree_with_artifact):
+    hops = "; ".join(f"cd hop{number}" for number in range(40))
+
+    assert_silent(f"{hops}; git status", worktree_with_artifact["main"])
 
 
 @pytest.mark.parametrize(

@@ -14,6 +14,11 @@ if hasattr(signal, "SIGALRM"):
 
 ARTIFACT_DIRECTORIES = (".studio/output", "studio/output", "reviewer-concerns")
 MAXIMUM_NAMED_FILES = 5
+MAXIMUM_DIRECTORIES = 32
+UNFOLLOWABLE_REMOVAL = (
+    "Studio guard (worktree-artifacts): this command changes directory too many times to tell "
+    "which worktree `git worktree remove` would delete. Run the removal on its own line."
+)
 SEPARATOR_CHARACTERS = "\n;|(&"
 REDIRECT_CHARACTERS = "<>"
 GIT_OPTIONS_TAKING_A_VALUE = {
@@ -125,44 +130,26 @@ def shell_tokens(text: str) -> list[tuple[str, bool]]:
     return tokens
 
 
-def commands_in(tokens: list[tuple[str, bool]]) -> list[tuple[tuple[int, ...], list[str]]]:
-    commands: list[tuple[tuple[int, ...], list[str]]] = [((), [])]
-    open_scopes: list[int] = []
-    scopes_opened = 0
+def commands_in(tokens: list[tuple[str, bool]]) -> list[list[str]]:
+    commands: list[list[str]] = [[]]
     skip_redirect_target = False
     for token, is_operator in tokens:
         if is_operator:
             if any(character in REDIRECT_CHARACTERS for character in token):
                 skip_redirect_target = True
-                continue
-            for character in token:
-                if character == "(":
-                    scopes_opened += 1
-                    open_scopes.append(scopes_opened)
-                elif character == ")" and open_scopes:
-                    open_scopes.pop()
-            next_scope = tuple(open_scopes)
-            control = token.strip("()")
-            if control in ("|", "|&", "&"):
-                scopes_opened += 1
-                previous_scope, previous_words = commands[-1]
-                commands[-1] = (previous_scope + (scopes_opened,), previous_words)
-            if control in ("|", "|&"):
-                scopes_opened += 1
-                next_scope = next_scope + (scopes_opened,)
-            if any(character in SEPARATOR_CHARACTERS for character in token):
-                commands.append((next_scope, []))
+            elif any(character in SEPARATOR_CHARACTERS for character in token):
+                commands.append([])
             continue
         if skip_redirect_target:
             skip_redirect_target = False
             continue
-        if not commands[-1][1] and ASSIGNMENT.match(token):
+        if not commands[-1] and ASSIGNMENT.match(token):
             continue
-        commands[-1][1].append(token)
-    return [(scope, words) for scope, words in commands if words]
+        commands[-1].append(token)
+    return [words for words in commands if words]
 
 
-def commands_of(text: str) -> list[tuple[tuple[int, ...], list[str]]]:
+def commands_of(text: str) -> list[list[str]]:
     return commands_in(shell_tokens(text))
 
 
@@ -170,25 +157,19 @@ def joined_directory(base: str, relative: str) -> str:
     return os.path.normpath(os.path.join(base, os.path.expanduser(relative)))
 
 
-def git_commands(text: str, cwd: str) -> list[tuple[str, list[str]]]:
+def git_commands(text: str, cwd: str) -> list[tuple[list[str], list[str]]]:
     found = []
-    directories: dict[tuple[int, ...], str] = {(): cwd}
-    for scope, words in commands_of(text):
-        directory = directory_in_scope(directories, scope)
+    directories = [cwd]
+    for words in commands_of(text):
         if words[0] == "cd":
             destinations = [word for word in words[1:] if not word.startswith("-")]
             if destinations:
-                directories[scope] = joined_directory(directory, destinations[0])
+                reached = [joined_directory(directory, destinations[0]) for directory in directories]
+                directories = list(dict.fromkeys(directories + reached))[: MAXIMUM_DIRECTORIES + 1]
             continue
         if words[0] == "git":
-            found.append((directory, words[1:]))
+            found.append((directories, words[1:]))
     return found
-
-
-def directory_in_scope(directories: dict[tuple[int, ...], str], scope: tuple[int, ...]) -> str:
-    while scope not in directories:
-        scope = scope[:-1]
-    return directories[scope]
 
 
 def without_git_options(directory: str, arguments: list[str]) -> tuple[str, list[str]]:
@@ -290,14 +271,19 @@ def worktree_artifacts_message(worktree_path: str) -> str | None:
 
 
 def decision_message(command: str, cwd: str) -> str | None:
-    for directory, git_arguments in git_commands(command, cwd):
-        git_directory, verb_and_arguments = without_git_options(directory, git_arguments)
-        removal_path = worktree_removal_path(git_directory, verb_and_arguments)
-        if removal_path is None:
-            continue
-        message = worktree_artifacts_message(removal_path)
-        if message is not None:
-            return message
+    for directories, git_arguments in git_commands(command, cwd):
+        for directory in directories:
+            git_directory, verb_and_arguments = without_git_options(directory, git_arguments)
+            if verb_and_arguments[:2] != ["worktree", "remove"]:
+                break
+            if len(directories) > MAXIMUM_DIRECTORIES:
+                return UNFOLLOWABLE_REMOVAL
+            removal_path = worktree_removal_path(git_directory, verb_and_arguments)
+            if removal_path is None:
+                break
+            message = worktree_artifacts_message(removal_path)
+            if message is not None:
+                return message
     return None
 
 
