@@ -646,3 +646,5 @@ export async function runLoop(args, {agent, phase, log}) {
     editor,
   }
 }
+
+export { editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate }
