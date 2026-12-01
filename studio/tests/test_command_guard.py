@@ -1,0 +1,521 @@
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+import install
+from install import (
+    _command_guard_command,
+    install_studio,
+    update_studio,
+)
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX sh and git")
+
+STUDIO_DIR = Path(__file__).resolve().parent.parent
+GUARD_SCRIPT = STUDIO_DIR / "command_guard.py"
+RUN_PHASE = STUDIO_DIR / "run_phase.py"
+RULE_PREFIX = "Studio guard (worktree-artifacts): "
+
+
+def git(directory: Path, *arguments: str) -> str:
+    completed = subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *arguments],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return completed.stdout
+
+
+def write(path: Path, text: str = "artifact\n") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def run_guard(command: str, cwd: Path, env: dict | None = None) -> subprocess.CompletedProcess:
+    payload = {
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+        "cwd": str(cwd),
+        "permission_mode": "default",
+    }
+    return subprocess.run(
+        [sys.executable, str(GUARD_SCRIPT)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def decision_of(completed: subprocess.CompletedProcess) -> dict | None:
+    assert completed.returncode == 0, completed.stderr
+    if completed.stdout.strip() == "":
+        return None
+    return json.loads(completed.stdout)["hookSpecificOutput"]
+
+
+def denial_reason(command: str, cwd: Path) -> str:
+    decision = decision_of(run_guard(command, cwd))
+    assert decision is not None, f"nothing was printed for {command!r}"
+    assert decision["hookEventName"] == "PreToolUse"
+    assert decision["permissionDecision"] == "deny"
+    return decision["permissionDecisionReason"]
+
+
+def assert_silent(command: str, cwd: Path) -> None:
+    completed = run_guard(command, cwd)
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == ""
+
+
+@pytest.fixture
+def repository(tmp_path):
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init", "-q", "-b", "main")
+    write(main / "README.md", "readme\n")
+    write(main / ".gitignore", ".studio/output/\n")
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "initial")
+    worktree = tmp_path / "feature"
+    git(main, "worktree", "add", "-q", "-b", "feature", str(worktree))
+    elsewhere = tmp_path / "elsewhere" / "deeper"
+    elsewhere.mkdir(parents=True)
+    return {"main": main, "worktree": worktree, "elsewhere": elsewhere}
+
+
+@pytest.fixture
+def target_dir(tmp_path):
+    project = tmp_path / "my_game"
+    project.mkdir()
+    return project
+
+
+def settings_of(target: Path) -> dict:
+    return json.loads((target / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+
+
+def guard_groups(target: Path) -> list:
+    groups = settings_of(target).get("hooks", {}).get("PreToolUse", [])
+    return [
+        group
+        for group in groups
+        if any("command_guard.py" in handler.get("command", "") for handler in group["hooks"])
+    ]
+
+
+def installed_guard(target: Path) -> Path:
+    return target / ".studio" / "source" / "command_guard.py"
+
+
+def test_install_copies_the_guard_outside_the_manifest_and_writes_one_group(target_dir):
+    install_studio(target_dir, STUDIO_DIR)
+
+    assert installed_guard(target_dir).read_bytes() == GUARD_SCRIPT.read_bytes()
+    manifest = (target_dir / ".studio" / "MANIFEST.json").read_text(encoding="utf-8")
+    assert "command_guard" not in manifest
+    groups = guard_groups(target_dir)
+    assert len(groups) == 1
+    assert groups[0]["matcher"] == "Bash"
+    handlers = groups[0]["hooks"]
+    assert [handler["if"] for handler in handlers] == ["Bash(git *)", "Bash(gh *)"]
+    for handler in handlers:
+        assert handler["type"] == "command"
+        assert handler["timeout"] == 10
+        assert handler["onFailure"] == "block"
+        assert str(installed_guard(target_dir)) in handler["command"]
+        assert sys.executable in handler["command"]
+
+
+def test_a_second_install_and_an_update_change_nothing(target_dir):
+    settings_path = target_dir / ".claude" / "settings.local.json"
+    install_studio(target_dir, STUDIO_DIR)
+    first = settings_path.read_bytes()
+
+    install_studio(target_dir, STUDIO_DIR)
+    assert settings_path.read_bytes() == first
+
+    update_studio(target_dir, STUDIO_DIR)
+    assert settings_path.read_bytes() == first
+
+
+def test_other_hooks_and_keys_are_left_as_they_were(target_dir):
+    settings_path = target_dir / ".claude" / "settings.local.json"
+    user_group = {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-audit.sh"}]}
+    user_edit_group = {"matcher": "Edit", "hooks": [{"type": "command", "command": "lint.sh"}]}
+    write(
+        settings_path,
+        json.dumps(
+            {
+                "permissions": {"allow": ["Bash(ls)"]},
+                "hooks": {
+                    "PreToolUse": [user_group],
+                    "PostToolUse": [user_edit_group],
+                },
+            }
+        ),
+    )
+    install_studio(target_dir, STUDIO_DIR)
+    settings = settings_of(target_dir)
+    settings["hooks"]["PreToolUse"].append(user_edit_group)
+    settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    before = settings_path.read_bytes()
+
+    install_studio(target_dir, STUDIO_DIR)
+
+    assert settings_path.read_bytes() == before
+    settings = settings_of(target_dir)
+    assert settings["permissions"] == {"allow": ["Bash(ls)"]}
+    assert settings["hooks"]["PostToolUse"] == [user_edit_group]
+    pre_tool_use = settings["hooks"]["PreToolUse"]
+    assert pre_tool_use[0] == user_group
+    assert pre_tool_use[2] == user_edit_group
+    assert len(pre_tool_use) == 3
+    assert len(guard_groups(target_dir)) == 1
+
+
+def test_nothing_is_written_when_the_source_has_no_script(target_dir, monkeypatch):
+    monkeypatch.setattr(install, "_copy_command_guard", lambda *_: None)
+    monkeypatch.setattr(install, "_install_stop_hook", lambda *_, **__: None)
+    monkeypatch.setattr(install, "_install_sessionstart_hook", lambda *_, **__: None)
+
+    install_studio(target_dir, STUDIO_DIR)
+
+    assert not installed_guard(target_dir).exists()
+    assert not (target_dir / ".claude" / "settings.local.json").exists()
+
+
+def test_updating_an_otherwise_current_install_restores_a_deleted_script(target_dir):
+    install_studio(target_dir, STUDIO_DIR)
+    installed_guard(target_dir).unlink()
+
+    result = update_studio(target_dir, STUDIO_DIR)
+
+    assert result["updated"] == 0
+    assert installed_guard(target_dir).read_bytes() == GUARD_SCRIPT.read_bytes()
+    assert len(guard_groups(target_dir)) == 1
+
+
+def test_install_guard_registers_the_script_of_a_studio_source_checkout(target_dir):
+    source_script = write(target_dir / "studio" / "command_guard.py", GUARD_SCRIPT.read_text())
+
+    completed = subprocess.run(
+        [sys.executable, str(RUN_PHASE), "install-guard", "--target", str(target_dir)],
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert str(source_script) in completed.stdout
+    groups = guard_groups(target_dir)
+    assert len(groups) == 1
+    for handler in groups[0]["hooks"]:
+        assert str(source_script) in handler["command"]
+        assert "install-guard --target" in handler["command"]
+
+
+def test_install_guard_exits_1_where_it_finds_no_script(target_dir):
+    completed = subprocess.run(
+        [sys.executable, str(RUN_PHASE), "install-guard", "--target", str(target_dir)],
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 1
+    assert "command_guard.py" in completed.stderr
+    assert not (target_dir / ".claude" / "settings.local.json").exists()
+
+
+def registered_command(target: Path) -> str:
+    return guard_groups(target)[0]["hooks"][0]["command"]
+
+
+def run_registered(command: str, stdin: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["sh", "-c", command], input=stdin, capture_output=True, text=True)
+
+
+GIT_STATUS_PAYLOAD = json.dumps({"tool_input": {"command": "git status"}, "cwd": "/"})
+
+
+def assert_missing_refusal(completed: subprocess.CompletedProcess, missing_path: str, target: Path):
+    assert completed.returncode == 2
+    assert completed.stderr.startswith("Studio guard (missing): ")
+    assert missing_path in completed.stderr
+    assert "update --target" in completed.stderr
+    assert str(target / ".claude" / "settings.local.json") in completed.stderr
+    assert "command_guard.py" in completed.stderr
+
+
+def test_the_registered_command_refuses_when_the_script_is_missing(target_dir):
+    install_studio(target_dir, STUDIO_DIR)
+    command = registered_command(target_dir)
+    installed_guard(target_dir).unlink()
+
+    completed = run_registered(command, GIT_STATUS_PAYLOAD)
+
+    assert_missing_refusal(completed, str(installed_guard(target_dir)), target_dir)
+
+
+def test_the_registered_command_refuses_when_the_interpreter_is_missing(target_dir, monkeypatch):
+    install_studio(target_dir, STUDIO_DIR)
+    missing_interpreter = str(target_dir / "no-such-python" / "python3")
+    monkeypatch.setattr(sys, "executable", missing_interpreter)
+    command = _command_guard_command(target_dir, installed_guard(target_dir))
+
+    completed = run_registered(command, GIT_STATUS_PAYLOAD)
+
+    assert_missing_refusal(completed, missing_interpreter, target_dir)
+
+
+def test_the_registered_command_passes_a_command_no_rule_names(target_dir):
+    install_studio(target_dir, STUDIO_DIR)
+
+    completed = run_registered(registered_command(target_dir), GIT_STATUS_PAYLOAD)
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == ""
+    assert completed.stderr == ""
+
+
+def assert_failed_refusal(completed: subprocess.CompletedProcess, target: Path) -> None:
+    assert completed.returncode == 2
+    assert "Studio guard (failed): " in completed.stderr
+    assert "update --target" in completed.stderr
+    assert str(target / ".claude" / "settings.local.json") in completed.stderr
+
+
+def broken_guard(target: Path, text: str) -> str:
+    script = write(target / "broken" / "command_guard.py", text)
+    return _command_guard_command(target, script)
+
+
+def test_the_registered_command_refuses_when_the_script_raises(target_dir):
+    command = broken_guard(target_dir, "raise RuntimeError('the guard broke')\n")
+
+    completed = run_registered(command, GIT_STATUS_PAYLOAD)
+
+    assert_failed_refusal(completed, target_dir)
+    assert "the guard broke" in completed.stderr
+
+
+def test_the_registered_command_refuses_when_the_script_has_a_syntax_error(target_dir):
+    command = broken_guard(target_dir, "def main(:\n")
+
+    completed = run_registered(command, GIT_STATUS_PAYLOAD)
+
+    assert_failed_refusal(completed, target_dir)
+    assert "SyntaxError" in completed.stderr
+
+
+def test_the_registered_command_refuses_when_the_script_is_killed_by_its_deadline(target_dir):
+    original = GUARD_SCRIPT.read_text(encoding="utf-8")
+    assert "signal.alarm(8)" in original
+    assert "def main() -> None:\n" in original
+    hanging = original.replace("signal.alarm(8)", "signal.alarm(1)").replace(
+        "def main() -> None:\n", "def main() -> None:\n    import time\n    time.sleep(30)\n"
+    )
+    command = broken_guard(target_dir, hanging)
+
+    started = time.monotonic()
+    completed = run_registered(command, GIT_STATUS_PAYLOAD)
+
+    assert time.monotonic() - started < 10
+    assert_failed_refusal(completed, target_dir)
+
+
+@pytest.mark.parametrize(
+    "stdin",
+    [
+        "not json",
+        "",
+        "[]",
+        json.dumps({"cwd": "/"}),
+        json.dumps({"tool_input": {"command": ["git", "status"]}, "cwd": "/"}),
+        json.dumps({"tool_input": {"command": "git status"}, "cwd": 7}),
+    ],
+)
+def test_the_registered_command_refuses_input_that_is_not_the_expected_json(target_dir, stdin):
+    install_studio(target_dir, STUDIO_DIR)
+
+    completed = run_registered(registered_command(target_dir), stdin)
+
+    assert_failed_refusal(completed, target_dir)
+
+
+@pytest.mark.parametrize(
+    "directory", [".studio/output/run_1", "studio/output/run_2", "reviewer-concerns"]
+)
+@pytest.mark.parametrize("force", ["", "--force ", "-f ", "--force --force "])
+def test_removal_is_denied_while_an_artifact_has_no_copy_in_the_main_checkout(
+    repository, directory, force
+):
+    worktree = repository["worktree"]
+    write(worktree / directory / "notes.md")
+
+    reason = denial_reason(f"git worktree remove {force}{worktree}", repository["main"])
+
+    assert reason.startswith(RULE_PREFIX)
+    assert f"{directory}/notes.md" in reason
+    assert str(worktree) in reason
+
+
+def test_the_denial_names_five_files_and_counts_the_rest(repository):
+    worktree = repository["worktree"]
+    for number in range(7):
+        write(worktree / "reviewer-concerns" / f"unit_{number}.md")
+
+    reason = denial_reason(f"git worktree remove {worktree}", repository["main"])
+
+    named = [number for number in range(7) if f"reviewer-concerns/unit_{number}.md" in reason]
+    assert len(named) == 5
+    assert "and 2 more" in reason
+
+
+def test_only_the_files_with_no_copy_are_named(repository):
+    worktree, main = repository["worktree"], repository["main"]
+    write(worktree / "reviewer-concerns" / "copied.md")
+    write(main / "reviewer-concerns" / "copied.md")
+    write(worktree / "reviewer-concerns" / "only_here.md")
+
+    reason = denial_reason(f"git worktree remove {worktree}", main)
+
+    assert "reviewer-concerns/only_here.md" in reason
+    assert "copied.md" not in reason
+
+
+def test_running_the_copy_line_from_the_denial_lets_the_removal_through(repository):
+    worktree, main = repository["worktree"], repository["main"]
+    write(worktree / ".studio" / "output" / "run_1" / "summary.md")
+    write(worktree / "reviewer-concerns" / "unit.md")
+    reason = denial_reason(f"git worktree remove {worktree}", main)
+    copy_line = reason.split("Copy them first with `", 1)[1].split("`, then remove", 1)[0]
+
+    subprocess.run(["sh", "-c", copy_line], check=True)
+
+    assert (main / ".studio" / "output" / "run_1" / "summary.md").is_file()
+    assert (main / "reviewer-concerns" / "unit.md").is_file()
+    assert_silent(f"git worktree remove {worktree}", main)
+
+
+def test_nothing_is_printed_when_every_artifact_has_a_copy(repository):
+    worktree, main = repository["worktree"], repository["main"]
+    for relative in (".studio/output/run_1/summary.md", "reviewer-concerns/unit.md"):
+        write(worktree / relative)
+        write(main / relative)
+
+    assert_silent(f"git worktree remove --force {worktree}", main)
+
+
+def test_nothing_is_printed_when_the_only_files_there_are_tracked(repository):
+    worktree, main = repository["worktree"], repository["main"]
+    write(worktree / "studio" / "output" / "committed.md")
+    write(worktree / "reviewer-concerns" / "committed.md")
+    git(worktree, "add", "-A")
+    git(worktree, "commit", "-q", "-m", "commit the output")
+
+    assert_silent(f"git worktree remove {worktree}", main)
+
+
+def test_nothing_is_printed_for_a_worktree_with_no_artifacts(repository):
+    worktree = repository["worktree"]
+    write(worktree / "scratch.txt")
+
+    assert_silent(f"git worktree remove {worktree}", repository["main"])
+
+
+@pytest.fixture
+def worktree_with_artifact(repository):
+    write(repository["worktree"] / "reviewer-concerns" / "unit.md")
+    return repository
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -C {main} worktree remove ../feature",
+        "git -C {main} worktree remove --force {worktree}",
+        "cd {main} && git worktree remove ../feature",
+        "cd {main}\ngit worktree remove ../feature",
+        "cd {main}; git status\ngit worktree remove --force ../feature",
+        "GIT_TRACE=0 git -C {main} worktree remove ../feature",
+        "(cd {main} && git worktree remove ../feature)",
+        "git status | cat\ngit -C {main} worktree remove ../feature 2>&1",
+        "echo it's done\ngit -C {main} worktree remove ../feature",
+    ],
+)
+def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_artifact, command):
+    main, worktree = worktree_with_artifact["main"], worktree_with_artifact["worktree"]
+    text = command.format(main=main, worktree=worktree)
+
+    reason = denial_reason(text, worktree_with_artifact["elsewhere"])
+
+    assert reason.startswith(RULE_PREFIX)
+    assert "reviewer-concerns/unit.md" in reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git commit -F - <<'EOF'\nClean up\n\ngit worktree remove {worktree}\nEOF",
+        "git commit -F - <<'EOF'\nSay \"git worktree remove {worktree}\n\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nClean up\n\ngit worktree remove {worktree}\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nSay \"git worktree remove {worktree}\nEOF\n)\"",
+        "git commit -F - <<-EOF\n\tgit worktree remove {worktree}\n\tEOF",
+        "echo git worktree remove {worktree}",
+        "echo \"git worktree remove {worktree}\"",
+        "git log --grep \"git worktree remove {worktree}\"",
+        "git log --grep='git worktree remove {worktree}'",
+    ],
+)
+def test_a_mention_of_the_removal_is_not_a_removal(worktree_with_artifact, command):
+    text = command.format(worktree=worktree_with_artifact["worktree"])
+
+    assert_silent(text, worktree_with_artifact["main"])
+
+
+@pytest.fixture
+def git_spy(tmp_path):
+    bin_directory = tmp_path / "spy-bin"
+    log = tmp_path / "git-calls.log"
+    spy = write(bin_directory / "git", f"#!/bin/sh\necho \"$@\" >> '{log}'\nexit 1\n")
+    spy.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}"}
+    return {"env": env, "log": log}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git status",
+        "git commit -m 'git worktree remove x'",
+        "git worktree list",
+        "git worktree add ../x",
+        "gh pr view 12",
+        "ls -la",
+        "echo git worktree remove x",
+    ],
+)
+def test_a_command_naming_no_guarded_verb_prints_nothing_and_starts_no_git(
+    git_spy, tmp_path, command
+):
+    completed = run_guard(command, tmp_path, env=git_spy["env"])
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == ""
+    assert not git_spy["log"].exists()
+
+
+def test_the_git_spy_does_see_a_guarded_verb(git_spy, tmp_path):
+    completed = run_guard(f"git worktree remove {tmp_path}/x", tmp_path, env=git_spy["env"])
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == ""
+    assert git_spy["log"].exists()

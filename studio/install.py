@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -686,14 +687,11 @@ def _merge_hook_entry(
     event: str,
     marker: str,
     label: str,
-    entry: dict,
+    handlers: list,
     enabled: bool,
+    matcher: Optional[str] = None,
 ) -> None:
     """Merge (or remove) one hook entry of ours in the target's settings.
-
-    Both hooks Studio installs come through here. They write the same file, find
-    their own entry the same way and guard the same three shapes; only the event
-    name, the marker substring and the entry itself differ.
 
     Writes ``<target>/.claude/settings.local.json`` — the per-user settings file,
     NOT the shared ``settings.json``. Our commands are machine-local (both the
@@ -706,14 +704,6 @@ def _merge_hook_entry(
     this installer should carry ``.claude/settings.local.json`` in its own
     ``.gitignore``; until it does, the machine-local commands this function writes
     are one ``git add -A`` away from a diff.
-
-    ``marker`` is a substring that appears in our command and in nobody else's, so
-    a re-install finds its own entry and stays idempotent. That entry is removed
-    and re-added rather than edited in place, which refreshes the command in one
-    path — the interpreter or the source path can change between installs. Every
-    other key and hook in the file is left untouched, including a user's hook that
-    shares a group with ours. ``label`` names this hook in
-    the warnings, e.g. ``"update-check hook"``.
 
     Best-effort and NEVER raises. A settings file that isn't a JSON object, a
     ``hooks`` that isn't an object, or a ``hooks.<event>`` that isn't a list each
@@ -756,29 +746,39 @@ def _merge_hook_entry(
     entries = hooks.setdefault(event, [])
 
     # Find the group holding our own command (the one containing the marker).
-    our_group = None
-    for existing in entries:
+    our_index = None
+    for index, existing in enumerate(entries):
         commands = (inner.get("command", "") for inner in existing.get("hooks", []))
         if any(marker in command for command in commands):
-            our_group = existing
+            our_index = index
             break
 
-    if our_group is None and not enabled:
+    if our_index is None and not enabled:
         return  # Nothing of ours, and none wanted: leave the file as-is.
+
+    new_group = {"hooks": handlers}
+    if matcher is not None:
+        new_group = {"matcher": matcher, "hooks": handlers}
 
     # Take out only our command. A user may have put their own hook in the same
     # group, and that hook, plus the group's matcher, has to survive; the group
     # itself goes only once nothing is left in it.
-    if our_group is not None:
+    if our_index is None:
+        entries.append(new_group)
+    else:
+        our_group = entries[our_index]
         our_group["hooks"] = [
             inner
             for inner in our_group["hooks"]
             if marker not in inner.get("command", "")
         ]
-        if not our_group["hooks"]:
-            entries.remove(our_group)
-    if enabled:
-        entries.append({"hooks": [entry]})
+        if our_group["hooks"]:
+            if enabled:
+                entries.append(new_group)
+        elif enabled:
+            entries[our_index] = new_group
+        else:
+            del entries[our_index]
 
     # Drop now-empty containers we own, so we leave no empty scaffolding behind.
     if not entries:
@@ -802,7 +802,7 @@ def _install_sessionstart_hook(target: Path, *, enabled: bool) -> None:
         event="SessionStart",
         marker=_HOOK_MARKER,
         label="update-check hook",
-        entry={"type": "command", "command": _hook_command()},
+        handlers=[{"type": "command", "command": _hook_command()}],
         enabled=enabled,
     )
 
@@ -846,7 +846,7 @@ def _install_stop_hook(target: Path, *, enabled: bool) -> None:
         event="Stop",
         marker=_FINISH_CHECK_MARKER,
         label="finish-check hook",
-        entry={
+        handlers=[{
             "type": "command",
             "command": _finish_check_command(),
             # Seconds the harness gives the hook before it gives up and lets the
@@ -855,7 +855,7 @@ def _install_stop_hook(target: Path, *, enabled: bool) -> None:
             "timeout": 10,
             # Shown while the hook runs, so a stop that pauses says what holds it.
             "statusMessage": "Finish-check: anything left undone?",
-        },
+        }],
         enabled=enabled,
     )
 
@@ -877,16 +877,102 @@ def _copy_finish_check(studio_dir: Path, target: Path) -> None:
     The sanctioned place to customise the hook is ``.studio/finish-check.txt``,
     which Studio never writes and never overwrites.
     """
-    src = studio_dir / "finish_check.py"
+    _copy_unmanifested_script(studio_dir, target, "finish_check.py")
+
+
+def _copy_unmanifested_script(studio_dir: Path, target: Path, name: str) -> None:
+    src = studio_dir / name
     if not src.is_file():
         return
-    dst = target / ".studio" / "source" / "finish_check.py"
+    dst = target / ".studio" / "source" / name
     dst.parent.mkdir(parents=True, exist_ok=True)
     # Skip when src and dst are the same file, exactly as the source-file copy
     # above does: update run from the installed copy would otherwise truncate it.
     if dst.exists() and src.samefile(dst):
         return
     shutil.copy2(src, dst)
+
+
+_GUARD_MARKER = "command_guard.py"
+_GUARD_PATTERNS = ("Bash(git *)", "Bash(gh *)")
+
+
+def _copy_command_guard(studio_dir: Path, target: Path) -> None:
+    _copy_unmanifested_script(studio_dir, target, _GUARD_MARKER)
+
+
+def _command_guard_script(target: Path) -> Optional[Path]:
+    for candidate in (
+        target / ".studio" / "source" / _GUARD_MARKER,
+        target / "studio" / _GUARD_MARKER,
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _command_guard_repair(target: Path, script: Path) -> str:
+    python = shlex.quote(sys.executable)
+    quoted_target = shlex.quote(str(target))
+    if script == target / "studio" / _GUARD_MARKER:
+        run_phase = shlex.quote(str(target / "studio" / "run_phase.py"))
+        return f"{python} {run_phase} install-guard --target {quoted_target}"
+    run_phase = shlex.quote(str(target / ".studio" / "source" / "run_phase.py"))
+    return f"/studio-update, or {python} {run_phase} update --target {quoted_target}"
+
+
+def _command_guard_command(target: Path, script: Path) -> str:
+    settings = target / ".claude" / "settings.local.json"
+    repair = _command_guard_repair(target, script)
+    ways_out = (
+        f"To repair it, re-run Studio's update: {repair}. To remove the guard instead, the "
+        f"user deletes the entries naming {_GUARD_MARKER} from {settings}."
+    )
+
+    def missing_message(path: str) -> str:
+        return (
+            f"Studio guard (missing): {path} is missing, so this command was stopped instead "
+            f"of going through unchecked. {ways_out}"
+        )
+
+    failed_message = (
+        "Studio guard (failed): the guard itself failed, with its error above, so this "
+        f"command was stopped instead of going through unchecked. {ways_out}"
+    )
+    python = shlex.quote(sys.executable)
+    quoted_script = shlex.quote(str(script))
+    return (
+        f"[ -x {python} ] || {{ echo {shlex.quote(missing_message(sys.executable))} >&2; exit 2; }}; "
+        f"[ -f {quoted_script} ] || {{ echo {shlex.quote(missing_message(str(script)))} >&2; exit 2; }}; "
+        f"{python} {quoted_script} || {{ echo {shlex.quote(failed_message)} >&2; exit 2; }}"
+    )
+
+
+def _install_command_guard_hook(target: Path) -> Optional[Path]:
+    script = _command_guard_script(target)
+    handlers = []
+    if script is not None:
+        command = _command_guard_command(target, script)
+        handlers = [
+            {
+                "type": "command",
+                "command": command,
+                "if": pattern,
+                "timeout": 10,
+                "onFailure": "block",
+            }
+            for pattern in _GUARD_PATTERNS
+        ]
+    _merge_hook_entry(
+        target,
+        event="PreToolUse",
+        marker=_GUARD_MARKER,
+        label="command guard",
+        handlers=handlers,
+        enabled=script is not None,
+        matcher="Bash",
+    )
+    return script
 
 
 @contextmanager
@@ -1281,6 +1367,7 @@ def install_studio(
     # The finish-check Stop hook's script. Copied beside the files above but kept
     # out of the manifest on purpose — _copy_finish_check says why.
     _copy_finish_check(studio_dir, target)
+    _copy_command_guard(studio_dir, target)
 
     # Copy slash commands verbatim (they use .studio/source/ paths directly).
     # mkdir inside the loop, like the workflows below: a source with no
@@ -1369,6 +1456,7 @@ def install_studio(
         install_finish_check and not (dot_studio / FINISH_CHECK_SENTINEL).exists()
     )
     _install_stop_hook(target, enabled=finish_check_enabled)
+    _install_command_guard_hook(target)
 
     return dot_studio
 
@@ -1574,6 +1662,7 @@ def update_studio(
         install_finish_check and not (dot_studio / FINISH_CHECK_SENTINEL).exists()
     )
     _install_stop_hook(target, enabled=finish_check_enabled)
+    _install_command_guard_hook(target)
 
     # Resolve the live source up front so both the check and the re-install copy
     # from upstream, not from the (possibly stale) installed snapshot (#20).
@@ -1640,6 +1729,8 @@ def update_studio(
         # entry on an install that had never had the script, and the up-to-date
         # return below would otherwise leave it unregistered.
         _install_stop_hook(target, enabled=finish_check_enabled)
+        _copy_command_guard(effective_dir, target)
+        _install_command_guard_hook(target)
 
         # Check what needs updating (explicit dir, so check_studio won't re-materialize).
         status = check_studio(target, effective_dir)
