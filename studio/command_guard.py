@@ -55,6 +55,8 @@ def word_at(text: str, start: int) -> tuple[str, int]:
         if character in "'\"":
             segment, index = quoted_segment(text, index)
             content.append(segment)
+        elif text.startswith("\\\n", index):
+            index += 2
         elif character == "\\" and index + 1 < len(text):
             content.append(text[index + 1])
             index += 2
@@ -88,6 +90,8 @@ def shell_tokens(text: str) -> list[tuple[str, bool]]:
             index = after_heredoc_bodies(text, index + 1, pending_heredocs)
         elif character in " \t\r":
             index += 1
+        elif text.startswith("\\\n", index):
+            index += 2
         elif character == "#":
             line_end = text.find("\n", index)
             index = len(text) if line_end == -1 else line_end
@@ -111,31 +115,39 @@ def shell_tokens(text: str) -> list[tuple[str, bool]]:
             tokens.append((text[index:operator_end], True))
             index = operator_end
         else:
-            word, index = word_at(text, index)
-            tokens.append((word, False))
+            word, word_end = word_at(text, index)
+            raw = text[index:word_end]
+            if not (
+                raw.isascii() and raw.isdigit() and text[word_end : word_end + 1] in ("<", ">")
+            ):
+                tokens.append((word, False))
+            index = word_end
     return tokens
 
 
-def commands_in(tokens: list[tuple[str, bool]]) -> list[list[str]]:
-    commands: list[list[str]] = [[]]
+def commands_in(tokens: list[tuple[str, bool]]) -> list[tuple[int, list[str]]]:
+    commands: list[tuple[int, list[str]]] = [(0, [])]
+    depth = 0
     skip_redirect_target = False
     for token, is_operator in tokens:
         if is_operator:
             if any(character in REDIRECT_CHARACTERS for character in token):
                 skip_redirect_target = True
-            elif any(character in SEPARATOR_CHARACTERS for character in token):
-                commands.append([])
+            else:
+                depth = max(0, depth + token.count("(") - token.count(")"))
+                if any(character in SEPARATOR_CHARACTERS for character in token):
+                    commands.append((depth, []))
             continue
         if skip_redirect_target:
             skip_redirect_target = False
             continue
-        if not commands[-1] and ASSIGNMENT.match(token):
+        if not commands[-1][1] and ASSIGNMENT.match(token):
             continue
-        commands[-1].append(token)
-    return [words for words in commands if words]
+        commands[-1][1].append(token)
+    return [(depth, words) for depth, words in commands if words]
 
 
-def commands_of(text: str) -> list[list[str]]:
+def commands_of(text: str) -> list[tuple[int, list[str]]]:
     return commands_in(shell_tokens(text))
 
 
@@ -145,15 +157,17 @@ def joined_directory(base: str, relative: str) -> str:
 
 def git_commands(text: str, cwd: str) -> list[tuple[str, list[str]]]:
     found = []
-    directory = cwd
-    for words in commands_of(text):
+    directories = [cwd]
+    for depth, words in commands_of(text):
+        del directories[depth + 1 :]
+        directories += [directories[-1]] * (depth + 1 - len(directories))
         if words[0] == "cd":
             destinations = [word for word in words[1:] if not word.startswith("-")]
             if destinations:
-                directory = joined_directory(directory, destinations[0])
+                directories[-1] = joined_directory(directories[-1], destinations[0])
             continue
         if words[0] == "git":
-            found.append((directory, words[1:]))
+            found.append((directories[-1], words[1:]))
     return found
 
 
@@ -183,13 +197,29 @@ def worktree_removal_path(directory: str, verb_and_arguments: list[str]) -> str 
         elif word.startswith("-"):
             continue
         if word:
-            return joined_directory(directory, word)
+            return registered_worktree(directory, word)
     return None
 
 
 def git_output(directory: str, *arguments: str) -> str:
     output = subprocess.check_output(["git", "-C", directory, *arguments], stderr=subprocess.PIPE)
     return os.fsdecode(output)
+
+
+def registered_worktree(directory: str, argument: str) -> str:
+    try:
+        listing = git_output(directory, "worktree", "list", "--porcelain", "-z")
+    except subprocess.CalledProcessError:
+        listing = ""
+    paths = [
+        field.removeprefix("worktree ")
+        for field in listing.split("\0")
+        if field.startswith("worktree ")
+    ]
+    matches = [path for path in paths if path == argument or path.endswith("/" + argument)]
+    if len(matches) == 1:
+        return matches[0]
+    return joined_directory(directory, argument)
 
 
 def copy_command(worktree: Path, main_checkout: Path, missing: list[str]) -> str:

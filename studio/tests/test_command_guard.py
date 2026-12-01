@@ -468,16 +468,47 @@ def worktree_with_artifact(repository):
         "echo it's done\ngit -C {main} worktree remove ../feature",
         "echo \"start with <<EOF\"\ngit -C {main} worktree remove ../feature",
         "echo 'a ; b' && git -C {main} worktree remove ../feature",
+        "git -C {main} worktree remove --force feature",
+        "cd {main} && git worktree remove feature",
+        "git \\\nworktree remove --force {worktree}",
+        "git -C {main} worktree remove --force \\\n../feature",
+        "git -C {main} worktree remove \\\n  --force \\\n  ../feature",
+        "git -C {main} work\\\ntree remove ../feature",
+        "git 2>/dev/null worktree remove --force {worktree}",
+        "git -C {main} 2>>/tmp/log worktree remove ../feature",
+        "cd {main} && (cd {elsewhere}) && git worktree remove --force ../feature",
+        "cd {main}; (cd /; git status); git worktree remove ../feature",
+        "cd {main} && echo $(cd / && pwd) && git worktree remove ../feature",
     ],
 )
 def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_artifact, command):
     main, worktree = worktree_with_artifact["main"], worktree_with_artifact["worktree"]
-    text = command.format(main=main, worktree=worktree)
+    text = command.format(
+        main=main, worktree=worktree, elsewhere=worktree_with_artifact["elsewhere"]
+    )
 
     reason = denial_reason(text, worktree_with_artifact["elsewhere"])
 
     assert reason.startswith(RULE_PREFIX)
     assert "reviewer-concerns/unit.md" in reason
+
+
+def test_a_number_apart_from_a_redirection_is_still_the_worktree_name(repository):
+    numbered = repository["main"].parent / "2"
+    git(repository["main"], "worktree", "add", "-q", "-b", "numbered", str(numbered))
+    write(numbered / "reviewer-concerns" / "unit.md")
+
+    reason = denial_reason("git worktree remove --force 2 2>/dev/null", repository["main"])
+
+    assert f"{numbered} holds run artifacts" in reason
+
+
+def test_a_worktree_name_two_worktrees_end_with_is_read_as_a_path(repository):
+    main = repository["main"]
+    git(main, "worktree", "add", "-q", "-b", "nested", str(main / "nested" / "feature"))
+    write(repository["worktree"] / "reviewer-concerns" / "unit.md")
+
+    assert_silent("git worktree remove feature", main / "nested")
 
 
 @pytest.mark.parametrize(
