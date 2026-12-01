@@ -490,6 +490,9 @@ that need the rendered request skip where node is not installed; CI has node.
 **How an edit to the editor is made.** By hand, on its own branch, measured there with
 `python studio/editor_measure.py run --provider P` for every provider whose fingerprint it moved, and
 merged with those runs in `results.json`. A new mark lands the same way, with its two baseline runs.
+A case added, removed or renamed also fails the run-shape check on every provider's baselines, so
+that change lands with a fresh run and two new baseline runs for every provider, and both marks set
+again from them.
 `/forge` cannot carry such an edit in this repository: its unit test command is the whole suite, the
 suite is red until the measurement is recorded, and only a user-typed command can measure. A `/forge`
 writer that finds it must change the editor stops and says so. Main cannot go red from an unmeasured
