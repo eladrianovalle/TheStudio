@@ -28,6 +28,12 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_code_comments.py::test_new_comment_blocks_delivery",
     ),
     EnforcedRule(
+        rule="Tracked code holds no comment, whoever wrote it, except a Python `noqa` or `type: ignore` directive and a line-1 shebang.",
+        stated_in="CLAUDE.md",
+        enforcer="studio/tests/test_no_code_comments.py::comments_outside_keep_list",
+        proof="studio/tests/test_no_code_comments.py::test_a_planted_comment_fails_with_fix_and_see",
+    ),
+    EnforcedRule(
         rule="A `--work-dir` with nothing at that path is refused.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
