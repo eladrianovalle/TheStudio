@@ -425,3 +425,48 @@ def test_an_assistant_record_with_no_content_list_or_empty_text_measures_zero():
 def test_any_positive_minimum_is_named_as_a_filter():
     assert tally.describe_filters(1, None) == "  filtered: final message at least 1 characters"
     assert tally.describe_filters(0, None) is None
+
+
+RECORDED_QUEUED_TURN = Path(__file__).parent / "fixtures" / "transcript_queued_turn.jsonl"
+
+
+def test_a_queued_turn_ends_the_window_of_the_check_before_it():
+    records = tally.read_records(RECORDED_QUEUED_TURN)
+
+    graded = tally.blocks_in(records)
+
+    assert len(graded) == 2
+    assert graded[0]["delegated"] is True
+    assert graded[0]["changed_something"] is False
+
+
+def test_one_message_split_across_records_counts_its_tokens_once():
+    records = tally.read_records(RECORDED_QUEUED_TURN)
+
+    graded = tally.blocks_in(records)
+
+    assert graded[0]["output_tokens"] == 737
+
+
+@pytest.mark.parametrize(
+    "bad_line",
+    ["null", "[]", '"text"', "5", '{"type": "assistant", "message": null}', '{"type": "assistant", "message": {"content": null, "usage": {"output_tokens": null}}}'],
+    ids=["null", "list", "string", "number", "null-message", "null-content-and-tokens"],
+)
+def test_a_line_that_is_not_a_usable_record_is_skipped_and_the_check_still_counts(tmp_path, bad_line):
+    path = tmp_path / "session.jsonl"
+    lines = [json.dumps(BLOCK), bad_line, json.dumps(PROMPT)]
+    path.write_text("\n".join(lines) + "\n")
+
+    graded = tally.blocks_in(tally.read_records(path))
+
+    assert len(graded) == 1
+
+
+def test_a_bash_call_with_a_null_command_is_not_a_change(tmp_path):
+    call = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": None}}]}}
+
+    graded = tally.blocks_in([BLOCK, call, PROMPT])
+
+    assert graded[0]["ran_a_tool"] is True
+    assert graded[0]["changed_something"] is False

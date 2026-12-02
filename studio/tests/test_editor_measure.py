@@ -921,12 +921,21 @@ def test_an_instruction_tell_in_any_loaded_file_exits_1_naming_the_file_and_phra
     assert not manifests_in(history, checkout_root)
 
 
-def stub_cli(folder: Path, name: str, status_help_exit: int, status_exit: int) -> None:
+RECORDED_STATUS_HELP = {
+    ("claude", True): (0, "Usage: claude auth status [options]"),
+    ("claude", False): (0, "Usage: claude [options] [command] [prompt]"),
+    ("codex", True): (0, "Usage: codex login status [OPTIONS]"),
+    ("codex", False): (2, "error: unrecognized subcommand 'status'"),
+}
+
+
+def stub_cli(folder: Path, name: str, supports_status: bool, status_exit: int) -> None:
+    help_exit, help_text = RECORDED_STATUS_HELP[(name, supports_status)]
     folder.mkdir(parents=True, exist_ok=True)
     script = folder / name
     script.write_text(
         "#!/bin/sh\n"
-        f'case "$*" in *--help*) exit {status_help_exit};; esac\n'
+        f'case "$*" in *--help*) echo "{help_text}"; exit {help_exit};; esac\n'
         f"exit {status_exit}\n"
     )
     script.chmod(0o755)
@@ -934,9 +943,9 @@ def stub_cli(folder: Path, name: str, status_help_exit: int, status_exit: int) -
 
 PREFLIGHT = {
     "not on PATH": (None, "{provider} is not on PATH"),
-    "no status command": ((3, 0), "{provider} is unsupported: it has no status command `{status}`"),
-    "signed out": ((0, 1), "{provider} is signed out: `{status}` exits 1"),
-    "pin drift": ((0, 0), "the measured pin for {provider} is 'drifted-model', but a real /forge editor on {provider} runs"),
+    "no status command": ((False, 0), "{provider} is unsupported: it has no status command `{status}`"),
+    "signed out": ((True, 1), "{provider} is signed out: `{status}` exits 1"),
+    "pin drift": ((True, 0), "the measured pin for {provider} is 'drifted-model', but a real /forge editor on {provider} runs"),
 }
 
 

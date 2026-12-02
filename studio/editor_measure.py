@@ -191,7 +191,8 @@ def explain_unready_provider(provider: str) -> str | None:
     if shutil.which(provider) is None:
         return f"{provider} is not on PATH"
     status = STATUS_COMMANDS[provider]
-    if subprocess.run([*status, "--help"], capture_output=True).returncode != 0:
+    status_help = subprocess.run([*status, "--help"], capture_output=True, text=True)
+    if status_help.returncode != 0 or f"Usage: {' '.join(status)}" not in status_help.stdout:
         return f"{provider} is unsupported: it has no status command `{' '.join(status)}`"
     checked = subprocess.run(list(status), capture_output=True)
     if checked.returncode != 0:

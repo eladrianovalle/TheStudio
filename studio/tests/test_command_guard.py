@@ -497,6 +497,13 @@ def worktree_with_artifact(repository):
         "true | (cd {main} && git worktree remove --force ../feature)",
         "cd {main} && {{ cd / ; }} | cat ; git worktree remove ../feature",
         "git -C {main} 2\\\n>/dev/null worktree remove --force ../feature",
+        "cd {main} && for w in {worktree}; do git worktree remove \"$w\" && echo \"removed $(basename $w)\"; done; git worktree list",
+        "for w in feature; do git -C {main} worktree remove --force ../$w && echo \"removed $w\"; done",
+        "if true; then git -C {main} worktree remove ../feature; fi",
+        "env GIT_TRACE=0 git -C {main} worktree remove ../feature",
+        "command git -C {main} worktree remove ../feature",
+        "! git -C {main} worktree remove ../feature",
+        "time git -C {main} worktree remove ../feature",
     ],
 )
 def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_artifact, command):
@@ -509,6 +516,12 @@ def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_art
 
     assert reason.startswith(RULE_PREFIX)
     assert "reviewer-concerns/unit.md" in reason
+
+
+def test_a_removal_through_a_variable_is_allowed_when_no_worktree_holds_artifacts(repository):
+    main, worktree = repository["main"], repository["worktree"]
+
+    assert_silent(f"for w in {worktree}; do git -C {main} worktree remove \"$w\"; done", main)
 
 
 def test_a_removal_after_too_many_directory_changes_to_follow_is_refused(worktree_with_artifact):
