@@ -137,7 +137,7 @@ It does not default to `HEAD`. The portable host commits a green writer before t
 
    | Old line | The new file must have |
    |---|---|
-   | Comment-only | Deleted. |
+   | Comment-only | Deleted. In bash, when the line before it ends in a line-continuation backslash, it becomes a blank line instead, because deleting it would join two commands into one. |
    | Blank, in a run touching a deleted comment-only line | Deleted or kept. Either is safe: no string, template or heredoc can have a blank line next to a comment-only line. |
    | Code followed by a comment to the end of the line | The code, with trailing whitespace stripped. |
    | Code, then an inline block comment, then code | `left.rstrip() + w + right.lstrip()`, where `w` is at least one whitespace character, so no two tokens are ever joined. So `catch { /* x */ }` → `catch { }` passes, while `a/* x */b` → `ab` and `a +/* c */++b` → `a +++b` fail. That last one would still parse but run differently (`a + ++b` becomes `a++ + b`). |
@@ -171,7 +171,8 @@ The proof must accept:
 - a three-line JS heading deleted, with its blank neighbours kept or dropped;
 - a JSDoc block deleted;
 - a `//` at the end of the file with no final newline, deleted;
-- a template literal containing `//` text, left intact.
+- a template literal containing `//` text, left intact;
+- a bash comment line after a continued line, replaced by a blank line.
 
 The proof must reject:
 - a removed Python shebang;
@@ -184,7 +185,8 @@ The proof must reject:
 - `a +/* c */++b` → `a +++b`;
 - `return /* r\n */ 1` → `return 1`;
 - a blank line removed inside a template literal;
-- a changed heredoc line.
+- a changed heredoc line;
+- a bash comment line after a continued line, deleted.
 
 ### Guard contract: `studio/tests/test_no_code_comments.py` (permanent)
 

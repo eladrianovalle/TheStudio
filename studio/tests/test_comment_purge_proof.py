@@ -184,7 +184,7 @@ def single_line_pattern(line, spans_in_line):
     return rb"[ \t]+".join(pieces)
 
 
-def expected_lines(data, spans):
+def expected_lines(data, spans, name):
     lines = data.split(b"\n") if data else []
     starts = line_starts(data)
     expected = [("exact", re.escape(line)) for line in lines]
@@ -207,8 +207,21 @@ def expected_lines(data, spans):
             continue
         pattern = single_line_pattern(lines[number], sorted(spans_in_line))
         expected[number] = ("deleted", None) if pattern is None else ("pattern", pattern)
+    if name == "bash":
+        keep_continued_command_boundaries(lines, expected)
     mark_optional_blank_runs(lines, expected)
     return expected
+
+
+def ends_with_continuation(line):
+    trailing_backslashes = len(line) - len(line.rstrip(b"\\"))
+    return trailing_backslashes % 2 == 1
+
+
+def keep_continued_command_boundaries(lines, expected):
+    for number in range(1, len(lines)):
+        if expected[number][0] == "deleted" and ends_with_continuation(lines[number - 1]):
+            expected[number] = ("pattern", rb"[ \t]*")
 
 
 def mark_optional_blank_runs(lines, expected):
@@ -243,7 +256,7 @@ def line_by_line_problems(old, new, name):
     old = without_final_newline(old)
     new_body = without_final_newline(new)
     new_lines = new_body.split(b"\n") if new_body else []
-    expected = expected_lines(old, comment_spans(old, name))
+    expected = expected_lines(old, comment_spans(old, name), name)
     position = 0
     for number, (kind, pattern) in enumerate(expected, 1):
         if kind == "deleted":
@@ -467,6 +480,9 @@ ACCEPTED = {
     ),
     "a final comment without a newline goes": (b"run()\n// done", b"run()\n", "javascript"),
     "an otherwise empty file loses its final newline": (b"\n", b"", "javascript"),
+    "a comment after a continued line leaves a blank line": (
+        b"#!/bin/bash\necho a \\\n# c\necho b\n", b"#!/bin/bash\necho a \\\n\necho b\n", "bash",
+    ),
     "a template literal holding // text stays": (
         b"const url = `http://example.org\n\n// path`  // trailing\n",
         b"const url = `http://example.org\n\n// path`\n",
@@ -517,6 +533,10 @@ REJECTED = {
     "a blank line removed inside a template literal": (
         b"// note\nconst t = `a\n\nb`\n", b"const t = `a\nb`\n", "javascript", "100644", "100644",
         "old line 3 changed beyond comment removal",
+    ),
+    "a comment after a continued line deleted": (
+        b"#!/bin/bash\necho a \\\n# c\necho b\n", b"#!/bin/bash\necho a \\\necho b\n",
+        "bash", "100644", "100644", "old line 3 changed beyond comment removal",
     ),
     "a changed heredoc line": (
         b"#!/bin/bash\n# note\ncat <<EOF\nhello\nEOF\n", b"#!/bin/bash\ncat <<EOF\nhullo\nEOF\n",
