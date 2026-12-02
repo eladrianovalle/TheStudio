@@ -29,17 +29,34 @@ ENFORCED_LIST = "ENFORCED"
 MUST_FIX = "must_fix"
 CONSIDER = "consider"
 SECTION_LABELS = {MUST_FIX: "Must fix", CONSIDER: "Consider"}
+REPO_VIEW = ("repo", "view", "--json", "id,nameWithOwner")
 
-PULL_REQUESTS_QUERY = (
-    "query($owner: String!, $name: String!, $cursor: String) {"
-    " repository(owner: $owner, name: $name) {"
-    " pullRequests(first: 50, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {"
-    " pageInfo { hasNextPage endCursor }"
-    " nodes { number url"
-    " reviews(first: 100) { nodes { id url body createdAt author { login } } }"
-    " comments(first: 100) { nodes { id url body createdAt author { login } } }"
-    " } } } }"
-)
+PULL_REQUESTS_QUERY = """query(
+  $owner: String!, $name: String!, $cursor: String, $number: Int = 0,
+  $nextSources: Boolean = false, $reviewsCursor: String, $commentsCursor: String
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 50, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) @skip(if: $nextSources) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number ...ReviewSources }
+    }
+    pullRequest(number: $number) @include(if: $nextSources) { ...ReviewSources }
+  }
+}
+fragment ReviewSources on PullRequest {
+  reviews(first: 100, after: $reviewsCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id url body createdAt author { login } }
+  }
+  comments(first: 100, after: $commentsCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id url body createdAt author { login } }
+  }
+}"""
+GRAPHQL_FIELDS = {
+    "owner": "-f", "name": "-f", "cursor": "-f", "number": "-F",
+    "nextSources": "-F", "reviewsCursor": "-f", "commentsCursor": "-f",
+}
 
 VERDICT_LINE = re.compile(r"(?im)^\W*verdict\W*(approved|rejected)\b")
 SECTION_HEADING = re.compile(
@@ -47,7 +64,7 @@ SECTION_HEADING = re.compile(
 )
 OTHER_HEADING = re.compile(r"^\s{0,3}(?:#{1,6}\s|\*\*[^*]+\*\*\s*:?\s*$)")
 LIST_ITEM = re.compile(r"^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$")
-NOTHING_TO_REPORT = re.compile(r"(?i)^(?:none|nothing|n/a)\b.{0,40}$")
+NOTHING_TO_REPORT = re.compile(r"(?i)(?:none|nothing(?: to report)?|n/a)[.!]?")
 REPOSITORY_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 GitHub = Callable[[list[str]], object]
@@ -71,7 +88,6 @@ class Rule:
 @dataclass(frozen=True)
 class Finding:
     finding_id: str
-    source_id: str
     pr: int
     url: str
     created_at: str
@@ -179,17 +195,25 @@ def checkout_root(cwd: Path) -> Path:
     return Path(completed.stdout.strip())
 
 
-def _graphql_arguments(owner: str, name: str, cursor: str | None) -> list[str]:
+def _graphql(github: GitHub, owner: str, name: str, **fields: str) -> dict:
     arguments = ["api", "graphql", "-f", f"query={PULL_REQUESTS_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}"]
-    if cursor is not None:
-        arguments += ["-f", f"cursor={cursor}"]
-    return arguments
+    for key, value in fields.items():
+        arguments += [GRAPHQL_FIELDS[key], f"{key}={value}"]
+    return github(arguments)["data"]["repository"]
 
 
 def _is_read_only(arguments: list[str]) -> bool:
-    if arguments[:2] == ["repo", "view"]:
+    if tuple(arguments) == REPO_VIEW:
         return True
-    return arguments[:4] == ["api", "graphql", "-f", f"query={PULL_REQUESTS_QUERY}"]
+    if arguments[:4] != ["api", "graphql", "-f", f"query={PULL_REQUESTS_QUERY}"] or len(arguments) % 2:
+        return False
+    seen = set()
+    for flag, assignment in zip(arguments[4::2], arguments[5::2]):
+        key, separator, _value = assignment.partition("=")
+        if not separator or GRAPHQL_FIELDS.get(key) != flag or key in seen:
+            return False
+        seen.add(key)
+    return {"owner", "name"} <= seen
 
 
 def call_gh(checkout: Path, arguments: list[str]) -> object:
@@ -204,7 +228,7 @@ def call_gh(checkout: Path, arguments: list[str]) -> object:
 
 
 def repository_identity(github: GitHub) -> tuple[str, str]:
-    identity = github(["repo", "view", "--json", "id,nameWithOwner"])
+    identity = github(list(REPO_VIEW))
     repository_id = identity["id"]
     if not REPOSITORY_ID.match(repository_id):
         raise RuntimeError(f"gh returned a repository id that is not safe as a directory name: {repository_id!r}")
@@ -213,13 +237,33 @@ def repository_identity(github: GitHub) -> tuple[str, str]:
 
 def fetch_pull_requests(github: GitHub, name_with_owner: str) -> Iterator[dict]:
     owner, name = name_with_owner.split("/", 1)
-    cursor = None
+    fields = {}
     while True:
-        page = github(_graphql_arguments(owner, name, cursor))["data"]["repository"]["pullRequests"]
+        page = _graphql(github, owner, name, **fields)["pullRequests"]
         yield from page["nodes"]
         if not page["pageInfo"]["hasNextPage"]:
             return
-        cursor = page["pageInfo"]["endCursor"]
+        fields["cursor"] = page["pageInfo"]["endCursor"]
+
+
+def fetch_sources(github: GitHub, name_with_owner: str, pull_request: dict) -> Iterator[dict]:
+    owner, name = name_with_owner.split("/", 1)
+    page = pull_request
+    active = ("reviews", "comments")
+    while active:
+        cursors = {}
+        for connection in active:
+            results = page[connection]
+            yield from results["nodes"]
+            if results["pageInfo"]["hasNextPage"]:
+                cursors[connection] = results["pageInfo"]["endCursor"]
+        if not cursors:
+            return
+        active = tuple(cursors)
+        page = _graphql(
+            github, owner, name, number=str(pull_request["number"]), nextSources="true",
+            **{f"{connection}Cursor": cursor for connection, cursor in cursors.items()},
+        )["pullRequest"]
 
 
 def split_findings(body: str) -> dict[str, list[str]] | None:
@@ -231,7 +275,7 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
 
     def close_finding() -> None:
         text = "\n".join(current_lines).strip()
-        if current_section is not None and text and not NOTHING_TO_REPORT.match(text.strip("*_ ")):
+        if current_section is not None and text and not NOTHING_TO_REPORT.fullmatch(text.strip("*_ ")):
             sections[current_section].append(text)
         current_lines.clear()
 
@@ -263,8 +307,7 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
 def ingest(github: GitHub, name_with_owner: str, reviewer_logins: tuple[str, ...], since: date | None) -> Ingested:
     ingested = Ingested()
     for pull_request in fetch_pull_requests(github, name_with_owner):
-        sources = pull_request["reviews"]["nodes"] + pull_request["comments"]["nodes"]
-        for source in sources:
+        for source in fetch_sources(github, name_with_owner, pull_request):
             author = (source.get("author") or {}).get("login")
             if author not in reviewer_logins:
                 continue
@@ -278,16 +321,11 @@ def ingest(github: GitHub, name_with_owner: str, reviewer_logins: tuple[str, ...
             if not sections:
                 ingested.unparsed.append((pull_request["number"], source["url"]))
                 continue
-            seen_ids = set()
             for section, texts in sections.items():
                 for text in texts:
                     finding_id = f"{source['id']}:{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
-                    if finding_id in seen_ids:
-                        continue
-                    seen_ids.add(finding_id)
                     ingested.findings.append(Finding(
                         finding_id=finding_id,
-                        source_id=source["id"],
                         pr=pull_request["number"],
                         url=source["url"],
                         created_at=source["createdAt"],
@@ -349,14 +387,12 @@ def invalidation_rows(ledger: dict[str, dict], ingested: Ingested) -> list[dict]
 
 def findings_to_judge(findings: list[Finding], ledger: dict[str, dict], rules: list[Rule]) -> list[Finding]:
     current_rule_keys = {rule.key for rule in rules}
-    pending = []
+    pending: dict[str, Finding] = {}
     for finding in findings:
         row = ledger.get(finding.finding_id)
-        if not is_live(row):
-            pending.append(finding)
-        elif row["rule_key"] is not None and row["rule_key"] not in current_rule_keys:
-            pending.append(finding)
-    return pending
+        if not is_live(row) or (row["rule_key"] is not None and row["rule_key"] not in current_rule_keys):
+            pending.setdefault(finding.finding_id, finding)
+    return list(pending.values())
 
 
 def finding_row(finding: Finding, assigned_rule_key: str | None) -> dict:
@@ -390,7 +426,7 @@ def judge_pending(
         if assignments is None:
             unjudged += len(batch)
             continue
-        append_rows(ledger_path, [finding_row(finding, assignments[finding.finding_id]["rule_key"]) for finding in batch])
+        append_rows(ledger_path, [finding_row(finding, assignments[finding.finding_id]) for finding in batch])
     return unjudged
 
 
@@ -487,11 +523,14 @@ def report(
         github = functools.partial(call_gh, checkout)
     repository_id, name_with_owner = repository_identity(github)
     directory = (state_root or default_state_root()) / repository_id
+    if directory.resolve().is_relative_to(checkout.resolve()):
+        raise Refusal(f"Repeats state must be outside the checkout. Check the location of {directory}.")
     with ledger_lock(directory):
         ledger_path = directory / "ledger.jsonl"
         ingested = ingest(github, name_with_owner, reviewer_logins, since)
-        append_rows(ledger_path, invalidation_rows(read_ledger(ledger_path), ingested))
-        pending = findings_to_judge(ingested.findings, read_ledger(ledger_path), rules)
+        ledger = read_ledger(ledger_path)
+        append_rows(ledger_path, invalidation_rows(ledger, ingested))
+        pending = findings_to_judge(ingested.findings, ledger, rules)
         unjudged = judge_pending(pending, rules, ask, ledger_path)
         ranking = rank_pending_rules(rules, ingested.findings, read_ledger(ledger_path))
         report_path = directory / "report.md"

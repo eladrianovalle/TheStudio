@@ -22,8 +22,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-if sys.argv[1:2] == ["forge"]:
-    sys.dont_write_bytecode = True  # --plan also works in a pristine installed snapshot.
+if sys.argv[1:2] in (["forge"], ["repeats"]):
+    sys.dont_write_bytecode = True
 
 from cleanup import (
     cleanup_runs,

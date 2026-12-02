@@ -91,7 +91,6 @@ def review_body(must_fix=(), consider=(), verdict="REJECTED") -> str:
 def source(node_id: str, body: str, login: str = "reviewer-bot", created_at: str = "2026-11-01T00:00:00Z") -> dict:
     return {
         "id": node_id,
-        "url": f"https://github.com/owner/repo/pull/1#{node_id}",
         "body": body,
         "createdAt": created_at,
         "author": {"login": login},
@@ -101,9 +100,15 @@ def source(node_id: str, body: str, login: str = "reviewer-bot", created_at: str
 def pull_request(number: int, reviews=(), comments=()) -> dict:
     return {
         "number": number,
-        "url": f"https://github.com/owner/repo/pull/{number}",
-        "reviews": {"nodes": list(reviews)},
-        "comments": {"nodes": list(comments)},
+        "reviews": source_page(reviews, pr=number),
+        "comments": source_page(comments, pr=number),
+    }
+
+
+def source_page(nodes, next_cursor=None, *, pr=1) -> dict:
+    return {
+        "nodes": [dict(node, url=f"https://github.com/owner/repo/pull/{pr}#{node['id']}") for node in nodes],
+        "pageInfo": {"hasNextPage": next_cursor is not None, "endCursor": next_cursor},
     }
 
 
@@ -284,7 +289,7 @@ def test_the_report_ranks_must_fix_prs_first_then_prs_and_lists_zero_hit_rules(c
     ]
     assert "Enforced one." not in text
     assert "- Must fix on [PR #1](https://github.com/owner/repo/pull/1#PRR_1):\n  > breaks Rule B." in text
-    assert "- Consider on [PR #2](https://github.com/owner/repo/pull/1#IC_2):\n  > again breaks Rule A. here" in text
+    assert "- Consider on [PR #2](https://github.com/owner/repo/pull/2#IC_2):\n  > again breaks Rule A. here" in text
     assert "### 4. Rule C." not in text
 
 
@@ -292,7 +297,20 @@ def test_a_multi_line_finding_is_quoted_line_by_line(checkout, state_root):
     body = "Verdict: REJECTED\n\n### Must fix\n- breaks Rule A.\n  on two lines\n"
     github = FakeGitHub([pull_request(7, reviews=[source("PRR_7", body)])])
     report_path, _ = run_report(checkout, github, FakeJudge(), state_root)
-    assert "- Must fix on [PR #7](https://github.com/owner/repo/pull/1#PRR_7):\n  > breaks Rule A.\n  > on two lines" in report_path.read_text()
+    assert "- Must fix on [PR #7](https://github.com/owner/repo/pull/7#PRR_7):\n  > breaks Rule A.\n  > on two lines" in report_path.read_text()
+
+
+def test_same_finding_text_keeps_both_sections_and_one_assignment(checkout, state_root):
+    finding = "None of the Rule A. checks ran."
+    body = review_body(must_fix=[finding], consider=[finding])
+    github = FakeGitHub([pull_request(1, reviews=[source("PRR_1", body)])])
+    judge = FakeJudge()
+    report_path, unjudged = run_report(checkout, github, judge, state_root)
+    text = report_path.read_text()
+    assert unjudged == 0
+    assert "| 1 | Rule A. | 1 | 1 | 1 | 1 |" in text
+    assert text.count(f"  > {finding}") == 2
+    assert len(ledger_lines(state_root)) == 1
 
 
 def test_every_page_of_pull_requests_is_read(checkout, state_root):
@@ -302,6 +320,34 @@ def test_every_page_of_pull_requests_is_read(checkout, state_root):
     )
     report_path, _ = run_report(checkout, github, FakeJudge(), state_root)
     assert "| 1 | Rule C. | 3 | 3 | 3 | 0 |" in report_path.read_text()
+
+
+def test_review_and_comment_pages_are_followed_independently(checkout, state_root):
+    initial = pull_request(1)
+    initial["reviews"] = source_page([], "first-review-page")
+    initial["comments"] = source_page([], "first-comment-page")
+    next_pages = iter([
+        ({"reviewsCursor=first-review-page", "commentsCursor=first-comment-page"}, {
+            "reviews": source_page([], "second-review-page"),
+            "comments": source_page([source("IC_1", review_body(consider=["breaks Rule C."]))]),
+        }),
+        ({"reviewsCursor=second-review-page"}, {
+            "reviews": source_page([source("PRR_1", review_body(must_fix=["breaks Rule C."]))]),
+            "comments": initial["comments"],
+        }),
+    ])
+
+    def github(arguments):
+        assert repeats._is_read_only(arguments)
+        if "nextSources=true" not in arguments:
+            return FakeGitHub([initial])(arguments)
+        cursors, page = next(next_pages)
+        assert "number=1" in arguments
+        assert {field for field in arguments if field.startswith(("reviewsCursor=", "commentsCursor="))} == cursors
+        return {"data": {"repository": {"pullRequest": page}}}
+
+    report_path, _ = run_report(checkout, github, FakeJudge(), state_root)
+    assert "| 1 | Rule C. | 1 | 1 | 1 | 1 |" in report_path.read_text()
 
 
 def test_since_skips_older_reviews(checkout, state_root):
@@ -409,6 +455,7 @@ INVALID_ANSWERS = {
     "an element that is not an object": lambda items, payload: json.dumps(["breaks Rule A."] + items[1:]),
     "a missing key": lambda items, payload: [{key: value for key, value in items[0].items() if key != "check_kind"}] + items[1:],
     "an extra key": set_field(0, "confidence", 0.9),
+    "a duplicated key": lambda items, payload: json.dumps(items).replace('{"finding_id"', '{"rule_key": null, "finding_id"', 1),
     "a missing finding": lambda items, payload: items[:1],
     "an extra finding": lambda items, payload: items + [dict(items[1], finding_id="PRR_9:abc")],
     "a duplicated finding": lambda items, payload: [items[0], items[0]],
@@ -420,6 +467,7 @@ INVALID_ANSWERS = {
     "a proposed_sentence": set_field(1, "proposed_sentence", "Nits are refused."),
     "a rule without a check_kind": set_field(0, "check_kind", None),
     "a check_kind outside the set": set_field(0, "check_kind", "review"),
+    "a check_kind that is not a string": set_field(0, "check_kind", ["test"]),
     "a check_kind without a rule": set_field(1, "check_kind", "lint"),
 }
 
@@ -475,10 +523,20 @@ def test_the_run_writes_nothing_in_the_checkout_and_judges_outside_it(checkout, 
     assert all(call[:2] in (["repo", "view"], ["api", "graphql"]) for call in github.calls)
 
 
+def test_state_inside_the_checkout_is_refused_before_writing(checkout, monkeypatch):
+    monkeypatch.setenv("HOME", str(checkout))
+    before = tree_snapshot(checkout)
+    with pytest.raises(repeats.Refusal, match="state must be outside the checkout"):
+        repeats.report(checkout, github=two_findings_github(), ask=FakeJudge())
+    assert tree_snapshot(checkout) == before
+
+
 @pytest.mark.parametrize("arguments", [
     ["issue", "create", "--title", "x"],
     ["api", "repos/owner/repo/issues", "-f", "title=x"],
     ["api", "graphql", "-f", "query=mutation { addComment(input: {}) { clientMutationId } }"],
+    ["api", "graphql", "-f", f"query={repeats.PULL_REQUESTS_QUERY}", "-f", "owner=x", "-f", "name=y", "-f", "query=other"],
+    ["api", "graphql", "-f", f"query={repeats.PULL_REQUESTS_QUERY}", "--input", "-"],
     ["pr", "comment", "1", "--body", "x"],
 ])
 def test_call_gh_refuses_anything_but_the_two_reads(monkeypatch, tmp_path, arguments):
@@ -608,10 +666,11 @@ def test_the_installed_report_runs_on_the_standard_library_with_no_rule_table(tm
     environment = fake_tools_environment(tmp_path, "R_installed")
     before = tree_snapshot(target)
     result = subprocess.run(
-        [sys.executable, "-S", str(target / ".studio" / "source" / "run_phase.py"), "repeats", "report"],
+        [sys.executable, "-E", "-S", str(target / ".studio" / "source" / "run_phase.py"), "repeats", "report"],
         cwd=target, capture_output=True, text=True, env=environment,
     )
     assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
     report_path = tmp_path / "home" / ".local" / "state" / "studio" / "repeats" / "R_installed" / "report.md"
     assert result.stdout.strip() == str(report_path)
     text = report_path.read_text()
@@ -643,6 +702,7 @@ def test_the_studio_report_reads_the_real_table_on_the_standard_library(tmp_path
         cwd=checkout, capture_output=True, text=True, env=environment,
     )
     assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
     text = Path(result.stdout.strip()).read_text()
     ranking_rows = [line for line in text.splitlines() if line.startswith("| ") and line.endswith("| 0 | 0 | 0 | 0 |")]
     assert len(ranking_rows) == len(NOT_YET_ENFORCED)

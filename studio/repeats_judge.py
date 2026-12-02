@@ -86,10 +86,17 @@ def _without_code_fence(text: str) -> str:
     return "\n".join(lines[1:-1])
 
 
-def parse_answer(text: str, rule_keys: set[str], finding_ids: list[str]) -> dict[str, dict]:
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise ValueError("an answer object repeats a key")
+    return values
+
+
+def parse_answer(text: str, rule_keys: set[str], finding_ids: list[str]) -> dict[str, str | None]:
     try:
-        answer = json.loads(_without_code_fence(text))
-    except json.JSONDecodeError as error:
+        answer = json.loads(_without_code_fence(text), object_pairs_hook=_unique_object)
+    except (ValueError, RecursionError) as error:
         raise JudgeAnswerError(f"the answer is not JSON: {error}") from error
     if not isinstance(answer, list):
         raise JudgeAnswerError("the answer is not a JSON array")
@@ -105,7 +112,7 @@ def parse_answer(text: str, rule_keys: set[str], finding_ids: list[str]) -> dict
         raise JudgeAnswerError("the answered finding ids are not exactly the ones asked about")
     for item in answer:
         _check_outcome(item, rule_keys)
-    return {item["finding_id"]: item for item in answer}
+    return {item["finding_id"]: item["rule_key"] for item in answer}
 
 
 def _check_outcome(item: dict, rule_keys: set[str]) -> None:
@@ -126,7 +133,7 @@ def _check_outcome(item: dict, rule_keys: set[str]) -> None:
         raise JudgeAnswerError(f"{finding_id}: check_kind {check_kind!r} is not one of {CHECK_KINDS}")
 
 
-def judge_batch(rules: list[dict], findings: list[dict], ask: Ask, workdir: Path) -> dict[str, dict] | None:
+def judge_batch(rules: list[dict], findings: list[dict], ask: Ask, workdir: Path) -> dict[str, str | None] | None:
     prompt = build_prompt(rules, findings)
     rule_keys = {rule["rule_key"] for rule in rules}
     finding_ids = [finding["finding_id"] for finding in findings]
