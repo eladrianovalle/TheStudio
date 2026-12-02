@@ -66,7 +66,13 @@ HORIZONTAL_RULE = re.compile(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")
 REVIEW_TRAILER = re.compile(r"(?i)^\s*reviewed at (?:head|commit)\b")
 OTHER_HEADING = re.compile(r"^\s{0,3}(?:#{1,6}\s|\*\*[^*]+\*\*\s*:?\s*$)")
 LIST_ITEM = re.compile(r"^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$")
-NOTHING_TO_REPORT = re.compile(r"(?i)(?:none|nothing(?: to report)?|n/a)[.!]?")
+NOTHING_TO_REPORT = re.compile(
+    r"(?i)\(?(?:none|nothing|n/a)(?:\s+(?:new|else|outstanding|blocking|to report|from this diff))?[.!]?\)?"
+)
+FIRST_SENTENCE = re.compile(r"(?s)^(.*?(?:[.!](?=\s)|\n|$))")
+CHECKS_RUN_REPORT = re.compile(
+    r"(?i)^(?:focused checks? passed|local verification:|verified\b[^.]*?(?:with|:)\s*`|i did not re-?run\b|not run;)"
+)
 REPOSITORY_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 GitHub = Callable[[list[str]], object]
@@ -268,6 +274,12 @@ def fetch_sources(github: GitHub, name_with_owner: str, pull_request: dict) -> I
         )["pullRequest"]
 
 
+def _is_housekeeping(text: str) -> bool:
+    plain = text.strip("*_ ")
+    first_sentence = FIRST_SENTENCE.match(plain).group(1).strip()
+    return bool(NOTHING_TO_REPORT.fullmatch(first_sentence) or CHECKS_RUN_REPORT.match(plain))
+
+
 def split_findings(body: str) -> dict[str, list[str]] | None:
     if not VERDICT_LINE.search(body):
         return None
@@ -280,7 +292,7 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
 
     def close_finding() -> None:
         text = "\n".join(current_lines).strip()
-        if current_section is not None and text and not NOTHING_TO_REPORT.fullmatch(text.strip("*_ ")):
+        if current_section is not None and text and not _is_housekeeping(text):
             sections[current_section].append(text)
         current_lines.clear()
 
@@ -292,8 +304,11 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
             sections.setdefault(current_section, [])
             section_has_list = False
             after_blank_line = False
-            if heading.group(2):
-                current_lines.append(heading.group(2))
+            inline_content = heading.group(2)
+            if inline_content and _is_housekeeping(inline_content):
+                current_section = None
+            elif inline_content:
+                current_lines.append(inline_content)
             continue
         if OTHER_HEADING.match(line) or VERDICT_LINE.match(line) or HORIZONTAL_RULE.match(line) or REVIEW_TRAILER.match(line):
             close_finding()
@@ -312,6 +327,8 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
         if nested_item:
             current_lines.append(line.strip())
         elif item:
+            if not section_has_list and current_lines and current_lines[-1].endswith(":"):
+                current_lines.clear()
             close_finding()
             if not section_has_list:
                 section_list_indent = indent

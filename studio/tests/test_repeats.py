@@ -296,6 +296,82 @@ def test_a_dash_after_a_section_heading_carries_its_content():
     assert repeats.split_findings(body) == {"must_fix": ["Drop the retry."], "consider": []}
 
 
+def test_a_sentence_introducing_the_list_is_not_a_finding():
+    body = "\n".join([
+        "APPROVED",
+        "",
+        "**Consider**",
+        "",
+        "These three are carried over unchanged from last round, because this push didn't touch either file:",
+        "",
+        "- Mark the search sentence as provisional.",
+        "- Give the re-run rows a wall time.",
+    ])
+    assert repeats.split_findings(body) == {
+        "consider": ["Mark the search sentence as provisional.", "Give the re-run rows a wall time."],
+    }
+
+
+def test_a_list_after_a_heading_that_says_none_belongs_to_no_section():
+    body = "\n".join([
+        "APPROVED",
+        "",
+        "**Must fix** — none.",
+        "",
+        "Verified claims:",
+        "- `update_studio` does call `check_studio` with an explicit dir.",
+        "",
+        "**Consider**",
+        "- Decide whether plain needs-updating should exit non-zero.",
+    ])
+    assert repeats.split_findings(body) == {
+        "must_fix": [],
+        "consider": ["Decide whether plain needs-updating should exit non-zero."],
+    }
+
+
+@pytest.mark.parametrize("report", [
+    "Focused checks passed: `node --test workflow-shells.test.mjs`; `python3 -m pytest tests/test_workflow_shells.py -q`.",
+    "Focused check passed on the current head: `python3 -m pytest tests/test_spec_verification.py -q`.",
+    "Verified with `python3 -m pytest studio/tests/ -q`.",
+    "Verified locally on the PR head: `python3 -m pytest tests/test_doc_parity.py -q` (`15 passed`).",
+    "Verified the touched setup behavior with `python3 -m pytest tests/test_setup.py -q` (167 passed).",
+    "Local verification: `python3 -m pytest tests/ -q` passed with 911 tests.",
+    "I did not rerun the focused tests; this follow-up delta is documentation-only.",
+    "Not run; documentation-only diff.",
+])
+def test_a_report_of_which_checks_the_reviewer_ran_is_not_a_finding(report):
+    body = f"APPROVED\n\n**Must fix**\n\nNone.\n\n**Consider**\n\n- {report}\n- Tighten the regex.\n"
+    assert repeats.split_findings(body) == {"must_fix": [], "consider": ["Tighten the regex."]}
+
+
+@pytest.mark.parametrize("nothing", [
+    "None new.",
+    "Nothing new.",
+    "Nothing else. This is the eighth approval across eight heads.",
+    "None outstanding. An explicit missing `path` now raises `FileNotFoundError`.",
+    "None blocking. The gotchas are well captured here.",
+    "Nothing from this diff.",
+    "(none)",
+    "None.\nVerified with `python3 -m pytest tests/ -q` (903 passed).",
+])
+def test_a_section_saying_nothing_new_has_no_findings(nothing):
+    body = f"APPROVED\n\n**Consider**\n\n{nothing}\n"
+    assert repeats.split_findings(body) == {"consider": []}
+
+
+@pytest.mark.parametrize("finding", [
+    "None of the tests cover the empty path.",
+    "Nothing stops a second run from deleting the ledger.",
+    "Verified the gate this has to clear: the spec has no `## Verification` section, so rule 5 bites.",
+    "Still open from last time: #225 is open, and merging this switches the nudge on.",
+    "The checks passed, but `test_ledger` never asserts the second row.",
+])
+def test_findings_that_open_like_a_non_finding_are_kept(finding):
+    body = f"REJECTED\n\n**Must fix**\n\n- {finding}\n"
+    assert repeats.split_findings(body) == {"must_fix": [finding]}
+
+
 def test_a_word_approved_inside_a_finding_is_not_a_verdict():
     assert repeats.split_findings("Looks fine.\n\n- APPROVED reviews carry Considers too.") is None
 
