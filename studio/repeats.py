@@ -58,10 +58,12 @@ GRAPHQL_FIELDS = {
     "nextSources": "-F", "reviewsCursor": "-f", "commentsCursor": "-f",
 }
 
-VERDICT_LINE = re.compile(r"(?im)^\W*verdict\W*(approved|rejected)\b")
+VERDICT_LINE = re.compile(r"(?m)^\W*(?:(?i:verdict)\W*(?i:approved|rejected)\b|(?:APPROVED|REJECTED)\W*$)")
 SECTION_HEADING = re.compile(
-    r"(?i)^\s{0,3}(?:#{1,6}\s*)?[*_]*\s*(must[ -]fix|consider)\s*(?:\([^)]*\))?\s*[*_]*\s*(?::[*_]*\s*(.*?))?\s*$"
+    r"(?i)^\s{0,3}(?:#{1,6}\s*)?[*_]*\s*(must[ -]fix|consider)\s*(?:\([^)]*\))?\s*[*_]*\s*(?:(?::[*_]*|\s[\u2014\u2013-])\s*(.*?))?\s*$"
 )
+HORIZONTAL_RULE = re.compile(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")
+REVIEW_TRAILER = re.compile(r"(?i)^\s*reviewed at (?:head|commit)\b")
 OTHER_HEADING = re.compile(r"^\s{0,3}(?:#{1,6}\s|\*\*[^*]+\*\*\s*:?\s*$)")
 LIST_ITEM = re.compile(r"^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$")
 NOTHING_TO_REPORT = re.compile(r"(?i)(?:none|nothing(?: to report)?|n/a)[.!]?")
@@ -272,6 +274,8 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
     sections: dict[str, list[str]] = {}
     current_section = None
     current_lines: list[str] = []
+    section_has_list = False
+    after_blank_line = False
 
     def close_finding() -> None:
         text = "\n".join(current_lines).strip()
@@ -285,19 +289,30 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
             close_finding()
             current_section = MUST_FIX if heading.group(1).lower().startswith("must") else CONSIDER
             sections.setdefault(current_section, [])
+            section_has_list = False
+            after_blank_line = False
             if heading.group(2):
                 current_lines.append(heading.group(2))
             continue
-        if OTHER_HEADING.match(line) or VERDICT_LINE.match(line):
+        if OTHER_HEADING.match(line) or VERDICT_LINE.match(line) or HORIZONTAL_RULE.match(line) or REVIEW_TRAILER.match(line):
             close_finding()
             current_section = None
             continue
-        if current_section is None or not line.strip():
+        if current_section is None:
+            continue
+        if not line.strip():
+            after_blank_line = True
             continue
         item = LIST_ITEM.match(line)
+        paragraph_after_list = after_blank_line and section_has_list and not line[0].isspace()
+        after_blank_line = False
         if item:
             close_finding()
+            section_has_list = True
             current_lines.append(item.group(1).rstrip())
+        elif paragraph_after_list:
+            close_finding()
+            current_section = None
         else:
             current_lines.append(line.strip())
     close_finding()

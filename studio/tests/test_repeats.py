@@ -260,6 +260,46 @@ def test_inline_section_content_and_nothing_to_report_are_read():
     assert repeats.split_findings(body) == {"must_fix": [], "consider": ["Tighten the regex."]}
 
 
+def test_the_reviewers_own_body_shape_is_read_without_its_footer():
+    body = "\n".join([
+        "APPROVED",
+        "",
+        "This PR gives each provider its own measured editor gate.",
+        "",
+        "**Must fix**",
+        "",
+        "None.",
+        "",
+        "**Consider**",
+        "",
+        "- `studio/tests/test_editor_measurement.py:46` — Baseline shape is checked against today's case names.",
+        "",
+        "Reviewed at head `94d8f2bf5797178dfbb7f23dac23462ea592990c`.",
+        "",
+        "",
+        "---",
+        "🤖 reviewed by `gpt-6.1-sol` — stamped by pr-gate from the runtime's agent config (not self-reported).",
+    ])
+    assert repeats.split_findings(body) == {
+        "must_fix": [],
+        "consider": ["`studio/tests/test_editor_measurement.py:46` — Baseline shape is checked against today's case names."],
+    }
+
+
+def test_the_reviewed_at_head_line_after_none_is_not_a_finding():
+    body = "APPROVED\n\n**Must fix**\n\nNone.\n\n**Consider**\n\nNone.\n\nReviewed at head `f7d8c3f8d92ebfaf4898ccafc6908b5df655b65e`.\n"
+    assert repeats.split_findings(body) == {"must_fix": [], "consider": []}
+
+
+def test_a_dash_after_a_section_heading_carries_its_content():
+    body = "REJECTED\n\n**Must fix** — Drop the retry.\n\n**Consider** - None.\n"
+    assert repeats.split_findings(body) == {"must_fix": ["Drop the retry."], "consider": []}
+
+
+def test_a_word_approved_inside_a_finding_is_not_a_verdict():
+    assert repeats.split_findings("Looks fine.\n\n- APPROVED reviews carry Considers too.") is None
+
+
 def test_a_body_without_a_verdict_is_not_a_review_and_one_without_sections_is_empty():
     assert repeats.split_findings("### Must fix\n- something") is None
     assert repeats.split_findings("Verdict: APPROVED\n\nLooks good.") == {}
