@@ -630,6 +630,42 @@ def test_run_exits_retry_later_while_findings_wait_for_the_judge(monkeypatch, tm
     assert capsys.readouterr().out.strip() == str(tmp_path / "report.md")
 
 
+def test_the_cli_builds_its_parser_on_a_python_without_fcntl():
+    script = (
+        "import runpy, sys\n"
+        "sys.modules['fcntl'] = None\n"
+        "sys.argv = ['run_phase.py', 'repeats', '--help']\n"
+        "runpy.run_path('run_phase.py', run_name='__main__')\n"
+    )
+    completed = subprocess.run([sys.executable, "-c", script], cwd=STUDIO_DIR, capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
+    assert "report" in completed.stdout
+
+
+def test_a_nested_bullet_stays_with_its_parent_finding():
+    body = "REJECTED\n\n**Must fix**\n\n- Drop the retry.\n  - It hides the first error.\n  - It doubles the cost.\n- Second finding.\n"
+    assert repeats.split_findings(body) == {
+        "must_fix": ["Drop the retry.\n- It hides the first error.\n- It doubles the cost.", "Second finding."],
+    }
+
+
+def test_a_judge_that_fails_twice_says_why(tmp_path, capsys):
+    def failing_ask(prompt, workdir):
+        raise repeats_judge.JudgeCallError("claude: command not found")
+
+    rules = [{"rule_key": "abc", "list": "NOT_YET_ENFORCED", "sentence": "Rule A."}]
+    findings = [{"finding_id": "PRR_1:x", "section": "must_fix", "text": "breaks Rule A."}]
+    assert repeats_judge.judge_batch(rules, findings, failing_ask, tmp_path) is None
+    assert "claude: command not found" in capsys.readouterr().err
+
+
+def test_reviewer_logins_match_whatever_their_case(checkout, state_root):
+    write_config(checkout, 'reviewer_logins = ["Reviewer-Bot"]\n')
+    github = FakeGitHub([pull_request(1, reviews=[source("PRR_1", review_body(must_fix=["breaks Rule B."]))])])
+    report_path, _ = run_report(checkout, github, FakeJudge(), state_root)
+    assert "| 1 | Rule B. | 1 | 1 | 1 | 0 |" in report_path.read_text()
+
+
 FAKE_GH = """import json, os, sys
 arguments = sys.argv[1:]
 with open(os.environ["FAKE_GH_LOG"], "a") as log:

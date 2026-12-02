@@ -3,10 +3,10 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
-import fcntl
 import functools
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -185,7 +185,7 @@ def load_reviewer_logins(checkout: Path) -> tuple[str, ...]:
     logins = settings.get("reviewer_logins")
     if not isinstance(logins, list) or not logins or not all(isinstance(login, str) and login for login in logins):
         raise Refusal(f"{path}: reviewer_logins must be a non-empty list of GitHub logins.")
-    return tuple(logins)
+    return tuple(login.lower() for login in logins)
 
 
 def checkout_root(cwd: Path) -> Path:
@@ -275,6 +275,7 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
     current_section = None
     current_lines: list[str] = []
     section_has_list = False
+    section_list_indent = 0
     after_blank_line = False
 
     def close_finding() -> None:
@@ -305,9 +306,15 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
             continue
         item = LIST_ITEM.match(line)
         paragraph_after_list = after_blank_line and section_has_list and not line[0].isspace()
+        indent = len(line) - len(line.lstrip())
+        nested_item = item and section_has_list and current_lines and indent > section_list_indent
         after_blank_line = False
-        if item:
+        if nested_item:
+            current_lines.append(line.strip())
+        elif item:
             close_finding()
+            if not section_has_list:
+                section_list_indent = indent
             section_has_list = True
             current_lines.append(item.group(1).rstrip())
         elif paragraph_after_list:
@@ -324,7 +331,7 @@ def ingest(github: GitHub, name_with_owner: str, reviewer_logins: tuple[str, ...
     for pull_request in fetch_pull_requests(github, name_with_owner):
         for source in fetch_sources(github, name_with_owner, pull_request):
             author = (source.get("author") or {}).get("login")
-            if author not in reviewer_logins:
+            if author is None or author.lower() not in reviewer_logins:
                 continue
             if since is not None and source["createdAt"][:10] < since.isoformat():
                 continue
@@ -359,8 +366,13 @@ def ledger_lock(directory: Path) -> Iterator[None]:
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "ledger.lock").open("w") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
             raise RetryLater(f"another repeats run holds {directory / 'ledger.lock'}.") from error
         yield
 

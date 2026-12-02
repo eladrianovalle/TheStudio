@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -137,9 +138,11 @@ def judge_batch(rules: list[dict], findings: list[dict], ask: Ask, workdir: Path
     prompt = build_prompt(rules, findings)
     rule_keys = {rule["rule_key"] for rule in rules}
     finding_ids = [finding["finding_id"] for finding in findings]
+    last_error = None
     for _attempt in range(ATTEMPTS_PER_BATCH):
         try:
             return parse_answer(ask(prompt, workdir), rule_keys, finding_ids)
-        except (JudgeAnswerError, JudgeCallError):
-            continue
+        except (JudgeAnswerError, JudgeCallError) as error:
+            last_error = error
+    print(f"The judge failed {ATTEMPTS_PER_BATCH} times on a batch. Last error: {last_error}", file=sys.stderr)
     return None
