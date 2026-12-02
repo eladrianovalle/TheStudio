@@ -70,7 +70,8 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
   const approved = claudeApproved(readOnly, commands);
   const persistence = persistSession ? [] : ['--no-session-persistence'];
   const args = [...persistence, '--session-id', sessionId, ...claudeLaunch({ schema, model, commands, readOnly })];
-  const child = spawn('claude', args, { cwd, stdio: ['pipe', 'pipe', 'ignore'] });
+  const env = { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
+  const child = spawn('claude', args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] });
   let launchError;
   child.once('error', error => { launchError = error.code; });
   child.once('spawn', () => { execution.actual_runtime = 'claude'; });

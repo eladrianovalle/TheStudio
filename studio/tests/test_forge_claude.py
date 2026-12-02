@@ -27,6 +27,7 @@ assert args[args.index("--json-schema") + 1] == '{"type":"object"}'
 assert args[args.index("--permission-mode") + 1] == "acceptEdits"
 assert "--no-session-persistence" in args and "--dangerously-skip-permissions" not in args
 pathlib.Path("called.json").write_text(json.dumps(args))
+pathlib.Path("background.txt").write_text(os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "unset"))
 print("CREDENTIAL-TRANSCRIPT-SENTINEL", file=sys.stderr)
 for line in json.loads(os.environ["CLAUDE_FIXTURE"]):
     if isinstance(line, str):
@@ -216,6 +217,13 @@ def test_a_refused_command_is_summarized_only_in_words_from_the_approved_list(tm
         {"tool": "Bash", "program": None, "near_miss": None},
         {"tool": "Bash", "program": None, "near_miss": None},
     ]
+
+
+def test_the_role_runs_with_background_tasks_disabled(tmp_path):
+    outcome = run(tmp_path, [result()])
+
+    assert "error" not in outcome, outcome.get("error")
+    assert (tmp_path / "background.txt").read_text() == "1"
 
 
 def test_unavailable_executable_retains_unknown_actual_runtime(tmp_path):
