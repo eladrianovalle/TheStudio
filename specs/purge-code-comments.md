@@ -140,7 +140,7 @@ It does not default to `HEAD`. The portable host commits a green writer before t
    | Comment-only | Deleted. |
    | Blank, in a run touching a deleted comment-only line | Deleted or kept. Either is safe: no string, template or heredoc can have a blank line next to a comment-only line. |
    | Code followed by a comment to the end of the line | The code, with trailing whitespace stripped. |
-   | Code, then an inline block comment, then code | `left.rstrip() + w + right.lstrip()`, where `w` is any whitespace. `w` may be empty only if neither boundary character is `[A-Za-z0-9_$]`. So `catch { /* x */ }` → `catch {}` passes, and `a/* x */b` → `ab` fails. |
+   | Code, then an inline block comment, then code | `left.rstrip() + w + right.lstrip()`, where `w` is at least one whitespace character, so no two tokens are ever joined. So `catch { /* x */ }` → `catch { }` passes, while `a/* x */b` → `ab` and `a +/* c */++b` → `a +++b` fail. That last one would still parse but run differently (`a + ++b` becomes `a++ + b`). |
    | A comment that crosses a line break with code on its first and last line | Unchanged. None exist at the base. |
    | Anything else | Byte-identical. |
 
@@ -167,7 +167,7 @@ The proof must accept:
 - a docstring-only body becoming `pass`;
 - a module that becomes empty;
 - the bash launcher with its shebang kept, its comment lines deleted and a trailing comment stripped;
-- `catch {}`;
+- `catch { /* x */ }` → `catch { }`;
 - a three-line JS heading deleted, with its blank neighbours kept or dropped;
 - a JSDoc block deleted;
 - a `//` at the end of the file with no final newline, deleted;
@@ -181,6 +181,7 @@ The proof must reject:
 - a changed Python string;
 - `x(); // c` → empty;
 - `a/* x */b` → `ab`;
+- `a +/* c */++b` → `a +++b`;
 - `return /* r\n */ 1` → `return 1`;
 - a blank line removed inside a template literal;
 - a changed heredoc line.
@@ -244,7 +245,7 @@ The `until=` tail is /correct's dated exception, which only a person writes (`.c
   - a config edit, which flags the gate config as changed;
   - an uncommitted scratch script, which the writer could weaken without anyone seeing.
 - **The proof reads the base from the /forge record, not `HEAD`.** The writer's green commit lands before the editor runs.
-- **The JS/bash proof checks line by line, not against an exact byte layout.** An exact byte comparison rejected valid purges, such as `catch {}`. Its blank-line collapsing could also join lines in a way that changes what a `return` returns.
+- **The JS/bash proof checks line by line, not against an exact byte layout.** An exact byte comparison rejected valid purges, such as a trailing comment's leftover spaces. Removing an inline block comment always leaves at least one space, because a JS tokenizer can join two punctuators into a different operator (`+` and `++` become `++` and `+`). Its blank-line collapsing could also join lines in a way that changes what a `return` returns.
 - **Writers may drop blank lines that touch a deleted comment-only line.** This was assumed, and it is safe for payloads (shown above). Forbidding it would leave double blank lines throughout the tests.
 - **A script whose interpreter the checker can't read fails the guard.** No such file exists today. Skipping it would leave a silent hole for human commits.
 - **The `until=` tail is allowed on `noqa` only.** Without it, /correct's person-owned exception would be impossible to use in Studio.
@@ -297,8 +298,8 @@ What gets built: `studio/tests/test_comment_purge_proof.py`, and every comment a
 
 **Acceptance criteria:**
 - [ ] `studio/tests/test_comment_purge_proof.py` exists, holds no comment, implements checks 1 to 9 of the proof contract, and takes its base from `COMMENT_PURGE_BASE` or else the `base_sha` of `.git/studio-forge.json` when that record's `unit_id` is a purge unit, failing with a `Fix:` line when neither is available.
-- [ ] The proof's planted controls accept the `pass` body, the empty module, the bash launcher purge, `catch {}`, the heading deleted with blank neighbours kept or dropped, the JSDoc deletion, the end-of-file comment without a final newline, and the template literal holding `//` text.
-- [ ] The proof's planted controls reject a removed Python shebang, a removed bash shebang, a `100755` to `100644` mode change, a dropped `# noqa: E402`, a changed Python string, `x(); // c` to empty, `a/* x */b` to `ab`, `return /* r\n */ 1` to `return 1`, a blank line removed inside a template literal, and a changed heredoc line.
+- [ ] The proof's planted controls accept the `pass` body, the empty module, the bash launcher purge, `catch { /* x */ }` to `catch { }`, the heading deleted with blank neighbours kept or dropped, the JSDoc deletion, the end-of-file comment without a final newline, and the template literal holding `//` text.
+- [ ] The proof's planted controls reject a removed Python shebang, a removed bash shebang, a `100755` to `100644` mode change, a dropped `# noqa: E402`, a changed Python string, `x(); // c` to empty, `a/* x */b` to `ab`, `a +/* c */++b` to `a +++b`, `return /* r\n */ 1` to `return 1`, a blank line removed inside a template literal, and a changed heredoc line.
 - [ ] `cd studio && python -m pytest tests/ -q` passes with the proof reading this unit's recorded base, and the line `from install import SLASH_COMMANDS  # noqa: E402` in `studio/tests/test_command_descriptions.py` is byte-identical to the base.
 - [ ] Every path changed since the unit base is under `studio/tests/` or `.claude/workflows/tests/`, and `ruff check studio` passes.
 
