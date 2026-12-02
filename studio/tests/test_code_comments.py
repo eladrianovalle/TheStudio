@@ -83,6 +83,13 @@ def test_unsupported_source_fails_closed(repo):
         check_trees(root, base, target)
 
 
+def test_a_recorded_jsonl_fixture_passes_the_delivery_gate(repo):
+    root, commit = repo
+    base = commit({})
+    target = commit({"session.jsonl": '{"type": "user", "text": "// not a comment"}\n{"type": "assistant"}\n'})
+    assert check_trees(root, base, target) is None
+
+
 UNITY_ASSETS = {
     "Player.cs": b"class Player {}\n",
     "Player.cs.meta": b"fileFormatVersion: 2\nguid: 0123456789abcdef0123456789abcdef\n",

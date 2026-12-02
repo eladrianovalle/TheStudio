@@ -22,6 +22,7 @@ UNFOLLOWABLE_REMOVAL = (
     "which worktree `git worktree remove` would delete. Run the removal on its own line."
 )
 SEPARATOR_CHARACTERS = "\n;|(&"
+COMMAND_PREFIX_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time", "env", "command"}
 REDIRECT_CHARACTERS = "<>"
 GIT_OPTIONS_TAKING_A_VALUE = {
     "-C",
@@ -163,7 +164,7 @@ def commands_in(tokens: list[tuple[str, bool]]) -> list[list[str]]:
         if skip_redirect_target:
             skip_redirect_target = False
             continue
-        if not commands[-1] and ASSIGNMENT.match(token):
+        if not commands[-1] and (ASSIGNMENT.match(token) or token in COMMAND_PREFIX_WORDS):
             continue
         commands[-1].append(token)
     return [words for words in commands if words]
@@ -246,7 +247,7 @@ def without_git_options(directory: str, arguments: list[str]) -> tuple[str, list
     return directory, []
 
 
-def worktree_removal_path(directory: str, removal_arguments: list[str]) -> str | None:
+def removal_target(removal_arguments: list[str]) -> str | None:
     arguments = iter(removal_arguments)
     for word in arguments:
         if word == "--":
@@ -254,8 +255,16 @@ def worktree_removal_path(directory: str, removal_arguments: list[str]) -> str |
         elif word.startswith("-"):
             continue
         if word:
-            return registered_worktree(directory, word)
+            return word
     return None
+
+
+def registered_worktrees(directory: str) -> list[str]:
+    try:
+        listing = git_output(directory, "worktree", "list", "--porcelain", "-z")
+    except subprocess.CalledProcessError:
+        return []
+    return [field.removeprefix("worktree ") for field in listing.split("\0") if field.startswith("worktree ")]
 
 
 def git_output(directory: str, *arguments: str) -> str:
@@ -264,15 +273,7 @@ def git_output(directory: str, *arguments: str) -> str:
 
 
 def registered_worktree(directory: str, argument: str) -> str:
-    try:
-        listing = git_output(directory, "worktree", "list", "--porcelain", "-z")
-    except subprocess.CalledProcessError:
-        listing = ""
-    paths = [
-        field.removeprefix("worktree ")
-        for field in listing.split("\0")
-        if field.startswith("worktree ")
-    ]
+    paths = registered_worktrees(directory)
     matches = [path for path in paths if path == argument or path.endswith("/" + argument)]
     if len(matches) == 1:
         return matches[0]
@@ -682,13 +683,18 @@ def worktree_removal_decision(
 ) -> Decision | None:
     if candidate_count > MAXIMUM_DIRECTORIES:
         return Decision("deny", UNFOLLOWABLE_REMOVAL)
-    removal_path = worktree_removal_path(directory, arguments)
-    if removal_path is None:
+    target = removal_target(arguments)
+    if target is None:
         return None
-    message = worktree_artifacts_message(removal_path)
-    if message is None:
-        return None
-    return Decision("deny", message)
+    if any(character in target for character in "$`"):
+        possible_paths = registered_worktrees(directory)
+    else:
+        possible_paths = [registered_worktree(directory, target)]
+    for removal_path in possible_paths:
+        message = worktree_artifacts_message(removal_path)
+        if message is not None:
+            return Decision("deny", message)
+    return None
 
 
 def git_decision(found: FoundCommand, directory: str, permission_mode: str | None) -> Decision | None:

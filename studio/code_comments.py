@@ -24,7 +24,7 @@ LANGUAGES = {
     "jsx": "jsx", "tsx": "tsx", "c": "c h", "cpp": "cpp cc cxx hpp hxx",
     "csharp": "cs", "rust": "rs", "go": "go", "java": "java", "kotlin": "kt kts",
     "bash": "sh bash", "ruby": "rb", "lua": "lua", "css": "css",
-    "html": "html htm", "yaml": "yaml yml", "toml": "toml", "json": "json jsonc asmdef asmref",
+    "html": "html htm", "yaml": "yaml yml", "toml": "toml", "json": "json jsonc jsonl asmdef asmref",
 }
 BY_EXTENSION = {ext: name for name, exts in LANGUAGES.items() for ext in exts.split()}
 BY_NAME = {"Gemfile": "ruby", ".gitignore": "gitignore"}

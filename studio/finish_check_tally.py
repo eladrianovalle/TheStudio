@@ -86,9 +86,11 @@ def read_records(path):
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
             try:
-                records.append(json.loads(line))
+                record = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if isinstance(record, dict):
+                records.append(record)
     return records
 
 
@@ -170,6 +172,15 @@ def is_user_prompt(record):
     return False
 
 
+def is_queued_turn(record):
+    attachment = record.get("attachment") or {}
+    return record.get("type") == "attachment" and attachment.get("type") == "queued_command"
+
+
+def ends_the_window(record):
+    return is_user_prompt(record) or is_queued_turn(record) or channel_of(record) is not None
+
+
 def tool_uses(record):
     if record.get("type") != "assistant":
         return []
@@ -184,7 +195,7 @@ def is_writing(tool_use):
     if name in WRITING_TOOLS:
         return True
     if name == "Bash":
-        command = (tool_use.get("input") or {}).get("command", "")
+        command = (tool_use.get("input") or {}).get("command") or ""
         return bool(WRITING_COMMAND.search(command)) or redirects_to_a_file(command)
     return False
 
@@ -192,11 +203,14 @@ def is_writing(tool_use):
 def grade_turn(records):
     """What the assistant did in one turn's records: ran a tool, changed something, cost."""
     uses = [use for record in records for use in tool_uses(record)]
-    output_tokens = sum(
-        ((record.get("message") or {}).get("usage") or {}).get("output_tokens", 0)
-        for record in records
-        if record.get("type") == "assistant"
-    )
+    tokens_by_message = {}
+    for position, record in enumerate(records):
+        if record.get("type") != "assistant":
+            continue
+        message = record.get("message") or {}
+        usage = message.get("usage") or {}
+        tokens_by_message[message.get("id") or position] = usage.get("output_tokens") or 0
+    output_tokens = sum(tokens_by_message.values())
     return {
         "ran_a_tool": bool(uses),
         "changed_something": any(is_writing(use) for use in uses),
@@ -215,7 +229,7 @@ def blocks_in(records):
             index += 1
             continue
         end = index + 1
-        while end < len(records) and not is_user_prompt(records[end]):
+        while end < len(records) and not ends_the_window(records[end]):
             end += 1
         grade = grade_turn(records[index + 1:end])
         grade["timestamp"] = records[index].get("timestamp") or ""
