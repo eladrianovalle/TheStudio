@@ -38,6 +38,29 @@ not fit here: record this baseline in the baseline row with "n/a (comparison rat
 | Install J | 3 | 0 |
 | a temporary test project | 1 | 0 |
 
+### Recount with the corrected tally (2026-12-02)
+The frozen numbers above came from a tally that ended a check's window only at a typed prompt. So windows
+ran on past queued and notification turns: some checks were dropped and others were credited with
+edits from later turns. #344 fixed that. The same command, run on 2026-12-02 and limited to checks
+from 2026-11-04 to 2026-11-18, gives **664 checks, 167 followed by a concrete change (0.252 pooled)**.
+The frozen table stays as it was written. Compare the feature's checks against this recount,
+because both have to be graded by the same tally. These transcripts start expiring on 2026-12-04, so
+this recount cannot be repeated after that.
+
+| Install | Checks | Followed by a concrete change |
+|---|---|---|
+| Install A | 188 | 43 |
+| Install B | 104 | 30 |
+| Install C | 80 | 31 |
+| Install D | 76 | 7 |
+| Install E | 55 | 17 |
+| Install F | 121 | 29 |
+| Install G | 20 | 4 |
+| Install H | 9 | 6 |
+| Install I | 6 | 0 |
+| Install J | 4 | 0 |
+| a temporary test project | 1 | 0 |
+
 ## What happened
 | Condition | What was run | Times | Criterion met | Notes |
 |---|---|---|---|---|
