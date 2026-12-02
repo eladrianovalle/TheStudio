@@ -1,18 +1,3 @@
-"""
-Studio setup wizard: project configuration after install.
-
-Tracks setup state in ``.studio/SETUP.json`` and generates configuration
-files (``.studio/roles/*.json``, ``.studio/personas.toml``, etc.) based on
-user choices.  Supports incremental setup: when new configurable features
-are added (bumping ``CURRENT_SETUP_VERSION``), the wizard detects pending
-steps and prompts re-configuration.
-
-Usage via run_phase.py:
-    python run_phase.py setup --target /path/to/project --status
-    python run_phase.py setup --target /path/to/project --defaults
-    python run_phase.py setup --target /path/to/project --answers answers.json
-    python run_phase.py setup --target /path/to/project --role-pack studio_core
-"""
 from __future__ import annotations
 
 import json
@@ -25,11 +10,6 @@ from typing import Any, Dict, List, Optional
 
 from config_loading import tomllib
 
-# ---------------------------------------------------------------------------
-# Version & step registry
-# ---------------------------------------------------------------------------
-
-# Bump when adding new configurable features so the wizard detects them.
 CURRENT_SETUP_VERSION = 5
 
 SETUP_STEPS: List[Dict[str, Any]] = [
@@ -42,18 +22,12 @@ SETUP_STEPS: List[Dict[str, Any]] = [
     {"name": "implementation_loop_config", "introduced_at": 5, "label": "Forge Gate Commands"},
 ]
 
-# O(1) lookup by step name
 _STEPS_BY_NAME: Dict[str, Dict[str, Any]] = {s["name"]: s for s in SETUP_STEPS}
 
 SETUP_FILE = "SETUP.json"
-# Schema version for the SETUP.json format (bump on structural changes).
 SCHEMA_VERSION = 1
 
 DEFAULT_CLEANUP = {"ttl_days": 30, "size_limit_mb": 900}
-
-# ---------------------------------------------------------------------------
-# State management
-# ---------------------------------------------------------------------------
 
 
 def _empty_state() -> Dict[str, Any]:
@@ -67,7 +41,6 @@ def _empty_state() -> Dict[str, Any]:
 
 
 def load_setup_state(target: Path) -> Dict[str, Any]:
-    """Read ``.studio/SETUP.json`` or return empty state."""
     setup_path = Path(target).resolve() / ".studio" / SETUP_FILE
     if not setup_path.exists():
         return _empty_state()
@@ -81,7 +54,6 @@ def load_setup_state(target: Path) -> Dict[str, Any]:
 
 
 def save_setup_state(target: Path, state: Dict[str, Any]) -> None:
-    """Write ``.studio/SETUP.json``."""
     target = Path(target).resolve()
     setup_path = target / ".studio" / SETUP_FILE
     setup_path.parent.mkdir(parents=True, exist_ok=True)
@@ -95,7 +67,6 @@ def save_setup_state(target: Path, state: Dict[str, Any]) -> None:
 
 
 def pending_steps(state: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Return setup steps that need (re-)configuration."""
     completed = state.get("completed_steps", {})
     result: List[Dict[str, Any]] = []
     for step in SETUP_STEPS:
@@ -106,24 +77,13 @@ def pending_steps(state: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _mark_step(state: Dict[str, Any], step_name: str) -> None:
-    """Record that *step_name* was configured at its ``introduced_at`` version."""
     state.setdefault("completed_steps", {})
     step = _STEPS_BY_NAME.get(step_name)
     if step is not None:
         state["completed_steps"][step_name] = step["introduced_at"]
 
 
-# ---------------------------------------------------------------------------
-# Manifest & pack helpers. Delegates to run_phase_roles where possible
-# ---------------------------------------------------------------------------
-
-
 def _find_studio_dir(target: Path) -> Path:
-    """Locate the studio source directory for a target project.
-
-    Checks ``.studio/source/`` (cross-repo install) first, then falls
-    back to the directory containing this file (running from source).
-    """
     installed = Path(target).resolve() / ".studio" / "source"
     if (installed / "studio.manifest.json").exists():
         return installed
@@ -131,7 +91,6 @@ def _find_studio_dir(target: Path) -> Path:
 
 
 def get_manifest_roles(studio_dir: Optional[Path] = None) -> Dict[str, Dict]:
-    """Return all roles from the manifest with their full definitions."""
     if studio_dir is None:
         studio_dir = Path(__file__).resolve().parent
     from run_phase_roles import load_manifest
@@ -140,7 +99,6 @@ def get_manifest_roles(studio_dir: Optional[Path] = None) -> Dict[str, Dict]:
 
 
 def get_available_packs(studio_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Return all role packs with name, description, and roles list."""
     if studio_dir is None:
         studio_dir = Path(__file__).resolve().parent
     packs_dir = studio_dir / "role_packs"
@@ -161,7 +119,6 @@ def get_available_packs(studio_dir: Optional[Path] = None) -> List[Dict[str, Any
 
 
 def get_default_pack_name(studio_dir: Optional[Path] = None) -> str:
-    """Return the default role pack name from the manifest."""
     if studio_dir is None:
         studio_dir = Path(__file__).resolve().parent
     from run_phase_roles import load_manifest, default_role_pack_name
@@ -172,11 +129,6 @@ def get_default_pack_name(studio_dir: Optional[Path] = None) -> str:
         return "studio_core"
 
 
-# ---------------------------------------------------------------------------
-# Apply functions. Each generates config files and updates state
-# ---------------------------------------------------------------------------
-
-
 def apply_role_pack(
     target: Path,
     pack_name: str,
@@ -184,20 +136,12 @@ def apply_role_pack(
     state: Optional[Dict[str, Any]] = None,
     _save: bool = True,
 ) -> Dict[str, Any]:
-    """Select a role pack and optional +/- overrides.
-
-    Stores the choice in state but does NOT generate role override files
-    (that's the role_customization step).
-
-    Returns the resolved role list.
-    """
     from run_phase_roles import load_manifest, load_role_pack, resolve_role_list
 
     target = Path(target).resolve()
     studio_dir = _find_studio_dir(target)
     manifest = load_manifest(studio_dir)
 
-    # load_role_pack raises RoleConfigError for invalid pack names
     pack_data = load_role_pack(studio_dir, pack_name)
     roles = resolve_role_list(manifest, pack_data, overrides)
 
@@ -221,11 +165,6 @@ def apply_role_customization(
     state: Optional[Dict[str, Any]] = None,
     _save: bool = True,
 ) -> None:
-    """Write per-role override files to ``.studio/roles/``.
-
-    ``customizations`` maps role name -> override fields dict.
-    Empty dict means "no customizations, accept defaults".
-    """
     from role_overrides import validate_role_override
 
     target = Path(target).resolve()
@@ -251,12 +190,6 @@ def apply_role_customization(
 
 
 def _toml_quote(value: str) -> str:
-    """Quote and escape *value* as a TOML basic string.
-
-    Escapes backslash and quote first, then the control chars TOML forbids as
-    literals (newline/tab/CR/backspace/form-feed). Otherwise a multi-line
-    value writes a file that tomllib refuses to parse on the next run.
-    """
     out = value.replace("\\", "\\\\").replace('"', '\\"')
     for raw, esc in (
         ("\n", "\\n"), ("\t", "\\t"), ("\r", "\\r"),
@@ -267,12 +200,6 @@ def _toml_quote(value: str) -> str:
 
 
 def _format_personas_toml(customizations: Dict[str, Dict]) -> str:
-    """Format a phase-persona customizations dict as TOML content.
-
-    ``customizations`` maps phase name -> override fields dict (same shape as a
-    ``[phase]`` table in ``.studio/personas.toml``). Emits a ``[phase]`` table
-    plus a nested ``[phase.implementer]`` table when present.
-    """
     lines = ["# Phase persona overrides (generated by setup wizard)\n"]
     for phase, fields in customizations.items():
         implementer = fields.get("implementer")
@@ -299,12 +226,6 @@ def apply_persona_customization(
     state: Optional[Dict[str, Any]] = None,
     _save: bool = True,
 ) -> None:
-    """Write per-phase persona overrides to ``.studio/personas.toml``.
-
-    ``customizations`` maps phase name -> override fields dict (same shape as a
-    ``[phase]`` table in ``.studio/personas.toml``). Empty dict means "no
-    customizations, keep neutral defaults"; no file is written.
-    """
     from persona_overrides import validate_persona_overrides
 
     target = Path(target).resolve()
@@ -329,17 +250,7 @@ def apply_persona_customization(
         save_setup_state(target, state)
 
 
-# The three suggest_*_from_stack helpers below sniff the same marker files as
-# impl_loop.STACK_MARKERS, and deliberately do not share it: a wizard suggestion has to
-# make a best guess out of whatever it finds, while the loop's gate has to refuse rather
-# than guess wrong. Same markers, opposite policy on being unsure.
 def suggest_personas_from_stack(target: Path) -> Dict[str, Dict]:
-    """Suggest phase persona overrides by sniffing the project's tech stack.
-
-    Pure suggestion helper. Inspects well-known marker files and returns a
-    ``{phase: fields}`` dict the user can confirm and feed through
-    ``apply_persona_customization``. Returns ``{}`` when no stack is detected.
-    """
     target = Path(target).resolve()
 
     def _exists(*names: str) -> bool:
@@ -378,21 +289,12 @@ def suggest_personas_from_stack(target: Path) -> Dict[str, Dict]:
     return {}
 
 
-# Doc globs the unstale audit checks regardless of stack.
 _UNSTALE_DEFAULT_DOCS = [
     "README.md", "CHANGELOG.md", "CLAUDE.md", "AGENTS.md", "docs/**/*.md",
 ]
 
 
 def suggest_unstale_from_stack(target: Path) -> Dict[str, Any]:
-    """Suggest an unstale audit config by sniffing the project's tech stack.
-
-    Pure suggestion helper. Inspects the same marker files as
-    ``suggest_personas_from_stack`` and returns a config dict matching the
-    ``.studio/unstale.toml`` schema (``snapshot`` commands + ``audit`` globs).
-    Returns ``{}`` when no stack is detected, in which case ``/unstale``
-    self-detects at run time and no override file is needed.
-    """
     target = Path(target).resolve()
 
     def _exists(*names: str) -> bool:
@@ -417,8 +319,6 @@ def suggest_unstale_from_stack(target: Path) -> Dict[str, Any]:
             ["src/**/*.ts", "src/**/*.tsx", "src/**/*.js"],
         )
     if _exists("ProjectSettings") or any(target.glob("*.csproj")):
-        # Unity tests run through the editor test runner, not a shell command.
-        # Leave test_count out so /unstale skips the count check.
         return _cfg(
             {"module_inventory": "find Assets/Scripts -name '*.cs' | wc -l"},
             ["Assets/Scripts/**/*.cs"],
@@ -439,12 +339,6 @@ def suggest_unstale_from_stack(target: Path) -> Dict[str, Any]:
 
 
 def _format_unstale_toml(config: Dict[str, Any]) -> str:
-    """Format an unstale config dict as ``.studio/unstale.toml`` content.
-
-    ``config`` may contain ``snapshot`` (dict of command strings) and ``audit``
-    (dict with ``doc_globs``/``source_globs``/``cross_refs`` lists). Empty
-    sub-tables are omitted.
-    """
     def _arr(values: List[str]) -> str:
         return "[" + ", ".join(_toml_quote(v) for v in values) + "]"
 
@@ -472,12 +366,6 @@ def apply_unstale_config(
     state: Optional[Dict[str, Any]] = None,
     _save: bool = True,
 ) -> None:
-    """Write ``.studio/unstale.toml`` from a config dict.
-
-    ``config`` mirrors the ``.studio/unstale.toml`` schema. Empty/None means
-    "no override, let ``/unstale`` self-detect the stack" and no file is
-    written (matching the persona-customization step's opt-in behavior).
-    """
     target = Path(target).resolve()
     config = config or {}
 
@@ -499,26 +387,11 @@ def apply_unstale_config(
         save_setup_state(target, state)
 
 
-# Keys the smoke profile can carry, split by TOML type so the formatter and
-# validator agree. All live under a single ``[smoke]`` table.
 _SMOKE_STRING_KEYS = ("kind", "launch", "url", "ready_probe", "ready_log")
 _SMOKE_LIST_KEYS = ("setup", "build", "golden_path", "teardown")
 
 
 def suggest_smoke_from_stack(target: Path) -> Dict[str, Any]:
-    """Suggest a ``/smoke`` profile by sniffing the project's tech stack.
-
-    Pure suggestion helper. Inspects the same marker files as the other
-    ``suggest_*_from_stack`` helpers and returns a starting point matching the
-    ``[smoke]`` table of ``.studio/smoke.toml`` (see ``apply_smoke_config``).
-    Returns ``{}`` when no stack is detected, in which case ``/smoke``
-    self-detects at run time and no override file is needed.
-
-    The suggestion is deliberately partial: it fills in what the stack makes
-    obvious (kind, prep/build commands, a launch command where there's a clear
-    convention) and leaves the rest for the user to complete. It is a draft,
-    not a finished config.
-    """
     target = Path(target).resolve()
 
     def _exists(*names: str) -> bool:
@@ -547,7 +420,6 @@ def suggest_smoke_from_stack(target: Path) -> Dict[str, Any]:
             ],
         }
     if _exists("ProjectSettings") or any(target.glob("*.csproj")):
-        # Unity has no shell launch — /smoke enters Play mode via the Unity MCP.
         return {
             "kind": "game",
             "golden_path": [
@@ -569,7 +441,6 @@ def suggest_smoke_from_stack(target: Path) -> Dict[str, Any]:
             ],
         }
     if _exists("pyproject.toml", "setup.py"):
-        # Launch left blank: we can't infer the entrypoint module from markers.
         return {
             "kind": "cli",
             "setup": ["pip install -e ."],
@@ -582,12 +453,6 @@ def suggest_smoke_from_stack(target: Path) -> Dict[str, Any]:
 
 
 def _format_smoke_toml(config: Dict[str, Any]) -> str:
-    """Format a smoke profile dict as ``.studio/smoke.toml`` content.
-
-    ``config`` is a flat dict of ``[smoke]`` fields (the shape returned by
-    ``suggest_smoke_from_stack``). String keys are emitted first, then list
-    keys; unknown keys are ignored so a stray field can't corrupt the file.
-    """
     def _arr(values: List[str]) -> str:
         return "[" + ", ".join(_toml_quote(v) for v in values) + "]"
 
@@ -608,12 +473,6 @@ def apply_smoke_config(
     state: Optional[Dict[str, Any]] = None,
     _save: bool = True,
 ) -> None:
-    """Write ``.studio/smoke.toml`` from a smoke profile dict.
-
-    ``config`` is a flat dict of ``[smoke]`` fields. Empty/None means "no
-    override, let ``/smoke`` self-detect the stack" and no file is written
-    (matching the unstale-config step's opt-in behavior).
-    """
     target = Path(target).resolve()
     config = config or {}
 
@@ -635,13 +494,8 @@ def apply_smoke_config(
         save_setup_state(target, state)
 
 
-# The line the wizard signs its own work with, so a later run can tell the template it
-# wrote from a file a person has since written or edited. One plain comment line on
-# purpose: no version, no hash. Nothing needs to know more than "we wrote this".
 WIZARD_STAMP = "# Written by /studio-setup on {date}. Edit freely — setup never overwrites this file."
 
-# The same line matched by shape rather than by today's date — a template written last
-# month is still the wizard's untouched template.
 _WIZARD_STAMP_PATTERN = re.compile(
     r"^# Written by /studio-setup on \d{4}-\d{2}-\d{2}\. "
     r"Edit freely — setup never overwrites this file\.$"
@@ -649,26 +503,10 @@ _WIZARD_STAMP_PATTERN = re.compile(
 
 
 def _comment_lines(text: str) -> List[str]:
-    """*text* as ``#``-prefixed comment lines, wrapped so the file stays readable."""
     return ["# " + line for line in textwrap.wrap(text, width=88)]
 
 
 def _format_loop_toml(profile: Any, root: Path) -> str:
-    """Format an ``impl_loop.StackProfile`` as ``.studio/implementation_loop.toml`` content.
-
-    Writes all four ``[gate]`` keys, including the empty ones, so the file shows the whole
-    shape of what can be set here rather than only the parts this repo's stack answered.
-    When the profile has no command at all, that is the *whole* file: every key blank, and
-    a note saying that filling in ``test_command`` is what makes ``/forge`` work here.
-
-    The first line is the stamp, and it is first so ``is_wizard_template`` can read one
-    line to recognise it.
-
-    ``static_checks`` is written straight out of the profile, so it holds *commands*
-    (``ruff check {paths}``, ``npm run lint``) — the values the loader expects, not the
-    bare tool names it refuses. The comment block says what ``{paths}`` does, so someone
-    hand-editing the file is not left guessing whether the token is literal.
-    """
     import impl_loop
 
     checks = ", ".join(_toml_quote(check) for check in profile.static_checks)
@@ -679,11 +517,6 @@ def _format_loop_toml(profile: Any, root: Path) -> str:
             f"({', '.join(profile.stacks)}) by the setup wizard."
         ]
     else:
-        # _detected_line explains why what was found is no help, so it goes in the file
-        # only when there is nothing to run. On a stack Studio does serve, it would say
-        # the opposite of the command sitting under it. It is reused word for word rather
-        # than paraphrased: a second copy of the Unity warning here is the one that would
-        # go stale.
         found = _comment_lines(f"Detected: {impl_loop._detected_line(profile, root)}")
     lines = [
         WIZARD_STAMP.format(date=today),
@@ -724,17 +557,6 @@ def _format_loop_toml(profile: Any, root: Path) -> str:
 
 
 def is_wizard_template(path: Path) -> bool:
-    """Is *path* the wizard's own template, with nobody having filled it in yet?
-
-    Two questions, and the answer is yes only to both: did the wizard write this file (its
-    stamp is the first line), and is ``gate.test_command`` still blank. A file someone has
-    edited into working order answers the second one no, which is the only state worth
-    telling apart — so there is no content hash and no version number here, and the stamp
-    is matched by its shape rather than against today's date.
-
-    An unreadable or unparseable file is not the wizard's template, because the wizard has
-    never written one that does not parse.
-    """
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -759,40 +581,6 @@ def apply_implementation_loop_config(
     state: Optional[Dict[str, Any]] = None,
     _save: bool = True,
 ) -> None:
-    """Leave every repo with a ``.studio/implementation_loop.toml`` it can edit.
-
-    The step asks nothing, and it works nothing out for itself: the commands come from
-    ``impl_loop.resolve_profile``, which is now this wizard's alone — ``/forge`` reads the
-    file this step writes and detects nothing of its own. So the guess happens once, here,
-    where a wrong one costs an edit rather than a mis-gated build.
-
-    Three outcomes, and two of them write a file:
-
-    - **A file is already there:** left exactly as it is. A hand-written override is the only
-      thing making ``/forge`` work in a repo Studio cannot identify, and this step must never
-      eat one.
-    - **Detection has no test command** (nothing recognised, two stacks at once, or a stack
-      Studio ships no command for): a blank template is written, stamped, with every key
-      present and a note saying which one to fill in. Writing nothing here is what used to
-      send people off to author this file from scratch; a template turns that into one edit.
-    - **Otherwise:** the detected commands are written out for the user to edit.
-
-    The file goes where ``target``'s own ``/forge`` will look for it, which
-    ``impl_loop.project_config_root`` answers — a Studio source checkout keeps project-local
-    config under ``studio/``, everything else at the repo root. Writing to
-    ``<target>/.studio/`` unconditionally is what made this step inert in the source repo:
-    the file landed one directory above the only place the loader reads (issue #133).
-
-    Everything here — the detection and the file — is about ``target``. Where this Studio's
-    ``/forge`` looks is a separate question, answered by the loader's own
-    ``project_artifact_root``: ``STUDIO_ARTIFACT_ROOT`` when it is set, else the repo an
-    installed snapshot sits in. Either can be some other repository — a redirected env var,
-    or a ``--target`` pointed away from the install's own root — and both are called out
-    rather than left to be discovered later, because the file this step writes would then
-    describe a repo ``/forge`` is not gating. The one case that stays quiet is a Studio
-    source checkout that is not installed anywhere: there the loader falls back to the source
-    directory itself, which says nothing about where any consumer's ``/forge`` will look.
-    """
     import impl_loop
 
     target = Path(target).resolve()
@@ -800,8 +588,6 @@ def apply_implementation_loop_config(
 
     redirect = os.environ.get("STUDIO_ARTIFACT_ROOT")
     gated = impl_loop.project_artifact_root(impl_loop.STUDIO_ROOT)
-    # A source checkout that is not installed anywhere lands on the loader's last branch,
-    # which returns the source directory itself — no consuming repo to compare against.
     knows_what_forge_gates = bool(redirect) or gated != impl_loop.STUDIO_ROOT
     if knows_what_forge_gates and gated != target:
         pointed_by = "STUDIO_ARTIFACT_ROOT points /forge at" if redirect else "/forge gates"
@@ -821,8 +607,6 @@ def apply_implementation_loop_config(
             print(f"Wrote {config_path}: test_command = {profile.test_command}")
             outcome = {"status": "written", "test_command": profile.test_command}
         else:
-            # Say what actually happened. The loader's refusal ("nothing was written")
-            # would be a lie here, and the file it tells you to create now exists.
             print(
                 f"Wrote {config_path} as a blank template: Studio has no command it can "
                 "run here. Fill in gate.test_command — /forge refuses until you do."
@@ -839,7 +623,6 @@ def apply_implementation_loop_config(
 
 
 def _format_settings_toml(ttl_days: int, size_limit_mb: int) -> str:
-    """Format cleanup settings as TOML content."""
     return (
         "# Studio settings (generated by setup wizard)\n"
         "\n"
@@ -856,7 +639,6 @@ def apply_cleanup(
     state: Optional[Dict[str, Any]] = None,
     _save: bool = True,
 ) -> None:
-    """Write ``.studio/config/studio_settings.toml``."""
     target = Path(target).resolve()
     content = _format_settings_toml(ttl_days, size_limit_mb)
     settings_path = target / ".studio" / "config" / "studio_settings.toml"
@@ -875,28 +657,7 @@ def apply_cleanup(
         save_setup_state(target, state)
 
 
-# ---------------------------------------------------------------------------
-# Batch operations
-# ---------------------------------------------------------------------------
-
-
 def apply_defaults(target: Path) -> Dict[str, Any]:
-    """Fill in the setup steps this project has not answered, and leave the rest alone.
-
-    Only **pending** steps are defaulted. A step somebody already answered keeps its answer,
-    because a default is what you want when there is no choice on record — never a reason to
-    discard one there is.
-
-    This used to apply all seven steps every time, and ``--status`` recommends running it the
-    moment a new step appears (issue #179). So a project that had picked a role pack, written
-    role overrides and customised its personas was told to run one command to configure one
-    new step, and that command replaced all of it with defaults. That is not hypothetical — it
-    happened to real installs, and recovery depended on one of them tracking ``SETUP.json`` in
-    git. Issue #179 carries the record; the lesson that survives without it is that defaulting
-    is only safe on a step with no answer on record.
-
-    Returns the resulting state.
-    """
     target = Path(target).resolve()
     state = load_setup_state(target)
     studio_dir = _find_studio_dir(target)
@@ -923,19 +684,6 @@ def apply_defaults(target: Path) -> Dict[str, Any]:
 
 
 def apply_from_answers(target: Path, answers: Dict[str, Any]) -> Dict[str, Any]:
-    """Apply setup from an answers dict.
-
-    Expected keys (all optional):
-        role_pack: str: pack name
-        role_overrides: list[str]: e.g. ["+ml", "-art"]
-        role_customizations: dict[str, dict]: per-role override fields
-        persona_customizations: dict[phase, dict]: per-phase persona override fields
-        unstale_config: dict: .studio/unstale.toml override (snapshot + audit)
-        smoke_config: dict: .studio/smoke.toml override (flat [smoke] fields)
-        implementation_loop_config: any value: the step takes no options, so the key's
-            presence is the whole instruction ("run it"); detection decides the rest
-        cleanup: dict with ttl_days and size_limit_mb
-    """
     target = Path(target).resolve()
     state = load_setup_state(target)
 
@@ -985,13 +733,7 @@ def apply_from_answers(target: Path, answers: Dict[str, Any]) -> Dict[str, Any]:
     return state
 
 
-# ---------------------------------------------------------------------------
-# Status display
-# ---------------------------------------------------------------------------
-
-
 def show_status(target: Path) -> str:
-    """Return a human-readable summary of setup state."""
     target = Path(target).resolve()
     state = load_setup_state(target)
     pend = pending_steps(state)
@@ -1012,7 +754,6 @@ def show_status(target: Path) -> str:
     lines.append("Studio setup status:")
     lines.append("")
 
-    # Role pack
     if "role_pack" in choices:
         pack = choices["role_pack"]
         roles = choices.get("resolved_roles", [])
@@ -1024,21 +765,18 @@ def show_status(target: Path) -> str:
     else:
         lines.append("  Role pack: not configured")
 
-    # Role customizations
     custs = choices.get("role_customizations", {})
     if custs:
         lines.append(f"  Role customizations: {', '.join(custs.keys())}")
     else:
         lines.append("  Role customizations: none (using defaults)")
 
-    # Phase personas
     personas = choices.get("persona_customizations", {})
     if personas:
         lines.append(f"  Phase personas: {', '.join(personas.keys())}")
     else:
         lines.append("  Phase personas: none (using neutral defaults)")
 
-    # Unstale audit config
     unstale = choices.get("unstale_config", {})
     if unstale.get("snapshot") or unstale.get("audit"):
         keys = unstale.get("snapshot", []) + unstale.get("audit", [])
@@ -1046,7 +784,6 @@ def show_status(target: Path) -> str:
     else:
         lines.append("  Unstale audit: self-detect (no override)")
 
-    # Smoke test config
     smoke = choices.get("smoke_config", {})
     if smoke.get("kind") or smoke.get("keys"):
         kind = smoke.get("kind") or "custom"
@@ -1054,7 +791,6 @@ def show_status(target: Path) -> str:
     else:
         lines.append("  Smoke test: self-detect (no override)")
 
-    # /forge gate commands
     gates = choices.get("implementation_loop_config", {})
     gate_status = gates.get("status")
     if gate_status == "written":
@@ -1072,7 +808,6 @@ def show_status(target: Path) -> str:
     else:
         lines.append("  Forge gates: not configured")
 
-    # Cleanup
     cleanup = choices.get("cleanup")
     if cleanup:
         lines.append(
@@ -1082,7 +817,6 @@ def show_status(target: Path) -> str:
     else:
         lines.append("  Cleanup: not configured")
 
-    # Pending
     if pend:
         lines.append("")
         lines.append(f"  Pending: {', '.join(s['label'] for s in pend)}")

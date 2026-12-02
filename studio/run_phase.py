@@ -1,14 +1,4 @@
 #!/usr/bin/env python3
-"""
-Studio CLI entrypoint.
-
-The single command surface for Studio. Beyond preparing per-phase instructions
-and run directories, it finalizes and validates runs, manages decisions and
-clarity, prints the cross-run stats dashboard, writes session-health records,
-sends run digests, and installs/updates Studio into other repos. Runs are
-executed by an AI assistant (Claude Code is the supported path); this script
-does the mechanics around them.
-"""
 from __future__ import annotations
 
 import argparse
@@ -125,7 +115,6 @@ from stats import (
 
 
 def get_storage_stats() -> dict:
-    """Get simple storage statistics for user awareness."""
     try:
         from cleanup import _collect_runs
         output_root = get_output_root()
@@ -142,15 +131,13 @@ def get_storage_stats() -> dict:
         total_size_bytes = sum(run.size_bytes for run in runs)
         total_size_mb = total_size_bytes / (1024 * 1024)
         
-        # Find oldest artifact
         now = datetime.now(timezone.utc)
         oldest_run = min(runs, key=lambda run: run.created_at)
         oldest_age_days = (now - oldest_run.created_at).days
         
-        # Suggest cleanup if storage is getting large or old
         cleanup_suggested = (
-            total_size_mb > 50 or  # More than 50MB
-            oldest_age_days > 45   # Files older than 45 days
+            total_size_mb > 50 or
+            oldest_age_days > 45
         )
         
         return {
@@ -160,7 +147,6 @@ def get_storage_stats() -> dict:
             "cleanup_suggested": cleanup_suggested
         }
     except Exception:
-        # If anything goes wrong, return safe defaults
         return {
             "total_size_mb": 0,
             "file_count": 0,
@@ -271,20 +257,11 @@ def get_studio_root() -> Path:
 
 
 def _entrypoint() -> str:
-    """How to invoke this CLI in next-step hints. Echoes the path as actually called,
-    so hints copy-paste correctly in both the source repo (``studio/run_phase.py``) and
-    installed repos (``.studio/source/run_phase.py``) instead of a bare ``run_phase.py``.
-    """
     argv0 = sys.argv[0] if sys.argv and sys.argv[0] else "run_phase.py"
     return f"python {argv0}"
 
 
 def _phase_from_run_id(run_id: str) -> str:
-    """Derive the phase from a run_id (format ``run_<phase>_<timestamp>``).
-
-    Lets run-scoped commands (finalize/validate/recompute-clarity) make ``--phase``
-    optional, since it's redundant with ``--run-id``, which already encodes it.
-    """
     parts = run_id.split("_")
     if len(parts) >= 3 and parts[0] == "run" and parts[1] in PHASE_DETAILS:
         return parts[1]
@@ -298,28 +275,17 @@ _artifact_root_warned: bool = False
 
 
 def set_artifact_root(path: Path | None) -> None:
-    """Set an explicit artifact root (used by --artifact-root CLI flag)."""
     global _artifact_root_override
     _artifact_root_override = path
 
 
 def _installed_repo_root(studio_root: Path) -> Path | None:
-    """Return the consuming repo root when studio_root is an installed snapshot.
-
-    Installed layout places the source at ``<repo>/.studio/source``; the artifact
-    root is then ``<repo>``, not the snapshot dir.
-    """
     if studio_root.name == "source" and studio_root.parent.name == ".studio":
         return studio_root.parent.parent
     return None
 
 
 def _find_installed_root_upwards(start: Path) -> Path | None:
-    """Walk up from ``start`` for an installed repo root (has ``.studio/VERSION``).
-
-    Lets a CLI call from a monorepo subdirectory resolve to the real repo root
-    instead of scaffolding a fresh, unconfigured ``.studio/`` in the subdir.
-    """
     for d in [start, *start.parents]:
         if (d / ".studio" / "VERSION").is_file():
             return d
@@ -339,29 +305,17 @@ def get_artifact_root() -> Path:
     installed_root = _installed_repo_root(studio_root)
 
     if cwd == studio_root or _is_within(cwd, studio_root):
-        # Running from the source tree (or from inside an installed snapshot).
-        # In the source repo the artifact root IS the studio dir; in an installed
-        # snapshot it's the consuming repo root, never the snapshot itself.
         return installed_root if installed_root is not None else studio_root
 
-    # Running from Studio's own repo root, or a subdir of it other than studio/ itself.
-    # A studio_root that is not a snapshot, with cwd under its parent, is the source repo
-    # and nothing else. This has to come before the consumer heuristics below: the source
-    # repo keeps its own bare .studio/ for update.toml and usage.log, which those
-    # heuristics would otherwise read as a scaffolded consuming repo.
     if installed_root is None and _is_within(cwd, studio_root.parent):
         return studio_root
 
-    # The next two branches are distinct on purpose: an init'd repo is marked by
-    # .studio/VERSION (walk UP for it, which handles monorepo subdirs), whereas a merely
-    # scaffolded repo has a bare .studio/ and no VERSION (check cwd ONLY). Don't merge.
     found = _find_installed_root_upwards(cwd)
     if found is not None:
         return found
     if (cwd / ".studio").is_dir():
         return cwd
 
-    # Genuine first run in a fresh external repo with no .studio/: default to cwd, warn once.
     global _artifact_root_warned
     if not _artifact_root_warned:
         print(
@@ -390,12 +344,6 @@ def get_knowledge_log_path() -> Path:
 
 
 def _project_name() -> str:
-    """Short name for the repo a run belongs to; names the repo in ``session.json``.
-
-    In a consuming repo the artifact root IS the repo root, so its directory name
-    is the project name. In this tool repo the artifact root is the ``studio/``
-    dir, so use its parent (the repo root) rather than the literal "studio".
-    """
     artifact_root = get_artifact_root().resolve()
     studio_root = get_studio_root().resolve()
     if artifact_root == studio_root:
@@ -404,14 +352,6 @@ def _project_name() -> str:
 
 
 def get_specs_dir() -> Path:
-    """Where /spec writes specs: repo-root specs/ here, .studio/specs/ in a consuming repo.
-
-    The ``.parent`` is load-bearing. In this repo the artifact root is the
-    ``studio/`` directory, not the repo root, and ``specs/`` sits beside it — so
-    the source-repo branch has to climb one level. Everything branches off the
-    artifact root, never the studio root, the same way ``get_output_root`` and
-    ``get_knowledge_log_path`` do.
-    """
     artifact_root = get_artifact_root().resolve()
     studio_root = get_studio_root().resolve()
     if artifact_root == studio_root:
@@ -529,7 +469,6 @@ def _maybe_run_cleanup(*, dry_run: bool = False) -> None:
 
 
 def _find_previous_run_dir(current_run_dir: Path) -> Path | None:
-    """Find the most recent prior run directory in the same phase folder."""
     phase_dir = current_run_dir.parent
     prior_runs = sorted(
         [d for d in phase_dir.glob("run_*") if d.is_dir() and d != current_run_dir],
@@ -538,12 +477,6 @@ def _find_previous_run_dir(current_run_dir: Path) -> Path | None:
 
 
 def _is_same_objective(prev_run_dir: Path, current_input: str) -> bool:
-    """Check if the previous run targeted the same objective as the current one.
-
-    Returns True if the previous run's input text matches the current input
-    (case-insensitive, whitespace-normalized). This distinguishes genuine reruns
-    (same objective, new iteration) from fresh runs (different objective).
-    """
     meta_path = prev_run_dir / "run.json"
     if not meta_path.is_file():
         return False
@@ -567,14 +500,6 @@ def _objective_changed(
     prev_run_dir: Path | None,
     current_input: str,
 ) -> bool:
-    """Decide whether the current objective differs from the prior one.
-
-    Prefers the objective stored in the project-level clarity.json
-    (``context.scope_description``), which is shared across phases, so a
-    prior run under a different phase still counts. Falls back to the
-    same-phase previous run's input when no clarity snapshot exists.
-    Returns False when there is no prior context to compare against.
-    """
     normed_cur = _norm_objective(current_input)
     if project_clarity is not None:
         prev = _norm_objective(project_clarity.context.scope_description)
@@ -584,7 +509,6 @@ def _objective_changed(
     return False
 
 
-# The finalize status for a run its pre-flight ended before any debate.
 STOPPED_STATUS = "STOPPED"
 
 
@@ -603,8 +527,6 @@ def _validate_artifacts(
     errors: List[str] = []
     completed_roles: List[str] = []
     missing_roles: List[str] = []
-    # A run the pre-flight ended never reached the debate, so it has no agent
-    # files to check. Its summary, saying why it stopped, is all it owes.
     stopped_before_debate = (meta or {}).get("status") == STOPPED_STATUS
 
     if stopped_before_debate:
@@ -665,7 +587,6 @@ def _validate_artifacts(
     if phase != "studio":
         advocate_names = [file.name for file in advocate_files]  # type: ignore[name-defined]
 
-    # --- Quality checks (warnings only, never block finalize) ---
     quality_warnings: List[str] = []
     quality_errors: List[str] = []
     checks_run = 0
@@ -693,7 +614,6 @@ def _validate_artifacts(
             quality_warnings.append(f"{fpath.name}: could not read file")
             continue
 
-        # 1. Verdict check (contrarian files only)
         if fpath in contrarian_set:
             checks_run += 1
             verdict_result = doc_validator.check_verdict(fpath)
@@ -701,7 +621,6 @@ def _validate_artifacts(
                 quality_warnings.append(f"{fpath.name}: no VERDICT found")
             quality_warnings.extend(f"{fpath.name}: {w}" for w in verdict_result.warnings)
 
-        # 2. Rubber-stamp detector
         checks_run += 1
         stripped_len = len(content.strip())
         if stripped_len < 200:
@@ -709,13 +628,11 @@ def _validate_artifacts(
                 f"{fpath.name}: only {stripped_len} chars (possible rubber-stamp)"
             )
 
-        # 3. Format check
         checks_run += 1
         fmt_result = doc_validator.check_format(fpath)
         quality_warnings.extend(f"{fpath.name}: {w}" for w in fmt_result.warnings)
         quality_errors.extend(f"{fpath.name}: {issue}" for issue in fmt_result.issues)
 
-        # 4. Per-scope output stats
         _, _, scope, _ = parse_role_filename(fpath.name)
         scope_key = scope or "flat"
         if scope_key not in scope_stats:
@@ -834,12 +751,10 @@ def build_instruction_doc(
             "(increment together on revision). Include their text verbatim in integrator.md before the integrated plan.",
         ])
 
-    # Add scope instructions if scopes are configured
     scope_section: List[str] = []
     if scopes_config and scopes_allocations:
         scope_instructions = generate_scope_instructions(scopes_config, scopes_allocations)
         scope_section.append(scope_instructions)
-        # Per-scope agent prompt templates for orchestrator use
         scope_section.extend([
             "",
             "### Per-Scope Agent Prompt Templates",
@@ -860,8 +775,6 @@ def build_instruction_doc(
             "",
         ])
     
-    # Rerun context: only inject if same objective and previous run was rejected.
-    # Question mode and fresh runs (different objective) skip rerun context.
     rerun_section: List[str] = []
     is_qmode = is_question_mode(meta.get("output_type"))
     if same_objective is None:
@@ -871,9 +784,6 @@ def build_instruction_doc(
         )
     elif same_objective:
         prev_run_dir = _find_previous_run_dir(run_dir)
-        # The incoming same_objective may be a project-wide (clarity-based,
-        # cross-phase) decision. Rerun context must be phase-local: only
-        # inject from this phase's previous run if it targeted this objective.
         if prev_run_dir is not None and not _is_same_objective(
             prev_run_dir, meta.get("input", "")
         ):
@@ -884,8 +794,6 @@ def build_instruction_doc(
         rerun_instructions = generate_rerun_instructions(prev_run_dir)
         rerun_section.append(rerun_instructions)
         rerun_section.append("")
-
-    # --- Question mode: override roles, loop, and integrator sections ---
 
     question_mode_section: List[str] = []
     if is_qmode:
@@ -906,15 +814,10 @@ def build_instruction_doc(
         f"- **Advocate:** {info['advocate']}",
         f"- **Contrarian:** {info['contrarian']}",
     ]
-    # Editor mandate is always on for deliverable runs; in question-surfacing mode
-    # the contrarian judges question relevance instead and must not cut questions.
     if not is_qmode:
         roles_section.append("")
         roles_section.extend(CONTRARIAN_MANDATE)
         roles_section.append("")
-        # The anti-slop blacklist, embarrassment gate, and Goodwill Reservoir are
-        # design-phase only: they judge game UI/menus/store pages, not market or
-        # tech work, so they stay out of those phases' instructions.
         if phase == "design":
             roles_section.extend(DESIGN_CRITIQUE_GUIDE)
             roles_section.append("")
@@ -952,9 +855,6 @@ def build_instruction_doc(
                 "- Integrator runs its own capped duel (Advocate vs. Contrarian) inside `integrator.md` once the pods approve."
             )
 
-    # Open-Questions Pre-Flight: every deliverable run opens by surfacing what is
-    # genuinely unsettled before anyone dives in. Reuses the decision/clarity machinery
-    # so answers raise the clarity score and later passes only re-ask what is still open.
     preflight_section: List[str] = []
     if not is_qmode:
         preflight_section.extend([
@@ -1012,7 +912,6 @@ def build_instruction_doc(
     loop_section.append("")
     loop_section.append(f"**Notes:** {info['notes']}")
 
-    # Decision Point Protocol: always included except in question mode
     decision_point_section: List[str] = []
     if not is_qmode:
         decision_point_section.extend([
@@ -1049,11 +948,9 @@ def build_instruction_doc(
             "If the advocate's stated understanding of the objective differs from yours, flag that FIRST — it outranks any deliverable critique. A correct analysis of the wrong problem is worse than an imperfect analysis of the right one.",
         ])
 
-    # Clarity-guided focus section (skipped in question mode)
     clarity_section: List[str] = []
     if clarity_snapshot is not None and not is_qmode:
         if scopes_config and scopes_config.scopes:
-            # Generate clarity guidance for each scope so agents get scope-appropriate density
             for scope in scopes_config.scopes:
                 clarity_section.append(clarity.generate_clarity_instructions(clarity_snapshot, scope.name))
         else:
@@ -1100,7 +997,6 @@ def build_instruction_doc(
                     cues = "; ".join(details.escalate_on)
                     role_menu_section.append(f"- **{details.title}:** {cues}")
 
-        # Per-role question-surfacing instructions (studio + question mode)
         if is_qmode:
             role_menu_section.extend(["", "### Per-Role Question Instructions", ""])
             for details in studio_roles:
@@ -1190,10 +1086,6 @@ def build_instruction_doc(
 
 
 def _resolve_studio_roles(args: argparse.Namespace) -> Tuple[Dict | None, List[RoleDetails] | None]:
-    """Resolve studio-phase role configuration from CLI args.
-
-    Returns (role_meta_dict, role_details_list) or (None, None) for non-studio phases.
-    """
     if args.phase.lower() != "studio":
         return None, None
 
@@ -1209,7 +1101,6 @@ def _resolve_studio_roles(args: argparse.Namespace) -> Tuple[Dict | None, List[R
             raise RoleConfigError(
                 "Studio role selection resolved to zero roles. Adjust the pack or overrides."
             )
-        # Load project-local role overrides from .studio/roles/
         role_overrides = load_role_overrides(artifact_root)
         role_details = build_role_details(manifest, invited_roles, overrides=role_overrides)
         role_meta: Dict = {
@@ -1224,16 +1115,9 @@ def _resolve_studio_roles(args: argparse.Namespace) -> Tuple[Dict | None, List[R
 
 
 def _resolve_scopes(args: argparse.Namespace):
-    """Resolve scope-based iteration config from CLI args.
-
-    Returns (scopes_config, scopes_allocations, scopes_meta); all None if disabled.
-    """
     if args.no_scopes:
         return None, None, None
 
-    # Determine scopes path. Project-local config lives at the artifact root
-    # (<repo>/.studio/), like roles/personas/clarity/integrations, NOT the source
-    # snapshot. The shipped default stays under the source dir.
     if args.scopes:
         scopes_path = Path(args.scopes)
         if not scopes_path.is_absolute():
@@ -1243,7 +1127,6 @@ def _resolve_scopes(args: argparse.Namespace):
         if default_scopes.exists():
             scopes_path = default_scopes
         else:
-            # Fall back to the shipped default config
             shipped_scopes = get_studio_root() / "config" / "scopes.toml"
             scopes_path = shipped_scopes if shipped_scopes.exists() else None
 
@@ -1293,7 +1176,6 @@ def _build_run_meta(
     studio_role_meta: Dict | None,
     scopes_meta: Dict | None,
 ) -> Dict:
-    """Build the run metadata dictionary."""
     meta: Dict = {
         "run_id": run_id,
         "phase": phase,
@@ -1318,12 +1200,6 @@ def _build_run_meta(
 
 
 def _ensure_bridge_doc(artifact_root: Path, studio_root: Path) -> None:
-    """Create the project bridge doc if none exists yet.
-
-    Kept separate from the .studio/ scaffold guard: an ``init``-installed repo already
-    has .studio/ (so the scaffold short-circuits), but still needs its bridge doc, so
-    this runs regardless of whether .studio/ pre-existed.
-    """
     bridge_candidates = [
         artifact_root / "docs" / "studio-bridge.md",
         artifact_root / "studio-bridge.md",
@@ -1346,7 +1222,6 @@ def _ensure_bridge_doc(artifact_root: Path, studio_root: Path) -> None:
 
 
 def _scaffold_external_repo(artifact_root: Path, studio_root: Path) -> None:
-    """Ensure .studio/ structure and the bridge doc exist in an external repo."""
     studio_dir = artifact_root / ".studio"
     fresh = not studio_dir.exists()
 
@@ -1354,7 +1229,6 @@ def _scaffold_external_repo(artifact_root: Path, studio_root: Path) -> None:
     (studio_dir / "output").mkdir(exist_ok=True)
     (studio_dir / "knowledge").mkdir(exist_ok=True)
 
-    # Bridge doc is ensured even for init'd repos (where .studio/ already existed).
     _ensure_bridge_doc(artifact_root, studio_root)
 
     if fresh:
@@ -1369,7 +1243,6 @@ def prepare_run(args: argparse.Namespace) -> str:
     if not text:
         raise ValueError("Input text cannot be empty.")
 
-    # Auto-scaffold external repos on first use
     artifact_root = get_artifact_root()
     effective_details = apply_persona_overrides(
         PHASE_DETAILS, load_persona_overrides(artifact_root)
@@ -1402,10 +1275,6 @@ def prepare_run(args: argparse.Namespace) -> str:
     scopes_config, scopes_allocations, scopes_meta = _resolve_scopes(args)
     meta = _build_run_meta(phase, text, now, run_id, args, studio_role_meta, scopes_meta)
 
-    # Reset clarity when the objective changes so stale topic scores don't
-    # bleed in (rebuilt via recompute-clarity). The objective is compared
-    # against the one stored in the project-level clarity.json, which is
-    # phase-independent, so a prior run under a different phase still counts.
     project_clarity = clarity.load_project_clarity(artifact_root)
     prev_run = _find_previous_run_dir(run_dir)
     had_prior = project_clarity is not None or prev_run is not None
@@ -1454,7 +1323,6 @@ def prepare_run(args: argparse.Namespace) -> str:
             print("\n💡 Tip: Want to optimize iteration budgets? Create .studio/scopes.toml")
             print("   See: .studio/source/docs/SCOPES_GUIDE.md")
 
-    # Append to usage log (fail silently so logging can't break prepare)
     try:
         mode = getattr(args, "mode", "deliverables")
         roles_str = ",".join(r.name for r in (studio_role_details or []))
@@ -1465,7 +1333,7 @@ def prepare_run(args: argparse.Namespace) -> str:
         with open(usage_log, "a", encoding="utf-8") as f:
             f.write(log_line)
     except Exception:
-        pass  # Usage logging must never block prepare
+        pass
 
     storage_stats = meta.get("storage", {})
     if storage_stats.get("cleanup_suggested", False) and not emit_json:
@@ -1478,12 +1346,6 @@ def prepare_run(args: argparse.Namespace) -> str:
 
 
 def _ordered_agent_files(run_dir: Path, phase: str, kind: str) -> List[Path]:
-    """Agent output files (``kind`` is 'advocate' or 'contrarian') in write order.
-
-    Chronological so "first draft vs final" and "rejections before the last one"
-    are meaningful: simple runs sort by iteration number; studio runs sort by
-    scope then iteration.
-    """
     if phase == "studio":
         paths = list(run_dir.glob(f"{kind}--*--*.md"))
 
@@ -1504,14 +1366,6 @@ def _ordered_agent_files(run_dir: Path, phase: str, kind: str) -> List[Path]:
 
 
 def _count_rejections(run_dir: Path, phase: str) -> int:
-    """Count contrarian REJECTED verdicts before the final one.
-
-    Each contrarian file carries a VERDICT line. A debate that took two
-    rejections to reach APPROVED did real work; one that approved on the first
-    pass may be a rubber stamp. We count REJECTED verdicts across every
-    contrarian file except the last, so the terminal verdict itself isn't
-    counted as a rejection-along-the-way.
-    """
     paths = _ordered_agent_files(run_dir, phase, "contrarian")
     rejections = 0
     for path in paths[:-1]:
@@ -1533,13 +1387,6 @@ def _write_session_record(
     clarity_mean_after: Optional[float],
     clarity_topics_touched: int,
 ) -> None:
-    """Write the automatic session.json health record for a finalized run.
-
-    Additive and soft-fail: session.json augments finalize, it never gates it.
-    Anything that goes wrong while deriving the record is logged and skipped so
-    a finalize that already did its real work still succeeds. See
-    docs/SESSION_ANALYTICS_PLAN.md and session.build_session_record.
-    """
     try:
         record = build_session_record(
             run_id=run_id,
@@ -1558,7 +1405,7 @@ def _write_session_record(
             clarity_topics_touched=clarity_topics_touched,
         )
         write_json(run_dir / "session.json", record)
-    except Exception as exc:  # never let the health record break finalize
+    except Exception as exc:
         print(f"Session record skipped: {exc}", file=sys.stderr)
 
 
@@ -1600,19 +1447,15 @@ def finalize_run(args: argparse.Namespace) -> None:
     _append_run_log(meta)
     _maybe_notify(run_dir)
 
-    # Clarity delta for the session record: the "before" is captured below only
-    # when there are decisions to recompute clarity from; otherwise it stays null.
     clarity_mean_before: Optional[float] = None
     clarity_mean_after: Optional[float] = None
     clarity_topics_touched = 0
 
-    # Generate decisions.md: merge agent-surfaced decisions with any already-settled ones
     existing = load_decisions_json(run_dir)
     extracted = extract_decisions_from_run(run_dir)
     if existing or extracted:
         merge_decisions(existing, extracted)
         save_decisions_json(run_dir, existing)
-        # Use settled format if any decisions have answers, otherwise use discovery log
         has_answers = any(dp.answer is not None for dp in existing)
         decisions_path = run_dir / "decisions.md"
         if has_answers:
@@ -1625,7 +1468,6 @@ def finalize_run(args: argparse.Namespace) -> None:
             )
         print(f"Generated {decisions_path.name} with {len(existing)} decision point(s)")
 
-        # Recompute clarity from merged decisions
         art_root = get_artifact_root()
         context = clarity.detect_context_scope(meta.get("input", ""))
         prior = clarity.load_project_clarity(art_root)
@@ -1640,13 +1482,6 @@ def finalize_run(args: argparse.Namespace) -> None:
         clarity_mean_after = snapshot.mean_score
         clarity_topics_touched = len(snapshot.topics)
 
-    # Write findings.json so the independent verifier has something to read.
-    # Unlike decisions above, this deliberately does NOT merge: the verifier
-    # round-trips through findings.json and writes adjusted confidences back
-    # into it, so re-extracting over an existing file would silently destroy
-    # those verdicts. If the file is already there, leave it exactly as it is.
-    # A run with no findings gets no file at all — a missing findings.json is
-    # already the verifier's normal "nothing to verify" case.
     findings_path = run_dir / "findings.json"
     if not findings_path.exists():
         findings = extract_findings_from_run(run_dir)
@@ -1655,7 +1490,6 @@ def finalize_run(args: argparse.Namespace) -> None:
             print(f"Generated {findings_path.name} with {len(findings)} finding(s)")
     _report_unverified_findings(findings_path, run_dir)
 
-    # Auto-write the judgment-free session health record (additive, soft-fail).
     _write_session_record(
         run_dir,
         meta,
@@ -1668,7 +1502,6 @@ def finalize_run(args: argparse.Namespace) -> None:
 
     print(f"Finalized {run_id} ({phase}) → {meta['status']}")
 
-    # Contextual hints for next steps
     if meta['status'] == 'COMPLETED' and meta.get('verdict') == 'APPROVED':
         print("\n💡 Next steps:")
         print(f"   1. Validate outputs: {_entrypoint()} validate --phase {phase} --run-id {run_id}")
@@ -1683,26 +1516,12 @@ def finalize_run(args: argparse.Namespace) -> None:
 
 
 def _report_unverified_findings(findings_path: Path, run_dir: Path) -> None:
-    """Name the verification step, because nobody was ever going to remember it.
-
-    The verifier is a separate agent and Studio cannot run agents — it writes the
-    instructions somebody else executes. That left the step existing only in a doc,
-    and it was never once taken: every finding in every run across every repo carried
-    a null verified confidence, so an entire second opinion shipped and did nothing.
-
-    Medium is the confidence the verifier is for. High needs no second voice and low
-    is already discounted, so a run with neither says nothing at all rather than
-    training people to skip a line they see every time.
-    """
     if not findings_path.exists():
         return
     try:
-        # Through the loader rather than a raw read: it is the thing that knows the
-        # file's shape, and two shapes exist on disk. Reading it here by hand is how
-        # this would quietly start reporting nothing the day the shape changed.
         findings = load_findings_json(run_dir)
     except (OSError, ValueError):
-        return  # a findings file we cannot read is not worth failing finalize over
+        return
 
     unverified = [
         f for f in findings
@@ -1720,14 +1539,9 @@ def _report_unverified_findings(findings_path: Path, run_dir: Path) -> None:
 
 
 def _maybe_notify(run_dir: Path) -> None:
-    """Auto-fire the run digest on finalize if a webhook target is enabled.
-
-    Default-disabled: no-op unless ``.studio/integrations.toml`` enables a
-    target. Soft-fail: any error is reported but never breaks finalize.
-    """
     try:
         config = load_integrations_config(get_artifact_root())
-    except Exception as exc:  # malformed config shouldn't break finalize
+    except Exception as exc:
         print(f"Notify skipped (config error): {exc}", file=sys.stderr)
         return
     if not any(config.get(t, {}).get("enabled") for t in ("slack", "n8n")):
@@ -2006,7 +1820,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to an agent output file to scan for decision points.",
     )
 
-    # --- Mid-run orchestration commands ---
     extract_parser = subparsers.add_parser(
         "extract-decisions", help="Extract decision points from agent files in a run directory."
     )
@@ -2063,7 +1876,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override artifact root directory.",
     )
 
-    # --- Cross-repo install commands ---
     init_parser = subparsers.add_parser(
         "init", help="Install Studio into a target project directory."
     )
@@ -2172,7 +1984,6 @@ def build_parser() -> argparse.ArgumentParser:
              "installing, when it is cleanly behind (overrides the source config).",
     )
 
-    # --- Clarity commands ---
     show_clarity_parser = subparsers.add_parser(
         "show-clarity", help="Display current project clarity scores."
     )
@@ -2205,8 +2016,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override artifact root directory.",
     )
 
-    # --- Cross-run stats ---
-
     stats_parser = subparsers.add_parser(
         "stats", help="Cross-run diagnostics: shipped features, verdicts, decisions, usage."
     )
@@ -2220,7 +2029,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override artifact root directory.",
     )
 
-    # --- Outbound notification (Slack / n8n run digest) ---
     notify_parser = subparsers.add_parser(
         "notify", help="Post a run digest to configured Slack/n8n webhooks."
     )
@@ -2248,7 +2056,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="The config that declares the packs. Defaults to the repository's .studio/implementation_loop.toml.",
     )
 
-    # --- Setup wizard ---
     setup_parser = subparsers.add_parser(
         "setup", help="Configure Studio for a project (roles, personas, scopes, cleanup, unstale)."
     )
@@ -2266,9 +2073,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     setup_parser.add_argument(
         "--answers", type=str, default=None,
-        # Inline JSON lands in argv, which is readable by any process listing. Every setup answer
-        # today is non-sensitive config, and a step that ever needs a secret must take a file path
-        # here rather than an inline object.
         help="Apply configuration from a JSON answers file, or from a JSON object given inline.",
     )
     setup_parser.add_argument(
@@ -2284,7 +2088,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def validate_run(args: argparse.Namespace) -> None:
-    """Validate Studio run outputs."""
     run_id = args.run_id
     phase = (args.phase or _phase_from_run_id(run_id)).lower()
     run_dir = get_output_root() / phase / run_id
@@ -2292,7 +2095,6 @@ def validate_run(args: argparse.Namespace) -> None:
     if not run_dir.exists():
         raise FileNotFoundError(f"Run directory not found: {run_dir}")
     
-    # Load validation config (project-local lives at the artifact root, not the snapshot)
     config_path = args.config
     if not config_path:
         config_path = get_artifact_root() / ".studio" / "validation.toml"
@@ -2305,14 +2107,12 @@ def validate_run(args: argparse.Namespace) -> None:
         with open(config_path, "rb") as f:
             config = tomllib.load(f)
     
-    # Validate discussion phase (documents)
     print(f"\n{'='*60}")
     print(f"Validating {run_id} ({phase} phase)")
     print(f"{'='*60}\n")
     
     doc_validator = DocumentValidator()
     
-    # Get required sections from config
     discussion_key = f"{phase}_phase.discussion"
     required_sections = config.get(discussion_key, {}).get("required_sections", [])
     
@@ -2321,7 +2121,6 @@ def validate_run(args: argparse.Namespace) -> None:
     if required_sections:
         print(f"Checking for required sections: {', '.join(required_sections)}\n")
     
-    # Validate all documents in run
     result = doc_validator.validate_run(run_dir, phase)
     
     if result.passed:
@@ -2337,7 +2136,6 @@ def validate_run(args: argparse.Namespace) -> None:
         for warning in result.warnings:
             print(f"  ⚠ {warning}")
     
-    # Check for implementation artifacts (code validation)
     impl_key = f"{phase}_phase.implementation"
     if impl_key in config:
         print("\n## Implementation Phase Validation\n")
@@ -2349,7 +2147,6 @@ def validate_run(args: argparse.Namespace) -> None:
         if checks:
             code_validator = CodeValidator(timeout=timeout)
             
-            # Look for implementation.md or integrator.md
             impl_file = run_dir / "implementation.md"
             integrator_file = run_dir / "integrator.md"
             
@@ -2359,7 +2156,6 @@ def validate_run(args: argparse.Namespace) -> None:
             else:
                 print(f"Running code checks: {', '.join(checks)}\n")
                 
-                # Run checks on project directory (assume run_dir contains code)
                 check_results = code_validator.validate_implementation(run_dir, checks)
                 
                 passed_count = sum(1 for r in check_results if r.passed)
@@ -2372,7 +2168,6 @@ def validate_run(args: argparse.Namespace) -> None:
                         print(f"  ✓ {check_result.check_name} - PASSED ({check_result.duration_seconds:.2f}s)")
                     else:
                         print(f"  ✗ {check_result.check_name} - FAILED ({check_result.duration_seconds:.2f}s)")
-                        # Show first few lines of error
                         error_lines = check_result.output.split('\n')[:5]
                         for line in error_lines:
                             if line.strip():
@@ -2387,17 +2182,10 @@ _REQUIRED_DECISION_FIELDS = ("priority", "question", "answer")
 
 
 def _is_blank(value: object) -> bool:
-    """True for a missing value and for text that is empty or only whitespace."""
     return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _incomplete_entries_message(entries: list) -> str:
-    """Say which entries of a decisions file lack a required field, or "" when none do.
-
-    Entries are numbered from 1, the way a person counts them in the file. A blank
-    value counts as missing: an entry handed back with its answer still empty is not
-    an answer.
-    """
     problems = []
     for position, entry in enumerate(entries, start=1):
         if not isinstance(entry, dict):
@@ -2415,10 +2203,6 @@ def _incomplete_entries_message(entries: list) -> str:
 
 
 def record_decisions(args: argparse.Namespace) -> None:
-    """Record answered decisions into a run's decisions.json and regenerate decisions.md.
-
-    Supports single decision via --question/--answer or batch via --decisions-file.
-    """
     run_dir = Path(args.run_dir)
     if not run_dir.is_dir():
         raise FileNotFoundError(f"Run directory not found: {run_dir}")
@@ -2427,9 +2211,7 @@ def record_decisions(args: argparse.Namespace) -> None:
     existing_qs = {dp.question for dp in decisions}
 
     def _append(dp: DecisionPoint) -> None:
-        """Append decision, deduplicating by question text (update if exists)."""
         if dp.question in existing_qs:
-            # Update existing decision with new answer
             for i, existing in enumerate(decisions):
                 if existing.question == dp.question:
                     decisions[i] = dp
@@ -2440,10 +2222,7 @@ def record_decisions(args: argparse.Namespace) -> None:
         print(f"Recorded [{dp.priority}] {dp.question} -> {dp.answer}")
 
     if args.decisions_file:
-        # Batch mode: read multiple decisions from a JSON file
         batch_data = json.loads(args.decisions_file.read_text(encoding="utf-8"))
-        # Checked for the whole file before anything is appended, so one bad entry
-        # does not leave "Recorded ..." lines printed for entries that were never saved.
         incomplete = _incomplete_entries_message(batch_data)
         if incomplete:
             raise ValueError(incomplete)
@@ -2457,7 +2236,6 @@ def record_decisions(args: argparse.Namespace) -> None:
                 source_file=d.get("source_file"),
             ))
     else:
-        # Single decision mode: validate required args
         if _is_blank(args.question) or _is_blank(args.answer) or _is_blank(args.priority):
             raise ValueError(
                 "Single-decision mode requires --question, --answer, and --priority. "
@@ -2474,7 +2252,6 @@ def record_decisions(args: argparse.Namespace) -> None:
 
     save_decisions_json(run_dir, decisions)
 
-    # Regenerate decisions.md with settled decisions
     settled_md = format_settled_decisions(decisions)
     (run_dir / "decisions.md").write_text(settled_md, encoding="utf-8")
 
@@ -2483,8 +2260,6 @@ def record_decisions(args: argparse.Namespace) -> None:
 
 
 def _decision_to_dict(dp) -> dict:
-    """Serialize a DecisionPoint. Single source of truth for the machine-readable
-    shape shared by `check-decisions` and `extract-decisions --json`."""
     return {
         "priority": dp.priority,
         "question": dp.question,
@@ -2495,7 +2270,6 @@ def _decision_to_dict(dp) -> dict:
 
 
 def check_decisions(args: argparse.Namespace) -> None:
-    """Parse decision points from a single agent output file and print as JSON."""
     file_path = Path(args.file)
     if not file_path.is_file():
         raise FileNotFoundError(f"File not found: {file_path}")
@@ -2506,26 +2280,18 @@ def check_decisions(args: argparse.Namespace) -> None:
     grouped: dict[str, list[dict]] = {"P0": [], "P1": [], "P2": []}
     for dp in points:
         entry = _decision_to_dict(dp)
-        grouped[entry.pop("priority")].append(entry)  # grouped by priority → drop it from the entry
+        grouped[entry.pop("priority")].append(entry)
 
     print(json.dumps(grouped, indent=2))
 
 
 def extract_decisions(args: argparse.Namespace) -> None:
-    """Extract decision points from agent files in a run directory.
-
-    Scans advocate/contrarian files (optionally filtered by scope) and
-    outputs formatted decision points. Filters out already-settled
-    decisions by default; use --all to include them. Useful mid-run
-    between agents.
-    """
     run_dir = Path(args.run_dir)
     if not run_dir.is_dir():
         raise FileNotFoundError(f"Run directory not found: {run_dir}")
 
     all_decisions = extract_decisions_from_run(run_dir)
 
-    # Filter by scope if requested
     scope_filter = getattr(args, "scope", None)
     if scope_filter:
         scope_tag = f"S{scope_filter[-1]}" if scope_filter[0].isalpha() else scope_filter
@@ -2539,28 +2305,17 @@ def extract_decisions(args: argparse.Namespace) -> None:
         all_decisions = filter_unsettled(all_decisions, settled)
 
     if getattr(args, "json", False):
-        # Machine-readable: always emit (count lets callers gate on a number, not empty stdout).
         decisions = [_decision_to_dict(dp) for dp in all_decisions]
         print(json.dumps({"count": len(decisions), "decisions": decisions}, indent=2))
         return
 
     if not all_decisions:
-        # Silent exit: no decisions found is normal
         return
 
     print(format_decisions_log(all_decisions))
 
 
-# ---------------------------------------------------------------------------
-# Cross-run stats
-# ---------------------------------------------------------------------------
-
 def _load_session(run_dir: Path) -> Optional[Dict]:
-    """Load session.json from a run directory, returning None if absent/unreadable.
-
-    session.json is the automatic health record finalize writes; a run finalized
-    before that feature (or a broken file) simply has none.
-    """
     try:
         return json.loads((run_dir / "session.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -2570,30 +2325,12 @@ def _load_session(run_dir: Path) -> Optional[Dict]:
 
 
 def _shipped_spec_records() -> List[Dict]:
-    """One record per spec whose frontmatter says ``status: shipped``.
-
-    Reads the specs directory directly — no index, no cache — because the
-    frontmatter of a file already on disk is the whole data source. Eval-results
-    files are skipped by name, belt-and-braces: they carry no frontmatter of their
-    own, so they would fall out on the status check regardless. Frontmatter is parsed
-    by ``stats.parse_frontmatter``, the same
-    reader ``tests/test_spec_verification.py`` uses, so the gate that demands
-    these two lines and the dashboard that prints them can never disagree.
-
-    Returns an empty list when the directory is absent, which is the normal case
-    in a repo that has never run /spec.
-    """
     specs_dir = get_specs_dir()
     if not specs_dir.is_dir():
         return []
 
     records: List[Dict] = []
     for spec_path in sorted(specs_dir.glob("*.md")):
-        # Evidence files carry no frontmatter today — the skeleton says so on purpose,
-        # since a second `status:` beside the spec's is one more thing to drift — so
-        # they would fall out on the status check below anyway. Skipping them by name
-        # is belt and braces: it keeps a spec's evidence from ever being counted as a
-        # second shipped feature if someone does give one a header later.
         if spec_path.name.endswith("-eval-results.md"):
             continue
         try:
@@ -2611,12 +2348,6 @@ def _shipped_spec_records() -> List[Dict]:
 
 
 def _approved_specs(specs_dir: Optional[Path] = None) -> List[Tuple[Path, str, str]]:
-    """Each approved spec as ``(path, slug, text)``, in filename order.
-
-    Both readers of the specs directory go through here, so the dashboard and the session
-    brief can never disagree about which specs still owe work or what a spec's slug is. The
-    brief needs the path as well as the units — it names the file the unit was planned in.
-    """
     approved: List[Tuple[Path, str, str]] = []
     for spec_path, spec_text in _readable_specs(specs_dir):
         frontmatter = parse_frontmatter(spec_text)
@@ -2628,11 +2359,6 @@ def _approved_specs(specs_dir: Optional[Path] = None) -> List[Tuple[Path, str, s
 
 
 def _mentioned_unit_ids() -> set:
-    """Every id-shaped token any spec quotes in backticks, at any status.
-
-    Every spec rather than the approved ones, because the question this answers is whether an
-    id was ever planned anywhere — see :func:`stats.mentioned_unit_ids`.
-    """
     mentioned: set = set()
     for _, spec_text in _readable_specs():
         mentioned |= mentioned_unit_ids(spec_text)
@@ -2640,16 +2366,6 @@ def _mentioned_unit_ids() -> set:
 
 
 def _readable_specs(specs_dir: Optional[Path] = None) -> List[Tuple[Path, str]]:
-    """Each spec in the specs directory with its text, skipping what cannot be read.
-
-    Eval-results files are excluded by name, the same as ``_shipped_spec_records`` excludes
-    them: they sit beside a spec as its evidence and plan nothing of their own.
-
-    *specs_dir* is handed in by the session brief, which resolves the directory from its
-    ``--target``. Everything else lets it default to ``get_specs_dir()``, which derives the
-    directory from the working directory — no use to a SessionStart hook, which runs from
-    wherever the session happened to open.
-    """
     specs_dir = specs_dir or get_specs_dir()
     if not specs_dir.is_dir():
         return []
@@ -2666,27 +2382,6 @@ def _readable_specs(specs_dir: Optional[Path] = None) -> List[Tuple[Path, str]]:
 
 
 def _built_unit_ids(target: Path) -> Optional[Tuple[set, set]]:
-    """``(built, escalated)`` unit ids read from *target*'s commit log, or ``None``.
-
-    ``None`` means the built set could not be read — no git on PATH, not a work tree, a shallow
-    clone, or a log that took too long. It is not the same answer as an empty set, and the
-    caller must keep them apart: with no built set every planned unit reads unbuilt, so a repo
-    with approved specs would be told that nothing in them was ever built. Silence beats a lie.
-
-    A shallow clone is checked for rather than tolerated because truncated history drops old
-    ``writer:`` commits, which fails the same way and is one cheap call to detect. CI clones at
-    ``fetch-depth: 1`` land here.
-
-    ``--all`` covers every local and remote-tracking ref, so a unit built on a branch nobody has
-    merged still reads as built — nagging about finished work is how a nudge teaches people to
-    ignore it. ``--grep`` lets git filter in C, and the record separator is ``\x1e`` rather than
-    a NUL: a NUL makes the output binary, and anything reading it then sees nothing at all.
-
-    The ``--grep`` pattern must stay at least as tolerant as ``stats._LOOP_COMMIT``, because it
-    decides what the Python side ever sees: anything git filters out here cannot be read as
-    built no matter what the Python pattern accepts. Hence the leading bullet — GitHub's default
-    squash body writes each subject as ``* writer: <unit_id>``.
-    """
     return _unit_ids_in_log(target, "--all")
 
 
@@ -2733,11 +2428,6 @@ def _merged_unit_ids(target: Path, branch: str) -> Optional[set]:
 
 
 def _git(target: Path, *arguments: str) -> Optional[str]:
-    """One git command against *target*, or ``None`` when git refuses it.
-
-    Five seconds is the ceiling. Nothing here is worth making a command wait on, and the caller
-    reads a timeout the same way it reads a missing repository: the built set is unknown.
-    """
     result = subprocess.run(
         ["git", "-C", str(target), *arguments],
         capture_output=True, text=True, timeout=5,
@@ -2748,7 +2438,6 @@ def _git(target: Path, *arguments: str) -> Optional[str]:
 
 
 def show_stats(args: argparse.Namespace) -> None:
-    """Display cross-run diagnostics: shipped features, verdicts, decisions, usage."""
     root = Path(args.artifact_root).resolve() if getattr(args, "artifact_root", None) else get_artifact_root()
     runs = collect_runs(get_output_root())
 
@@ -2766,15 +2455,10 @@ def show_stats(args: argparse.Namespace) -> None:
 
     agg = aggregate_stats(runs)
 
-    # Session health: the automatic finalize records, oldest first so the
-    # recent-vs-earlier trend split is chronological. The --phase filter above
-    # already narrowed `runs`, so this respects it.
     session_records = [run["_session"] for run in runs if run.get("_session")]
     session_records.sort(key=lambda record: record.get("finalized_iso") or "")
     session_health = summarize_session_health(session_records)
 
-    # Shipped features: read straight off the specs directory. A spec belongs to
-    # the repo, not to a phase, so --phase does not narrow this.
     shipped_specs = summarize_shipped_specs(_shipped_spec_records())
 
     if getattr(args, "json", False):
@@ -2800,14 +2484,6 @@ def show_stats(args: argparse.Namespace) -> None:
         ))
         return
 
-    # The completion ledger: what the approved specs planned against what git says was built.
-    # Nothing is stored — it is re-derived here every run, which is what keeps it from holding a
-    # stale "done" nobody can see is wrong. A `None` built set means git could not be read at
-    # all: `reconcile_units` reconciles nothing and records that it could not see, and the block
-    # is then left out of the dashboard entirely rather than printed with nothing under it.
-    # One read answers both: the queue says what to do next, and the ledger it came from
-    # carries the audit direction the queue has no opinion about — escalations, drops, and
-    # ids git says were built that no spec planned.
     obligations, unit_ledger = _obligations_and_ledger(
         root,
         today=date.today(),
@@ -2835,13 +2511,6 @@ def show_stats(args: argparse.Namespace) -> None:
 
 
 def inject_context(args: argparse.Namespace) -> None:
-    """Generate context for the next agent in a scoped run.
-
-    Combines settled decisions, clarity summary, prior-scope file lists,
-    and scope-specific instructions into a markdown file written to
-    ``context--<role>--<scope>--<stance>.md`` in the run directory.
-    Resolves custom scope names via canonical positional aliases.
-    """
     run_dir = Path(args.run_dir)
     if not run_dir.is_dir():
         raise FileNotFoundError(f"Run directory not found: {run_dir}")
@@ -2850,7 +2519,6 @@ def inject_context(args: argparse.Namespace) -> None:
     role = args.role
     stance = args.stance
 
-    # Load run metadata
     meta_path = run_dir / "run.json"
     if not meta_path.is_file():
         raise FileNotFoundError(f"run.json not found in {run_dir}")
@@ -2858,7 +2526,6 @@ def inject_context(args: argparse.Namespace) -> None:
     user_text = meta.get("input", "")
     qmode = is_question_mode(meta.get("output_type"))
 
-    # Resolve scope config
     studio_root = get_studio_root()
     scopes_meta = meta.get("scopes")
     scopes_config = None
@@ -2876,15 +2543,12 @@ def inject_context(args: argparse.Namespace) -> None:
                     0,
                 )
         else:
-            # The run recorded a scopes config that no longer resolves (e.g. moved, or a
-            # path from another machine). Don't silently drop scope guidance; say so.
             print(
                 f"Warning: scopes config {scopes_path} (from run.json) not found; "
                 "emitting context without scope guidance.",
                 file=sys.stderr,
             )
 
-    # Resolve role details from manifest via existing utility
     manifest = load_manifest(studio_root)
     try:
         role_detail = get_role_spec(manifest, role)
@@ -2893,13 +2557,11 @@ def inject_context(args: argparse.Namespace) -> None:
         deliverables = role_detail.deliverables
         role_title = role_detail.title
     except RoleConfigError:
-        # Graceful fallback for unknown roles
         advocate_focus = ""
         contrarian_focus = ""
         deliverables = []
         role_title = role.title()
 
-    # Check for prior-scope files
     decisions_md_exists = (run_dir / "decisions.md").exists()
     s2_brief_exists = (run_dir / "S2-brief.md").exists()
 
@@ -2907,12 +2569,10 @@ def inject_context(args: argparse.Namespace) -> None:
     if scope_index >= 1:
         s1_files = [f.name for f in sorted(run_dir.glob(f"*--{role}--S1-*.md"))]
         if not s1_files:
-            # Also include all S1 files if role-specific ones don't exist
             s1_files = [f.name for f in sorted(run_dir.glob("*--*--S1-*.md"))]
 
     output_parts: List[str] = []
 
-    # 1. Scope-specific prompt (if scoped)
     if scope:
         output_parts.append(generate_scope_prompt(
             scope=scope,
@@ -2930,7 +2590,6 @@ def inject_context(args: argparse.Namespace) -> None:
             question_mode=qmode,
         ))
 
-    # 2. Settled decisions: only add if generate_scope_prompt didn't already cover it
     if decisions_md_exists and not scope:
         output_parts.extend([
             "## Settled Decisions",
@@ -2939,7 +2598,6 @@ def inject_context(args: argparse.Namespace) -> None:
             "",
         ])
 
-    # 3. Clarity summary
     root = get_artifact_root()
     snapshot = clarity.load_project_clarity(root)
     if snapshot is not None:
@@ -2955,7 +2613,6 @@ def inject_context(args: argparse.Namespace) -> None:
 
 
 def notify(args: argparse.Namespace) -> None:
-    """Post a run digest to configured Slack/n8n webhooks."""
     root = Path(args.artifact_root).resolve() if args.artifact_root else get_artifact_root()
     config = load_integrations_config(root)
     for line in notify_run(args.run_dir, config, dry_run=args.dry_run):
@@ -2963,7 +2620,6 @@ def notify(args: argparse.Namespace) -> None:
 
 
 def show_clarity(args: argparse.Namespace) -> None:
-    """Display current project clarity scores."""
     root = Path(args.artifact_root).resolve() if args.artifact_root else get_artifact_root()
     snapshot = clarity.load_project_clarity(root)
     if snapshot is None:
@@ -2973,7 +2629,6 @@ def show_clarity(args: argparse.Namespace) -> None:
 
 
 def set_clarity(args: argparse.Namespace) -> None:
-    """Override a topic's clarity score."""
     root = Path(args.artifact_root).resolve() if args.artifact_root else get_artifact_root()
     snapshot = clarity.load_project_clarity(root)
     if snapshot is None:
@@ -2991,12 +2646,6 @@ def set_clarity(args: argparse.Namespace) -> None:
 
 
 def recompute_clarity(args: argparse.Namespace) -> None:
-    """Recompute clarity from a run's decisions.
-
-    Works with both finalized and in-progress runs. If decisions.json exists,
-    uses it. Otherwise extracts decisions from agent output files directly,
-    making this usable mid-run.
-    """
     root = Path(args.artifact_root).resolve() if args.artifact_root else get_artifact_root()
     run_id = args.run_id
     phase = (args.phase or _phase_from_run_id(run_id)).lower()
@@ -3004,7 +2653,6 @@ def recompute_clarity(args: argparse.Namespace) -> None:
     if not run_dir.is_dir():
         raise FileNotFoundError(f"Run directory not found: {run_dir}")
 
-    # Load existing decisions from JSON, then merge any new ones from agent files
     decisions = load_decisions_json(run_dir)
     extracted = extract_decisions_from_run(run_dir)
     merge_decisions(decisions, extracted)
@@ -3023,29 +2671,12 @@ def recompute_clarity(args: argparse.Namespace) -> None:
 
 
 def _do_init(args: argparse.Namespace) -> None:
-    """Install Studio into a target project."""
     from install import (
         SLASH_COMMANDS, _get_studio_root, _source_at_default_branch, install_studio,
     )
     target = Path(args.target).resolve()
     if not target.is_dir():
         raise FileNotFoundError(f"Target directory not found: {target}")
-    # Install from the default branch's COMMITTED tree, not whatever this checkout is
-    # parked on. `check` and `update` have read through this helper for a while; `init`
-    # was the one path still copying the live working tree, so a first install could
-    # capture a half-finished branch or an uncommitted edit and then record it as the
-    # version that repo is on. Same helper, same fallbacks: when the source is not a git
-    # working copy, or has no resolvable default branch, it yields the live tree and says
-    # why — which is also what a fresh clone of Studio gets, before anything is committed.
-    #
-    # Only from a real upstream working copy, though. Re-run inside an installed repo
-    # (`init --target .` from `.studio/source/` — studio-setup no longer tells users to
-    # run that, but every install made before it stopped still ships the line) the source
-    # IS that snapshot: materializing upstream there would copy over the snapshot with
-    # none of the locally_modified guard `update` enforces. Keep that re-run copying
-    # nothing, as it was before — same source in and out, so install_studio's samefile
-    # skip holds. (Not fully inert even then: install_studio still rewrites VERSION and
-    # MANIFEST from the snapshot, which predates this path.)
     source_dir = _get_studio_root()
     from_snapshot = source_dir.resolve() == (target / ".studio" / "source").resolve()
     if from_snapshot:
@@ -3059,37 +2690,21 @@ def _do_init(args: argparse.Namespace) -> None:
         if note:
             print(f"Note: {note}.")
         elif effective_dir != source_dir:
-            # Materialized with nothing to say about the branch: the checkout is already
-            # on the default branch and the bypass was its uncommitted edits. Silence is
-            # fine for check/update; here the user just asked to install this tree.
             print("Note: read Studio source from the committed default branch; "
                   "uncommitted edits in the source checkout are not installed.")
-        # Record the durable source in VERSION, never the throwaway worktree path,
-        # which is gone the moment this block exits.
         override = source_dir if effective_dir != source_dir else None
         dot_studio = install_studio(
             target, effective_dir, source_path_override=override,
             install_hook=not args.no_hook,
             install_finish_check=not args.no_finish_check,
         )
-        # `.claude/` sits ABOVE the source dir, so a source that is an installed
-        # snapshot (`init --target <other>` run from `.studio/source/`) has none and
-        # ships no slash command. Everything below the install line is about those
-        # commands, so promising them for a run that copied none is a wrong banner.
         commands_src = effective_dir.parent / ".claude" / "commands"
         shipped_commands = any((commands_src / name).is_file() for name in SLASH_COMMANDS)
-        # Name the tree the check actually ran against, in the same clause that says
-        # what is missing. On the materialized path that tree is the committed default
-        # branch, not the checkout beside it: a source whose `.claude/commands/` exists
-        # but is uncommitted is not missing them, they just are not in the tree this
-        # install read.
         commands_where = (
             "in its committed default branch"
             if effective_dir != source_dir else "beside it"
         )
     if from_snapshot:
-        # The WARNING above already said what this run does not do. The normal banner
-        # under it would report a fresh install for a run that copied no source file.
         print(f"No source file copied. Left as it was: {dot_studio / 'source'}")
         return
     print(f"Studio installed to {dot_studio}")
@@ -3108,22 +2723,12 @@ def _do_init(args: argparse.Namespace) -> None:
 
 
 def _installed_display_path(rel: str) -> str:
-    """Where a manifest key actually sits in the target repo, for display.
-
-    Mirrors install._manifest_installed_path: source files live under
-    ``.studio/source/``, but the verbatim ``.claude/`` commands and workflows
-    install at the repo root. Printing the source prefix for those named a path
-    that does not exist.
-    """
     if rel.startswith(".claude/"):
         return rel
     return f".studio/source/{rel}"
 
 
 def _print_local_edits_preview(locally_modified: list) -> None:
-    """Print the clobber preview: installed files the user edited that an update
-    would overwrite. No-op when there are none. Shared so the preview shows in
-    both the normal report and the stale-source path (which exits early)."""
     if not locally_modified:
         return
     print(f"\n⚠️  {len(locally_modified)} installed file(s) have LOCAL EDITS that update would overwrite:")
@@ -3134,7 +2739,6 @@ def _print_local_edits_preview(locally_modified: list) -> None:
 
 
 def _do_check_install(args: argparse.Namespace) -> None:
-    """Check if installed Studio is up to date."""
     from install import check_studio, _resolve_source_dir
     target = Path(args.target).resolve()
     status = check_studio(target, fetch=not args.no_fetch)
@@ -3147,10 +2751,6 @@ def _do_check_install(args: argparse.Namespace) -> None:
     if status.get("source_note"):
         print(f"Note: {status['source_note']}.")
 
-    # A stale source (its own local main behind origin) makes any "up to date"
-    # false: the installed files match a source that is itself out of date. Refuse
-    # the green verdict — show the honest diff against origin, name the one command
-    # that catches the source up, and exit non-zero so nothing prints "up to date".
     staleness = status.get("staleness")
     if staleness and staleness["is_stale"]:
         source_dir, _ = _resolve_source_dir(target, None)
@@ -3166,16 +2766,11 @@ def _do_check_install(args: argparse.Namespace) -> None:
         if status.get("retired"):
             print(f"  Retired (update will delete): {', '.join(status['retired'])}")
         if status.get("orphaned"):
-            # Not "update will delete": update CANNOT reach these. They predate manifest
-            # tracking, so nothing records that Studio wrote them, and a project may
-            # legitimately have written its own command at that name. Say what to do.
             print(f"  Left over from an older Studio (delete by hand): {', '.join(status['orphaned'])}")
         if status.get("claude_md_stale"):
             print("  CLAUDE.md: coding-principles block is behind the current template")
         print(f"\nCatch your source up first:  git -C {source_dir} pull")
         print(f"Then:  {_entrypoint()} update --target {target}")
-        # Surface the clobber preview too, so a user with local edits over a stale
-        # source learns about it now, not only when a later update refuses.
         _print_local_edits_preview(status["locally_modified"])
         sys.exit(1)
 
@@ -3190,9 +2785,6 @@ def _do_check_install(args: argparse.Namespace) -> None:
         if status.get("retired"):
             print(f"  Retired (update will delete): {', '.join(status['retired'])}")
         if status.get("orphaned"):
-            # Not "update will delete": update CANNOT reach these. They predate manifest
-            # tracking, so nothing records that Studio wrote them, and a project may
-            # legitimately have written its own command at that name. Say what to do.
             print(f"  Left over from an older Studio (delete by hand): {', '.join(status['orphaned'])}")
         if status.get("claude_md_stale"):
             print("  CLAUDE.md: coding-principles block is behind the current template")
@@ -3201,9 +2793,6 @@ def _do_check_install(args: argparse.Namespace) -> None:
     _print_local_edits_preview(status["locally_modified"])
 
 
-# `--spec` takes the spec's path rather than its slug: /forge resolves a path that exists
-# before it falls back to slug lookup, and the slug is the one thing that cannot identify a
-# spec — two approved specs may share one, so a slug here could continue the wrong file's unit.
 OBLIGATION_ADDITIONAL_CONTEXT = (
     "Unfinished work: this repository owes {count}, most important first. The top one: "
     "{detail}. {action}{escape}Built work is read from all branches including unmerged ones, "
@@ -3213,32 +2802,11 @@ OBLIGATION_ADDITIONAL_CONTEXT = (
 
 
 def _specs_dir_for(target: Path) -> Path:
-    """Where *target* keeps its specs: ``.studio/specs`` when installed, ``specs/`` in source.
-
-    Resolved from the target and never from ``get_specs_dir()``, which derives an artifact
-    root from the working directory. The SessionStart hook runs from wherever the session was
-    opened — any subdirectory, or a different project entirely — so the working directory is
-    not evidence of anything here.
-    """
     installed = target / ".studio" / "specs"
     return installed if installed.is_dir() else target / "specs"
 
 
 def _spec_display_path(spec_path: Path, target: Path) -> str:
-    """The spec's path the way someone reading the brief could open it.
-
-    Normally that is the path from the project root. When the spec sits outside the project —
-    reachable only through a symlink, or ``relative_to`` raising — it is the whole path instead,
-    for the reason below.
-
-    The fallback is the whole path rather than the file name, because this value is not only
-    prose: it is interpolated into the ``/forge --spec`` command below it. A bare
-    ``a-feature.md`` is not a file that exists from the project root, ``/forge`` would then try
-    it with ``.md`` appended and then as a slug, and resolve nothing either way — so a display
-    shortcut would hand over a command that opens nothing. The unresolved path is long, but it
-    is the one the reader's project can still open: it reaches the spec through whatever
-    symlink put it outside the tree in the first place.
-    """
     try:
         return spec_path.resolve().relative_to(target.resolve()).as_posix()
     except (ValueError, OSError):
@@ -3246,18 +2814,10 @@ def _spec_display_path(spec_path: Path, target: Path) -> str:
 
 
 def _project_root_for_specs(specs_dir: Path) -> Path:
-    """The directory a spec's path is shown relative to: the project root.
-
-    ``specs/`` sits at the project root in the Studio source repo and under ``.studio/`` in a
-    repo that installed Studio, so the root is one level up in the first case and two in the
-    second. Every path in the queue is then one the reader can open, and one ``/forge --spec``
-    resolves from where they are standing.
-    """
     return specs_dir.parent.parent if specs_dir.parent.name == ".studio" else specs_dir.parent
 
 
 def _read_evidence(spec_path: Path) -> Evidence:
-    """An unreadable record takes the same deadline reminder as a missing one."""
     evidence_path = spec_path.with_name(evidence_file_for(spec_path.name))
     try:
         return parse_evidence(evidence_path.read_text(encoding="utf-8"))
@@ -3273,33 +2833,6 @@ def _obligations_and_ledger(
     mentioned_ids: Optional[set] = None,
     merged_ids: Optional[set] = None,
 ) -> Tuple[List[Obligation], UnitLedger]:
-    """Everything *target* owes, and the ledger it was worked out from.
-
-    Both come back because they are one read. The dashboard needs the ledger too — it
-    carries the audit direction the queue has no opinion about, the escalations, the drops
-    and the ids git says were built that no spec planned — and computing it separately
-    meant reading every spec and calling ``git log`` twice for one answer. Two reads of the
-    same thing can disagree, and these two already did: one recorded an absolute path on
-    each planned unit and the other a repo-relative one.
-
-    *mentioned_ids* is the audit direction's other half, and it is empty by default. The
-    session brief never asks "what was built that nothing planned", so it does not pay for
-    the extra spec read that question needs.
-
-    Reads the specs directory and the commit log, builds a :class:`SpecView` per approved
-    spec, and hands both to ``obligations.derive``. Nothing is stored — the answer is worked
-    out again every time it is asked for, so it cannot hold a stale "done".
-
-    A spec that cannot be read or parsed contributes no view and takes nothing else down with
-    it. That is the per-source isolation ``_do_check_updates`` already uses so one bad spec
-    cannot eat the update nudge, applied one level down: here it is so one bad spec cannot eat
-    the other specs' obligations.
-
-    *specs_dir* is handed in by the dashboard, which resolves it from the artifact root the
-    same way every other reader of that directory does. The session brief lets it default to
-    the target's own, because a SessionStart hook runs from wherever the session opened and
-    the working directory is no evidence of anything.
-    """
     specs_dir = specs_dir or _specs_dir_for(target)
     display_root = _project_root_for_specs(specs_dir)
 
@@ -3313,8 +2846,6 @@ def _obligations_and_ledger(
                 slug=slug,
                 spec_file=spec_file,
                 status="approved",
-                # Matched by prefix, the same reading the spec-verification suite gives it,
-                # so a heading someone widened to `## Verification & Evidence` still counts.
                 promises_evidence=any(
                     line.startswith("## Verification") for line in spec_text.splitlines()
                 ),
@@ -3324,10 +2855,6 @@ def _obligations_and_ledger(
             ))
             planned.extend(units)
         except Exception:
-            # Every spec on its own: one file nothing can read or parse must not decide what
-            # the other specs owe. Broad on purpose — the reasons a spec fails to parse are
-            # not a list anybody can finish writing, and the cost of guessing wrong is the
-            # whole queue rather than one file's share of it.
             continue
 
     built_ids = _built_unit_ids(target)
@@ -3339,24 +2866,11 @@ def _obligations_and_ledger(
 def _collect_obligations(
     target: Path, *, today: date, specs_dir: Optional[Path] = None
 ) -> List[Obligation]:
-    """Everything *target* owes, for a caller that wants only the queue."""
     queue, _ = _obligations_and_ledger(target, today=today, specs_dir=specs_dir)
     return queue
 
 
 def _unfinished_context(target: Path) -> str:
-    """One sentence naming the most important thing this repository owes, or ``""``.
-
-    Silence answers every "cannot tell" — no specs directory, no approved spec, or a built set
-    git would not produce. That last one matters most: with no built set every planned unit
-    reads unbuilt, so the brief would tell a repo that nothing in it was ever built. Silence
-    beats a lie.
-
-    One obligation is named, never a list. A list is a status report people skim; a single
-    named action with the command or the edit that discharges it is what biases a fresh
-    session toward doing the work. The count says how much else is waiting, so naming one is
-    not the same as claiming it is the only one.
-    """
     queue = _collect_obligations(target, today=date.today())
     if not queue:
         return ""
@@ -3378,24 +2892,6 @@ def _unfinished_context(target: Path) -> str:
 
 
 def _do_check_updates(args: argparse.Namespace) -> None:
-    """Print the SessionStart brief: an available update, unfinished planned work, the packs in use, or nothing.
-
-    Three sources of news, and each gets its own ``try``. A single wrapper around them would let
-    one malformed spec or one odd git state silence the update nudge that every installed copy
-    depends on — and worse, ``compute_update_check`` records that it has shown a notice as a
-    side effect of being asked, so a failure between that write and the ``print`` would consume
-    an update notice nobody ever saw.
-
-    The unfinished-work block cannot ride the update block's condition either. That one speaks
-    at most once per new upstream commit and says nothing in a repo that is current, which is
-    every installed copy on a normal day — so a brief that waited for it would be silent from
-    the day it shipped. Each source decides on its own whether it has something to say.
-
-    Invoked by the SessionStart hook, so it must NEVER fail the session: every path is wrapped
-    and the process always exits 0. When no source has news nothing is printed at all —
-    not an empty object — because a nudge that fires when there is no news is one people learn
-    to skip.
-    """
     target = Path(args.target).resolve()
     blocks: List[str] = []
 
@@ -3431,7 +2927,6 @@ def _do_check_updates(args: argparse.Namespace) -> None:
 
 
 def _do_update(args: argparse.Namespace) -> None:
-    """Update installed Studio from source."""
     from install import update_studio, _resolve_source_dir
     target = Path(args.target).resolve()
     result = update_studio(
@@ -3447,12 +2942,6 @@ def _do_update(args: argparse.Namespace) -> None:
     if result.get("source_note"):
         print(f"Note: {result['source_note']}.")
 
-    # A stale source (its own local main behind origin) would falsely no-op; the
-    # update instead read and re-installed from origin/main. When the user opted
-    # into the fast-forward and it happened, say the source is now current. When it
-    # didn't (or they never opted in), fall back to naming the one command that
-    # catches their own source checkout up — plus, if an opted-in pull was skipped,
-    # why we couldn't do it.
     source_pull = result.get("source_pull")
     staleness = result.get("staleness")
     if source_pull and source_pull["pulled"]:
@@ -3511,13 +3000,9 @@ def _do_update(args: argparse.Namespace) -> None:
         if result.get("claude_md_refreshed"):
             print("  CLAUDE.md: refreshed the coding-principles block (your own notes left untouched)")
         if result.get("orphaned"):
-            # Said here as well as in check-install, because this is the one update cannot
-            # fix. Without it the repo reports "needs updating" after every successful
-            # update and nothing explains why.
             print(f"  Left over from an older Studio, delete by hand: {', '.join(result['orphaned'])}")
             print("    (Studio shipped these once and no longer does. Nothing records that it")
             print("     wrote them, so update will not remove a file you may have written.)")
-        # Check for new setup steps
         try:
             import setup as _setup
             state = _setup.load_setup_state(target)
@@ -3531,7 +3016,6 @@ def _do_update(args: argparse.Namespace) -> None:
 
 
 def _do_setup(args: argparse.Namespace) -> None:
-    """Configure Studio for a project."""
     import setup as _setup
 
     target = Path(args.target).resolve()
@@ -3541,15 +3025,10 @@ def _do_setup(args: argparse.Namespace) -> None:
     elif args.defaults:
         state = _setup.apply_defaults(target)
         pend = _setup.pending_steps(state)
-        # Count the steps the wizard has, not the keys in the saved state: a
-        # SETUP.json written before a step was retired still lists it.
         print(f"Applied default configuration ({len(_setup.SETUP_STEPS)} steps).")
         if pend:
             print(f"  Pending: {', '.join(s['label'] for s in pend)}")
     elif args.answers:
-        # The wizard writes no temp files: every /studio-setup step passes its answers
-        # inline, as `--answers '{"cleanup": {...}}'`. A path is still accepted, and the
-        # two can't be confused — no filename starts with `{`.
         raw = args.answers.strip()
         if raw.startswith("{"):
             source = "inline JSON"
@@ -3559,9 +3038,6 @@ def _do_setup(args: argparse.Namespace) -> None:
             try:
                 text = Path(raw).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
-                # UnicodeDecodeError is a ValueError, not an OSError: a binary or
-                # latin-1 file is unreadable for the same reason a missing one is,
-                # and has to name the flag the same way.
                 raise ValueError(f"--answers ({source}) could not be read: {exc}") from exc
         try:
             answers = json.loads(text)
@@ -3579,7 +3055,6 @@ def _do_setup(args: argparse.Namespace) -> None:
 
 
 def do_offload(args: argparse.Namespace) -> None:
-    """Analyze CLAUDE.md for offload opportunities."""
     import offload as _offload
 
     target = Path(args.target).resolve()
@@ -3590,7 +3065,6 @@ def do_offload(args: argparse.Namespace) -> None:
         if not backup_dir.is_dir():
             print("No backup directory found.")
             return
-        # Find most recent backup
         backups = sorted(backup_dir.iterdir(), reverse=True)
         if not backups:
             print("No backups found.")
@@ -3718,14 +3192,13 @@ def _dispatch(args: argparse.Namespace) -> None:
 def main() -> None:
     args = parse_cli_args()
 
-    # Apply --artifact-root override before any command runs
     artifact_root = getattr(args, "artifact_root", None)
     if artifact_root is not None:
         set_artifact_root(artifact_root)
 
     try:
         _dispatch(args)
-    except Exception as exc:  # operational failure: surface an actionable message, not a traceback
+    except Exception as exc:
         if os.environ.get("STUDIO_DEBUG"):
             raise
         print(f"Error: {exc}", file=sys.stderr)

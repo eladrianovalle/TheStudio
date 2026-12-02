@@ -1,37 +1,4 @@
 #!/usr/bin/env python3
-"""Grade the finish-check hook from Claude Code's own transcripts.
-
-The hook (`finish_check.py`) checks the first stop of every turn: it used to
-refuse that stop, and now hands its paragraph back as additional context.
-Whether that check buys anything is the question `specs/shipped-finish-check.md`
-asks: does the assistant go on to *do* something in the turn that follows, or
-just stop again? Nothing in Studio records the answer, but Claude Code does. Every
-transcript under `~/.claude/projects/<project>/<session>.jsonl` holds each
-check in one of two forms, followed by whatever the assistant did before the
-next real prompt:
-
-- a refused stop ("block"): a user record flagged `isMeta` whose text starts
-  with the hook's own paragraph;
-- a context note ("context"): a `hook_additional_context` attachment from the
-  Stop hook whose content list holds the FINISH-CHECK paragraph.
-
-This script reads those transcripts and prints, for every check outside the
-Studio source repo, whether the following turn ran any tool and whether it ran
-one that changes something: an edit, a write, a commit, a push, a pull request.
-It then checks the spec's pass criterion over every window of 30 consecutive
-checks. It writes nothing anywhere.
-
-Two filters sit next to `--since`: `--channel block|context` keeps one form
-only (default: both), and `--min-final-chars N` keeps only checks whose final
-assistant message had at least N characters of text. The report names any
-active filter on the line after its first.
-
-Run it from the Studio source checkout, which it excludes from the count:
-
-    python studio/finish_check_tally.py --since 2026-09-29
-    python studio/finish_check_tally.py --since <date> --channel block --min-final-chars 600
-"""
-
 import argparse
 import collections
 import glob
@@ -44,26 +11,16 @@ import sys
 BLOCK_TEXT = "Stop hook feedback:\nFINISH-CHECK"
 CONTEXT_TEXT = "FINISH-CHECK"
 
-# Tools whose use means the assistant changed something. Everything else (Read,
-# a read-only Bash, a browser screenshot) counts as "ran a tool" but not as a
-# concrete change.
 WRITING_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
 
-# Tools that hand work to another agent. What that agent did is in its own
-# transcript, which this script does not read, so delegation is reported on its
-# own line and never counted as a change.
 DELEGATING_TOOLS = {"Agent", "Task", "Workflow"}
 
-# A Bash command that writes: git state, GitHub objects, file moves.
 WRITING_COMMAND = re.compile(
     r"git (commit|push|add|checkout|switch|rebase|merge|worktree|stash)"
     r"|gh (pr|issue) (create|comment|edit|close|merge|ready)"
     r"|sed -i|\btee\b|\brm\b|\bmv\b|\bcp\b|\bmkdir\b|\btouch\b"
 )
 
-# A redirect into a file. `2>&1` and `>/dev/null` write nothing, so they don't count.
-# It is matched only after heredoc bodies and quoted strings are taken out, so a `>`
-# inside a jq filter, a grep pattern or an inline script is not mistaken for one.
 REDIRECT_TO_FILE = re.compile(r"(?<![-=<>])\d*>>?\s*(?!&|/dev/null\b)[\w./~$]")
 HEREDOC_BODY = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*\n).*?^\s*\3\s*$", re.S | re.M)
 QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
@@ -74,14 +31,11 @@ def redirects_to_a_file(command):
     return bool(REDIRECT_TO_FILE.search(unquoted))
 
 
-# The criterion as written in the spec: of 30 consecutive blocks, at least 8
-# must be followed by a concrete change.
 WINDOW = 30
 NEEDED = 8
 
 
 def read_records(path):
-    """Every JSON record in one transcript, in file order; unreadable lines are skipped."""
     records = []
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -99,16 +53,6 @@ def content_of(record):
 
 
 def channel_of(record):
-    """Which way a finish-check reached the assistant in this record, or None if it didn't.
-
-    "block" is the older refused stop: a `user` record flagged `isMeta` carrying the
-    hook's paragraph. "context" is the newer form: a `hook_additional_context`
-    attachment from a Stop hook with a FINISH-CHECK entry in its content list. Each
-    check also writes sibling records (a `hook_blocking_error` or `hook_success`
-    attachment, a `stop_hook_summary`, an `api-request-blob`); those return None so
-    no check is counted twice. SessionStart and UserPromptSubmit hooks write the same
-    attachment type, which is why the event is checked.
-    """
     content = content_of(record)
     if (
         record.get("type") == "user"
@@ -133,13 +77,6 @@ def channel_of(record):
 
 
 def final_message_chars(records, index):
-    """How much text the assistant wrote in the message the check at `index` followed.
-
-    Claude Code writes each content block as its own record, so only the nearest
-    earlier `assistant` record is the final one. If it holds no text (thinking or a
-    tool call only), the turn ended without text and this returns 0 rather than
-    measuring an earlier message. No assistant record before the check also returns 0.
-    """
     for record in reversed(records[:index]):
         if record.get("type") != "assistant":
             continue
@@ -155,11 +92,6 @@ def final_message_chars(records, index):
 
 
 def is_user_prompt(record):
-    """A real prompt from the person, which is where the turn after a block ends.
-
-    Tool results also arrive as `user` records, as does every hook's feedback,
-    so neither of those closes the turn.
-    """
     if record.get("type") != "user" or record.get("isMeta"):
         return False
     content = content_of(record)
@@ -201,7 +133,6 @@ def is_writing(tool_use):
 
 
 def grade_turn(records):
-    """What the assistant did in one turn's records: ran a tool, changed something, cost."""
     uses = [use for record in records for use in tool_uses(record)]
     tokens_by_message = {}
     for position, record in enumerate(records):
@@ -220,7 +151,6 @@ def grade_turn(records):
 
 
 def blocks_in(records):
-    """Each finish-check in a transcript, in either form, graded on the turn that followed it."""
     graded = []
     index = 0
     while index < len(records):
@@ -242,26 +172,13 @@ def blocks_in(records):
 
 
 def project_dir_name(path):
-    """How Claude Code names a project's transcript directory: every non-alphanumeric is a dash."""
     return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(path))
 
 
 def scan(projects_dir, excluded_prefix, since, min_final_chars=0, channel=None):
-    """Every graded block outside the excluded repo, oldest first.
-
-    `min_final_chars` keeps only checks whose final message had at least that many
-    characters of text; `channel` ("block" or "context") keeps only that form.
-
-    The exclusion drops the repo's own directory and `<repo>-...`, which is how its
-    worktrees are named. A sibling repo whose name continues with a dash or a dot
-    (`Studio-old`, `Studio.bak`) is dropped too, because the directory encoding turns
-    `/`, `.` and `-` all into `-` and nothing else tells them apart.
-    """
     blocks = []
     for transcript in glob.glob(os.path.join(projects_dir, "*", "*.jsonl")):
         project = os.path.basename(os.path.dirname(transcript))
-        # The repo itself, and worktrees nested inside it; not a sibling repo whose
-        # name merely starts the same way.
         if project == excluded_prefix or project.startswith(excluded_prefix + "-"):
             continue
         for block in blocks_in(read_records(transcript)):
@@ -278,7 +195,6 @@ def scan(projects_dir, excluded_prefix, since, min_final_chars=0, channel=None):
 
 
 def windows_met(blocks):
-    """How many of the windows of 30 consecutive blocks meet the criterion, and the worst one."""
     if len(blocks) < WINDOW:
         return 0, 0, 0
     counts = [
@@ -289,7 +205,6 @@ def windows_met(blocks):
 
 
 def describe_filters(min_final_chars, channel):
-    """The one report line naming the active filters, or None when there are none."""
     filters = []
     if channel is not None:
         filters.append(f"channel {channel} only")
@@ -349,7 +264,44 @@ def this_repo_root():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description="""Grade the finish-check hook from Claude Code's own transcripts.
+
+The hook (`finish_check.py`) checks the first stop of every turn: it used to
+refuse that stop, and now hands its paragraph back as additional context.
+Whether that check buys anything is the question `specs/shipped-finish-check.md`
+asks: does the assistant go on to *do* something in the turn that follows, or
+just stop again? Nothing in Studio records the answer, but Claude Code does. Every
+transcript under `~/.claude/projects/<project>/<session>.jsonl` holds each
+check in one of two forms:
+
+- a refused stop ("block"): a user record flagged `isMeta` whose text starts
+  with the hook's own paragraph;
+- a context note ("context"): a `hook_additional_context` attachment from the
+  Stop hook whose content list holds the FINISH-CHECK paragraph.
+
+The graded window ends at the next real user prompt, a queued turn, the next
+finish-check record in either the block or the context channel, or the end of
+the transcript.
+
+This script reads those transcripts and prints, for every check outside the
+Studio source repo, whether the following turn ran any tool and whether it ran
+one that changes something: an edit, a write, a commit, a push, a pull request.
+It then checks the spec's pass criterion over every window of 30 consecutive
+checks. It writes nothing anywhere.
+
+Two filters sit next to `--since`: `--channel block|context` keeps one form
+only (default: both), and `--min-final-chars N` keeps only checks whose final
+assistant message had at least N characters of text. The report names any
+active filter on the line after its first.
+
+Run it from the Studio source checkout, which it excludes from the count:
+
+    python studio/finish_check_tally.py --since 2026-09-29
+    python studio/finish_check_tally.py --since <date> --channel block --min-final-chars 600
+""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--since", default="0000-00-00", help="only blocks on or after this date (YYYY-MM-DD)")
     parser.add_argument(
         "--projects-dir",

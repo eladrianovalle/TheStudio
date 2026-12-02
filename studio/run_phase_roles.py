@@ -30,7 +30,7 @@ class RoleDetails:
 
 
 class RoleConfigError(RuntimeError):
-    """Raised when the manifest or role packs are misconfigured."""
+    pass
 
 
 def _manifest_path(studio_root: Path) -> Path:
@@ -86,7 +86,6 @@ def load_role_pack(studio_root: Path, pack_name: str) -> Dict:
 
 
 def _get_role_dependencies(manifest: Dict) -> Dict[str, List[str]]:
-    """Return the role_dependencies map from manifest defaults."""
     defaults = manifest.get("defaults") or {}
     return dict(defaults.get("role_dependencies") or {})
 
@@ -118,8 +117,6 @@ def resolve_role_list(
             explicitly_removed.add(role)
             selected = [existing for existing in selected if existing != role]
 
-    # Enforce role dependencies: if a role is present, its co-required
-    # roles are injected immediately after it (unless explicitly removed).
     deps = _get_role_dependencies(manifest)
     injected: List[str] = []
     for role in selected:
@@ -150,12 +147,6 @@ def normalize_role_filename(
 
 
 def parse_role_filename(filename: str) -> Tuple[str, str, str | None, int]:
-    """Parse a role artifact filename into (kind, role, scope, iteration).
-
-    Handles both flat (``kind--role--NN.md``) and scoped
-    (``kind--role--scope-NN.md``) patterns.  Returns ``("", "", None, 0)``
-    for filenames that don't match.
-    """
     stem = filename.split("/")[-1]
     parts = stem.split("--")
     if len(parts) < 3:
@@ -176,7 +167,6 @@ def parse_role_filename(filename: str) -> Tuple[str, str, str | None, int]:
 
 
 def parse_iteration_from_filename(filename: str) -> int:
-    """Return just the iteration number from a role artifact filename."""
     return parse_role_filename(filename)[3]
 
 

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Tests for scope-based iteration allocation."""
 import tempfile
 from pathlib import Path
 
@@ -34,50 +33,40 @@ def _scope_prompt(stance, scope_index=1, question_mode=False):
 
 
 def test_scope_prompt_contrarian_has_editor_mandate():
-    """Contrarian scope prompts carry the always-on editor mandate."""
     prompt = _scope_prompt("contrarian")
     assert "Contrarian Mandate" in prompt
     assert "Default to deletion" in prompt
-    # Mandate constant is fully rendered.
     for line in CONTRARIAN_MANDATE:
         if line:
             assert line in prompt
 
 
 def test_scope_prompt_advocate_has_no_editor_mandate():
-    """The editor mandate must not leak into advocate prompts."""
     prompt = _scope_prompt("advocate")
     assert "Contrarian Mandate" not in prompt
     assert "Default to deletion" not in prompt
 
 
 def test_scope_prompt_contrarian_omits_mandate_in_question_mode():
-    """In question-surfacing runs the contrarian must not get the cut-bias mandate."""
     prompt = _scope_prompt("contrarian", question_mode=True)
     assert "Contrarian Mandate" not in prompt
     assert "Default to deletion" not in prompt
-    # Still produces a contrarian scope prompt (verdict line remains).
     assert "VERDICT" in prompt
 
 
 def test_scope_config_validation():
-    """Test ScopeConfig validation."""
-    # Valid config
     scope = ScopeConfig(name="high_level", focus="Architecture", max_iterations=3)
     assert scope.name == "high_level"
     assert scope.max_iterations == 3
     
-    # Invalid: zero iterations
     with pytest.raises(ValueError, match="must have at least 1 iteration"):
         ScopeConfig(name="invalid", focus="Test", max_iterations=0)
     
-    # Invalid: negative iterations
     with pytest.raises(ValueError, match="must have at least 1 iteration"):
         ScopeConfig(name="invalid", focus="Test", max_iterations=-1)
 
 
 def test_scopes_config_total_iterations():
-    """Test total iteration calculation."""
     config = ScopesConfig(scopes=[
         ScopeConfig("high_level", "Architecture", 3),
         ScopeConfig("implementation", "Code", 2),
@@ -87,7 +76,6 @@ def test_scopes_config_total_iterations():
 
 
 def test_scopes_config_get_scope():
-    """Test scope lookup by name."""
     config = ScopesConfig(scopes=[
         ScopeConfig("high_level", "Architecture", 3),
         ScopeConfig("implementation", "Code", 2),
@@ -103,29 +91,24 @@ def test_scopes_config_get_scope():
 
 
 def test_scopes_config_get_scope_canonical_alias():
-    """Test that canonical aliases (alignment/depth/polish) resolve by position."""
     config = ScopesConfig(scopes=[
         ScopeConfig("high_level", "Architecture", 3),
         ScopeConfig("implementation", "Code", 2),
         ScopeConfig("polish", "Polish", 1),
     ])
 
-    # "alignment" should resolve to index 0 (high_level)
     scope = config.get_scope("alignment")
     assert scope is not None
     assert scope.name == "high_level"
 
-    # "depth" should resolve to index 1 (implementation)
     scope = config.get_scope("depth")
     assert scope is not None
     assert scope.name == "implementation"
 
-    # "polish" matches by name directly (exact match takes priority)
     scope = config.get_scope("polish")
     assert scope is not None
     assert scope.name == "polish"
 
-    # Alias out of range returns None
     two_scope = ScopesConfig(scopes=[
         ScopeConfig("first", "First", 1),
         ScopeConfig("second", "Second", 1),
@@ -134,7 +117,6 @@ def test_scopes_config_get_scope_canonical_alias():
 
 
 def test_load_scopes_config_valid():
-    """Test loading valid TOML config."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
         f.write("""
 [scopes.high_level]
@@ -160,13 +142,11 @@ max_iterations = 2
 
 
 def test_load_scopes_config_missing_file():
-    """Test error when config file doesn't exist."""
     with pytest.raises(FileNotFoundError, match="Scopes config not found"):
         load_scopes_config(Path("/nonexistent/path.toml"))
 
 
 def test_load_scopes_config_invalid_toml():
-    """Test error on invalid TOML syntax."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
         f.write("invalid toml [[[")
         config_path = Path(f.name)
@@ -179,7 +159,6 @@ def test_load_scopes_config_invalid_toml():
 
 
 def test_load_scopes_config_missing_scopes_section():
-    """Test error when 'scopes' section is missing."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
         f.write("[other]\nkey = 'value'\n")
         config_path = Path(f.name)
@@ -192,7 +171,6 @@ def test_load_scopes_config_missing_scopes_section():
 
 
 def test_load_scopes_config_missing_focus():
-    """Test error when scope is missing 'focus' field."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
         f.write("""
 [scopes.high_level]
@@ -208,7 +186,6 @@ max_iterations = 3
 
 
 def test_load_scopes_config_missing_max_iterations():
-    """Test error when scope is missing 'max_iterations' field."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
         f.write("""
 [scopes.high_level]
@@ -224,7 +201,6 @@ focus = "Architecture"
 
 
 def test_load_scopes_config_invalid_max_iterations_type():
-    """Test error when max_iterations is not an integer."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
         f.write("""
 [scopes.high_level]
@@ -241,7 +217,6 @@ max_iterations = "three"
 
 
 def test_allocate_iterations_direct():
-    """Test iteration allocation using config values directly."""
     config = ScopesConfig(scopes=[
         ScopeConfig("high_level", "Architecture", 3),
         ScopeConfig("implementation", "Code", 2),
@@ -257,36 +232,30 @@ def test_allocate_iterations_direct():
 
 
 def test_allocate_iterations_with_budget():
-    """Test iteration allocation with total budget override."""
     config = ScopesConfig(scopes=[
         ScopeConfig("high_level", "Architecture", 3),
         ScopeConfig("implementation", "Code", 2),
     ])
     
-    # Total in config is 5, but we want 10
     allocations = allocate_iterations(config, total_budget=10)
     
-    # Should scale proportionally: 3/5 * 10 = 6, 2/5 * 10 = 4
     assert allocations["high_level"] == 6
     assert allocations["implementation"] == 4
     assert sum(allocations.values()) == 10
 
 
 def test_allocate_iterations_ensures_minimum():
-    """Test that each scope gets at least 1 iteration."""
     config = ScopesConfig(scopes=[
         ScopeConfig("high_level", "Architecture", 10),
         ScopeConfig("implementation", "Code", 1),
     ])
     
-    # Even with small budget, each scope gets at least 1
     allocations = allocate_iterations(config, total_budget=2)
     assert allocations["high_level"] >= 1
     assert allocations["implementation"] >= 1
 
 
 def test_generate_scope_instructions():
-    """Test scope instructions generation."""
     config = ScopesConfig(scopes=[
         ScopeConfig("high_level", "Architecture, plans", 3),
         ScopeConfig("implementation", "Code", 2),
@@ -306,7 +275,6 @@ def test_generate_scope_instructions():
 
 
 def test_integration_load_and_allocate():
-    """Integration test: load config and allocate iterations."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
         f.write("""
 [scopes.high_level]
@@ -327,24 +295,14 @@ max_iterations = 1
         config = load_scopes_config(config_path)
         allocations = allocate_iterations(config, total_budget=10)
         
-        # Should scale from 8 total to 10 total
-        # high_level: 4/8 * 10 = 5
-        # implementation: 3/8 * 10 = 3.75 ≈ 3
-        # polish: gets remaining = 2
         assert sum(allocations.values()) == 10
         assert allocations["high_level"] == 5
-        assert allocations["polish"] == 2  # Gets remaining to avoid rounding errors
+        assert allocations["polish"] == 2
     finally:
         config_path.unlink()
 
 
-# ---------------------------------------------------------------------------
-# New: output_budget, debate_mode, scoped filenames
-# ---------------------------------------------------------------------------
-
-
 def test_scope_config_output_budget():
-    """ScopeConfig accepts optional output_budget."""
     scope = ScopeConfig("alignment", "Direction", 2, output_budget=500)
     assert scope.output_budget == 500
 
@@ -353,25 +311,21 @@ def test_scope_config_output_budget():
 
 
 def test_scope_config_debate_mode_default():
-    """ScopeConfig defaults to per_role debate_mode."""
     scope = ScopeConfig("depth", "Detail", 3)
     assert scope.debate_mode == "per_role"
 
 
 def test_scope_config_debate_mode_all_roles():
-    """ScopeConfig accepts all_roles debate_mode."""
     scope = ScopeConfig("alignment", "Direction", 2, debate_mode="all_roles")
     assert scope.debate_mode == "all_roles"
 
 
 def test_scope_config_invalid_debate_mode():
-    """ScopeConfig rejects invalid debate_mode."""
     with pytest.raises(ValueError, match="debate_mode"):
         ScopeConfig("bad", "Bad", 1, debate_mode="invalid")
 
 
 def test_load_scopes_config_with_budget_and_mode():
-    """Loading TOML with output_budget and debate_mode fields."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
         f.write("""
 [scopes.alignment]
@@ -416,7 +370,6 @@ debate_mode = "all_roles"
 
 
 def test_generate_scope_instructions_with_budget_and_mode():
-    """Instructions include output budget and debate mode when set."""
     config = ScopesConfig(scopes=[
         ScopeConfig("alignment", "Direction", 2, output_budget=500, debate_mode="all_roles"),
         ScopeConfig("depth", "Detail", 3, debate_mode="per_role"),
@@ -428,16 +381,13 @@ def test_generate_scope_instructions_with_budget_and_mode():
     assert "~500 words" in instructions
     assert "All roles debate simultaneously" in instructions
     assert "Each role debates sequentially" in instructions
-    # Depth scope should NOT have an output budget line
     lines = instructions.split("\n")
     depth_idx = next(i for i, line in enumerate(lines) if "Depth" in line)
-    # Check next few lines after Depth header don't mention output budget
     depth_section = "\n".join(lines[depth_idx:depth_idx + 5])
     assert "Output budget" not in depth_section
 
 
 def test_load_default_scopes_config():
-    """The shipped default scopes.toml loads correctly."""
     default_path = Path(__file__).resolve().parents[1] / "config" / "scopes.toml"
     if not default_path.exists():
         pytest.skip("Default scopes.toml not found")

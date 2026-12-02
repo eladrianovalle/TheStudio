@@ -1,39 +1,3 @@
-"""Which of Studio's rules code actually refuses, and which ones only prose asks for.
-
-Studio states its rules in command files and docs, and an agent reading them can skip a step.
-Some of those rules also have code behind them that refuses to go on when the rule is broken.
-This file keeps the two apart, so anyone can see which rules hold even when an agent ignores
-the prose:
-
-- ``ENFORCED`` lists every rule that code refuses. Each row names the rule, where it is stated,
-  the function that refuses (the enforcer) and the test that shows the refusal (the proof). The
-  suite fails when a cited file is gone or no longer holds the name the row cites, so a renamed
-  or deleted refusal cannot leave a row pointing at nothing. A row can also name a phrase from
-  the prose step it replaced (``retired_prose``); the suite fails while that phrase is still in
-  the file that states the rule, which is how "the prose step is deleted" gets checked.
-- ``NOT_YET_ENFORCED`` lists rules with one right answer that nothing refuses yet. Its length
-  must equal ``NOT_YET_ENFORCED_COUNT``, a number that only goes down: adding a rule here fails
-  until someone raises the number, a one-line edit a reviewer sees going the wrong way, and
-  moving a rule into ``ENFORCED`` fails until the number comes down.
-- ``JUDGED`` lists judgment rules, the ones where two careful people could disagree about
-  whether a piece of work followed them, that a separate agent checks at a step the worker
-  cannot skip. Each row names the rule, where it is stated, the prompt that carries it to that
-  agent (the judge) and the tracked file holding the judge's measured results, or None while
-  nobody has measured it. The suite fails when a cited judge file is gone or no longer holds the
-  name the row cites, and when a named results file does not exist. The number of rows with no
-  results must equal ``JUDGED_WITHOUT_MEASUREMENT_COUNT``, which only goes down: adding a judge
-  nobody has measured fails until someone raises the number where a reviewer sees it.
-
-A rule sentence sits in one list at most. Only a rule with a real judge is in ``JUDGED``. The
-judgment rules that only a person looking at the evidence can decide are in no list here; they
-stay in Appendix A of ``specs/judged-rules.md``.
-
-What this does not check: that a proving test asserts the right thing, or that a judge judges
-well. It checks that the test or the prompt is there under the name the row cites.
-
-Built to ``specs/enforcement-layer.md``, "The enforced-rules table", and
-``specs/judged-rules.md``, "The sorting pass".
-"""
 from __future__ import annotations
 
 import ast
@@ -63,157 +27,139 @@ ENFORCED: list[EnforcedRule] = [
         enforcer="studio/code_comments.py::check_trees",
         proof="studio/tests/test_code_comments.py::test_new_comment_blocks_delivery",
     ),
-    # 1
+    EnforcedRule(
+        rule="Tracked code holds no comment, whoever wrote it, except a Python `noqa` or `type: ignore` directive and a line-1 shebang.",
+        stated_in="CLAUDE.md",
+        enforcer="studio/tests/test_no_code_comments.py::comments_outside_keep_list",
+        proof="studio/tests/test_no_code_comments.py::test_a_planted_comment_fails_with_fix_and_see",
+    ),
     EnforcedRule(
         rule="A `--work-dir` with nothing at that path is refused.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
         proof="studio/tests/test_impl_loop.py::test_validate_work_dir_rejects_a_path_that_does_not_exist",
     ),
-    # 2
     EnforcedRule(
         rule="A `--work-dir` that is not inside a git worktree is refused.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
         proof="studio/tests/test_impl_loop.py::test_validate_work_dir_rejects_a_directory_that_is_not_a_worktree",
     ),
-    # 3
     EnforcedRule(
         rule="A `--work-dir` that belongs to another repository is refused.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
         proof="studio/tests/test_impl_loop.py::test_validate_work_dir_rejects_a_worktree_of_another_repository",
     ),
-    # 4
     EnforcedRule(
         rule="A `--work-dir` holding a character the loop cannot safely quote is refused.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
         proof="studio/tests/test_impl_loop.py::test_validate_work_dir_rejects_a_path_that_would_break_the_quoting",
     ),
-    # 5
     EnforcedRule(
         rule="`/forge` does not start on `main` or `master`.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_branch",
         proof="studio/tests/test_impl_loop.py::test_validate_branch_rejects_the_main_branch_even_when_the_tree_is_on_it",
     ),
-    # 6
     EnforcedRule(
         rule="`/forge` does not start when the tree is off the planned branch.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_branch",
         proof="studio/tests/test_impl_loop.py::test_validate_branch_rejects_a_tree_that_moved_to_another_branch",
     ),
-    # 7
     EnforcedRule(
         rule="`/forge` does not start with uncommitted work in the tree.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_branch",
         proof="studio/tests/test_impl_loop.py::test_validate_branch_rejects_an_uncommitted_edit_and_names_the_file",
-        # The command used to tell the agent to run this and judge the tree itself.
         retired_prose="status --porcelain",
     ),
-    # 8
     EnforcedRule(
         rule="`/forge` does not start without a test command in the repository's config.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::_require_gate_commands",
         proof="studio/tests/test_impl_loop.py::test_cli_exits_with_the_refusal_and_no_traceback",
     ),
-    # 9
     EnforcedRule(
         rule="A bare legacy static-check name in the config is refused.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::_require_gate_commands",
         proof="studio/tests/test_impl_loop.py::test_a_leftover_tool_name_is_refused_and_the_message_says_what_to_write",
     ),
-    # 10
     EnforcedRule(
         rule="`record-decisions` refuses an entry with no priority, question or answer.",
         stated_in=".claude/commands/run-phase.md",
         enforcer="studio/run_phase.py::record_decisions",
         proof="studio/tests/test_cli_e2e.py::TestCLIRecordDecisions",
     ),
-    # 11
     EnforcedRule(
         rule="`finalize` refuses a run with no advocate file or no contrarian file.",
         stated_in=".claude/commands/run-phase.md",
         enforcer="studio/run_phase.py::_validate_artifacts",
         proof="studio/tests/test_run_phase.py::test_finalize_requires_required_artifacts",
     ),
-    # 12
     EnforcedRule(
         rule="`finalize` refuses a run with no `summary.md`.",
         stated_in=".claude/commands/run-phase.md",
         enforcer="studio/run_phase.py::_validate_artifacts",
         proof="studio/tests/test_cli_e2e.py::test_a_stopped_run_still_needs_the_summary_that_says_why",
     ),
-    # 13
     EnforcedRule(
         rule="`finalize` refuses a studio run with no `integrator.md`.",
         stated_in=".claude/commands/run-studio-phase.md",
         enforcer="studio/run_phase.py::_validate_artifacts",
         proof="studio/tests/test_run_phase.py::test_finalize_refuses_a_studio_run_with_no_integrator_file",
     ),
-    # 14
     EnforcedRule(
         rule="`finalize` refuses a studio run in which no role completed both stances.",
         stated_in=".claude/commands/run-studio-phase.md",
         enforcer="studio/run_phase.py::_validate_artifacts",
         proof="studio/tests/test_run_phase.py::test_finalize_refuses_a_studio_run_where_no_role_completed_both_stances",
     ),
-    # 15
     EnforcedRule(
         rule="`update` does not overwrite local edits without `--force`.",
         stated_in=".claude/commands/studio-update.md",
         enforcer="studio/install.py::update_studio",
         proof="studio/tests/test_install.py::test_update_blocked_on_local_modification",
     ),
-    # 16
     EnforcedRule(
         rule="`check-install` exits non-zero when the source checkout is behind its remote.",
         stated_in=".claude/commands/studio-update.md",
         enforcer="studio/run_phase.py::_do_check_install",
         proof="studio/tests/test_install.py::test_handler_exits_nonzero_on_stale_source",
     ),
-    # 17
     EnforcedRule(
         rule="`setup` refuses an unknown role pack.",
         stated_in=".claude/commands/studio-setup.md",
         enforcer="studio/setup.py::apply_role_pack",
         proof="studio/tests/test_setup.py::test_invalid_pack_raises",
     ),
-    # 18
     EnforcedRule(
         rule="`setup` refuses an unknown role-override field.",
         stated_in=".claude/commands/studio-setup.md",
         enforcer="studio/setup.py::apply_role_customization",
         proof="studio/tests/test_setup.py::test_validates_fields",
     ),
-    # 19
     EnforcedRule(
         rule="`setup` refuses a persona key in the wrong place.",
         stated_in=".claude/commands/studio-setup.md",
         enforcer="studio/persona_overrides.py::validate_persona_overrides",
         proof="studio/tests/test_setup.py::test_invalid_customization_propagates",
     ),
-    # 20
     EnforcedRule(
         rule="`setup` never overwrites an existing `implementation_loop.toml`.",
         stated_in=".claude/commands/studio-setup.md",
         enforcer="studio/setup.py::apply_implementation_loop_config",
         proof="studio/tests/test_setup.py::test_never_overwrites_a_hand_written_file",
     ),
-    # 21: the enforcer is itself a test, so it is its own proof.
     EnforcedRule(
         rule="Studio's code imports only the standard library, plus `tomli` on Python 3.10.",
         stated_in="CLAUDE.md",
         enforcer="studio/tests/test_stdlib_only.py::test_every_studio_module_imports_only_the_standard_library",
         proof="studio/tests/test_stdlib_only.py::test_every_studio_module_imports_only_the_standard_library",
     ),
-    # 22 to 28: the spec rules live in the test suite today. The rule function is the enforcer
-    # and the test that feeds it a broken spec is the proof.
     EnforcedRule(
         rule="A spec's `status` is one of draft, approved, shipped.",
         stated_in=".claude/commands/spec.md",
@@ -327,7 +273,6 @@ NOT_YET_ENFORCED: list[str] = [
     "A unit's criteria come from its spec, or the run stops.",
     "Criteria with the editor switched off stop the run.",
     "The finalize verdict is the debate's own.",
-    # The 32 entries from the sort in specs/judged-rules.md, Appendix A, in its order.
     "`/forge` does not build against a spec that is not approved without the user's go-ahead on record.",
     "The static-check commands `/forge` passes have their paths filled in by code, and a command with no paths is dropped.",
     "`/forge` and `/spec` print their plan from code, and `--plan` starts nothing.",
@@ -363,8 +308,6 @@ NOT_YET_ENFORCED: list[str] = [
     "A pull request that changes a command file or a CLI subcommand also changes the usage docs.",
 ]
 
-# Rose once, on purpose, from 20 to 52 when specs/judged-rules.md sorted the rules an audit found
-# unchecked. This number only goes down from here.
 NOT_YET_ENFORCED_COUNT = 48
 
 
@@ -376,9 +319,6 @@ class JudgedRule(NamedTuple):
 
 
 JUDGED: list[JudgedRule] = [
-    # The /forge editor's prompt asks it to grade each criterion and to set mvi_verdict only when
-    # the unit is usable and every criterion passes. It also prints the contrarian mandate, whose
-    # "Default to deletion" and "Cut concepts, not clarity" lines carry the next two rules.
     JudgedRule(
         rule="A unit passes only when every acceptance criterion of its spec holds in the code.",
         stated_in=".claude/commands/forge.md",
@@ -400,10 +340,6 @@ JUDGED: list[JudgedRule] = [
         stated_in="CLAUDE.md",
         judge=".claude/workflows/implementation-loop.js::editorPrompt",
     ),
-    # The debate contrarian. A scoped run, which is what /spec runs, builds its prompt in
-    # generate_scope_prompt: it tells the contrarian to flag what the advocate assumed but is
-    # unsettled, asks every depth deliverable to end in a testable condition, and treats
-    # decisions.md as hard constraints.
     JudgedRule(
         rule="Pre-flight surfaces what is unsettled; an unknown is never papered over.",
         stated_in=".claude/commands/spec.md",
@@ -421,19 +357,12 @@ JUDGED: list[JudgedRule] = [
     ),
 ]
 
-JUDGED_WITHOUT_MEASUREMENT_COUNT = 6  # this number only goes down
+JUDGED_WITHOUT_MEASUREMENT_COUNT = 6
 
 REFUSALS_WITHOUT_FIX_COUNT = 24
 
 
-# ---------------------------------------------------------------------------
-# The checks. Each takes its rows or list as arguments, so the tests further down can feed it
-# a made-up bad row and watch it complain.
-# ---------------------------------------------------------------------------
-
-
 def _citation_problem(rule: str, field_name: str, citation: str, root: Path) -> str | None:
-    """Why ``citation`` (written ``file::name``) does not point at a real name, or None."""
     file_part, separator, name = citation.partition("::")
     if not separator or not file_part.strip() or not name.strip():
         return f"{rule!r}: {field_name} {citation!r} is not written as file::name."
@@ -441,15 +370,12 @@ def _citation_problem(rule: str, field_name: str, citation: str, root: Path) -> 
     if not cited_file.is_file():
         return f"{rule!r}: {field_name} file {file_part} does not exist."
     text = cited_file.read_text(encoding="utf-8")
-    # A whole-word match, so a longer name that merely starts with the cited one, such as
-    # test_x_fails_twice standing in for a deleted test_x_fails, does not count.
     if not re.search(rf"\b{re.escape(name)}\b", text):
         return f"{rule!r}: {field_name} file {file_part} no longer contains {name}."
     return None
 
 
 def citation_problems(rows: list[EnforcedRule], root: Path) -> list[str]:
-    """Every row that is missing a field, or cites a file or name that is not there."""
     problems: list[str] = []
     for row in rows:
         if not row.rule.strip():
@@ -465,14 +391,13 @@ def citation_problems(rows: list[EnforcedRule], root: Path) -> list[str]:
 
 
 def unretired_prose_problems(rows: list[EnforcedRule], root: Path) -> list[str]:
-    """Every row whose retired prose is still in the file that states its rule."""
     problems: list[str] = []
     for row in rows:
         if row.retired_prose is None:
             continue
         stated_in_file = root / row.stated_in
         if not stated_in_file.is_file():
-            continue  # citation_problems already reports a missing stated_in file.
+            continue
         if row.retired_prose in stated_in_file.read_text(encoding="utf-8"):
             problems.append(
                 f"{row.rule!r}: {row.stated_in} still says {row.retired_prose!r}. "
@@ -484,7 +409,6 @@ def unretired_prose_problems(rows: list[EnforcedRule], root: Path) -> list[str]:
 def count_problem(
     entries: list[str], expected_count: int, list_name: str, count_name: str
 ) -> str | None:
-    """Why the list's length differs from the number beside it, or None."""
     actual_count = len(entries)
     if actual_count > expected_count:
         return (
@@ -548,7 +472,6 @@ def rows_whose_proof_lacks_fix_and_see(rows: list[EnforcedRule], root: Path) -> 
 
 
 def judge_citation_problems(rows: list[JudgedRule], root: Path) -> list[str]:
-    """Every judged row whose stated_in file is gone, or whose judge is not where it says."""
     problems: list[str] = []
     for row in rows:
         if not (root / row.stated_in).is_file():
@@ -560,7 +483,6 @@ def judge_citation_problems(rows: list[JudgedRule], root: Path) -> list[str]:
 
 
 def missing_results_problems(rows: list[JudgedRule], root: Path) -> list[str]:
-    """Every judged row that names a results file nobody can find."""
     problems: list[str] = []
     for row in rows:
         if row.results is None:
@@ -571,7 +493,6 @@ def missing_results_problems(rows: list[JudgedRule], root: Path) -> list[str]:
 
 
 def unmeasured_count_problem(rows: list[JudgedRule], expected_count: int) -> str | None:
-    """Why the number of judged rows with no results differs from the number beside it, or None."""
     unmeasured_count = sum(1 for row in rows if row.results is None)
     if unmeasured_count > expected_count:
         return (
@@ -590,7 +511,6 @@ def unmeasured_count_problem(rows: list[JudgedRule], expected_count: int) -> str
 
 
 def rules_in_more_than_one_list(lists: dict[str, list[str]]) -> list[str]:
-    """Every rule sentence that appears in more than one of the named lists."""
     list_names_by_rule: dict[str, list[str]] = {}
     for list_name, rules in lists.items():
         for rule in rules:
@@ -693,11 +613,6 @@ def memory_sort_problems(spec_text: str, lists: dict[str, list[str]]) -> list[st
     return problems
 
 
-# ---------------------------------------------------------------------------
-# The real table.
-# ---------------------------------------------------------------------------
-
-
 def test_every_enforced_row_cites_an_enforcer_and_a_proof_that_are_still_there():
     problems = citation_problems(ENFORCED, REPO_ROOT)
     assert not problems, "\n".join(problems)
@@ -769,12 +684,6 @@ def test_the_memory_sort_lands_every_checkable_rule_in_its_list_and_its_totals_a
     assert not problems, "\n".join(problems)
 
 
-# ---------------------------------------------------------------------------
-# The checks themselves, fed made-up rows in a temporary directory, so a check that stopped
-# complaining would fail here rather than quietly pass the real table.
-# ---------------------------------------------------------------------------
-
-
 def _write(root: Path, relative_path: str, text: str) -> None:
     path = root / relative_path
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -782,7 +691,6 @@ def _write(root: Path, relative_path: str, text: str) -> None:
 
 
 def _sound_row(root: Path) -> EnforcedRule:
-    """A row whose every cited file exists and holds its name."""
     _write(root, "docs/rules.md", "The rule, stated in prose.\n")
     _write(root, "code/enforcer.py", "def refuse_bad_input():\n    raise ValueError\n")
     _write(root, "tests/test_enforcer.py", "def test_bad_input_is_refused():\n    pass\n")
@@ -1027,7 +935,6 @@ def test_a_proof_that_is_not_there_is_counted(tmp_path):
 
 
 def _sound_judged_row(root: Path) -> JudgedRule:
-    """A judged row whose stated_in and judge files exist and hold what the row cites."""
     _write(root, "docs/rules.md", "The judgment rule, stated in prose.\n")
     _write(root, "prompts/judge.py", "def judge_prompt():\n    return 'Judge the work.'\n")
     return JudgedRule(
@@ -1087,7 +994,6 @@ def test_a_results_file_that_exists_reports_nothing(tmp_path):
     assert missing_results_problems([row], tmp_path) == []
 
 
-# Counting reads only a row's results field, so these rows need no files on disk.
 _UNMEASURED_ROW = JudgedRule(
     rule="The work is judged.",
     stated_in="docs/rules.md",

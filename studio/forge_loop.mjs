@@ -8,27 +8,12 @@ export const meta = {
   ],
 }
 
-// ---------------------------------------------------------------------------
-// Fallback unit, kept as the worked example of the args shape. It describes Phase 2 of the
-// spec — the config loader — which SHIPPED on 2026-06-28, so running the loop without `args`
-// would set a writer to rebuild studio/impl_loop.py. Always pass `args` (same shape); /forge
-// always does.
-// ---------------------------------------------------------------------------
 const DEFAULT_UNIT = {
   unit_id: 'unit_impl_loop_config',
-  // Optional model override for the writer agent only (e.g. 'fable', 'sonnet', 'opus'). Passed
-  // straight to agent()'s `model` opt; undefined inherits the session model. The editor ignores
-  // it: it is pinned to EDITOR_MODEL whatever this says.
   model: undefined,
-  // Absolute path to the directory the agents should work in — a git worktree of this repo,
-  // validated by /forge before the loop starts. Undefined means "wherever the agent's shell is",
-  // which is what every run did before --work-dir existed.
   work_dir: undefined,
   title: 'Studio can load implementation_loop.toml into a LoopConfig (with project-local override)',
-  // Run from repo root; tests live under studio/.
   test_command: 'cd studio && python -m pytest tests/test_impl_loop.py -q',
-  // The lint commands to run, straight from the repo's own config file (read by impl_loop.py)
-  // with any {paths} token already substituted by /forge. An empty list skips the check.
   static_checks: ['cd studio && ruff check impl_loop.py'],
   mutation_command: 'cd studio && mutmut run',
   instructions: [
@@ -43,46 +28,21 @@ const DEFAULT_UNIT = {
     '  malformed TOML -> clear error; .studio override beats shipped default. Mirror the scopes loader tests.',
     'This is one complete MVI unit: when done, Studio can actually load the loop config end-to-end.',
   ].join('\n'),
-  // Checkable acceptance criteria for this unit, copied verbatim from the approved spec's Build
-  // Plan by /forge --spec. Empty on a spec-less run: the editor then judges against the title, as
-  // it always did.
   acceptance_criteria: [],
 }
 
-// The editor always runs on Opus, whatever model the session or the unit picked for the writer.
-// Keep it a ONE-LINER: the JS test loader extracts consts with a single-line regex.
 const EDITOR_MODEL = 'opus'
 
 const runDir = (u) => `.studio/output/impl_loop/${u.unit_id}`
-// Reviewer concerns deliberately do NOT live under runDir. That path is gitignored and, for a unit
-// built in a per-unit worktree, it is deleted with the worktree — so the loop's one mechanism for
-// not losing critique lost it by default. Six concerns files were found one `git worktree remove`
-// from destruction on 2026-09-04. Here the file is merely untracked, so it shows in `git status`
-// and a plain `git worktree remove` refuses until someone has dealt with it.
-// Keep both of these ONE-LINERS: the JS test loader extracts consts with a single-line regex.
-// concernsDir must also stay ABOVE concernsPath: the loader prepends deps in the order the test
-// lists them, so a reordered deps array fails with a ReferenceError rather than a clear assertion.
 const concernsDir = 'reviewer-concerns'
 const concernsPath = (u) => `${concernsDir}/${u.unit_id}.md`
 
-// concernsPath is relative to the tree the editor worked in; the loop logs it from wherever the
-// workflow itself runs, so a --work-dir run has to say which checkout that is. NOTE: a named
-// function, not an inline expression, so the JS shell tests can load and exercise both branches.
 function concernsDisplayPath(u) {
   return `${u.work_dir ? u.work_dir + '/' : ''}${concernsPath(u)}`
 }
 
-// Every git command in this file is text an agent runs wherever its shell happens to be. When the
-// unit names a work_dir, pin git to it. The path is quoted so a directory with spaces survives.
-// Keep this a ONE-LINER: the JS test loader extracts consts with a single-line regex, and a
-// multi-line definition would be invisible to it.
 const gitIn = (u) => (u.work_dir ? `git -C "${u.work_dir}"` : 'git')
 
-// The `cd` is the actual mechanism; `gitIn` is only the backstop. The test command, the static
-// check and the mutation run are not git, so nothing about `git -C` reaches them — pinning git
-// while those still run in the main checkout would let an agent commit to the right branch and
-// then report green tests describing a different tree. One `cd` at the top covers all of them.
-// Returns no lines at all when there is no work_dir, which is what keeps the old prompts intact.
 function workDirPreamble(u) {
   if (!u.work_dir) return []
   return [
@@ -95,32 +55,21 @@ function workDirPreamble(u) {
   ]
 }
 
-// The lint commands this unit runs. `static_checks` answers both halves of the old duality: a
-// non-empty list means a static check is required AND says what runs. Every element runs, and the
-// handoff's single `static_ok` is the AND across them — the schema has one boolean, so the
-// aggregate is the contract. An empty list (or a malformed payload) means skip the check, which is
-// also what the entry gate waives on.
 function staticCheckCommands(u) {
   if (!u || !Array.isArray(u.static_checks)) return []
   return u.static_checks.filter((c) => typeof c === 'string' && c.trim())
 }
 
-// The one place acceptance criteria are read, so both prompts see the same list and a malformed
-// `args` payload degrades to "no criteria" instead of injecting junk into a prompt.
 function unitCriteria(u) {
   if (!u || !Array.isArray(u.acceptance_criteria)) return []
   return u.acceptance_criteria.filter((c) => typeof c === 'string' && c.trim())
 }
 
-// The repo's own command for looking at the running product (`[gate] observe_command`). Studio never
-// runs it; it only tells the agents to. Anything that is not a non-blank string means "off", and
-// "off" has to render both prompts exactly as they were before the key existed.
 function observeCommand(u) {
   if (!u || typeof u.observe_command !== 'string') return ''
   return u.observe_command.trim()
 }
 
-// The writer's lines when the repo declares an observe command; none when it does not.
 function writerObserveLines(u) {
   const command = observeCommand(u)
   if (!command) return []
@@ -136,11 +85,6 @@ function writerObserveLines(u) {
   ]
 }
 
-// The editor's lines when the repo declares an observe command; none when it does not.
-// Where the unit's changes start. The writer records base_sha before it changes anything, so the editor
-// sees every commit the writer made, not only the last one: writers do split a unit across commits.
-// A base that is missing, or equal to writer_sha, is a misreport (even a stuck writer's empty commit is
-// a new commit), so it falls back to the parent of the writer's commit.
 function unitBase(writer) {
   const base = typeof writer.base_sha === 'string' ? writer.base_sha.trim() : ''
   if (base && base !== writer.writer_sha) return base
@@ -183,9 +127,6 @@ function editorObserveLines(u, writer) {
   ]
 }
 
-// ---------------------------------------------------------------------------
-// Handoff schemas — the portable baton (spec §1). Plain, serializable fields.
-// ---------------------------------------------------------------------------
 const WRITER_HANDOFF = {
   type: 'object',
   required: ['unit_id', 'base_sha', 'writer_sha', 'files_touched', 'tests', 'mvi_claimed', 'mutation_check', 'stage'],
@@ -208,10 +149,6 @@ const WRITER_HANDOFF = {
     },
     static_ok: { type: 'boolean', description: 'true only if every configured static_checks command is clean — the AND across them' },
     mvi_claimed: { type: 'boolean', description: 'writer\'s DECLARATION it finished a complete thought — a trigger, not a verdict' },
-    // Required, not optional. When this object was optional, handoffs simply omitted it and
-    // said nothing about the mutation check at all; when it was present, `performed: false`
-    // arrived without a why, so "not configured" and "skipped" were the same record. `reason`
-    // is what closes that.
     mutation_check: {
       type: 'object',
       required: ['performed'],
@@ -219,8 +156,6 @@ const WRITER_HANDOFF = {
       properties: {
         performed: { type: 'boolean' },
         reason: { type: 'string', enum: ['not_configured', 'nothing_to_mutate', 'not_reached'], description: 'why the check did not run — the check is disabled by config (require_mutation_check=false, which wins even if you escalated), there was no production code to mutate, or you escalated before getting that far; omit it when performed is true' },
-        // Counts changes made to the PRODUCTION code, not to assertions. Breaking an
-        // assertion fails its test by construction, so counting those measured nothing.
         mutations_introduced: { type: 'integer', description: 'how many production-code changes were made to check the tests notice' },
         caught: { type: 'boolean' },
       },
@@ -252,10 +187,6 @@ const EDITOR_HANDOFF = {
     mvi_verdict: { type: 'boolean', description: 'AUTHORITATIVE: could someone use this unit? Overturns writer.mvi_claimed.' },
     edits: { type: 'string', description: 'what was cut / merged / renamed, and what (if anything) was lost' },
     reverted: { type: 'boolean', description: 'true if the editor reset to writer_sha because an edit broke green or hit a load_bearing item' },
-    // Reviewer Concerns — the third path between "edit it" and "silently drop it". A real problem the
-    // editor spotted but could NOT resolve within the tests-green + load_bearing + read-scope bounds.
-    // The loop is one-way (no re-run debate), so without this the critique evaporates on revert. Persisted
-    // so it surfaces to the human / the next unit instead of being lost.
     unresolved_concerns: {
       type: 'array',
       description: 'problems the editor could not safely act on this pass; empty if none',
@@ -270,8 +201,6 @@ const EDITOR_HANDOFF = {
         },
       },
     },
-    // One grade per acceptance criterion the unit carried. Optional like unresolved_concerns: a
-    // spec-less run has no criteria to grade, so an absent field is normal, not a failure.
     criteria_verdicts: {
       type: 'array',
       items: {
@@ -289,14 +218,8 @@ const EDITOR_HANDOFF = {
   },
 }
 
-// ---------------------------------------------------------------------------
-// Prompts. The script is orchestration only — all behavior lives in these
-// strings + the gate logic below, so a port rewrites only this shell.
-// ---------------------------------------------------------------------------
 function writerPrompt(u) {
   const criteria = unitCriteria(u)
-  // Every configured command is named, so a repo with two linters gets both run rather than
-  // whichever one happened to be written into the unit.
   const checks = staticCheckCommands(u)
   let staticClause = ' (static check skipped — config static_checks=[]).'
   if (checks.length === 1) staticClause = `  and the static check: \`${checks[0]}\`.`
@@ -356,11 +279,6 @@ function writerPrompt(u) {
   ].join('\n')
 }
 
-// The editor's mandate, printed into its prompt in full so the editor never has to find a file for
-// it. These are the lines of CONTRARIAN_MANDATE in studio/scopes.py that come before its first line
-// about FINDING blocks: the rest tells a debate contrarian how to format findings, and the editor
-// returns a structured result with nowhere to put one. A test holds the two copies equal, character
-// for character. A function, not a constant: the test loader reads a const only when it is one line.
 function editorMandate() {
   return [
     `**Contrarian Mandate — you are an editor, not only a critic.**`,
@@ -401,9 +319,6 @@ function editorPrompt(u, writer) {
     `what the tool says about its excerpt being enough. A quote taken from a summary rather than the file is`,
     `\`(unverified)\` — the mandate's lower-confidence rule then demotes it and drops it unless fatal.`,
     ``,
-    // The range ends AT writer_sha. A bare `diff ${writer_sha}..` compares that commit to the tree it
-    // just committed and prints nothing; an editor that took it literally reviewed an empty diff and
-    // called the unit clean.
     `Scope of review: \`${gitIn(u)} diff ${unitBase(writer)}..${writer.writer_sha}\` — these are the writer's changes. Read the touched`,
     `files (${(writer.files_touched || []).join(', ') || 'see the diff'})${u.read_scope === 'touched' ? '' : ' and their direct importers'}.`,
     `Do not wander beyond that read scope.`,
@@ -493,14 +408,6 @@ function collectReviewerConcerns(editor) {
   return (editor && Array.isArray(editor.unresolved_concerns)) ? editor.unresolved_concerns : []
 }
 
-// ---------------------------------------------------------------------------
-// Orchestration: writer -> entry gate -> editor -> exit gate (revert) -> deliver
-// ---------------------------------------------------------------------------
-// Merge any provided args over the default unit field-by-field: provided keys win,
-// unspecified keys fall back to DEFAULT_UNIT (so partial args are safe). The log
-// makes the resolved unit visible — if args didn't arrive, this shows the default.
-// NOTE: args arrives as a JSON-encoded STRING (the runtime serializes it when forwarding),
-// not a parsed object — normalize before merging, else everything falls back to DEFAULT_UNIT.
 export async function runLoop(args, {agent, phase, log}) {
   let parsedArgs = args
   if (typeof parsedArgs === 'string') {
@@ -517,54 +424,27 @@ export async function runLoop(args, {agent, phase, log}) {
   phase('Writer')
   const writer = await agent(writerPrompt(unit), { schema: WRITER_HANDOFF, label: `writer:${unit.unit_id}`, phase: 'Writer', model: unit.model })
 
-  // Entry gate — purely mechanical: writer declared done AND machine checks pass.
-  // The gate and the writer prompt read the same list through the same helper, so what the writer
-  // was told to run and what the gate holds it to cannot drift apart.
   const staticRequired = staticCheckCommands(unit).length > 0
 
   if (!writer) {
     log('Writer agent failed to return a handoff — aborting.')
     return { delivered: false, reason: 'writer_failed' }
   }
-  // Computed below the abort, so `writer` is known to exist by here. Moving this line back above the
-  // abort reintroduces the null case, and the entry-gate ordering test is what says so.
   const entryGate = passesEntryGate(writer, staticRequired)
-  // A stuck writer stopped on purpose; that reads differently from a crash or a red test, so say it
-  // out loud in the transcript — and say it whichever way the gate falls.
   if (writer.stuck) {
     log(`Writer escalated (stopped deliberately): ${writer.stuck}`)
   }
-  // `static_ok` absent passes the gate on purpose — a writer that never reached the static check
-  // should not fail a unit over a missing field. But when static_checks ARE configured, absent and
-  // "they all passed" are different facts, and the gate cannot tell them apart. Say which it was,
-  // where the handoff has already landed, rather than tightening a gate that is deliberately loose.
-  // Only when the gate opened: on a shut gate, "passed it as unknown" would read as if the unit got through.
   if (entryGate && staticOkUnreported(writer, staticRequired)) {
     log(`Static checks are configured but the writer reported no boolean static_ok — the gate passed it as unknown, not as clean.`)
   }
-  // A skipped mutation check has to say why. The schema can require `performed`, but it cannot say
-  // "and when that is false, a reason is required" — JSON Schema expresses that only through if/then,
-  // which this shell does not use. So the check lives here, where the handoff has already landed.
-  // `{"performed": false}` with no reason is the exact shape this field exists to replace. It is a
-  // transcript line only: it does not flag the unit or change the returned result.
   if (skippedMutationCheckWithoutReason(writer)) {
     log('Writer skipped the mutation check and recorded no reason — one of not_configured, nothing_to_mutate, not_reached was required.')
   }
   if (!entryGate) {
-    // deliver_on_gate_fail: do not spin. Leave the writer's state, flag it.
     log(`Entry gate failed (mvi_claimed=${writer.mvi_claimed}, tests.passed=${writer.tests?.passed}). Delivering flagged, no editor pass.`)
     return { delivered: false, pendingCommentCheck: true, flagged: true, editorRan: false, writer }
   }
 
-  // Config knob (editor.mandate="off" → editor_enabled=false, merged into args by /forge):
-  // skip the editor pass entirely and deliver the writer's version.
-  //
-  // A unit that carried criteria is the exception, and it ships FLAGGED. With no editor there is
-  // nobody to grade them, so `flagged: false` would report a clean unit for a run that was explicitly
-  // asked to check something and checked nothing. That is the silent downgrade to an ungraded run the
-  // spec refuses elsewhere — a mistyped `--spec` stops rather than quietly proceeding, and this is the
-  // same failure arriving through config instead of a typo. A run with no criteria keeps shipping
-  // unflagged: nothing was ever promised there, so nothing is being withheld.
   if (unit.editor_enabled === false) {
     const promisedGrades = unitCriteria(unit).length > 0
     log(promisedGrades
@@ -576,25 +456,16 @@ export async function runLoop(args, {agent, phase, log}) {
   phase('Edit')
   const editor = await agent(editorPrompt(unit, writer), { schema: EDITOR_HANDOFF, label: `editor:${unit.unit_id}`, phase: 'Edit', model: EDITOR_MODEL })
 
-  // Exit gate — tests green, authoritative MVI verdict, AND every acceptance criterion the unit
-  // carried confirmed by a matching pass. A revert does not fail the gate: writer_sha still holds a
-  // green, usable unit, so the reverted case ships the writer's version rather than flagging it.
-  // `editHeld` below only decides which version gets reported as final; it is not a gate input.
   const editHeld = !!(editor && editor.tests && editor.tests.passed && !editor.reverted)
 
-  // One grade per acceptance criterion the unit carried — empty on a spec-less run, and empty rather
-  // than a crash if the editor returns something that isn't a list.
   const criteriaVerdicts = (editor && Array.isArray(editor.criteria_verdicts)) ? editor.criteria_verdicts : []
 
   const criteria = unitCriteria(unit)
   const unconfirmed = unconfirmedCriteria(criteria, criteriaVerdicts)
   const exitGate = passesExitGate(editor, unconfirmed)
 
-  // Safety net: if the editor broke green but did not revert itself, force the revert.
   if (editor && editor.tests && editor.tests.passed === false && !editor.reverted) {
     log(`Editor left red code without reverting — forcing reset to ${writer.writer_sha}.`)
-    // The preamble rides along because this agent also re-runs the test command, which `git -C`
-    // could never have reached — without the `cd` it would confirm green against the wrong tree.
     await agent(
       [
         ...workDirPreamble(unit),
@@ -602,16 +473,9 @@ export async function runLoop(args, {agent, phase, log}) {
       ].join('\n'),
       { label: `revert:${unit.unit_id}`, phase: 'Edit' },
     )
-    // The tree is now back at writer_sha; reflect that in the payload so the log/return don't misreport.
     editor.reverted = true
   }
 
-  // Safety net: if the editor kept its edits but didn't commit them, commit now so delivery is complete.
-  // NOTE: `git commit -am` stages only tracked, modified files — intentional. The editor's contract is to
-  // refine/cut EXISTING files; a new file is out-of-contract, so it's left uncommitted to surface (not
-  // silently swept in via `git add -A`). One exception: with an observe command, the editor stages a file
-  // the command generated for one of the unit's own new files (a `.meta`, say) itself, via `git add`.
-  // Widen this only if editors are ever allowed to create files.
   if (editHeld && editor && !editor.committed) {
     log(`Editor kept edits but did not commit — committing now.`)
     await agent(
@@ -621,7 +485,6 @@ export async function runLoop(args, {agent, phase, log}) {
       ].join('\n'),
       { label: `commit:${unit.unit_id}`, phase: 'Edit' },
     )
-    // Reflect the safety-net commit in the payload.
     editor.committed = true
   }
 
@@ -630,18 +493,16 @@ export async function runLoop(args, {agent, phase, log}) {
     log(`Editor logged ${reviewerConcerns.length} unresolved concern(s) → ${concernsDisplayPath(unit)}`)
   }
   if (unconfirmed.length) {
-    // Name them: this is the reason the unit ships flagged. Each verdict and its evidence ride out in
-    // the payload, so the report can say whether a criterion failed, was ungradeable, or went ungraded.
     log(`Criteria not confirmed (${unconfirmed.length}/${criteria.length}): ${unconfirmed.join(' | ')}`)
   }
   log(`Done. editorRan=${!!editor} editHeld=${editHeld} mvi_verdict=${editor?.mvi_verdict} reverted=${editor?.reverted} committed=${editor?.committed} concerns=${reviewerConcerns.length} criteria=${criteriaVerdicts.length}`)
   return {
     delivered: false, pendingCommentCheck: true,
-    flagged: !exitGate,                // delivered, but editor couldn't confirm a usable green unit
+    flagged: !exitGate,
     editorRan: true,
     finalVersion: editHeld ? 'editor' : 'writer',
-    reviewerConcerns,                  // valid-but-unactionable critiques the one-way loop would otherwise lose
-    criteriaVerdicts,                  // per-criterion grade + the evidence the editor checked
+    reviewerConcerns,
+    criteriaVerdicts,
     writer,
     editor,
   }

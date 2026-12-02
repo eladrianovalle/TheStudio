@@ -1,32 +1,3 @@
-"""
-Post a run digest to a Slack Incoming Webhook and/or an n8n Webhook node.
-
-Both targets are "HTTP POST a JSON body to a URL", so a single stdlib
-``urllib`` transport (:func:`post_json`) serves both; only the payload schema
-and auth differ. Slack gets a Block Kit message (:func:`build_slack_blocks`);
-n8n gets a flat run-digest JSON (:func:`build_n8n_payload`) it can fan out from.
-
-Configuration lives in ``.studio/integrations.toml`` (loaded with the same
-tomllib pattern as ``persona_overrides.py``). Webhook URLs are secrets and are
-resolved from environment variables named in the config, never stored in the
-repo. The integration is disabled unless a target is explicitly enabled.
-
-File schema (all tables/keys optional; absent → that target is off)::
-
-    [slack]
-    enabled = true
-    webhook_url_env = "SLACK_WEBHOOK_URL"   # env var holding the secret URL
-
-    [n8n]
-    enabled = false
-    webhook_url_env = "N8N_WEBHOOK_URL"
-    auth_header = "X-API-Key"               # optional (n8n Header Auth)
-    auth_value_env = "N8N_WEBHOOK_KEY"      # optional secret for that header
-
-Notification failures are soft: :func:`post_json` never raises and
-:func:`notify_run` only returns human-readable result strings, so a webhook
-problem can never break the run it is reporting on.
-"""
 from __future__ import annotations
 
 from config_loading import tomllib
@@ -43,25 +14,15 @@ from typing import Dict, List, Optional, Tuple
 
 INTEGRATIONS_FILENAME = "integrations.toml"
 _SUMMARY_MAX_CHARS = 600
-# Slack section text objects cap at 3000 chars; leave headroom for the
-# truncation notice appended below.
 _SLACK_SUMMARY_MAX_CHARS = 2700
 _USER_AGENT = "TheGameStudio-digest/1.0"
 
 
 class IntegrationsConfigError(RuntimeError):
-    """Raised when ``.studio/integrations.toml`` is present but invalid."""
+    pass
 
 
-# --------------------------------------------------------------------------- #
-# Config
-# --------------------------------------------------------------------------- #
 def load_integrations_config(project_root: Path) -> Dict[str, Dict]:
-    """Load ``<project_root>/.studio/integrations.toml``.
-
-    Returns an empty dict when the file is absent. Raises
-    :class:`IntegrationsConfigError` on malformed TOML.
-    """
     path = Path(project_root) / ".studio" / INTEGRATIONS_FILENAME
     if not path.is_file():
         return {}
@@ -82,12 +43,6 @@ def load_integrations_config(project_root: Path) -> Dict[str, Dict]:
 
 
 def _resolve_secret(target_cfg: Dict, key: str) -> Optional[str]:
-    """Resolve a secret strictly from the ``<key>_env`` env-var indirection.
-
-    Secrets (webhook URLs, auth values) must never live in the committed config,
-    so there is deliberately no literal ``<key>`` fallback; only the named
-    environment variable is read. Returns None if unset/empty.
-    """
     env_name = target_cfg.get(f"{key}_env")
     if not env_name:
         return None
@@ -95,9 +50,6 @@ def _resolve_secret(target_cfg: Dict, key: str) -> Optional[str]:
     return value.strip() if value and value.strip() else None
 
 
-# --------------------------------------------------------------------------- #
-# Transport
-# --------------------------------------------------------------------------- #
 def post_json(
     url: str,
     payload: Dict,
@@ -106,11 +58,6 @@ def post_json(
     timeout: float = 10.0,
     max_retries: int = 2,
 ) -> Tuple[bool, str]:
-    """POST ``payload`` as JSON to ``url``. Never raises.
-
-    Returns ``(ok, detail)`` where ``ok`` is True for any 2xx response.
-    Honors HTTP 429 by sleeping ``Retry-After`` seconds and retrying.
-    """
     data = json.dumps(payload).encode("utf-8")
     base_headers = {"Content-Type": "application/json", "User-Agent": _USER_AGENT}
     if headers:
@@ -146,21 +93,11 @@ def _retry_after_seconds(exc: urllib.error.HTTPError) -> int:
         return 1
 
 
-# --------------------------------------------------------------------------- #
-# Payload builders
-# --------------------------------------------------------------------------- #
 def _status_icon(status: str) -> str:
     return ":white_check_mark:" if status.upper() == "COMPLETED" else ":warning:"
 
 
 def _md_to_slack(md: str, *, max_chars: int = _SLACK_SUMMARY_MAX_CHARS) -> str:
-    """Convert a markdown summary into Slack ``mrkdwn``, truncated to ``max_chars``.
-
-    Slack mrkdwn is not CommonMark: headings (``#``) don't render, bold is
-    ``*one-star*`` not ``**two-star**``, and ``-``/``*`` bullets show literally.
-    This does the minimal, robust conversion so the digest reads cleanly:
-    headings → bold lines, ``- ``/``* `` bullets → ``• ``, ``**x**`` → ``*x*``.
-    """
     lines: List[str] = []
     for raw in md.splitlines():
         line = raw.rstrip()
@@ -171,7 +108,6 @@ def _md_to_slack(md: str, *, max_chars: int = _SLACK_SUMMARY_MAX_CHARS) -> str:
         line = re.sub(r"^(\s*)[-*]\s+", r"\1• ", line)
         lines.append(line)
     text = "\n".join(lines)
-    # Collapse CommonMark bold/italic markers to Slack's single-star bold.
     text = text.replace("**", "*")
     if len(text) > max_chars:
         text = text[:max_chars].rstrip() + "\n\n_… truncated — see the full doc below._"
@@ -181,12 +117,6 @@ def _md_to_slack(md: str, *, max_chars: int = _SLACK_SUMMARY_MAX_CHARS) -> str:
 def build_slack_blocks(
     meta: Dict, summary_text: str = "", doc_path: str = ""
 ) -> Dict:
-    """Build a Slack Block Kit digest payload from a run.json ``meta`` dict.
-
-    Includes a top-level ``text`` fallback (required by Slack), a header, a
-    two-column field section, the run ``summary`` body (converted to Slack
-    mrkdwn and truncated), a pointer to the final doc, and a context footer.
-    """
     phase = str(meta.get("phase", "?"))
     run_id = str(meta.get("run_id", "?"))
     status = str(meta.get("status", "?"))
@@ -241,10 +171,6 @@ def build_slack_blocks(
 
 
 def build_n8n_payload(meta: Dict, summary_text: str = "") -> Dict:
-    """Build a flat run-digest payload for an n8n Webhook node.
-
-    Flat keys are addressable downstream as ``$json.body.<field>``.
-    """
     return {
         "source": "TheGameStudio",
         "event": "run.completed",
@@ -259,11 +185,7 @@ def build_n8n_payload(meta: Dict, summary_text: str = "") -> Dict:
     }
 
 
-# --------------------------------------------------------------------------- #
-# Orchestration
-# --------------------------------------------------------------------------- #
 def _summary_doc_path(run_dir: Path, meta: Dict) -> str:
-    """Absolute path to the run's summary doc, for a pointer in the digest."""
     name = meta.get("summary_path") or "summary.md"
     p = Path(name)
     if not p.is_absolute():
@@ -281,14 +203,10 @@ def _read_summary_text(run_dir: Path, meta: Dict) -> str:
     return ""
 
 
-# The Slack body prefers a short, plain-language digest when the run authored
-# one. The full summary.md is often dense and technical and gets truncated. The
-# "Final doc" pointer always targets the full summary regardless.
 _DIGEST_CANDIDATES = ("digest.md", "summary_human.md")
 
 
 def _read_digest_text(run_dir: Path, meta: Dict) -> str:
-    """Prefer a plain-language ``digest.md`` for the Slack body; else the summary."""
     for name in _DIGEST_CANDIDATES:
         candidate = run_dir / name
         if candidate.is_file():
@@ -304,12 +222,6 @@ def notify_run(
     *,
     dry_run: bool = False,
 ) -> List[str]:
-    """Post the run digest to every enabled target. Returns result strings.
-
-    Reads ``run.json`` from ``run_dir``. Each enabled target is posted
-    independently; a failure on one is reported but does not affect the other.
-    With ``dry_run=True`` the payloads are built and reported but not sent.
-    """
     run_dir = Path(run_dir)
     meta_path = run_dir / "run.json"
     if not meta_path.is_file():

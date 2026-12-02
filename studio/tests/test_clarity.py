@@ -1,18 +1,3 @@
-"""Tests for clarity score computation, persistence, and formatting.
-
-Tests cover:
-  - slugify_topic: normalization, em-dash stripping, edge cases
-  - display_name_from_unblocks: extraction of human-readable topic name
-  - compute_topic_clarity: score calculation with answer counts and challenge penalty
-  - compute_clarity_snapshot: multi-topic grouping, override carry-forward, sorting
-  - detect_context_scope: keyword heuristic for broad vs narrow
-  - question_density_for_scope: density lookup by scope and score
-  - format_clarity_summary: markdown table output with status labels
-  - generate_clarity_instructions: agent prompt instructions
-  - apply_user_overrides: override application, validation, immutability
-  - save/load clarity JSON: round-trip persistence
-  - project clarity: .studio/clarity.json convenience functions
-"""
 import pytest
 
 from decision_points import DecisionPoint
@@ -36,13 +21,8 @@ from clarity import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 def _make_dp(priority="P0", question="Q?", unblocks="Something",
              answer=None, answered_by=None, source_file=None, options=None):
-    """Build a DecisionPoint with sensible defaults."""
     return DecisionPoint(
         priority=priority,
         question=question,
@@ -54,13 +34,7 @@ def _make_dp(priority="P0", question="Q?", unblocks="Something",
     )
 
 
-# ---------------------------------------------------------------------------
-# TopicClarity dataclass
-# ---------------------------------------------------------------------------
-
 class TestTopicClarity:
-    """Tests for the TopicClarity dataclass."""
-
     def test_effective_score_uses_score_when_no_override(self):
         tc = TopicClarity(
             topic="core_loop", display_name="Core loop",
@@ -77,13 +51,7 @@ class TestTopicClarity:
         assert tc.effective_score == 0.9
 
 
-# ---------------------------------------------------------------------------
-# ClaritySnapshot dataclass
-# ---------------------------------------------------------------------------
-
 class TestClaritySnapshot:
-    """Tests for the ClaritySnapshot dataclass."""
-
     def test_mean_score_single_topic(self):
         topic = TopicClarity(
             topic="art", display_name="Art", score=0.5,
@@ -141,13 +109,7 @@ class TestClaritySnapshot:
         assert snap.get_topic("missing") is None
 
 
-# ---------------------------------------------------------------------------
-# slugify_topic
-# ---------------------------------------------------------------------------
-
 class TestSlugifyTopic:
-    """Tests for slugify_topic()."""
-
     def test_simple_text(self):
         assert slugify_topic("Core loop design") == "core_loop_design"
 
@@ -174,13 +136,7 @@ class TestSlugifyTopic:
         assert result == "core_loop_design"
 
 
-# ---------------------------------------------------------------------------
-# display_name_from_unblocks
-# ---------------------------------------------------------------------------
-
 class TestDisplayName:
-    """Tests for display_name_from_unblocks()."""
-
     def test_em_dash_extracts_prefix(self):
         result = display_name_from_unblocks(
             "Core loop design — fundamentally different"
@@ -196,13 +152,7 @@ class TestDisplayName:
         assert result.strip() == "Core loop"
 
 
-# ---------------------------------------------------------------------------
-# compute_topic_clarity
-# ---------------------------------------------------------------------------
-
 class TestComputeTopicClarity:
-    """Tests for compute_topic_clarity()."""
-
     def test_no_decisions_returns_zero(self):
         tc = compute_topic_clarity("empty", [])
         assert tc.score == 0.0
@@ -240,7 +190,6 @@ class TestComputeTopicClarity:
         assert tc.total_count == 4
 
     def test_challenge_penalty_from_contrarian(self):
-        """Decisions from contrarian files count as challenged, reducing score."""
         decisions = [
             _make_dp(unblocks="Topic A", answer="Yes", answered_by="user"),
             _make_dp(unblocks="Topic A", answer="Yes", answered_by="user"),
@@ -250,14 +199,10 @@ class TestComputeTopicClarity:
             ),
         ]
         tc = compute_topic_clarity("topic_a", decisions)
-        # 2/3 answered minus 0.1 per challenge = 0.567 exactly.
-        # Pin the exact value: a directional `< 0.667` check would survive
-        # dropping the penalty (2/3 rounds under 0.667) or scaling it.
         assert tc.challenged_count == 1
         assert tc.score == pytest.approx(2 / 3 - 0.1)
 
     def test_challenge_penalty_capped_at_zero(self):
-        """Score never goes below zero even with many challenges."""
         decisions = [
             _make_dp(unblocks="X", source_file="contrarian--design--01.md"),
             _make_dp(unblocks="X", source_file="contrarian--design--02.md"),
@@ -267,13 +212,7 @@ class TestComputeTopicClarity:
         assert tc.score == pytest.approx(0.0)
 
 
-# ---------------------------------------------------------------------------
-# compute_clarity_snapshot
-# ---------------------------------------------------------------------------
-
 class TestComputeClaritySnapshot:
-    """Tests for compute_clarity_snapshot()."""
-
     def test_empty_decisions(self):
         ctx = ClarityContext(scope_label="broad", scope_description="High level")
         snap = compute_clarity_snapshot([], ctx)
@@ -291,7 +230,6 @@ class TestComputeClaritySnapshot:
         assert len(snap.topics) == 2
 
     def test_prior_snapshot_carries_override(self):
-        """User overrides from a prior snapshot carry forward to matching topics."""
         old_topic = TopicClarity(
             topic="core_loop_design", display_name="Core loop design",
             score=0.5, answered_count=1, total_count=2, challenged_count=0,
@@ -314,7 +252,6 @@ class TestComputeClaritySnapshot:
         assert topic.user_override == 0.9
 
     def test_sorted_by_effective_score_ascending(self):
-        """Topics are sorted by effective_score ascending (worst first)."""
         decisions = [
             _make_dp(unblocks="TopicA", answer="Yes", answered_by="user"),
             _make_dp(unblocks="TopicB"),
@@ -327,13 +264,7 @@ class TestComputeClaritySnapshot:
         assert scores == sorted(scores)
 
 
-# ---------------------------------------------------------------------------
-# detect_context_scope
-# ---------------------------------------------------------------------------
-
 class TestDetectContextScope:
-    """Tests for detect_context_scope()."""
-
     def test_broad_cozy_farming_sim(self):
         ctx = detect_context_scope("A cozy farming sim with social deduction mechanics")
         assert ctx.scope_label == "broad"
@@ -359,28 +290,19 @@ class TestDetectContextScope:
         assert ctx.scope_label == "broad"
 
 
-# ---------------------------------------------------------------------------
-# question_density_for_scope
-# ---------------------------------------------------------------------------
-
 class TestQuestionDensityForScope:
-    """Tests for question_density_for_scope()."""
-
     def _tc(self, score):
-        """Helper to build a TopicClarity with a given score."""
         return TopicClarity(
             topic="t", display_name="T", score=score,
             answered_count=0, total_count=1, challenged_count=0,
         )
 
-    # Alignment scope: high unless >= 0.8
     def test_alignment_low_score_high_density(self):
         assert question_density_for_scope("alignment", self._tc(0.3)) == "high"
 
     def test_alignment_high_score_low_density(self):
         assert question_density_for_scope("alignment", self._tc(0.85)) == "low"
 
-    # Depth scope: high < 0.4, medium < 0.7, low >= 0.7
     def test_depth_low_score(self):
         assert question_density_for_scope("depth", self._tc(0.2)) == "high"
 
@@ -390,27 +312,19 @@ class TestQuestionDensityForScope:
     def test_depth_high_score(self):
         assert question_density_for_scope("depth", self._tc(0.75)) == "low"
 
-    # Polish scope: low unless < 0.3
     def test_polish_low_score_high_density(self):
         assert question_density_for_scope("polish", self._tc(0.1)) == "high"
 
     def test_polish_normal_score_low_density(self):
         assert question_density_for_scope("polish", self._tc(0.5)) == "low"
 
-    # Unknown scope defaults to depth behavior
     def test_unknown_scope_defaults_to_depth(self):
         assert question_density_for_scope("unknown_scope", self._tc(0.2)) == "high"
         assert question_density_for_scope("unknown_scope", self._tc(0.5)) == "medium"
         assert question_density_for_scope("unknown_scope", self._tc(0.75)) == "low"
 
 
-# ---------------------------------------------------------------------------
-# format_clarity_summary
-# ---------------------------------------------------------------------------
-
 class TestFormatClaritySummary:
-    """Tests for format_clarity_summary()."""
-
     def test_markdown_table_output(self):
         topics = [
             TopicClarity(
@@ -429,12 +343,11 @@ class TestFormatClaritySummary:
         )
         result = format_clarity_summary(snap)
 
-        assert "|" in result  # markdown table
+        assert "|" in result
         assert "Core loop" in result
         assert "Art" in result
 
     def test_status_label_settled(self):
-        """Score >= 0.8 shows Settled label."""
         topics = [
             TopicClarity(
                 topic="x", display_name="X", score=0.85,
@@ -450,7 +363,6 @@ class TestFormatClaritySummary:
         assert "Settled" in result
 
     def test_status_label_settling(self):
-        """Score 0.4-0.8 shows Settling label."""
         topics = [
             TopicClarity(
                 topic="x", display_name="X", score=0.5,
@@ -466,7 +378,6 @@ class TestFormatClaritySummary:
         assert "Settling" in result
 
     def test_status_label_needs_work(self):
-        """Score < 0.4 shows Needs work label."""
         topics = [
             TopicClarity(
                 topic="x", display_name="X", score=0.2,
@@ -482,13 +393,7 @@ class TestFormatClaritySummary:
         assert "Needs work" in result
 
 
-# ---------------------------------------------------------------------------
-# generate_clarity_instructions
-# ---------------------------------------------------------------------------
-
 class TestGenerateClarityInstructions:
-    """Tests for generate_clarity_instructions()."""
-
     def test_settled_topics_listed_as_constraints(self):
         topics = [
             TopicClarity(
@@ -503,7 +408,6 @@ class TestGenerateClarityInstructions:
         )
         result = generate_clarity_instructions(snap, "depth")
         assert "Core loop" in result
-        # Settled topics should be referenced as settled/constraint
         lower = result.lower()
         assert "settled" in lower or "constraint" in lower or "established" in lower
 
@@ -529,17 +433,10 @@ class TestGenerateClarityInstructions:
             created_iso="2026-03-19T00:00:00Z",
         )
         result = generate_clarity_instructions(snap, "alignment")
-        # Should mention scope context somehow
         assert len(result) > 0
 
 
-# ---------------------------------------------------------------------------
-# apply_user_overrides
-# ---------------------------------------------------------------------------
-
 class TestApplyUserOverrides:
-    """Tests for apply_user_overrides()."""
-
     def test_apply_override(self):
         topics = [
             TopicClarity(
@@ -571,7 +468,6 @@ class TestApplyUserOverrides:
         )
         apply_user_overrides(snap, {"core_loop": 0.95})
 
-        # Original must be unchanged
         assert snap.get_topic("core_loop").user_override is None
 
     def test_invalid_value_raises(self):
@@ -611,13 +507,7 @@ class TestApplyUserOverrides:
         assert new_snap.get_topic("core_loop").effective_score == 0.5
 
 
-# ---------------------------------------------------------------------------
-# JSON persistence
-# ---------------------------------------------------------------------------
-
 class TestClarityJsonPersistence:
-    """Tests for save_clarity_json() and load_clarity_json()."""
-
     def test_save_and_load_round_trip(self, tmp_path):
         topics = [
             TopicClarity(
@@ -653,7 +543,6 @@ class TestClarityJsonPersistence:
         assert result is None
 
     def test_schema_version_present(self, tmp_path):
-        """Saved JSON file contains a schema_version field."""
         import json
 
         snap = ClaritySnapshot(
@@ -669,13 +558,7 @@ class TestClarityJsonPersistence:
         assert "schema_version" in data
 
 
-# ---------------------------------------------------------------------------
-# Project clarity (.studio/clarity.json)
-# ---------------------------------------------------------------------------
-
 class TestProjectClarity:
-    """Tests for load_project_clarity() and save_project_clarity()."""
-
     def test_save_and_load_from_studio_dir(self, tmp_path):
         artifact_root = tmp_path / "project"
         artifact_root.mkdir()

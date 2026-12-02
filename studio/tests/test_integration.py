@@ -1,9 +1,3 @@
-"""
-Integration tests for Studio workflows.
-
-Tests end-to-end workflows to ensure components work together correctly.
-"""
-
 import json
 import time
 
@@ -15,12 +9,10 @@ from conftest import record_fixture_roles, _seed_studio_root, make_prepare_args,
 
 @pytest.fixture
 def temp_studio_root(tmp_path, monkeypatch):
-    """Create a temporary studio root with scopes config for testing."""
     studio_root = tmp_path / "studio"
     studio_root.mkdir()
     _seed_studio_root(studio_root)
 
-    # Add scopes config (not in base seed)
     scopes_dir = studio_root / ".studio"
     scopes_dir.mkdir(exist_ok=True)
     (scopes_dir / "scopes.toml").write_text("""
@@ -45,7 +37,6 @@ max_iterations = 1
 
 
 def test_prepare_with_scopes_creates_instructions(temp_studio_root):
-    """Test that prepare with scopes creates instructions with scope information."""
     run_id = run_phase.prepare_run(make_prepare_args(phase="tech", no_scopes=False, max_iterations=6))
 
     run_dir = temp_studio_root / "output" / "tech" / run_id
@@ -58,7 +49,6 @@ def test_prepare_with_scopes_creates_instructions(temp_studio_root):
 
 
 def test_prepare_without_scopes_works(temp_studio_root):
-    """Test that prepare without scopes still works (backward compatibility)."""
     (temp_studio_root / ".studio" / "scopes.toml").unlink()
 
     run_id = run_phase.prepare_run(make_prepare_args(phase="market", no_scopes=False))
@@ -71,7 +61,6 @@ def test_prepare_without_scopes_works(temp_studio_root):
 
 
 def test_prepare_with_no_scopes_flag(temp_studio_root):
-    """Test that --no-scopes flag disables scopes even when config exists."""
     run_id = run_phase.prepare_run(make_prepare_args(phase="tech", no_scopes=True))
 
     instructions = (temp_studio_root / "output" / "tech" / run_id / "instructions.md").read_text()
@@ -79,7 +68,6 @@ def test_prepare_with_no_scopes_flag(temp_studio_root):
 
 
 def test_finalize_updates_index(temp_studio_root):
-    """Test that finalize updates output/index.md."""
     run_id = run_phase.prepare_run(make_prepare_args(phase="design", text="Design UI mockups"))
 
     run_dir = temp_studio_root / "output" / "design" / run_id
@@ -95,7 +83,6 @@ def test_finalize_updates_index(temp_studio_root):
 
 
 def test_rerun_detection(temp_studio_root):
-    """Test that rerun mode detects previous rejections."""
     run_id_1 = run_phase.prepare_run(make_prepare_args(phase="tech", text="Build auth system"))
     run_dir_1 = temp_studio_root / "output" / "tech" / run_id_1
 
@@ -107,16 +94,14 @@ def test_rerun_detection(temp_studio_root):
 
     record_fixture_roles(run_dir_1)
     run_phase.finalize_run(make_finalize_args(phase="tech", run_id=run_id_1, verdict="REJECTED"))
-    time.sleep(1)  # avoid timestamp collision
+    time.sleep(1)
 
     run_id_2 = run_phase.prepare_run(make_prepare_args(phase="tech", text="Build auth system (revised)"))
 
-    # Rerun context should be injected when previous run was rejected
     assert (temp_studio_root / "output" / "tech" / run_id_2 / "instructions.md").exists()
 
 
 def test_scopes_and_rerun_together(temp_studio_root):
-    """Test that scopes and rerun work together correctly."""
     run_id_1 = run_phase.prepare_run(make_prepare_args(phase="tech", no_scopes=False, max_iterations=6))
     run_dir_1 = temp_studio_root / "output" / "tech" / run_id_1
 
@@ -135,7 +120,6 @@ def test_scopes_and_rerun_together(temp_studio_root):
 
 
 def test_full_workflow_prepare_finalize(temp_studio_root):
-    """Test complete workflow: prepare → work → finalize."""
     run_id = run_phase.prepare_run(make_prepare_args(phase="tech", text="Build API"))
     run_dir = temp_studio_root / "output" / "tech" / run_id
 

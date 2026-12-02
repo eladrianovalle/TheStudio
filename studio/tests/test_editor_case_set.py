@@ -1,5 +1,3 @@
-"""Check the tracked editor benchmark recipes without building any historical trees."""
-
 import json
 import re
 from collections import Counter, defaultdict

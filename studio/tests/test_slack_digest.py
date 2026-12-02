@@ -1,4 +1,3 @@
-"""Tests for the Slack/n8n run-digest integration."""
 from __future__ import annotations
 
 import io
@@ -10,12 +9,8 @@ import pytest
 from integrations import slack_digest as sd
 
 
-# --------------------------------------------------------------------------- #
-# Fixtures
-# --------------------------------------------------------------------------- #
 @pytest.fixture
 def run_dir(tmp_path):
-    """A run directory with a finalized run.json and summary.md."""
     d = tmp_path / "run_design_20260625_1430"
     d.mkdir()
     (d / "run.json").write_text(
@@ -37,8 +32,6 @@ def run_dir(tmp_path):
 
 
 class _FakeResp:
-    """Minimal context-manager stand-in for urllib's response."""
-
     def __init__(self, status, body=b"ok"):
         self.status = status
         self._body = body
@@ -53,9 +46,6 @@ class _FakeResp:
         return self._body
 
 
-# --------------------------------------------------------------------------- #
-# Config loading
-# --------------------------------------------------------------------------- #
 def test_load_config_absent_returns_empty(tmp_path):
     assert sd.load_integrations_config(tmp_path) == {}
 
@@ -86,24 +76,19 @@ def test_resolve_secret_reads_env(monkeypatch):
 
 
 def test_resolve_secret_no_literal_fallback(monkeypatch):
-    # A literal URL in config must NOT be honored — secrets are env-only.
     monkeypatch.delenv("MY_HOOK", raising=False)
     cfg = {"webhook_url_env": "MY_HOOK", "webhook_url": "https://hooks.slack.com/services/leaked"}
     assert sd._resolve_secret(cfg, "webhook_url") is None
 
 
 def test_resolve_secret_no_env_key(monkeypatch):
-    # Without the *_env indirection there is no secret to resolve.
     assert sd._resolve_secret({"webhook_url": "literal"}, "webhook_url") is None
 
 
-# --------------------------------------------------------------------------- #
-# Payload builders
-# --------------------------------------------------------------------------- #
 def test_build_slack_blocks_shape():
     meta = {"phase": "design", "run_id": "r1", "status": "COMPLETED", "verdict": "APPROVED"}
     payload = sd.build_slack_blocks(meta)
-    assert payload["text"]  # required fallback present
+    assert payload["text"]
     types = [b["type"] for b in payload["blocks"]]
     assert types == ["header", "section", "divider", "context"]
     field_text = " ".join(f["text"] for f in payload["blocks"][1]["fields"])
@@ -114,7 +99,6 @@ def test_build_slack_blocks_includes_body_and_doc():
     meta = {"phase": "design", "run_id": "r1", "status": "COMPLETED", "verdict": "APPROVED"}
     payload = sd.build_slack_blocks(meta, "# Heading\n- a bullet", "/runs/r1/summary.md")
     types = [b["type"] for b in payload["blocks"]]
-    # header, fields, divider, body, doc pointer, divider, context
     assert types == ["header", "section", "divider", "section", "section", "divider", "context"]
     body = payload["blocks"][3]["text"]["text"]
     assert "*Heading*" in body and "• a bullet" in body
@@ -153,9 +137,6 @@ def test_build_n8n_payload_is_flat():
     assert len(payload["summary_text"]) <= sd._SUMMARY_MAX_CHARS
 
 
-# --------------------------------------------------------------------------- #
-# Transport (urllib mocked)
-# --------------------------------------------------------------------------- #
 def test_post_json_success(monkeypatch):
     monkeypatch.setattr(sd.urllib.request, "urlopen", lambda *a, **k: _FakeResp(200, b"ok"))
     ok, detail = sd.post_json("http://x", {"a": 1})
@@ -197,9 +178,6 @@ def test_post_json_retries_on_429(monkeypatch):
     assert ok is True and calls["n"] == 2
 
 
-# --------------------------------------------------------------------------- #
-# Orchestration
-# --------------------------------------------------------------------------- #
 def test_notify_run_no_targets(run_dir):
     results = sd.notify_run(run_dir, {})
     assert results == ["no targets enabled (see .studio/integrations.toml)"]
@@ -247,7 +225,6 @@ def test_notify_run_posts_to_enabled_targets(run_dir, monkeypatch):
     assert all("ok" in r for r in results)
     urls = [u for u, _, _ in sent]
     assert "http://slack" in urls and "http://n8n" in urls
-    # n8n auth header is forwarded (urllib title-cases header names)
     n8n_headers = next(h for u, h, _ in sent if u == "http://n8n")
     assert n8n_headers.get("X-api-key") == "sekret"
 

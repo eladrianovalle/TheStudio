@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""
-Configuration for the implementation writer/editor loop.
-
-Mirrors the ScopeConfig / load_scopes_config() pattern in scopes.py: a dataclass
-for the shipped config tables plus a loader with the tomllib/tomli fallback and a
-resolution chain (explicit path → .studio/ override → shipped default → defaults).
-The [gate] table is the exception: its commands come from the repo's own config file and
-from nowhere else — a key that file leaves out is empty, not a guess — and load_loop_config
-refuses rather than falling back when nothing supplies a runnable test command. Detection
-(STACK_MARKERS → resolve_profile) survives here as the setup wizard's opening guess; the
-loader does not call it.
-
-See studio/docs/IMPLEMENTATION_LOOP_SPEC.md §4 for the table shape.
-"""
 from __future__ import annotations
 
 from config_loading import tomllib
@@ -40,46 +26,27 @@ VALID_MANDATES = {"contrarian", "off"}
 
 VALID_READ_SCOPES = {"touched", "touched+importers"}
 
-# The static-check tool NAMES Studio itself once documented and once wrote into config files,
-# each with the command that replaces it. static_checks now holds commands, so one of these
-# left behind would run nothing while the loop reported a clean check — the loader refuses it
-# by name instead. Only these three: Studio owes a migration for values it authored, and
-# refusing anything that merely *looks* like a name would reject someone's one-word script.
 LEGACY_STATIC_CHECK_COMMANDS = {
     "ruff": "ruff check {paths}",
     "eslint": "npx eslint {paths}",
     "mypy": "mypy {paths}",
 }
 
-# The four ways a --work-dir can be unusable. /forge prints the one it hit, so a
-# refused run says what is actually wrong instead of just "bad path".
 WORK_DIR_MISSING = "missing"
 WORK_DIR_NOT_A_WORKTREE = "not-a-worktree"
 WORK_DIR_DIFFERENT_REPO = "different-repo"
 WORK_DIR_UNQUOTABLE = "unquotable"
 
-# The three ways the tree a run is about to commit to can be unsafe. /forge prints the
-# one it hit, as it does for a refused --work-dir.
 BRANCH_PROTECTED = "protected-branch"
 BRANCH_WRONG = "wrong-branch"
 BRANCH_DIRTY_TREE = "dirty-tree"
 
-# A unit's commits belong on a branch a pull request can carry, never on these.
 _PROTECTED_BRANCHES = ("main", "master")
 
-# How many uncommitted paths a dirty-tree refusal lists before it only counts the rest.
 _DIRTY_PATHS_SHOWN = 10
 
-# The characters a --work-dir is allowed to contain. The path is interpolated into
-# `git -C "<path>"` inside instruction text an agent then runs, so anything that
-# survives into that string can change what runs. Listing what is accepted rather
-# than what is banned means a character nobody thought of is refused by default
-# instead of waved through.
 _ALLOWED = set(string.ascii_letters + string.digits + "/._- ~")
 
-# Why a particular character is dangerous. This only ever explains a refusal —
-# _ALLOWED alone decides one, and it already excludes every key here. Two lists
-# that could each refuse a path would be two lists that could drift apart.
 _KNOWN_BAD = {
     '"': "ends the quoted string early",
     "\\": "a trailing one escapes the closing quote",
@@ -87,40 +54,23 @@ _KNOWN_BAD = {
     "$": "expands as a variable",
 }
 
-# Characters with no printable form, so the message can still point at where they are.
 _INVISIBLE = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
-# Spelled out rather than derived from _ALLOWED: a space has nothing to print, and a
-# joined list of punctuation reads as line noise. test_impl_loop.py checks that this
-# sentence and _ALLOWED still describe the same set.
 _ALLOWED_SUMMARY = "letters, digits, and any of / . _ - ~ or a space"
 
 
 class WorkDirError(ValueError):
-    """A --work-dir the loop must refuse before any agent spawns."""
+    pass
 
 
 class BranchError(ValueError):
-    """A working tree the loop must refuse to commit to before any agent spawns."""
+    pass
 
 
 class LoopConfigError(ValueError):
-    """A resolved loop config the loop cannot run, raised with what to do about it."""
+    pass
 
 
-# Marker files that identify a stack, looked for at the repository root only. A pattern
-# holding a `*` is globbed; every other pattern is an exact path test.
-#
-# `rust` is recognised but unserved: Studio ships no gate commands for it, which is how
-# the wizard says "I know what this is and still have no command for it" instead of
-# guessing. It is load-bearing. Without the row, a Rust game whose package.json only
-# describes CI tooling matches node alone and gets handed `npm test`, which passes while
-# testing none of the game — a wrong-reason *pass*, worse than the wrong-reason failure
-# this detection removes. There is no `go` row because no repo here is Go; it is one line
-# to add the day one appears.
-#
-# Deliberately NOT shared with the three suggest_*_from_stack ladders in setup.py: those
-# have to return a best guess, this one has to refuse. Same markers, opposite policy.
 STACK_MARKERS: list[tuple[str, tuple[str, ...]]] = [
     ("unity", ("ProjectSettings/ProjectVersion.txt", "*.csproj")),
     ("rust", ("Cargo.toml",)),
@@ -131,19 +81,6 @@ STACK_MARKERS: list[tuple[str, tuple[str, ...]]] = [
 
 @dataclass(frozen=True)
 class StackProfile:
-    """The gate commands Studio can offer a repository, and what it found there.
-
-    ``stacks`` holds every stack whose markers are present. None of them means nothing
-    was recognised, and two or more means the repository is ambiguous; both carry no
-    commands and both are refusals. A single stack whose ``test_command`` is None is the
-    third no-command case — recognised, but Studio has nothing honest to run (Unity,
-    Rust, a Node package declaring no test script). That is a valid result, not an error:
-    the wizard writes a blank template from it and the person filling that template in
-    supplies the command.
-
-    ``static_checks`` is a tuple rather than a list because PROFILES is module-level
-    shared state, and ``frozen=True`` would not stop a caller mutating a list in place.
-    """
     stacks: tuple[str, ...] = ()
     test_command: str | None = None
     static_checks: tuple[str, ...] = ()
@@ -152,20 +89,13 @@ class StackProfile:
     mutation_note: str = ""
 
 
-# The gate commands for each stack whose answer is the same in every repository. Node and
-# Python are missing on purpose: what each can offer depends on what the repository itself
-# declares, so _node_profile and _python_profile work them out per repo.
 PROFILES: dict[str, StackProfile] = {
-    # Recognised, deliberately unserved. A Unity test run needs a wrapper that reads the
-    # result file (the editor reports success even when it discovered no tests at all),
-    # and no Rust profile is shipped, so both fall through to the refusal.
     "unity": StackProfile(stacks=("unity",)),
     "rust": StackProfile(stacks=("rust",)),
 }
 
 
 def _first_marker(root: Path, patterns: tuple[str, ...]) -> str | None:
-    """The first of ``patterns`` present at ``root``, named for the error message."""
     for pattern in patterns:
         if "*" in pattern:
             matches = sorted(match.name for match in root.glob(pattern))
@@ -177,7 +107,6 @@ def _first_marker(root: Path, patterns: tuple[str, ...]) -> str | None:
 
 
 def _matched_markers(root: Path) -> list[tuple[str, str]]:
-    """Every (stack, the marker file that gave it away) present at ``root``."""
     matched = []
     for stack, patterns in STACK_MARKERS:
         marker = _first_marker(root, patterns)
@@ -187,24 +116,10 @@ def _matched_markers(root: Path) -> list[tuple[str, str]]:
 
 
 def detect_stacks(root: Path) -> list[str]:
-    """Every stack whose markers are present at ``root``, in STACK_MARKERS order.
-
-    Every match, never just the first. Zero matches and two-or-more matches are both
-    refusals, with different messages, so STACK_MARKERS order survives only as the order
-    the ambiguity message lists things in — never as a tiebreak. Every ranking is wrong
-    for some real repository: rank package.json first and a Rust game with a CI-tooling
-    package.json gets a green gate over nothing; rank Cargo.toml first and a Node repo
-    vendoring a Rust crate is refused for the wrong reason.
-    """
     return [stack for stack, _ in _matched_markers(root)]
 
 
 def _read_package_json(root: Path) -> dict:
-    """``package.json`` as a dict, or empty when it is missing or unreadable.
-
-    A malformed package.json is not this loader's problem to report: it falls through to
-    "no test script", and the refusal that follows names the file to fix.
-    """
     try:
         with open(root / "package.json", "rb") as f:
             data = json.load(f)
@@ -214,17 +129,6 @@ def _read_package_json(root: Path) -> dict:
 
 
 def _node_profile(root: Path) -> StackProfile:
-    """Node's gate commands, read out of the repository's own package.json.
-
-    ``npm test`` is offered only when a ``test`` script is declared: without one it exits
-    with *"missing script: test"*, which is exactly the wrong-reason failure this
-    detection exists to remove.
-
-    The lint command comes from the two signs a repo can show, told apart because they
-    need different commands: a ``lint`` script is run through npm, while eslint sitting in
-    devDependencies with no script is run directly. Neither means no static check, which
-    is the honest answer for a package that declares neither.
-    """
     package = _read_package_json(root)
     scripts = package.get("scripts")
     dev_dependencies = package.get("devDependencies")
@@ -234,16 +138,10 @@ def _node_profile(root: Path) -> StackProfile:
         dev_dependencies = {}
 
     has_test_script = bool(str(scripts.get("test", "")).strip())
-    # The same .strip() the test script gets, and for a sharper reason now that the script
-    # IS the command: `"lint": ""` runs nothing, exits 0, and would report a clean static
-    # check. A blank script is no script.
     lint_script = str(scripts.get("lint", "")).strip()
     has_eslint_dependency = "eslint" in dev_dependencies
 
     if lint_script:
-        # Deliberately no {paths}: `npm run lint -- src/foo.js` appends to a script that
-        # usually already names its own target (`eslint .`), which widens the run rather
-        # than narrowing it. Do not "fix" this by adding `-- {paths}`.
         static_checks: tuple[str, ...] = ("npm run lint",)
     elif has_eslint_dependency:
         static_checks = ("npx eslint {paths}",)
@@ -258,19 +156,6 @@ def _node_profile(root: Path) -> StackProfile:
 
 
 def _is_set(value: object) -> bool:
-    """Is this a `paths_to_mutate` value mutmut could actually act on?
-
-    An empty string, an empty list, and a list of blanks all say the same thing as saying
-    nothing: they leave mutmut guessing. The two config formats reach this from different
-    directions — TOML gives a list or a string, an INI file gives a string — so the emptiness
-    test lives in one place rather than being spelled twice and drifting.
-
-    Anything that is neither a string nor a list of them is **not** configuration. TOML will
-    happily hand back ``paths_to_mutate = {}``, ``0`` or ``true``, and none of those name a
-    path mutmut could mutate. The rest of this probe treats "unclear" as "not configured" —
-    an unreadable file, a section with no value — and this is the same rule: a gate switches
-    on for an answer, never for the absence of a clear no.
-    """
     if isinstance(value, str):
         return bool(value.strip())
     if isinstance(value, (list, tuple)):
@@ -279,38 +164,14 @@ def _is_set(value: object) -> bool:
 
 
 def _mutmut_paths_are_set(root: Path) -> bool:
-    """Has this repository told mutmut what to mutate?
-
-    The question is not whether mutmut is mentioned somewhere. It is whether
-    ``paths_to_mutate`` is set, because that is the single setting that decides whether
-    ``mutmut run`` mutates this repository's code or goes looking for a ``src/`` directory
-    that may not exist.
-
-    Both files are parsed, never searched for a substring. ``[mutmut]`` appears inside a
-    comment, a docstring, or a line somebody commented out while debugging, and none of
-    those mean the tool is configured — a gate should not switch on over text nobody
-    intended as configuration.
-
-    A ``mutmut_config.py`` is deliberately not a signal. It is mutmut's hook file, holding
-    ``pre_mutation`` and ``post_mutation``, and it sets no paths: a repository can have one
-    and still be a repository where ``mutmut run`` finds nothing to mutate.
-    """
     setup_cfg = root / "setup.cfg"
     if setup_cfg.is_file():
-        # Raw, so a `%` in a path is a `%`. The interpolating parser expands values at
-        # `get()` and raises on a lone `%` — `paths_to_mutate=src/%s` is enough — and that
-        # call would be outside the try below. A gate probe must not be able to crash the
-        # wizard over a character in somebody's path.
         parser = configparser.RawConfigParser()
         try:
             parser.read(setup_cfg, encoding="utf-8")
         except (configparser.Error, OSError, UnicodeDecodeError):
-            pass  # Unreadable is not configured: never switch the gate on from a guess.
+            pass
         else:
-            # An empty value tells mutmut nothing, so it is not configuration. Read the
-            # value rather than asking whether the key exists: `has_option` is true for a
-            # bare `paths_to_mutate=`, which would switch the gate on over a setting
-            # somebody started and did not finish.
             if _is_set(parser.get("mutmut", "paths_to_mutate", fallback="")):
                 return True
 
@@ -330,17 +191,6 @@ def _mutmut_paths_are_set(root: Path) -> bool:
 
 
 def _python_profile(root: Path) -> StackProfile:
-    """Python's gate commands, with the mutation gate decided by this repository.
-
-    ``pytest -q`` and ``ruff check`` mean the same thing everywhere. ``mutmut run`` does
-    not: it needs the repository to say what to mutate. So the gate is offered only to a
-    repo that has said, and every other repo gets it switched off with a note saying what
-    to add — rather than a gate that fails on the first unit for a reason that has nothing
-    to do with the code being built.
-
-    ``mutation_command`` is written either way, so turning the gate on later is a one-word
-    edit rather than a lookup.
-    """
     if _mutmut_paths_are_set(root):
         return StackProfile(
             stacks=("python",),
@@ -366,13 +216,6 @@ def _python_profile(root: Path) -> StackProfile:
 
 
 def resolve_profile(root: Path) -> StackProfile:
-    """The gate commands Studio would offer the repository at ``root``.
-
-    The setup wizard's opening guess, and nothing else: ``load_loop_config`` does not
-    call this, because a repository's own config file is the only thing that decides how
-    /forge gates it. A profile whose test_command is None is a valid result meaning
-    "recognised, no command known" — the wizard writes a blank template for it.
-    """
     stacks = tuple(detect_stacks(root))
     if len(stacks) != 1:
         return StackProfile(stacks=stacks)
@@ -384,15 +227,10 @@ def resolve_profile(root: Path) -> StackProfile:
 
 
 def _detected_line(profile: StackProfile, root: Path) -> str:
-    """The one line of the wizard's template that says what was found here, and why it is
-    no help. Written into the file someone is about to edit; the loader's refusal no
-    longer mentions detection at all."""
     markers = dict(_matched_markers(root))
     named = [f"{stack} ({markers[stack]})" for stack in profile.stacks]
 
     if not named:
-        # Deliberately no list of the stacks Studio knows: the table recognises more of
-        # them than it serves, so naming a few while recognising more reads as a lie.
         return "nothing — no marker file Studio recognises is present here."
 
     if len(named) > 1:
@@ -430,21 +268,6 @@ def _with_fix(message: str, fix: str) -> str:
 
 
 def _no_test_command_message(config_path: Path) -> str:
-    """Why the loop is refusing to start, and the exact lines that fix it.
-
-    Five repositories in ten reach this message rather than a filled-in gate, so it is
-    not an edge case — it is this feature's main interface. It never offers a value that
-    skips the gate: the only command that would satisfy such a value is one that does
-    nothing, which reopens the hole the refusal closes.
-
-    The two wordings are chosen by whether ``config_path`` is *there*, and never by which
-    branch of the resolution chain handed it over. A file passed in explicitly with a
-    blank key is a blank key, not a missing file, and telling its owner the path does not
-    exist sends them looking for something they are already holding.
-
-    It says nothing about what was detected, because by the time anyone reads this nothing
-    has been: the file is the only thing that decides how a repo is gated.
-    """
     if config_path.exists():
         found = "the file is there, but gate.test_command in it is blank or missing."
         fix = [
@@ -483,7 +306,6 @@ def _no_test_command_message(config_path: Path) -> str:
 
 
 def _no_mutation_command_message(config_path: Path) -> str:
-    """The other way a gate can be unrunnable: the check is on and has nothing to run."""
     return "\n".join([
         "gate.require_mutation_check is on, but gate.mutation_command is empty.",
         "",
@@ -501,13 +323,6 @@ def _no_mutation_command_message(config_path: Path) -> str:
 
 
 def _bare_static_check_name_message(entry: str, config_path: Path) -> str:
-    """Why a leftover tool name is refused, and the exact line that replaces it.
-
-    Studio itself planted these: `/studio-setup` in a Python repo wrote
-    ``static_checks = ["ruff"]`` and never overwrites what it wrote, so a config file out
-    there says a name where the loop now expects a command. Refusing beats auto-upgrading —
-    an auto-upgrade leaves the file saying one thing while the loop runs another.
-    """
     replacement = LEGACY_STATIC_CHECK_COMMANDS[entry.strip()]
     return _with_fix("\n".join([
         f'gate.static_checks holds "{entry}", which is a tool name and not a command to run.',
@@ -528,22 +343,6 @@ def _bare_static_check_name_message(entry: str, config_path: Path) -> str:
 
 
 def _require_gate_commands(config: LoopConfig, config_path: Path) -> None:
-    """Refuse a resolved config whose gate the loop cannot actually run.
-
-    ``config_path`` is the file that decides this repo's gate, and every refusal here
-    names it — so it is passed in rather than worked out again, and it is the same path
-    whether that file exists or not.
-
-    Deliberately not a branch in ``LoopConfig.__post_init__``: that checks types, while
-    this asks whether a resolved config is *runnable*, which needs to know which file
-    should have supplied the command to explain itself. An empty string passes
-    __post_init__ today and would flow all the way to the writer, which is told to run the
-    command and then believed when it reports the result.
-
-    ``static_checks`` holds the commands the loop runs. An empty list is still not a
-    refusal — it means "skip the static check" — and any command is taken as written. The
-    one refusal is a leftover bare tool name, which would run nothing at all.
-    """
     if not config.test_command.strip():
         raise LoopConfigError(_no_test_command_message(config_path))
     if config.require_mutation_check and not config.mutation_command.strip():
@@ -555,28 +354,12 @@ def _require_gate_commands(config: LoopConfig, config_path: Path) -> None:
 
 @dataclass
 class LoopConfig:
-    """Configuration for the implementation writer/editor loop.
-
-    The [loop] and [editor] defaults are the shipped defaults from the spec §4. The
-    [gate] fields have no such defaults, and that is the point: a repository's own config
-    file is the only thing that says how /forge gates it, so a key that file leaves out
-    has to arrive here as nothing rather than as Python's idea of a reasonable command.
-    Give them literals again — ``"pytest -q"``, ``"mutmut run"`` — and a repo whose file
-    sets only ``test_command`` quietly starts being told to run tools it does not have.
-
-    ``test_command`` has no default at all, so ``LoopConfig()`` is a TypeError rather than
-    a config that gates on nothing. A gate with no command is a real state, reached by
-    writing ``test_command=""``; it is never reached by leaving the argument off.
-    """
-    # [gate]
     test_command: str
     static_checks: List[str] = field(default_factory=list)
     require_mutation_check: bool = False
     mutation_command: str = ""
     observe_command: str = ""
-    # [loop]
     deliver_on_gate_fail: bool = True
-    # [editor]
     mandate: str = "contrarian"
     read_scope: str = "touched+importers"
     output_budget: int = 400
@@ -613,21 +396,10 @@ class LoopConfig:
 
     @property
     def editor_enabled(self) -> bool:
-        """Whether the editor pass runs (mandate other than 'off')."""
         return self.mandate != "off"
 
 
 def project_artifact_root(studio_root: Path) -> Path:
-    """The consuming repo root where project-local config lives.
-
-    Public because ``setup.py`` asks it where ``/forge`` will look: one function, two
-    callers, so the wizard cannot write a file the loader never reads.
-
-    Mirrors run_phase.get_artifact_root's installed-layout detection WITHOUT importing
-    run_phase (impl_loop ships standalone to .studio/source/): honor STUDIO_ARTIFACT_ROOT,
-    else map an installed snapshot ``<repo>/.studio/source`` to ``<repo>``, else fall back
-    to the source root itself (the Studio source repo, where they coincide).
-    """
     env = os.environ.get("STUDIO_ARTIFACT_ROOT")
     if env:
         return Path(env).expanduser().resolve()
@@ -637,18 +409,6 @@ def project_artifact_root(studio_root: Path) -> Path:
 
 
 def project_config_root(repo_root: Path) -> Path:
-    """Where ``repo_root`` keeps its project-local Studio config.
-
-    ``project_artifact_root`` answers this for the Studio *this process is running from*.
-    ``setup.py`` needs the same answer about a repo named by ``--target``, which may be a
-    different one entirely — so it asks here, naming the repo rather than inheriting ours.
-
-    A Studio source checkout keeps project-local config under ``studio/`` — beside the
-    ``integrations.toml`` already there — because in that layout the artifact root IS the
-    package directory, which is what ``run_phase.get_artifact_root`` returns for it too. Every
-    other repo keeps it at the root. Get this wrong in the source repo and the wizard writes a
-    file ``/forge`` never reads (issue #133).
-    """
     package = repo_root / "studio"
     if (package / "impl_loop.py").is_file():
         return package
@@ -656,13 +416,6 @@ def project_config_root(repo_root: Path) -> Path:
 
 
 def _resolve_config_path(path: Path | None, studio_root: Path) -> Path | None:
-    """Resolve the config path via the resolution chain.
-
-    explicit ``path`` → ``<artifact-root>/.studio/implementation_loop.toml`` (the project
-    override, which lives at the consuming repo root, NOT under the source snapshot) →
-    ``<studio-root>/config/implementation_loop.toml`` (the shipped default). Returns None
-    when nothing in the chain exists (caller refuses with ``LoopConfigError``).
-    """
     if path is not None:
         return Path(path)
     local = project_artifact_root(studio_root) / ".studio" / "implementation_loop.toml"
@@ -675,19 +428,6 @@ def _resolve_config_path(path: Path | None, studio_root: Path) -> Path | None:
 
 
 def _gate_config_path(path: Path | None, repo_root: Path) -> Path:
-    """The file that decides this repo's gate, which every gate refusal names.
-
-    The explicitly requested file when there is one, and otherwise the repo's own
-    ``.studio/implementation_loop.toml`` — named whether or not it is there, because
-    "there is no file at that path" is the useful half of the refusal for a repo that
-    has never written one.
-
-    The resolution chain must never land here on Studio's shipped
-    ``config/implementation_loop.toml``. That file carries no [gate] table at all, so it is
-    never what gates a repository, and sending someone to edit it would send them to a copy
-    the next update overwrites. Ask for it by name and the refusal does name it — you are
-    holding that file, and being told about a different one would be the confusing answer.
-    """
     if path is not None:
         return Path(path)
     return repo_root / ".studio" / "implementation_loop.toml"
@@ -698,40 +438,6 @@ def load_loop_config(
     studio_root: Path | None = None,
     test_command_fallback: str | None = None,
 ) -> LoopConfig:
-    """
-    Load loop configuration from TOML, mirroring load_scopes_config().
-
-    Resolution chain: explicit ``path`` → project override at
-    ``<artifact-root>/.studio/implementation_loop.toml`` (the consuming repo root, found
-    even when this module runs from an installed ``.studio/source`` snapshot) → shipped
-    ``<studio-root>/config/implementation_loop.toml``. An explicit ``path`` that does not
-    exist raises FileNotFoundError: a typo'd config path is an error rather than a silent
-    request for defaults.
-
-    **The gate commands come from that file and from nowhere else.** A [gate] key the file
-    leaves out is empty, not a guess: nothing is detected here, and no shipped default
-    fills the gap. When nothing supplies a test command this raises LoopConfigError rather
-    than returning a config the loop would fail on later for a reason that has nothing to
-    do with your code, and the refusal names the file it read.
-
-    All tables/keys are optional; unspecified [gate] keys resolve to empty, and
-    unspecified [loop]/[editor] keys to the LoopConfig defaults. See
-    config/implementation_loop.toml (the shipped default) and SPEC §4 for the canonical
-    table shape.
-
-    Args:
-        path: Explicit path to a .toml config. When None, the resolution chain runs.
-        studio_root: Base for the resolution chain (defaults to the studio package
-            dir). Exposed for testing.
-
-    Returns:
-        LoopConfig with the file's values, and nothing where it named nothing.
-
-    Raises:
-        FileNotFoundError: If an explicit ``path`` is given but does not exist.
-        LoopConfigError: If the resolved gate has no command to run.
-        ValueError: If the resolved file has invalid TOML or invalid field values.
-    """
     if path is not None and not Path(path).exists():
         raise FileNotFoundError(f"Loop config not found at explicit path: {path}")
 
@@ -756,8 +462,6 @@ def load_loop_config(
         if not isinstance(table, dict):
             raise ValueError(f"'{name}' must be a table/dict: {config_path}")
 
-    # An empty gate, kept only so the [loop] and [editor] fallbacks below read out of the
-    # dataclass rather than being written a second time here, where they could drift.
     defaults = LoopConfig(test_command="")
     test_command = gate.get("test_command", defaults.test_command)
     if test_command_fallback and isinstance(test_command, str) and not test_command.strip():
@@ -780,20 +484,6 @@ def load_loop_config(
 
 
 def _git_common_dir(directory: Path) -> str | None:
-    """The shared git directory of the repository ``directory`` belongs to.
-
-    Returns None when ``directory`` is not inside a git worktree at all, which is
-    how the caller tells "not a worktree" apart from "a worktree of some other repo".
-
-    Two details here are load-bearing, both verified against real git:
-
-    - ``--path-format=absolute``. Without it git answers with a path relative to
-      where it ran, so the main checkout reports a bare ``.git`` while a linked
-      worktree reports an absolute path, and the two never compare equal.
-    - ``--git-common-dir``, never ``--git-dir``. A linked worktree's own git dir is
-      ``<common>/worktrees/<name>``, so it differs from the main repo's by design.
-      The common dir is the one thing a worktree and its main repo share.
-    """
     result = subprocess.run(
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
         cwd=str(directory),
@@ -806,21 +496,10 @@ def _git_common_dir(directory: Path) -> str | None:
 
 
 def _show(character: str) -> str:
-    """The character as the user typed it, with the invisible ones spelled out.
-
-    ``repr()`` is no good here: it renders a backslash as ``'\\\\'`` and a newline as
-    ``'\\n'``, so a reader comparing the message against their own directory name sees
-    two characters where they typed one.
-    """
     return _INVISIBLE.get(character, character)
 
 
 def explain_unquotable_path(path_text: str) -> str | None:
-    """Say which characters of ``path_text`` are not accepted, or None if all are.
-
-    The message points at each offending character with a caret under the path,
-    then gives a reason for the ones ``_KNOWN_BAD`` can explain.
-    """
     if all(character in _ALLOWED for character in path_text):
         return None
 
@@ -839,7 +518,6 @@ def explain_unquotable_path(path_text: str) -> str | None:
         f"    {carets.rstrip()}",
     ]
 
-    # First-appearance order, so the reasons read in the same order as the carets.
     reported: list[str] = []
     for character in path_text:
         if character in _KNOWN_BAD and character not in reported:
@@ -856,24 +534,7 @@ def explain_unquotable_path(path_text: str) -> str | None:
 
 
 def validate_work_dir(work_dir: str | Path, main_repo: Path | None = None) -> Path:
-    """Check that ``work_dir`` is a git worktree of this repository.
-
-    Returns the resolved absolute path, which is what /forge pins the rest of the run
-    to. Raises WorkDirError naming which of the four failures it hit (``missing``,
-    ``not-a-worktree``, ``different-repo``, ``unquotable``) and the path it tried.
-
-    Validation has to live here in Python because the Workflow sandbox the loop runs
-    in has no filesystem or process access — it can only spawn agents and build
-    strings, so it cannot stat a path or ask git anything.
-
-    Args:
-        work_dir: The directory the agents are being told to work in.
-        main_repo: A directory inside the repository ``work_dir`` must belong to
-            (defaults to this module's own checkout). Exposed for testing.
-    """
     path = Path(work_dir).expanduser().resolve()
-    # Checked before is_dir on purpose: a directory with a hostile name can genuinely
-    # exist, and the point is to refuse it rather than confirm it is there.
     unquotable = explain_unquotable_path(str(path))
     if unquotable is not None:
         raise WorkDirError(_with_fix(
@@ -905,7 +566,6 @@ def validate_work_dir(work_dir: str | Path, main_repo: Path | None = None) -> Pa
 
 
 def _git_output(directory: Path, *arguments: str) -> str | None:
-    """What ``git <arguments>`` prints when run in ``directory``, or None if git refuses."""
     result = subprocess.run(
         ["git", *arguments],
         cwd=str(directory),
@@ -918,24 +578,6 @@ def _git_output(directory: Path, *arguments: str) -> str | None:
 
 
 def validate_branch(directory: str | Path, expected_branch: str) -> str:
-    """Check that ``directory`` is a clean checkout of ``expected_branch``.
-
-    /forge runs this as its last step before the loop starts, on the branch its plan
-    named. Returns the branch name. Raises BranchError naming which of three failures
-    it hit:
-
-    - ``protected-branch``: the plan names main or master. The loop commits, and a
-      unit's commits never go straight onto the main branch.
-    - ``wrong-branch``: the tree is on some other branch, or on none. Another session
-      can switch a shared checkout between the plan and the first commit, and the
-      writer commits to whatever branch it finds.
-    - ``dirty-tree``: something is uncommitted. The writer commits with ``git add -A``,
-      which would sweep it into the unit, and the loop undoes a bad edit with
-      ``git reset --hard``, which would delete it.
-
-    Like the work-dir check, this lives in Python because the Workflow sandbox the
-    loop runs in cannot ask git anything.
-    """
     path = Path(directory)
     if expected_branch in _PROTECTED_BRANCHES:
         raise BranchError(_with_fix(
@@ -962,8 +604,6 @@ def validate_branch(directory: str | Path, expected_branch: str) -> str:
 
     status = _git_output(path, "status", "--porcelain")
     if status is None:
-        # Git found the branch but can't say what is uncommitted (a corrupt index, a
-        # permissions problem). A tree nobody can vouch for is refused, not assumed clean.
         raise BranchError(_with_fix(
             f"branch {BRANCH_DIRTY_TREE}: `git status` failed in {path}, so there is no "
             "telling whether anything is uncommitted. Run `git status` there, fix what it "
@@ -993,14 +633,6 @@ def validate_branch(directory: str | Path, expected_branch: str) -> str:
 
 
 def runtime_knobs(config: LoopConfig) -> dict:
-    """Project a resolved LoopConfig onto the runtime knobs the JS workflow needs.
-
-    This is the consume side of load_loop_config(): the /forge command runs this
-    module as a script (``python .studio/source/impl_loop.py``, or
-    ``python studio/impl_loop.py`` in the Studio source repo), reads this dict, and
-    merges it into the workflow args. Only already-resolved config is exposed; no
-    new fields.
-    """
     return {
         "editor_enabled": config.editor_enabled,
         "test_command": config.test_command,
@@ -1169,7 +801,6 @@ def _read_record(path: Path) -> dict:
 
 @contextmanager
 def _record_lock(lock_path: Path, refusal: Exception):
-    # The same protocol as the portable host (forge_host.mjs): the lock is held while the file exists.
     try:
         descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError as error:
@@ -1486,30 +1117,6 @@ def _launch(args: argparse.Namespace) -> str:
 
 
 def _cli(argv: List[str]) -> str:
-    """Return the runtime-knobs JSON for the CLI.
-
-    The optional positional argument is an explicit config path for a non-standard
-    location. With no arg the normal resolution chain runs, which now finds the project
-    override at the consuming repo root (``<repo>/.studio/implementation_loop.toml``) on
-    its own, so callers no longer need to pass it explicitly just to honor an installed
-    repo's override.
-
-    ``--work-dir`` is checked here, before /forge invokes the workflow, so a bad path
-    stops the run before any agent spawns. When it is good, the emitted JSON carries a
-    ``work_dir`` key holding the resolved absolute path — that is the path /forge pins
-    the rest of the run to.
-
-    ``--branch`` is the last check before the loop starts: the tree the agents will
-    commit in (the work dir, or with none the directory this was run from) must be clean
-    and on that branch, and the branch must not be main. When it passes, the emitted
-    JSON carries a ``branch`` key. Without the flag nothing about the branch is checked,
-    so printing the knobs alone works from any tree.
-
-    Raises:
-        WorkDirError: If ``--work-dir`` is given and is not a worktree of this repo.
-        BranchError: If ``--branch`` is given and the tree is not a clean checkout of it.
-        LoopConfigError: If this repository's gate has no test command to run.
-    """
     return _launch(_parse_arguments(argv))
 
 

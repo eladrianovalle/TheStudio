@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""
-Question-surfacing mode for Studio runs.
-
-Pure function library: no side effects, no state, no I/O.
-Generates instruction templates that switch advocate/contrarian output
-from deliverable production to structured question surfacing.
-"""
 from __future__ import annotations
 
 import textwrap
@@ -16,22 +9,12 @@ QUESTION_MODE_HEADER = "<!-- output_type: questions -->"
 
 
 def is_question_mode(mode_str: str | None) -> bool:
-    """Return True if mode_str indicates question-surfacing mode."""
     if mode_str is None:
         return False
     return mode_str.strip().lower() == "questions"
 
 
 def generate_question_instructions(role_data: Dict) -> Tuple[str, str]:
-    """Generate advocate and contrarian instruction text for question mode.
-
-    Args:
-        role_data: Dict with keys: title, advocate_focus, contrarian_focus,
-                   deliverables (list of str), and optionally escalate_on.
-
-    Returns:
-        (advocate_instructions, contrarian_instructions) tuple of strings.
-    """
     title = role_data.get("title", "Role")
     advocate_focus = role_data.get("advocate_focus", "")
     contrarian_focus = role_data.get("contrarian_focus", "")
@@ -155,11 +138,6 @@ def generate_question_instructions(role_data: Dict) -> Tuple[str, str]:
 
 
 def generate_question_integrator_instructions() -> str:
-    """Generate integrator instructions for question mode.
-
-    The integrator consolidates questions across roles into a single
-    prioritised set. It does NOT produce a roadmap or plan.
-    """
     return textwrap.dedent("""\
         # Question-Mode Integrator
 
