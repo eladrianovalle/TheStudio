@@ -452,13 +452,14 @@ def test_a_queued_turn_ends_the_window_of_the_check_before_it():
 
 def test_help_names_every_place_a_window_ends():
     result = subprocess.run(
-        [sys.executable, str(Path(tally.__file__)), "--help"],
+        [sys.executable, tally.__file__, "--help"],
         capture_output=True,
         text=True,
         check=True,
     )
     help_text = " ".join(result.stdout.split())
 
+    assert result.stderr == ""
     assert "next real user prompt" in help_text
     assert "a queued turn" in help_text
     assert "next finish-check record in either the block or the context channel" in help_text

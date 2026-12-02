@@ -325,15 +325,16 @@ Whether that check buys anything is the question `specs/shipped-finish-check.md`
 asks: does the assistant go on to *do* something in the turn that follows, or
 just stop again? Nothing in Studio records the answer, but Claude Code does. Every
 transcript under `~/.claude/projects/<project>/<session>.jsonl` holds each
-check in one of two forms, followed by whatever the assistant did before its
-window ends. A window ends at the next real user prompt, at a queued turn, at the
-next finish-check record in either the block or the context channel, or at the
-end of the transcript:
+check in one of two forms:
 
 - a refused stop ("block"): a user record flagged `isMeta` whose text starts
   with the hook's own paragraph;
 - a context note ("context"): a `hook_additional_context` attachment from the
   Stop hook whose content list holds the FINISH-CHECK paragraph.
+
+The graded window ends at the next real user prompt, a queued turn, the next
+finish-check record in either the block or the context channel, or the end of
+the transcript.
 
 This script reads those transcripts and prints, for every check outside the
 Studio source repo, whether the following turn ran any tool and whether it ran
