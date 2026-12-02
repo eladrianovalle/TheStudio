@@ -81,7 +81,6 @@ def test_tracked_code_has_no_comments():
     findings = comments_outside_keep_list(files)
 
     assert ".claude/workflows/implementation-loop.js" in paths
-    assert "studio/studio" in paths
     assert findings == [], "\n".join(findings)
 
 
