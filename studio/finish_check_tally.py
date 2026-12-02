@@ -1,37 +1,4 @@
 #!/usr/bin/env python3
-"""Grade the finish-check hook from Claude Code's own transcripts.
-
-The hook (`finish_check.py`) checks the first stop of every turn: it used to
-refuse that stop, and now hands its paragraph back as additional context.
-Whether that check buys anything is the question `specs/shipped-finish-check.md`
-asks: does the assistant go on to *do* something in the turn that follows, or
-just stop again? Nothing in Studio records the answer, but Claude Code does. Every
-transcript under `~/.claude/projects/<project>/<session>.jsonl` holds each
-check in one of two forms, followed by whatever the assistant did before the
-next real prompt:
-
-- a refused stop ("block"): a user record flagged `isMeta` whose text starts
-  with the hook's own paragraph;
-- a context note ("context"): a `hook_additional_context` attachment from the
-  Stop hook whose content list holds the FINISH-CHECK paragraph.
-
-This script reads those transcripts and prints, for every check outside the
-Studio source repo, whether the following turn ran any tool and whether it ran
-one that changes something: an edit, a write, a commit, a push, a pull request.
-It then checks the spec's pass criterion over every window of 30 consecutive
-checks. It writes nothing anywhere.
-
-Two filters sit next to `--since`: `--channel block|context` keeps one form
-only (default: both), and `--min-final-chars N` keeps only checks whose final
-assistant message had at least N characters of text. The report names any
-active filter on the line after its first.
-
-Run it from the Studio source checkout, which it excludes from the count:
-
-    python studio/finish_check_tally.py --since 2026-09-29
-    python studio/finish_check_tally.py --since <date> --channel block --min-final-chars 600
-"""
-
 import argparse
 import collections
 import glob
@@ -349,7 +316,43 @@ def this_repo_root():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description="""Grade the finish-check hook from Claude Code's own transcripts.
+
+The hook (`finish_check.py`) checks the first stop of every turn: it used to
+refuse that stop, and now hands its paragraph back as additional context.
+Whether that check buys anything is the question `specs/shipped-finish-check.md`
+asks: does the assistant go on to *do* something in the turn that follows, or
+just stop again? Nothing in Studio records the answer, but Claude Code does. Every
+transcript under `~/.claude/projects/<project>/<session>.jsonl` holds each
+check in one of two forms, followed by whatever the assistant did before its
+window ends. A window ends at the next real user prompt, at a queued turn, at the
+next finish-check record in either the block or the context channel, or at the
+end of the transcript:
+
+- a refused stop ("block"): a user record flagged `isMeta` whose text starts
+  with the hook's own paragraph;
+- a context note ("context"): a `hook_additional_context` attachment from the
+  Stop hook whose content list holds the FINISH-CHECK paragraph.
+
+This script reads those transcripts and prints, for every check outside the
+Studio source repo, whether the following turn ran any tool and whether it ran
+one that changes something: an edit, a write, a commit, a push, a pull request.
+It then checks the spec's pass criterion over every window of 30 consecutive
+checks. It writes nothing anywhere.
+
+Two filters sit next to `--since`: `--channel block|context` keeps one form
+only (default: both), and `--min-final-chars N` keeps only checks whose final
+assistant message had at least N characters of text. The report names any
+active filter on the line after its first.
+
+Run it from the Studio source checkout, which it excludes from the count:
+
+    python studio/finish_check_tally.py --since 2026-09-29
+    python studio/finish_check_tally.py --since <date> --channel block --min-final-chars 600
+""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--since", default="0000-00-00", help="only blocks on or after this date (YYYY-MM-DD)")
     parser.add_argument(
         "--projects-dir",

@@ -397,7 +397,7 @@ class TestMutationGateTeeth:
     def test_editor_must_not_report_a_noisy_suite_as_clean(self):
         """Green with new warnings is a finding, not a pass."""
         src = self._loop_source()
-        editor = src[src.index("function editorPrompt") : src.index("// Orchestration")]
+        editor = src[src.index("function editorPrompt") : src.index("function wasLaunched")]
 
         assert "TEST OUTPUT PRISTINE" in editor
         assert "warnings" in editor

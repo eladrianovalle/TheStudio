@@ -6,6 +6,8 @@ Each transcript here is built from the record shapes Claude Code writes: a block
 """
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -446,6 +448,22 @@ def test_a_queued_turn_ends_the_window_of_the_check_before_it():
     assert len(graded) == 2
     assert graded[0]["delegated"] is True
     assert graded[0]["changed_something"] is False
+
+
+def test_help_names_every_place_a_window_ends():
+    result = subprocess.run(
+        [sys.executable, str(Path(tally.__file__)), "--help"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    help_text = " ".join(result.stdout.split())
+
+    assert "next real user prompt" in help_text
+    assert "a queued turn" in help_text
+    assert "next finish-check record in either the block or the context channel" in help_text
+    assert "end of the transcript" in help_text
+    assert "before the next real prompt" not in help_text
 
 
 def test_one_message_split_across_records_counts_its_tokens_once():

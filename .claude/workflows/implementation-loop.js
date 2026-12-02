@@ -1,4 +1,3 @@
-// Generated from studio/forge_loop.mjs by studio/generate_forge.py.
 export const meta = {
   name: 'implementation-loop',
   description: 'Studio Forge prompt definitions. Run /forge for the cross-provider writer/editor loop.',

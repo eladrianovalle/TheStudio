@@ -20,7 +20,7 @@ try:
     import tomllib  # Python 3.11+
 except ModuleNotFoundError:
     try:
-        import tomli as tomllib  # type: ignore[no-redefine]  # Python 3.10 fallback
+        import tomli as tomllib
     except ModuleNotFoundError:
         raise SystemExit(
             "Studio needs the 'tomli' package on Python 3.10. "
