@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync} from 'node:fs'
+import {chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync, existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {delimiter, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
@@ -225,6 +225,150 @@ exec git "$@"
     process.env.PATH = originalPath
   }
 })
+
+function wrapGit(script) {
+  const bin = mkdtempSync(join(tmpdir(), 'forge-git-'))
+  writeFileSync(join(bin, 'git'), '#!/bin/sh\nPATH=${PATH#*:}\n' + script + '\nexec git "$@"\n', {mode: 0o755})
+  const originalPath = process.env.PATH
+  process.env.PATH = bin + delimiter + originalPath
+  return () => { process.env.PATH = originalPath }
+}
+
+function writerReply(unit, changes, filesTouched = changes.map(change => change.path)) {
+  return {changes, handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha, files_touched: filesTouched}}
+}
+
+function writeHello({cwd, git}) {
+  writeFileSync(join(cwd, 'hello.txt'), 'pass')
+  return {path: 'hello.txt', blob: git('hash-object', 'hello.txt')}
+}
+
+function stashedHello({cwd, git, unit}, state) {
+  assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+  assert.equal(git('status', '--porcelain'), '')
+  assert.equal(existsSync(join(cwd, 'hello.txt')), false)
+  assert.match(git('stash', 'list'), new RegExp(state.attempt))
+  assert.equal(git('show', 'stash@{0}^3:hello.txt'), 'pass')
+}
+
+const writerRefusals = [
+  {refusal: 'a change missing from the handoff files_touched', stage: 'writer',
+    error: /^Changes absent from handoff\.files_touched; the writer's files are stashed as/,
+    reply: checkout => writerReply(checkout.unit, [writeHello(checkout)], ['elsewhere.txt']),
+    preserved: stashedHello},
+  {refusal: 'a change the role reports but never made', stage: 'writer',
+    error: /^Ambiguous edits; preserving checkout$/,
+    reply: checkout => writerReply(checkout.unit, [writeHello(checkout), {path: 'ghost.txt', blob: 'a'.repeat(40)}]),
+    preserved: ({cwd, git, unit}) => {
+      assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+      assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+      assert.equal(git('stash', 'list'), '')
+    }},
+  {refusal: 'a symlink', stage: 'writer',
+    error: /^Unsupported file type; preserving checkout$/,
+    reply: checkout => {
+      const hello = writeHello(checkout)
+      symlinkSync('hello.txt', join(checkout.cwd, 'link'))
+      return writerReply(checkout.unit, [hello, {path: 'link', blob: checkout.git('hash-object', 'link')}])
+    },
+    preserved: ({cwd, git, unit}) => {
+      assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+      assert.ok(lstatSync(join(cwd, 'link')).isSymbolicLink())
+      assert.equal(git('stash', 'list'), '')
+    }},
+  {refusal: 'a change of file mode', stage: 'writer',
+    error: /^Unverified file mode change; preserving checkout$/,
+    reply: checkout => {
+      chmodSync(join(checkout.cwd, '.gitignore'), 0o755)
+      const gitignore = {path: '.gitignore', blob: checkout.git('hash-object', '.gitignore')}
+      return writerReply(checkout.unit, [gitignore, writeHello(checkout)])
+    },
+    preserved: ({cwd, git, unit}) => {
+      assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+      assert.equal(statSync(join(cwd, '.gitignore')).mode & 0o777, 0o755)
+      assert.equal(git('stash', 'list'), '')
+    }},
+  {refusal: 'an index that changes between the comment check and the commit', stage: 'writer',
+    error: /^Content changed after comment verification$/,
+    arrange: () => wrapGit('if [ "$2" = write-tree ] && [ -z "$GIT_INDEX_FILE" ]; then\n' +
+      '  echo keep > unrelated\n  git add -- unrelated || exit 1\nfi'),
+    reply: checkout => writerReply(checkout.unit, [writeHello(checkout)]),
+    preserved: ({cwd, git, unit}) => {
+      assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+      assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+      assert.equal(readFileSync(join(cwd, 'unrelated'), 'utf8'), 'keep\n')
+    }},
+  {refusal: 'a branch switch right after the commit lands', stage: 'writer',
+    error: /^Unexpected commit$/,
+    arrange: () => wrapGit('if [ "$2" = update-ref ]; then\n  git "$@" || exit 1\n  exec git switch -q -c elsewhere\nfi'),
+    reply: checkout => writerReply(checkout.unit, [writeHello(checkout)]),
+    preserved: ({cwd, git, unit}) => {
+      assert.equal(git('branch', '--show-current'), 'elsewhere')
+      assert.equal(git('rev-parse', 'feature^'), unit.base_sha)
+      assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+    }},
+  {refusal: 'run records committed to the branch', stage: 'preflight',
+    error: /^Run records are tracked; refusing to overwrite them$/,
+    arrange: ({cwd, git, unit}) => {
+      const records = join(cwd, '.studio', 'output', 'impl_loop', 'demo')
+      mkdirSync(records, {recursive: true})
+      writeFileSync(join(records, 'impl--demo--writer.json'), '{"kept": true}\n')
+      git('add', '-f', '.studio')
+      git('commit', '-qm', 'track run records')
+      unit.base_sha = git('rev-parse', 'HEAD')
+      return () => {}
+    },
+    reply: () => assert.fail('unexpected dispatch'),
+    preserved: ({cwd, git, unit}) => {
+      assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+      assert.equal(git('status', '--porcelain'), '')
+      const record = join(cwd, '.studio', 'output', 'impl_loop', 'demo', 'impl--demo--writer.json')
+      assert.equal(readFileSync(record, 'utf8'), '{"kept": true}\n')
+    }},
+  {refusal: 'a role that never completed', stage: 'writer', execution: {completed: false},
+    error: /^Role did not complete; the writer's files are stashed as/,
+    reply: checkout => writerReply(checkout.unit, [writeHello(checkout)]),
+    preserved: stashedHello},
+  {refusal: 'a role served by another runtime', stage: 'writer', execution: {actual_runtime: 'claude'},
+    error: /^Role did not complete; the writer's files are stashed as/,
+    reply: checkout => writerReply(checkout.unit, [writeHello(checkout)]),
+    preserved: stashedHello},
+]
+
+for (const row of writerRefusals) {
+  test('the host refuses ' + row.refusal + ' and preserves the checkout', async () => {
+    const checkout = fixture()
+    const restore = row.arrange ? row.arrange(checkout) : () => {}
+    let state
+    try {
+      const adapter = async ({execution}) => {
+        Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true}, row.execution)
+        return row.reply(checkout)
+      }
+      state = await forge(checkout.unit, {codex: adapter, claude: adapter})
+    } finally {
+      restore()
+    }
+    assert.equal(state.failed_stage, row.stage)
+    assert.match(state.error, row.error)
+    assert.equal(state.roles.editor.status, 'skipped')
+    row.preserved(checkout, state)
+  })
+}
+
+for (const [label, replay] of [
+  ['no writer handoff', {}],
+  ['a writer handoff without writer_sha', {writer: {...writer}}],
+  ['a writer handoff whose writer_sha is not text', {writer: {...writer, writer_sha: 7}}],
+]) {
+  test('a replay with ' + label + ' is refused before Forge takes the worktree', async () => {
+    const {git, unit} = fixture()
+    await assert.rejects(forge(unit, {claude: () => assert.fail('unexpected dispatch')}, replay),
+      /^Error: Replayed writer handoff is missing its writer SHA$/)
+    assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+    assert.equal(existsSync(join(git('rev-parse', '--absolute-git-dir'), 'studio-forge.lock')), false)
+  })
+}
 
 for (const writerRuntime of ['codex', 'claude']) {
   for (const editorRuntime of ['codex', 'claude']) {

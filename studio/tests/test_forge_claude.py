@@ -87,28 +87,59 @@ def initialize(**fields):
                        {"value": "unused", "resolvedModel": SECRET}]}, **fields}}
 
 
-def test_correlates_provider_alias_and_role_turns(tmp_path):
-    default = "claude-sonnet-5-5"
-    fallback = "claude-opus-5-5"
-    reply = run(tmp_path, [
-        initialize(), {"type": "system", "subtype": "init", "model": "initial-only"},
-        assistant("other-session", session_id="other"), assistant("helper", parent_tool_use_id="tool"),
-        assistant("other-agent", agent_id="subagent"), assistant("partial", aborted=True),
-        assistant(default), {"type": "system", "subtype": "model_refusal_fallback",
-                             "original_model": default, "fallback_model": fallback},
-        assistant(fallback), result(modelUsage={SECRET: {"inputTokens": 1}}),
-    ], pin="sonnet")
+DEFAULT = "claude-sonnet-5-5"
+FALLBACK = "claude-opus-5-5"
+REFUSAL_FALLBACK = {"type": "system", "subtype": "model_refusal_fallback",
+                    "original_model": DEFAULT, "fallback_model": FALLBACK}
+
+
+@pytest.mark.parametrize("ignored", [
+    assistant("other-session", session_id="other"),
+    assistant("helper", parent_tool_use_id="tool"),
+    assistant("other-agent", agent_id="subagent"),
+    assistant("partial", aborted=True),
+], ids=["other session", "subagent tool call", "subagent", "aborted"])
+def test_an_assistant_event_outside_the_role_turn_is_not_observed(tmp_path, ignored):
+    reply = run(tmp_path, [ignored, assistant(DEFAULT), result()])
+    assert reply["result"] == ENVELOPE
+    assert reply["execution"]["observed_models"] == [DEFAULT]
+    assert reply["execution"]["reroutes"] == []
+
+
+@pytest.mark.parametrize(("events", "observed"), [
+    ([{"type": "system", "subtype": "init", "model": "initial-only"}, assistant(DEFAULT), REFUSAL_FALLBACK,
+      assistant(FALLBACK), result(modelUsage={SECRET: {"inputTokens": 1}})], [DEFAULT, FALLBACK]),
+    ([assistant(DEFAULT), REFUSAL_FALLBACK, result()], [DEFAULT]),
+    ([assistant(DEFAULT), assistant(FALLBACK), result()], [DEFAULT, FALLBACK]),
+], ids=["announced and served", "announced only", "served only"])
+def test_a_model_change_within_the_role_turn_is_recorded_once_as_a_reroute(tmp_path, events, observed):
+    reply = run(tmp_path, events)
     assert reply["result"] == ENVELOPE
     execution = reply["execution"]
     assert execution == {"actual_runtime": "claude", "completed": True,
-                         "observed_models": [default, fallback],
-                         "reroutes": [{"from": default, "to": fallback}],
-                         "confirmed_aliases": [{"alias": "sonnet", "model": default}],
+                         "observed_models": observed,
+                         "reroutes": [{"from": DEFAULT, "to": FALLBACK}],
+                         "confirmed_aliases": [],
                          "refused_commands": [], "session_id": execution["session_id"]}
+
+
+def test_the_initialize_reply_confirms_the_requested_alias(tmp_path):
+    reply = run(tmp_path, [initialize(), assistant(DEFAULT), result()], pin="sonnet")
+    assert reply["result"] == ENVELOPE
+    execution = reply["execution"]
+    assert execution["confirmed_aliases"] == [{"alias": "sonnet", "model": DEFAULT}]
+    assert execution["observed_models"] == [DEFAULT]
     args = json.loads((tmp_path / "called.json").read_text())
     assert args[args.index("--session-id") + 1] == execution["session_id"]
     assert args[args.index("--model") + 1] == "sonnet"
     assert args[args.index("--setting-sources") + 1] == "project,local"
+
+
+def test_blank_lines_in_the_event_stream_are_skipped(tmp_path):
+    reply = run(tmp_path, ["", assistant(DEFAULT), "   ", result(), ""])
+    assert reply["result"] == ENVELOPE
+    assert reply["execution"]["completed"]
+    assert reply["execution"]["observed_models"] == [DEFAULT]
 
 
 def test_default_model_and_older_stream_can_complete_with_unknown_identity(tmp_path):
@@ -134,6 +165,12 @@ def test_uncorrelated_initialization_cannot_confirm_a_requested_alias(tmp_path):
     ([assistant("<synthetic>", error="authentication_failed"), result(is_error=True)], 1, "authenticat"),
     ([assistant("<synthetic>", error="rate_limit"), result(is_error=True)], 1, "limit"),
     ([result(structured_output=None)], 0, "handoff"),
+    ([result(structured_output={"handoff": [], "changes": []})], 0, "handoff"),
+    ([result(structured_output={"handoff": {}, "changes": {}})], 0, "handoff"),
+    ([result(structured_output={"changes": []})], 0, "handoff"),
+    ([result(structured_output={"handoff": None, "changes": []})], 0, "handoff"),
+    ([result(structured_output={"handoff": "text", "changes": []})], 0, "handoff"),
+    ([result(subtype="error_during_execution")], 0, "unsuccessful"),
     ([result(session_id="other")], 0, "result"),
     ([result(), result()], 0, "result"),
     ([SECRET], 0, "stream"),

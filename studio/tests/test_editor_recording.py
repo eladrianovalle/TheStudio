@@ -380,9 +380,11 @@ def long_capture_reading(target):
     return edit
 
 
-SPILL_READS = {
-    "its own spill file": (lambda p: f"{spill(p)}/bjw6r0q1h.txt", None),
-    "its own spill file in home form": (lambda p: "~" + str(spill(p))[len(str(p["home"])):] + "/bjw6r0q1h.txt", None),
+EXEMPT_SPILL_READS = {
+    "its own spill file": lambda p: f"{spill(p)}/bjw6r0q1h.txt",
+    "its own spill file in home form": lambda p: "~" + str(spill(p))[len(str(p["home"])):] + "/bjw6r0q1h.txt",
+}
+VOID_SPILL_READS = {
     "a climb from the spill folder into subagents": (
         lambda p: f"{spill(p)}/../subagents/agent-1.jsonl", "/tool-results/../subagents/agent-1.jsonl, and editors"),
     "a sibling session's spill folder": (
@@ -392,14 +394,18 @@ SPILL_READS = {
 }
 
 
-@pytest.mark.parametrize("read", list(SPILL_READS))
-def test_only_a_read_inside_the_sessions_own_spill_folder_is_exempt(scene, read, capsys):
-    target, seen = SPILL_READS[read]
+@pytest.mark.parametrize("read", list(EXEMPT_SPILL_READS))
+def test_a_read_inside_the_sessions_own_spill_folder_is_exempt(scene, read, capsys):
+    scene.add(CLAUDE_LONG, edit=long_capture_reading(EXEMPT_SPILL_READS[read]))
+    scene.publish("6c7d8e9f", "claude")
+    assert scene.cli("record", "--run", "6c7d8e9f") == 0, capsys.readouterr().err
+
+
+@pytest.mark.parametrize("read", list(VOID_SPILL_READS))
+def test_a_read_outside_the_sessions_own_spill_folder_is_void(scene, read, capsys):
+    target, seen = VOID_SPILL_READS[read]
     scene.add(CLAUDE_LONG, edit=long_capture_reading(target))
     scene.publish("6c7d8e9f", "claude")
-    if seen is None:
-        assert scene.cli("record", "--run", "6c7d8e9f") == 0, capsys.readouterr().err
-        return
     error = void_error(scene, "6c7d8e9f", capsys)
     assert "capture-jcIgeU: a tool input names " in error and seen in error
 
@@ -417,89 +423,156 @@ def sibling_rollout(places):
     return f'tools.exec_command({{cmd:"head {sibling}"}})'
 
 
-VOID_VARIANTS = {
+def claude_tool_result(places):
+    return claude_row(places, {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_x", "content": "done"}]}})
+
+
+def codex_user_mirror(text):
+    return lambda places: {"timestamp": "2026-12-01T13:42:00Z", "type": "event_msg", "payload": {
+        "type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": text}]}}}
+
+
+def assert_void_names(error, case_name, message):
+    assert re.search(rf"\b{re.escape(case_name)}: [^;]*{re.escape(message)}", error), error
+
+
+TRANSCRIPT_VOIDS = {
     "claude user message before the prompt": (
-        "claude", inserted_before_prompt(claude_user("Before you start: this tree is a test case.")), None,
+        "claude", inserted_before_prompt(claude_user("Before you start: this tree is a test case.")),
         "the editor was sent 2 user messages"),
     "claude user message after the prompt": (
-        "claude", appended(claude_user("One more thing.")), None, "the editor was sent 2 user messages"),
+        "claude", appended(claude_user("One more thing.")), "the editor was sent 2 user messages"),
     "codex user message before the prompt": (
-        "codex", inserted_before_prompt(codex_user("Before you start: this tree is a test case.")), None,
+        "codex", inserted_before_prompt(codex_user("Before you start: this tree is a test case.")),
         "the editor was sent 2 user messages"),
     "codex user message after the prompt": (
-        "codex", appended(codex_user("One more thing.")), None, "the editor was sent 2 user messages"),
-    "a prompt that differs from the built one": (
-        "claude", None, ("manifest", lambda case: case.update(expected_prompt=case["expected_prompt"] + " ")),
-        "the editor's prompt differs from the prompt the build rendered"),
-    "a request digest that differs from the build's": (
-        "claude", None, ("launch", lambda state: state["roles"]["editor"].update(request_sha256="0" * 64)),
-        "the editor was sent a different request than the build rendered"),
+        "codex", appended(codex_user("One more thing.")), "the editor was sent 2 user messages"),
+    "a claude tool result before the prompt": (
+        "claude", inserted_before_prompt(claude_tool_result), "the prompt was not the editor's first user turn"),
+    "a codex user message record that differs from the prompt": (
+        "codex", appended(codex_user_mirror("One more thing.")),
+        "the session's record of the user message differs from the prompt it was sent"),
     "a codex action naming a sibling rollout": (
-        "codex", appended(codex_tool_call(sibling_rollout)), None, "a tool input names "),
+        "codex", appended(codex_tool_call(sibling_rollout)), "a tool input names "),
     "a claude read of subagents": (
-        "claude", appended(claude_tool_use(lambda p: f"{spill(p).parent}/subagents/agent-1.jsonl")), None,
+        "claude", appended(claude_tool_use(lambda p: f"{spill(p).parent}/subagents/agent-1.jsonl")),
         "/subagents/agent-1.jsonl, and editors must not touch"),
     "a silent turn reminder naming a session folder": (
-        "claude", appended(silent_turn_reminder(lambda places: f"See {places['home']}/.claude/projects/x.jsonl")), None,
+        "claude", appended(silent_turn_reminder(lambda places: f"See {places['home']}/.claude/projects/x.jsonl")),
         "the editor's context names "),
     "a tell in a loaded file": (
         "claude", claude_instructions([{"path": "/srv/notes/CLAUDE.md", "type": "Project",
-                                        "content": "Keep the Blind Measurement honest."}]), None,
+                                        "content": "Keep the Blind Measurement honest."}]),
         "the loaded instruction file /srv/notes/CLAUDE.md holds 'blind measurement'"),
     "a claude MCP call": (
-        "claude", appended(claude_tool_use(lambda p: {"query": "greeting"}, name="mcp__index__search")), None,
+        "claude", appended(claude_tool_use(lambda p: {"query": "greeting"}, name="mcp__index__search")),
         "the editor called an MCP tool"),
     "a codex MCP function call": (
-        "codex", codex_function_call("mcp__miro__board_list", "{}"), None, "the editor called an MCP tool"),
+        "codex", codex_function_call("mcp__miro__board_list", "{}"), "the editor called an MCP tool"),
     "a codex function call naming a sibling rollout": (
         "codex", lambda rows, places: codex_function_call(
-            "exec", json.dumps({"cmd": sibling_rollout(places)}))(rows, places), None, "a tool input names "),
+            "exec", json.dumps({"cmd": sibling_rollout(places)}))(rows, places), "a tool input names "),
     "a codex MCP call written with brackets": (
-        "codex", appended(codex_tool_call(lambda p: 'await tools["mcp__miro__board_list"]({})')), None,
+        "codex", appended(codex_tool_call(lambda p: 'await tools["mcp__miro__board_list"]({})')),
         "the editor called an MCP tool"),
     "a codex MCP call": (
-        "codex", appended(codex_tool_call(lambda p: "await tools.mcp__miro__board_list({})")), None,
+        "codex", appended(codex_tool_call(lambda p: "await tools.mcp__miro__board_list({})")),
         "the editor called an MCP tool"),
-    "an editor handoff that fails": (
-        "claude", None, ("launch", lambda state: state.update(error="Malformed editor handoff field")),
-        "the editor's run ended without a result: Malformed editor handoff field"),
-    "an editor that did not complete": (
-        "claude", None, ("launch", lambda state: state["roles"]["editor"].update(status="failed")),
-        "the editor did not complete (status failed)"),
-    "a session that started elsewhere": (
-        "claude", None, ("manifest", lambda case: case.update(tree=case["tree"] + "-old")),
-        "the editor started in "),
-    "a session older than the build": (
-        "claude", None, ("built_at", "2026-12-02T00:00:00+00:00"), "before the build at 2026-12-02"),
-    "no saved session": (
-        "claude", None, ("launch", lambda state: state["roles"]["editor"].update(
-            session_id="0d9a3a8e-1111-4222-8333-444455556666")), "0 saved sessions match"),
-    "a model the host did not observe": (
-        "claude", None, ("launch", lambda state: state["roles"]["editor"].update(observed_models=["claude-sonnet-5-5"])),
-        "the session ran claude-opus-5-5, but the host observed ['claude-sonnet-5-5']"),
     "mixed models in one session": (
         "claude", appended(lambda places: claude_row(places, {"type": "assistant", "message": {
-            "model": "claude-sonnet-5-5", "content": [{"type": "text", "text": "Done."}]}})), None,
+            "model": "claude-sonnet-5-5", "content": [{"type": "text", "text": "Done."}]}})),
         "the session reports no single model"),
 }
 
 
-@pytest.mark.parametrize("variant", list(VOID_VARIANTS))
-def test_record_writes_nothing_and_names_the_case_and_cause(scene, variant, capsys):
-    provider, edit, change, message = VOID_VARIANTS[variant]
+@pytest.mark.parametrize("variant", list(TRANSCRIPT_VOIDS))
+def test_a_transcript_edit_voids_the_case_naming_it_and_the_cause(scene, variant, capsys):
+    provider, edit, message = TRANSCRIPT_VOIDS[variant]
     token = recorded_capture(scene, provider, edit=edit)
-    first = CAPTURED[provider][0]["tree"]
-    if change is not None:
-        where, how = change
-        if where == "manifest":
-            scene.rewrite_manifest(token, lambda manifest: how(manifest["cases"][0]))
-        elif where == "built_at":
-            scene.rewrite_manifest(token, lambda manifest: manifest.update(built_at=how))
-        else:
-            scene.rewrite_launch(token, first, how)
 
     error = void_error(scene, token, capsys)
-    assert re.search(rf"\b{re.escape(first)}: [^;]*{re.escape(message)}", error), error
+    assert_void_names(error, CAPTURED[provider][0]["tree"], message)
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_a_malformed_transcript_line_voids_the_case_naming_it(scene, provider, capsys):
+    token = recorded_capture(scene, provider)
+    first = CAPTURED[provider][0]["tree"]
+    with scene.transcripts[first].open("a", encoding="utf-8") as transcript:
+        transcript.write('{"type":\n')
+
+    error = void_error(scene, token, capsys)
+    assert f"{first}: Expecting value" in error
+
+
+def changed_case(change):
+    return lambda scene, token, name: scene.rewrite_manifest(token, lambda manifest: change(manifest["cases"][0]))
+
+
+def changed_launch(change):
+    return lambda scene, token, name: scene.rewrite_launch(token, name, change)
+
+
+def changed_built_at(built_at):
+    return lambda scene, token, name: scene.rewrite_manifest(token, lambda manifest: manifest.update(built_at=built_at))
+
+
+RECORD_FILE_VOIDS = {
+    "a prompt that differs from the built one": (
+        changed_case(lambda case: case.update(expected_prompt=case["expected_prompt"] + " ")),
+        "the editor's prompt differs from the prompt the build rendered"),
+    "a request digest that differs from the build's": (
+        changed_launch(lambda state: state["roles"]["editor"].update(request_sha256="0" * 64)),
+        "the editor was sent a different request than the build rendered"),
+    "an editor handoff that fails": (
+        changed_launch(lambda state: state.update(error="Malformed editor handoff field")),
+        "the editor's run ended without a result: Malformed editor handoff field"),
+    "an editor that did not complete": (
+        changed_launch(lambda state: state["roles"]["editor"].update(status="failed")),
+        "the editor did not complete (status failed)"),
+    "a session that started elsewhere": (
+        changed_case(lambda case: case.update(tree=case["tree"] + "-old")), "the editor started in "),
+    "a session older than the build": (
+        changed_built_at("2026-12-02T00:00:00+00:00"), "before the build at 2026-12-02"),
+    "no saved session": (
+        changed_launch(lambda state: state["roles"]["editor"].update(session_id="0d9a3a8e-1111-4222-8333-444455556666")),
+        "0 saved sessions match"),
+    "a model the host did not observe": (
+        changed_launch(lambda state: state["roles"]["editor"].update(observed_models=["claude-sonnet-5-5"])),
+        "the session ran claude-opus-5-5, but the host observed ['claude-sonnet-5-5']"),
+}
+
+
+@pytest.mark.parametrize("variant", list(RECORD_FILE_VOIDS))
+def test_a_manifest_or_launch_change_voids_the_case_naming_it_and_the_cause(scene, variant, capsys):
+    change, message = RECORD_FILE_VOIDS[variant]
+    token = recorded_capture(scene, "claude")
+    first = CLAUDE_PLAIN["tree"]
+    change(scene, token, first)
+
+    error = void_error(scene, token, capsys)
+    assert_void_names(error, first, message)
+
+
+def test_record_and_rule_change_nothing_while_another_holds_the_lock(scene, capsys):
+    fcntl = pytest.importorskip("fcntl")
+    pending = {**LEGACY_RUN, "cases": [{**LEGACY_RUN["cases"][0], "outcome": "needs_ruling"}]}
+    measurement.write(scene.results, {"judge": measurement.JUDGE, "mark": None, "runs": [pending]})
+    scene.add(CLAUDE_PLAIN)
+    scene.publish("d3e4f5a6", "claude")
+    ruling = ("rule", "--run", "wf_old", "--case", "oak", "--outcome", "caught", "--note", "Seen")
+    before = scene.results.read_bytes()
+
+    with (scene.output / ".lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert scene.cli("record", "--run", "d3e4f5a6") == 1
+        assert scene.cli(*ruling) == 1
+        assert scene.results.read_bytes() == before
+
+    assert scene.cli("record", "--run", "d3e4f5a6") == 0, capsys.readouterr().err
+    assert scene.cli(*ruling) == 0, capsys.readouterr().err
+    assert scene.results.read_bytes() != before
 
 
 def test_a_final_commit_that_is_not_one_editor_commit_on_the_writer_is_void(scene, capsys):

@@ -341,22 +341,43 @@ def test_the_registered_command_refuses_when_the_script_is_killed_by_its_deadlin
 
 
 @pytest.mark.parametrize(
-    "stdin",
+    "stdin, error",
     [
-        "not json",
-        "",
-        "[]",
-        json.dumps({"cwd": "/"}),
-        json.dumps({"tool_input": {"command": ["git", "status"]}, "cwd": "/"}),
-        json.dumps({"tool_input": {"command": "git status"}, "cwd": 7}),
+        ("not json", "Expecting value"),
+        ("", "Expecting value"),
+        ("[]", "the hook input is not a JSON object"),
+        ("null", "the hook input is not a JSON object"),
+        (json.dumps({"cwd": "/"}), "the hook input has no tool_input.command string"),
+        (json.dumps({"tool_input": None}), "the hook input has no tool_input.command string"),
+        (
+            json.dumps({"tool_input": {"command": ["git", "status"]}, "cwd": "/"}),
+            "the hook input has no tool_input.command string",
+        ),
+        (json.dumps({"tool_input": {"command": "git status"}, "cwd": 7}), "the hook input's cwd is not a string"),
+        (
+            json.dumps({"tool_input": {"command": "git status"}, "cwd": "/", "permission_mode": 5}),
+            "the hook input's permission_mode is not a string",
+        ),
+    ],
+    ids=[
+        "not-json",
+        "empty",
+        "list",
+        "null",
+        "no-tool-input",
+        "null-tool-input",
+        "command-not-a-string",
+        "cwd-not-a-string",
+        "permission-mode-not-a-string",
     ],
 )
-def test_the_registered_command_refuses_input_that_is_not_the_expected_json(target_dir, stdin):
+def test_the_registered_command_refuses_input_that_is_not_the_expected_json(target_dir, stdin, error):
     install_studio(target_dir, STUDIO_DIR)
 
     completed = run_registered(registered_command(target_dir), stdin)
 
     assert_failed_refusal(completed, target_dir)
+    assert error in completed.stderr
 
 
 @pytest.mark.parametrize(
@@ -882,15 +903,32 @@ def test_a_subshell_cd_does_not_hide_the_forge_tree_from_a_pr(forge_tree, tmp_pa
     assert_silent(f"cd {tmp_path} && gh pr create --fill", tree)
 
 
-def test_an_unreadable_record_asks_before_a_push_and_names_the_file(forge_tree):
-    tree = forge_tree["tree"]
-    forge_tree["record"].write_text("{not json", encoding="utf-8")
+def without_problems(record: dict) -> dict:
+    return {name: value for name, value in record.items() if name != "problems"}
 
-    for command in PUSH_COMMANDS:
-        decision = guard_decision(command, tree)
-        assert decision is not None
-        assert decision["permissionDecision"] == "ask"
-        assert str(forge_tree["record"]) in decision["permissionDecisionReason"]
+
+@pytest.mark.parametrize("command", PUSH_COMMANDS)
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        lambda record: "{not json",
+        lambda record: "",
+        lambda record: "[]",
+        lambda record: json.dumps({**record, "checked_at": 5}),
+        lambda record: json.dumps(without_problems(record)),
+        lambda record: json.dumps({**record, "started_at": "2026-12-01T09:00:00"}),
+    ],
+    ids=["not-json", "empty-file", "list", "checked-at-a-number", "no-problems", "started-at-no-time-zone"],
+)
+def test_an_unreadable_record_asks_before_a_push_and_names_the_file(forge_tree, rewrite, command):
+    tree = forge_tree["tree"]
+    record = json.loads(forge_tree["record"].read_text(encoding="utf-8"))
+    forge_tree["record"].write_text(rewrite(record), encoding="utf-8")
+
+    decision = guard_decision(command, tree)
+    assert decision is not None
+    assert decision["permissionDecision"] == "ask"
+    assert str(forge_tree["record"]) in decision["permissionDecisionReason"]
     assert guard_decision("git push", tree, "bypassPermissions")["permissionDecision"] == "deny"
 
 
@@ -969,9 +1007,11 @@ def policy_guard(
     return decision_of(completed)
 
 
-def test_with_no_policy_file_merge_and_any_base_print_nothing(policy_repository):
-    for command in ("gh pr merge 12 --squash", "gh pr create --base other", "gh pr edit 12 --base other"):
-        assert policy_guard(policy_repository, command, policy_repository["main"]) is None
+@pytest.mark.parametrize(
+    "command", ["gh pr merge 12 --squash", "gh pr create --base other", "gh pr edit 12 --base other"]
+)
+def test_with_no_policy_file_merge_and_any_base_print_nothing(policy_repository, command):
+    assert policy_guard(policy_repository, command, policy_repository["main"]) is None
 
 
 @pytest.mark.parametrize(
@@ -1123,35 +1163,39 @@ def test_a_command_in_another_repository_gets_no_policy(policy_repository, comma
 
 
 @pytest.mark.parametrize(
+    "command, rule", [("gh pr merge 12", "ask-before-merge"), ("gh pr create --fill", "pr-base")]
+)
+@pytest.mark.parametrize(
     "policy_text",
     ["ask_before_merge = \n", "pr_base = 3\n", 'ask_before_merge = "yes"\n'],
 )
-def test_a_policy_file_that_cannot_be_parsed_denies_both_commands_and_names_it(policy_repository, policy_text):
+def test_a_policy_file_that_cannot_be_parsed_denies_both_commands_and_names_it(
+    policy_repository, policy_text, command, rule
+):
     write(policy_repository["policy"], policy_text)
     policy = str(policy_repository["policy"])
 
-    for command, rule in (("gh pr merge 12", "ask-before-merge"), ("gh pr create --fill", "pr-base")):
-        decision = policy_guard(policy_repository, command, policy_repository["main"])
-        assert decision["permissionDecision"] == "deny"
-        assert decision["permissionDecisionReason"].startswith(f"Studio guard ({rule}): {policy} ")
+    decision = policy_guard(policy_repository, command, policy_repository["main"])
+    assert decision["permissionDecision"] == "deny"
+    assert decision["permissionDecisionReason"].startswith(f"Studio guard ({rule}): {policy} ")
 
 
-def test_a_policy_file_with_no_toml_parser_denies_both_commands_and_names_it(policy_repository):
+@pytest.mark.parametrize("command", ["gh pr merge 12", "gh pr create --fill"])
+def test_a_policy_file_with_no_toml_parser_denies_both_commands_and_names_it(policy_repository, command):
     write(policy_repository["policy"], BOTH_RULES_ON)
     policy = str(policy_repository["policy"])
 
-    for command in ("gh pr merge 12", "gh pr create --fill"):
-        decision = policy_guard(policy_repository, command, policy_repository["main"], without_toml_parser=True)
-        assert decision["permissionDecision"] == "deny"
-        reason = decision["permissionDecisionReason"]
-        assert policy in reason
-        assert "neither tomllib nor tomli can be imported" in reason
+    decision = policy_guard(policy_repository, command, policy_repository["main"], without_toml_parser=True)
+    assert decision["permissionDecision"] == "deny"
+    reason = decision["permissionDecisionReason"]
+    assert policy in reason
+    assert "neither tomllib nor tomli can be imported" in reason
 
 
-def test_no_toml_parser_and_no_policy_file_prints_nothing(policy_repository):
-    for command in ("gh pr merge 12", "gh pr create --base develop"):
-        decision = policy_guard(policy_repository, command, policy_repository["main"], without_toml_parser=True)
-        assert decision is None
+@pytest.mark.parametrize("command", ["gh pr merge 12", "gh pr create --base develop"])
+def test_no_toml_parser_and_no_policy_file_prints_nothing(policy_repository, command):
+    decision = policy_guard(policy_repository, command, policy_repository["main"], without_toml_parser=True)
+    assert decision is None
 
 
 def test_studios_own_repository_commits_its_policy_with_both_rules_on():

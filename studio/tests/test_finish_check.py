@@ -225,8 +225,13 @@ def test_the_hook_imports_no_studio_module():
 # Criterion 2 — block once, then allow
 # ---------------------------------------------------------------------------
 
-def test_the_first_stop_is_blocked_and_the_second_is_allowed(hook_tmp):
-    payload = {"session_id": "ordinary-session", "stop_hook_active": False}
+@pytest.mark.parametrize(
+    "stop_hook_active",
+    [False, "true", 1, "false"],
+    ids=["false", "string-true", "one", "string-false"],
+)
+def test_the_first_stop_is_blocked_and_the_second_is_allowed(stop_hook_active, hook_tmp):
+    payload = {"session_id": "ordinary-session", "stop_hook_active": stop_hook_active}
     marker = _expected_marker(hook_tmp, "ordinary-session")
 
     blocked = _run_hook(payload, tmpdir=hook_tmp)
@@ -291,8 +296,8 @@ SHORT_MESSAGE_CHARS = 600
 
 @pytest.mark.parametrize(
     "message",
-    ["", "Done.", "x" * (SHORT_MESSAGE_CHARS - 1)],
-    ids=["empty", "one-word", "one-under-the-cutoff"],
+    ["", "Done.", "x" * (SHORT_MESSAGE_CHARS - 1), "é" * (SHORT_MESSAGE_CHARS - 1)],
+    ids=["empty", "one-word", "one-under-the-cutoff", "one-under-the-cutoff-non-ascii"],
 )
 def test_a_short_final_message_is_allowed_without_a_block(message, hook_tmp):
     payload = {"session_id": "short-session", "last_assistant_message": message}
@@ -303,8 +308,9 @@ def test_a_short_final_message_is_allowed_without_a_block(message, hook_tmp):
     assert not _expected_marker(hook_tmp, "short-session").exists()
 
 
-def test_a_final_message_at_the_cutoff_is_blocked(hook_tmp):
-    payload = {"session_id": "long-session", "last_assistant_message": "x" * SHORT_MESSAGE_CHARS}
+@pytest.mark.parametrize("character", ["x", "é"], ids=["ascii", "non-ascii"])
+def test_a_final_message_at_the_cutoff_is_blocked(character, hook_tmp):
+    payload = {"session_id": "long-session", "last_assistant_message": character * SHORT_MESSAGE_CHARS}
     result = _run_hook(payload, tmpdir=hook_tmp)
     assert json.loads(result.stdout.decode("utf-8")) == HELD_OPEN
     assert _expected_marker(hook_tmp, "long-session").exists()
@@ -498,15 +504,7 @@ def test_a_stale_dangling_symlink_is_swept(hook_tmp, tmp_path):
     assert not os.path.lexists(link)
 
 
-@pytest.mark.parametrize("session_id", HOSTILE_SESSION_IDS, ids=HOSTILE_IDS)
-def test_a_hostile_session_id_touches_only_its_own_hashed_marker(
-    session_id, hook_tmp, tmp_path
-):
-    marker_dir = hook_tmp / MARKER_DIR_NAME
-    marker_dir.mkdir(mode=0o700)
-    sentinel = _plant_sentinel(marker_dir, session_id, inside=tmp_path)
-    before = _files_under(tmp_path)
-
+def _block_then_allow_touches_only_the_hashed_marker(session_id, hook_tmp, tmp_path, before):
     blocked = _run_hook({"session_id": session_id}, tmpdir=hook_tmp)
     assert blocked.returncode == 0
     assert json.loads(blocked.stdout.decode("utf-8")) == HELD_OPEN
@@ -517,15 +515,38 @@ def test_a_hostile_session_id_touches_only_its_own_hashed_marker(
     assert allowed.stdout == b""
     assert _files_under(tmp_path) == before
 
-    if sentinel is not None:
-        assert sentinel.read_bytes() == SENTINEL_BYTES
-    else:
-        # Nothing could be planted there, so the check is that nothing arrived either.
-        # A NUL-bearing id has no expressible path at all — the tree comparison above is
-        # the whole assertion for that one.
-        raw = _raw_marker_path(marker_dir, session_id)
-        if "\0" not in raw:
-            assert not os.path.lexists(raw)
+
+@pytest.mark.parametrize(
+    "session_id",
+    ["../../x", "a/b", "..", "\\..\\x"],
+    ids=["dotdot-slash", "subdir", "dotdot", "backslash"],
+)
+def test_a_hostile_session_id_leaves_a_file_at_its_raw_path_alone(session_id, hook_tmp, tmp_path):
+    marker_dir = hook_tmp / MARKER_DIR_NAME
+    marker_dir.mkdir(mode=0o700)
+    sentinel = _plant_sentinel(marker_dir, session_id, inside=tmp_path)
+    assert sentinel is not None
+    before = _files_under(tmp_path)
+
+    _block_then_allow_touches_only_the_hashed_marker(session_id, hook_tmp, tmp_path, before)
+
+    assert sentinel.read_bytes() == SENTINEL_BYTES
+
+
+@pytest.mark.parametrize(
+    "session_id",
+    ["/etc/passwd", "nul\x00byte", "z" * 4096],
+    ids=["absolute", "nul", "4kb"],
+)
+def test_a_hostile_session_id_creates_nothing_at_its_raw_path(session_id, hook_tmp, tmp_path):
+    marker_dir = hook_tmp / MARKER_DIR_NAME
+    marker_dir.mkdir(mode=0o700)
+    assert _plant_sentinel(marker_dir, session_id, inside=tmp_path) is None
+    before = _files_under(tmp_path)
+
+    _block_then_allow_touches_only_the_hashed_marker(session_id, hook_tmp, tmp_path, before)
+
+    assert not os.path.lexists(_raw_marker_path(marker_dir, session_id))
 
 
 # ---------------------------------------------------------------------------
@@ -618,6 +639,15 @@ def test_an_oversized_override_falls_back_to_the_default(
     override = installed_module.parents[1] / "finish-check.txt"
     override.write_text("x" * (finish_check.OVERRIDE_MAX_BYTES + 1), encoding="utf-8")
     reason = _reason_printed_by(installed_module, hook_tmp, "override-oversized", unrelated_cwd)
+    assert reason == finish_check.DEFAULT_REASON
+
+
+def test_an_override_that_is_not_utf8_falls_back_to_the_default(
+    installed_module, hook_tmp, unrelated_cwd
+):
+    override = installed_module.parents[1] / "finish-check.txt"
+    override.write_bytes(b"Check the \xff\xfe notes before you stop.\n")
+    reason = _reason_printed_by(installed_module, hook_tmp, "override-not-utf8", unrelated_cwd)
     assert reason == finish_check.DEFAULT_REASON
 
 

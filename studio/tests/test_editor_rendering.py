@@ -40,20 +40,34 @@ def host_copy(folder):
     return folder / "forge_host.mjs"
 
 
+HOST_CHANGES = [
+    pytest.param(provider, *change, id=f"{provider}: {change[2]}")
+    for provider in ("claude", "codex")
+    for change in [*SHARED_CHANGES, *PROVIDER_CHANGES[provider]]
+]
+
+
+@pytest.mark.parametrize("provider, file_name, old, new", HOST_CHANGES)
+def test_the_provider_fingerprint_moves_with_each_change_to_what_its_editor_receives(
+        provider, file_name, old, new, tmp_path):
+    knobs = measurement.settings()
+    host = host_copy(tmp_path / "host")
+    before = measurement.provider_fingerprint(provider, knobs, host)
+    path = host.parent / file_name
+    original = path.read_text()
+    assert old in original
+
+    path.write_text(original.replace(old, new))
+
+    assert measurement.provider_fingerprint(provider, knobs, host) != before
+
+
 @pytest.mark.parametrize("provider", ["claude", "codex"])
-def test_the_provider_fingerprint_moves_with_what_its_editor_receives(provider, tmp_path):
+def test_the_provider_fingerprint_matches_a_host_copy_and_moves_with_its_own_pin_only(provider, tmp_path):
     knobs = measurement.settings()
     host = host_copy(tmp_path / "host")
     expected = measurement.provider_fingerprint(provider, knobs)
     assert measurement.provider_fingerprint(provider, knobs, host) == expected
-
-    for file_name, old, new in [*SHARED_CHANGES, *PROVIDER_CHANGES[provider]]:
-        path = host.parent / file_name
-        original = path.read_text()
-        assert old in original
-        path.write_text(original.replace(old, new))
-        assert measurement.provider_fingerprint(provider, knobs, host) != expected, (file_name, new)
-        path.write_text(original)
 
     moved_pin = {**knobs, "editor_models": {**knobs["editor_models"], provider: "another-model"}}
     assert measurement.provider_fingerprint(provider, moved_pin) != expected
@@ -62,11 +76,48 @@ def test_the_provider_fingerprint_moves_with_what_its_editor_receives(provider, 
     assert measurement.provider_fingerprint(provider, moved_other_pin) == expected
 
 
-def test_fingerprints_cover_each_provider_and_the_cases(tmp_path):
+def test_fingerprints_cover_each_provider(tmp_path):
     knobs = measurement.settings()
     found = measurement.fingerprints(tmp_path, tmp_path, knobs)
-    assert found["cases_fingerprint"] == measurement.cases_fingerprint(tmp_path, tmp_path)
     assert found["providers"] == {
         provider: {"pinned_model": pin, "prompt_fingerprint": measurement.provider_fingerprint(provider, knobs)}
         for provider, pin in knobs["editor_models"].items()
     }
+
+
+@pytest.fixture
+def case_folders(tmp_path):
+    cases = tmp_path / "cases"
+    patches = tmp_path / "patches"
+    cases.mkdir()
+    patches.mkdir()
+    (cases / "oak.json").write_text('{"unit_id": "oak"}\n')
+    (cases / "oak.patch").write_text("--- a/oak.py\n+++ b/oak.py\n")
+    (cases / "README.md").write_text("Cases.\n")
+    (patches / "oak.patch").write_text("--- a/oak.py\n+++ b/oak.py\n")
+    (patches / "oak.json").write_text('{"unit_id": "oak"}\n')
+    (patches / "README.md").write_text("Patches.\n")
+    return cases, patches
+
+
+def cases_fingerprint_after_changing(case_folders, folder, file_name):
+    cases, patches = case_folders
+    knobs = measurement.settings()
+    before = measurement.fingerprints(cases, patches, knobs)["cases_fingerprint"]
+    changed = cases.parent / folder / file_name
+    changed.write_text(changed.read_text() + "changed\n")
+    return before, measurement.fingerprints(cases, patches, knobs)["cases_fingerprint"]
+
+
+@pytest.mark.parametrize("folder, file_name", [("cases", "oak.json"), ("patches", "oak.patch")])
+def test_the_cases_fingerprint_moves_with_a_case_or_patch_file(case_folders, folder, file_name):
+    before, after = cases_fingerprint_after_changing(case_folders, folder, file_name)
+    assert after != before
+
+
+@pytest.mark.parametrize("folder, file_name", [
+    ("cases", "README.md"), ("cases", "oak.patch"), ("patches", "README.md"), ("patches", "oak.json"),
+])
+def test_the_cases_fingerprint_stays_when_another_file_changes(case_folders, folder, file_name):
+    before, after = cases_fingerprint_after_changing(case_folders, folder, file_name)
+    assert after == before
