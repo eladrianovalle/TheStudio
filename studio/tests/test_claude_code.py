@@ -1,4 +1,3 @@
-"""Tests for Claude Code integration (slash commands, agent-based execution)."""
 from __future__ import annotations
 
 import json
@@ -15,8 +14,6 @@ STUDIO_COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "run-studio-phase.md"
 
 
 class TestSlashCommand:
-    """Verify the slash command file exists and has required content."""
-
     @pytest.fixture(autouse=True)
     def _load_command(self):
         assert COMMAND_FILE.exists(), f"Missing {COMMAND_FILE}"
@@ -29,7 +26,6 @@ class TestSlashCommand:
         assert 'run_phase.py" finalize' in self.content
 
     def test_command_references_agent_separation(self):
-        """The command must instruct separate Agent invocations."""
         assert "debate-role" in self.content
         assert "separate" in self.content.lower()
 
@@ -42,10 +38,7 @@ class TestSlashCommand:
 
 
 class TestMarketPhaseE2E:
-    """Simulate a full market phase run as Claude Code would execute it."""
-
     def test_market_prepare_execute_finalize(self, studio_root):
-        # Step 1: Prepare
         run_id = run_phase.prepare_run(
             make_prepare_args(phase="market", text="A cozy farming sim")
         )
@@ -59,7 +52,6 @@ class TestMarketPhaseE2E:
         assert "Market Growth Strategist" in instructions
         assert "Reality Check" in instructions
 
-        # Step 2: Simulate advocate agent output
         (run_dir / "advocate_1.md").write_text(
             "# Market Advocate Proposal\n\n"
             "## Target Audience\n\n"
@@ -73,7 +65,6 @@ class TestMarketPhaseE2E:
             "- D7 retention > 25%\n"
         )
 
-        # Step 3: Simulate contrarian agent output (REJECTED)
         (run_dir / "contrarian_1.md").write_text(
             "# Market Contrarian Review\n\n"
             "The proposal has promise but critical gaps:\n\n"
@@ -83,7 +74,6 @@ class TestMarketPhaseE2E:
             "3. Discord-only GTM is too narrow\n"
         )
 
-        # Step 4: Simulate revised advocate (iteration 2)
         (run_dir / "advocate_2.md").write_text(
             "# Market Advocate Proposal (Revised)\n\n"
             "## Competitive Analysis\n\n"
@@ -99,7 +89,6 @@ class TestMarketPhaseE2E:
             "- D7 retention > 25%\n"
         )
 
-        # Step 5: Simulate contrarian agent output (APPROVED)
         (run_dir / "contrarian_2.md").write_text(
             "# Market Contrarian Review (Round 2)\n\n"
             "The revised proposal addresses key concerns:\n"
@@ -110,7 +99,6 @@ class TestMarketPhaseE2E:
             "Proceed with implementation phase.\n"
         )
 
-        # Step 6: Simulate implementation
         (run_dir / "implementation.md").write_text(
             "# Market Research Implementation\n\n"
             "## Target Audience Profile\n\nCore segment defined.\n"
@@ -120,7 +108,6 @@ class TestMarketPhaseE2E:
             "## Success Metrics\n\nKPIs established.\n"
         )
 
-        # Step 7: Summary
         (run_dir / "summary.md").write_text(
             "# Run Summary\n\n"
             "## Input\nA cozy farming sim with social deduction mechanics.\n\n"
@@ -132,7 +119,6 @@ class TestMarketPhaseE2E:
             "- Conservative $200M niche TAM\n"
         )
 
-        # Step 8: Finalize
         record_fixture_roles(run_dir)
         run_phase.finalize_run(
             make_finalize_args(
@@ -141,22 +127,17 @@ class TestMarketPhaseE2E:
             )
         )
 
-        # Verify final state
         meta = json.loads((run_dir / "run.json").read_text())
         assert meta["status"] == "COMPLETED"
         assert meta["verdict"] == "APPROVED"
         assert meta["iterations_run"] == 2
 
-        # Verify index updated
         index = (studio_root / "output" / "index.md").read_text()
         assert run_id in index
 
 
 class TestTechPhaseE2E:
-    """Simulate a full tech phase run as Claude Code would execute it."""
-
     def test_tech_prepare_execute_finalize(self, studio_root):
-        # Prepare
         run_id = run_phase.prepare_run(
             make_prepare_args(phase="tech", text="Build multiplayer lobby system")
         )
@@ -166,7 +147,6 @@ class TestTechPhaseE2E:
         assert "Technical Architect" in instructions
         assert "SRE" in instructions
 
-        # Simulate single-iteration approval
         (run_dir / "advocate_1.md").write_text(
             "# Tech Advocate\n\n"
             "## Architecture\n\nWebSocket-based lobby with Redis pub/sub.\n\n"
@@ -208,8 +188,6 @@ class TestTechPhaseE2E:
 
 
 class TestPersonaOverrides:
-    """Verify a project-local .studio/personas.toml retargets phase personas."""
-
     def test_personas_toml_overrides_tech_advocate(self, studio_root):
         studio_dir = studio_root / ".studio"
         studio_dir.mkdir(exist_ok=True)
@@ -234,12 +212,7 @@ class TestPersonaOverrides:
 
 
 class TestInstructionContent:
-    """Test that generated instructions have Claude-Code-relevant content."""
-
-    # NOTE: assistant-agnostic branding is tested in test_run_phase.py::test_instruction_doc_uses_generic_title
-
     def test_instructions_contain_finalize_command(self, studio_root):
-        """Instructions should include the finalize CLI snippet."""
         run_id = run_phase.prepare_run(
             make_prepare_args(phase="tech", text="Build API")
         )
@@ -252,8 +225,6 @@ class TestInstructionContent:
 
 
 class TestStudioSlashCommand:
-    """Verify the studio phase slash command file."""
-
     @pytest.fixture(autouse=True)
     def _load_command(self):
         assert STUDIO_COMMAND_FILE.exists(), f"Missing {STUDIO_COMMAND_FILE}"
@@ -283,17 +254,13 @@ class TestStudioSlashCommand:
         assert "sequentially" in self.content.lower() or "sequential" in self.content.lower()
 
     def test_command_references_integrator_duel(self):
-        """Integrator should have its own advocate/contrarian duel."""
         assert "Integrator Advocate" in self.content
         assert "Integrator Contrarian" in self.content
 
 
 class TestStudioPhaseE2E:
-    """Simulate a full studio phase run with multiple roles."""
-
     @pytest.fixture
     def studio_prepared(self, studio_root):
-        """Prepare a default studio phase run, shared by instruction-inspection tests."""
         run_id = run_phase.prepare_run(
             make_prepare_args(phase="studio", text="Improve Studio workflow")
         )
@@ -301,7 +268,6 @@ class TestStudioPhaseE2E:
         return run_dir
 
     def test_studio_prepare_has_role_menu(self, studio_prepared):
-        """Prepare with studio phase should generate Role Menu in instructions."""
         instructions = (studio_prepared / "instructions.md").read_text()
         assert "Role Menu" in instructions
         assert "Marketing Lead" in instructions
@@ -314,7 +280,6 @@ class TestStudioPhaseE2E:
         assert "engineering" in meta["studio_roles"]["invited"]
 
     def test_studio_full_workflow(self, studio_root):
-        """Simulate a complete studio phase with two roles and integrator."""
         run_id = run_phase.prepare_run(
             make_prepare_args(
                 phase="studio",
@@ -328,7 +293,6 @@ class TestStudioPhaseE2E:
         assert "marketing" in invited
         assert "engineering" in invited
 
-        # Simulate marketing role (1 iteration, approved)
         (run_dir / "advocate--marketing--01.md").write_text(
             "# Marketing Advocate\n\n"
             "## Audience\n\nIndie developers seeking AI feedback.\n\n"
@@ -341,7 +305,6 @@ class TestStudioPhaseE2E:
             "VERDICT: APPROVED\n"
         )
 
-        # Simulate engineering role (rejected then approved)
         (run_dir / "advocate--engineering--01.md").write_text(
             "# Engineering Advocate\n\n"
             "## Architecture\n\nLLM pipeline with async processing.\n\n"
@@ -365,7 +328,6 @@ class TestStudioPhaseE2E:
             "VERDICT: APPROVED\n"
         )
 
-        # Simulate integrator duel
         (run_dir / "integrator.md").write_text(
             "# Integrator\n\n"
             "### Integrator Advocate\n\n"
@@ -387,7 +349,6 @@ class TestStudioPhaseE2E:
             section = integrator.split(f"### Integrator {stance}\n", 1)[1].split("### " + following, 1)[0]
             (run_dir / f"integrator-{stance.lower()}_1.md").write_text(section.strip())
 
-        # Summary
         (run_dir / "summary.md").write_text(
             "# Studio Run Summary\n\n"
             "## Roles\n"
@@ -397,7 +358,6 @@ class TestStudioPhaseE2E:
             "4-phase rollout for AI critique engine.\n"
         )
 
-        # Finalize
         record_fixture_roles(run_dir)
         run_phase.finalize_run(
             make_finalize_args(
@@ -413,7 +373,6 @@ class TestStudioPhaseE2E:
         assert "engineering" in final_meta["studio_roles"]["completed"]
 
     def test_studio_instructions_have_integrator_duel(self, studio_prepared):
-        """Studio instructions should describe the integrator duel process."""
         instructions = (studio_prepared / "instructions.md").read_text()
 
         assert "Integrator Duel" in instructions

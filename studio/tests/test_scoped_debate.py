@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Tests for iterative scoped debate features.
-
-Covers:
-- generate_scope_prompt() in scopes.py
-- extract-decisions CLI subcommand
-- inject-context CLI subcommand
-- check_decision_points() in DocumentValidator
-- Strengthened decision point protocol in instructions.md
-"""
 import json
 from pathlib import Path
 
@@ -17,14 +8,7 @@ from scopes import ScopeConfig, ScopesConfig, generate_scope_prompt
 from validators.document_validator import DocumentValidator
 
 
-# ---------------------------------------------------------------------------
-# generate_scope_prompt tests
-# ---------------------------------------------------------------------------
-
-
 class TestGenerateScopePrompt:
-    """Tests for scopes.generate_scope_prompt()."""
-
     def _alignment_scope(self):
         return ScopeConfig(
             name="alignment",
@@ -71,7 +55,6 @@ class TestGenerateScopePrompt:
         assert "Do NOT produce full deliverables" in prompt
         assert "DECISION [P0]" in prompt
         assert "MUST surface at least 1 decision point" in prompt
-        # Karpathy think-first principles
         assert "assumptions" in prompt
         assert "simplest" in prompt
 
@@ -110,7 +93,6 @@ class TestGenerateScopePrompt:
         assert "Word cap" not in prompt
         assert "Core loop diagram" in prompt
         assert "Progression outline" in prompt
-        # Karpathy surgical + goal-driven principles
         assert "alignment decisions" in prompt.lower()
         assert "complete when" in prompt
 
@@ -147,7 +129,6 @@ class TestGenerateScopePrompt:
         assert "POLISH" in prompt
         assert "cross-discipline" in prompt.lower()
         assert "under 300 words" in prompt
-        # Karpathy surgical + simplicity principles
         assert "cross-discipline seams" in prompt.lower()
         assert "ambiguity" in prompt
 
@@ -201,21 +182,14 @@ class TestGenerateScopePrompt:
         assert "S2-brief.md" in prompt
 
 
-# ---------------------------------------------------------------------------
-# check_decision_points tests
-# ---------------------------------------------------------------------------
-
-
 class TestCheckDecisionPoints:
-    """Tests for DocumentValidator.check_decision_points()."""
-
     def test_warns_when_no_decisions(self, tmp_path):
         doc = tmp_path / "advocate_1.md"
         doc.write_text("# Proposal\n\nThis is a great idea.\n\n## Details\nLots of details here.")
 
         validator = DocumentValidator()
         result = validator.check_decision_points(doc)
-        assert result.passed  # Warning only, not failure
+        assert result.passed
         assert len(result.warnings) == 1
         assert "No decision points found" in result.warnings[0]
 
@@ -236,20 +210,12 @@ class TestCheckDecisionPoints:
         doc = tmp_path / "nonexistent.md"
         validator = DocumentValidator()
         result = validator.check_decision_points(doc)
-        assert result.passed  # Warning only
+        assert result.passed
         assert len(result.warnings) == 1
 
 
-# ---------------------------------------------------------------------------
-# CLI subcommand tests (extract-decisions, inject-context)
-# ---------------------------------------------------------------------------
-
-
 class TestExtractDecisionsCLI:
-    """Tests for the extract-decisions CLI subcommand."""
-
     def test_extract_from_run_dir(self, tmp_path):
-        """extract-decisions finds decision points in agent files."""
         run_dir = tmp_path / "run_studio_001"
         run_dir.mkdir()
 
@@ -267,11 +233,9 @@ class TestExtractDecisionsCLI:
         import argparse
 
         args = argparse.Namespace(run_dir=run_dir, scope=None, show_all=False)
-        # Should not raise
         extract_decisions(args)
 
     def test_extract_with_scope_filter(self, tmp_path):
-        """extract-decisions --scope S1 filters to S1 files."""
         run_dir = tmp_path / "run_studio_002"
         run_dir.mkdir()
 
@@ -286,25 +250,20 @@ class TestExtractDecisionsCLI:
 
         import argparse
 
-        # Filter to S1 — should only find the P1
         args = argparse.Namespace(run_dir=run_dir, scope="S1", show_all=False)
         from run_phase import extract_decisions
-        # Just verify it runs without error (output is printed)
         extract_decisions(args)
 
     def test_extract_empty_run(self, tmp_path):
-        """extract-decisions with no agent files produces no output."""
         run_dir = tmp_path / "run_studio_003"
         run_dir.mkdir()
 
         import argparse
         from run_phase import extract_decisions
         args = argparse.Namespace(run_dir=run_dir, scope=None, show_all=False)
-        # Should complete silently
         extract_decisions(args)
 
     def test_extract_filters_settled_by_default(self, tmp_path, capsys):
-        """extract-decisions hides settled decisions unless --all is passed."""
         import argparse
         from decision_points import DecisionPoint, save_decisions_json
         from run_phase import extract_decisions
@@ -326,26 +285,20 @@ class TestExtractDecisionsCLI:
             answered_by="user",
         )])
 
-        # Default (show_all=False): settled decision should be filtered out
         args = argparse.Namespace(run_dir=run_dir, scope=None, show_all=False)
         extract_decisions(args)
         assert "Already settled question?" not in capsys.readouterr().out
 
-        # With --all: settled decision should appear
         args = argparse.Namespace(run_dir=run_dir, scope=None, show_all=True)
         extract_decisions(args)
         assert "Already settled question?" in capsys.readouterr().out
 
 
 class TestInjectContextCLI:
-    """Tests for the inject-context CLI subcommand."""
-
     def test_inject_context_basic(self, tmp_path, monkeypatch):
-        """inject-context generates context for a scoped agent."""
         run_dir = tmp_path / "run_studio_010"
         run_dir.mkdir()
 
-        # Create run.json with scopes meta pointing to the real scopes.toml
         studio_root = Path(__file__).resolve().parent.parent
         scopes_path = studio_root / "config" / "scopes.toml"
 
@@ -366,7 +319,6 @@ class TestInjectContextCLI:
         }
         (run_dir / "run.json").write_text(json.dumps(meta))
 
-        # Monkeypatch to avoid artifact root issues
         monkeypatch.setenv("STUDIO_ROOT", str(studio_root))
 
         import argparse
@@ -380,11 +332,9 @@ class TestInjectContextCLI:
             stance="advocate",
             artifact_root=tmp_path,
         )
-        # Should run without error
         inject_context(args)
 
     def test_inject_context_with_decisions(self, tmp_path, monkeypatch):
-        """inject-context includes settled decisions reference when decisions.md exists."""
         run_dir = tmp_path / "run_studio_011"
         run_dir.mkdir()
 
@@ -423,8 +373,6 @@ class TestInjectContextCLI:
         inject_context(args)
 
     def test_inject_context_contrarian_mandate_gated_by_question_mode(self, tmp_path, monkeypatch):
-        """inject-context emits the editor mandate for a normal contrarian but
-        suppresses it when the run is in question-surfacing mode."""
         studio_root = Path(__file__).resolve().parent.parent
         scopes_path = studio_root / "config" / "scopes.toml"
         monkeypatch.setenv("STUDIO_ROOT", str(studio_root))
@@ -460,7 +408,6 @@ class TestInjectContextCLI:
         assert "Default to deletion" not in _run("questions")
 
     def test_inject_context_missing_run_dir(self, tmp_path):
-        """inject-context raises on missing run directory."""
         import argparse
         from run_phase import inject_context
 
@@ -475,16 +422,8 @@ class TestInjectContextCLI:
             inject_context(args)
 
 
-# ---------------------------------------------------------------------------
-# Strengthened decision point protocol in build_instruction_doc
-# ---------------------------------------------------------------------------
-
-
 class TestStrengthenedDecisionProtocol:
-    """Verify that build_instruction_doc produces stronger decision point language."""
-
     def test_advocate_must_surface(self, tmp_path):
-        """Advocate instructions now say MUST surface decision points."""
         from run_phase import build_instruction_doc
 
         meta = {
@@ -500,7 +439,6 @@ class TestStrengthenedDecisionProtocol:
         assert "You MUST surface at least 1 decision point" in doc
 
     def test_contrarian_must_flag(self, tmp_path):
-        """Contrarian instructions now say MUST flag unsettled assumptions."""
         from run_phase import build_instruction_doc
 
         meta = {
@@ -516,7 +454,6 @@ class TestStrengthenedDecisionProtocol:
         assert "you MUST flag it as a decision point" in doc
 
     def test_scope_templates_included(self, tmp_path):
-        """Instructions with scopes include inject-context/extract-decisions templates."""
         from run_phase import build_instruction_doc
         from scopes import ScopeConfig, allocate_iterations
 
@@ -541,14 +478,7 @@ class TestStrengthenedDecisionProtocol:
         assert "extract-decisions" in doc
 
 
-# ---------------------------------------------------------------------------
-# CLI argument parsing for new subcommands
-# ---------------------------------------------------------------------------
-
-
 class TestNewSubcommandParsing:
-    """Test that the new subcommands parse correctly."""
-
     def test_extract_decisions_parse(self):
         from run_phase import parse_cli_args
         args = parse_cli_args(["extract-decisions", "--run-dir", "/tmp/test"])

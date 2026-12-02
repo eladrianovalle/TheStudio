@@ -1,4 +1,3 @@
-"""M1 test suite for the /offload feature — studio.offload pure functions."""
 import re
 
 
@@ -15,10 +14,6 @@ from offload import (
     verify_canary_isolation,
 )
 
-
-# ---------------------------------------------------------------------------
-# Helpers / fixtures
-# ---------------------------------------------------------------------------
 
 IDENTITY_SECTION_GAMESTUDIO = """\
 ## What This Is
@@ -108,19 +103,8 @@ CONVENTIONS_SYNTHETIC = """\
 """
 
 
-# =========================================================================
-# CLASS — Section classifier tests
-# =========================================================================
-
-
 class TestClassifySectionsIdentity:
-    """CLASS-01: Identity sections must be classified as always-inline."""
-
     def test_class01a_gamestudio_identity(self):
-        """Given TheGameStudio's 'What This Is' text,
-        When classify_sections is called,
-        Then the section tier is 'always-inline'.
-        """
         sections = classify_sections(IDENTITY_SECTION_GAMESTUDIO)
         assert len(sections) >= 1
         identity = sections[0]
@@ -128,10 +112,6 @@ class TestClassifySectionsIdentity:
         assert "What This Is" in identity["name"]
 
     def test_class01b_synthetic_identity(self):
-        """Given a synthetic minimal project identity section,
-        When classify_sections is called,
-        Then the section tier is 'always-inline'.
-        """
         sections = classify_sections(IDENTITY_SECTION_SYNTHETIC)
         assert len(sections) >= 1
         identity = sections[0]
@@ -140,23 +120,13 @@ class TestClassifySectionsIdentity:
 
 
 class TestClassifySectionsCliBlock:
-    """CLASS-02: Large code block sections must be reference-offloadable."""
-
     def test_class02a_gamestudio_cli_block(self):
-        """Given TheGameStudio's CLI commands section with 5+ commands,
-        When classify_sections is called,
-        Then the section tier is 'reference-offloadable'.
-        """
         sections = classify_sections(CLI_BLOCK_GAMESTUDIO)
         assert len(sections) >= 1
         cli = sections[0]
         assert cli["tier"] == TIER_REFERENCE_OFFLOADABLE
 
     def test_class02b_synthetic_cli_block(self):
-        """Given a synthetic CLI section with 5 npm commands,
-        When classify_sections is called,
-        Then the section tier is 'reference-offloadable'.
-        """
         sections = classify_sections(CLI_BLOCK_SYNTHETIC)
         assert len(sections) >= 1
         cli = sections[0]
@@ -164,22 +134,12 @@ class TestClassifySectionsCliBlock:
 
 
 class TestClassifySectionsModuleCatalog:
-    """CLASS-03: Module catalogs with 4+ bold-code bullets must be reference-offloadable."""
-
     def test_class03a_gamestudio_module_catalog(self):
-        """Given TheGameStudio's architecture section with bold-code module bullets,
-        When classify_sections is called,
-        Then the section tier is 'reference-offloadable'.
-        """
         sections = classify_sections(MODULE_CATALOG_GAMESTUDIO)
         ref_sections = [s for s in sections if s["tier"] == TIER_REFERENCE_OFFLOADABLE]
         assert len(ref_sections) >= 1
 
     def test_class03b_synthetic_module_catalog(self):
-        """Given a synthetic module catalog with 4 bold-code bullets,
-        When classify_sections is called,
-        Then the section tier is 'reference-offloadable'.
-        """
         sections = classify_sections(MODULE_CATALOG_SYNTHETIC)
         assert len(sections) >= 1
         catalog = sections[0]
@@ -187,42 +147,21 @@ class TestClassifySectionsModuleCatalog:
 
 
 class TestClassifySectionsConventions:
-    """CLASS-04: Short conventions sections with imperatives must be always-inline."""
-
     def test_class04a_gamestudio_conventions(self):
-        """Given TheGameStudio's 'Important Conventions' section with imperative bullets,
-        When classify_sections is called,
-        Then the section tier is 'always-inline'.
-        """
         sections = classify_sections(CONVENTIONS_GAMESTUDIO)
         assert len(sections) >= 1
         conv = sections[0]
         assert conv["tier"] == TIER_ALWAYS_INLINE
 
     def test_class04b_synthetic_conventions(self):
-        """Given a synthetic conventions section with 'Never'/'Always' imperatives,
-        When classify_sections is called,
-        Then the section tier is 'always-inline'.
-        """
         sections = classify_sections(CONVENTIONS_SYNTHETIC)
         assert len(sections) >= 1
         conv = sections[0]
         assert conv["tier"] == TIER_ALWAYS_INLINE
 
 
-# =========================================================================
-# EMB — Embedded constraint detection tests
-# =========================================================================
-
-
 class TestDetectEmbeddedConstraints:
-    """EMB-01 through EMB-03: Detect imperative constraints buried in offloadable sections."""
-
     def test_emb01_imperatives_detected(self):
-        """Given a reference-offloadable section containing 'must' and 'no I/O' imperatives,
-        When detect_embedded_constraints is called,
-        Then those constraints are detected with appropriate types.
-        """
         sections = [
             {
                 "name": "Core modules",
@@ -242,10 +181,6 @@ class TestDetectEmbeddedConstraints:
         assert any("must" in t.lower() or "no I/O" in t for t in constraint_texts)
 
     def test_emb02a_required_label_detected(self):
-        """Given a section with 'Required:' as an imperative label,
-        When detect_embedded_constraints is called,
-        Then the constraint is detected.
-        """
         sections = [
             {
                 "name": "Setup",
@@ -261,10 +196,6 @@ class TestDetectEmbeddedConstraints:
         assert any("Required" in c["text"] for c in constraints)
 
     def test_emb02b_required_adjective_not_detected(self):
-        """CRITICAL NEGATIVE: Given 'the required dependencies' (adjective usage),
-        When detect_embedded_constraints is called,
-        Then it is NOT flagged as an imperative constraint.
-        """
         sections = [
             {
                 "name": "Setup",
@@ -276,15 +207,10 @@ class TestDetectEmbeddedConstraints:
             }
         ]
         constraints = detect_embedded_constraints(sections)
-        # Should not flag "the required dependencies" as a constraint
         flagged_texts = [c["text"] for c in constraints]
         assert not any("the required dependencies" in t for t in flagged_texts)
 
     def test_emb03_no_imperatives_empty_result(self):
-        """Given a section with no imperative language,
-        When detect_embedded_constraints is called,
-        Then the result list is empty.
-        """
         sections = [
             {
                 "name": "File list",
@@ -303,19 +229,8 @@ class TestDetectEmbeddedConstraints:
         assert constraints == []
 
 
-# =========================================================================
-# REPORT — Report generation test
-# =========================================================================
-
-
 class TestGenerateReport:
-    """REPORT-01: generate_report produces a valid structured report."""
-
     def test_report01_contains_expected_sections(self):
-        """Given classified sections, constraints, pointers, canaries, and reconciliation,
-        When generate_report is called,
-        Then the output contains Summary, Per-Section Classification, and VALIDATION STATUS.
-        """
         sections = [
             {
                 "name": "What This Is",
@@ -355,61 +270,33 @@ class TestGenerateReport:
         assert "VALIDATION STATUS" in report or "Validation" in report.upper()
 
 
-# =========================================================================
-# CAN — Canary token tests
-# =========================================================================
-
-
 class TestCanaryTokens:
-    """CAN-01 through CAN-03: Canary token generation and isolation verification."""
-
     def test_can01_format(self):
-        """Given a slug,
-        When generate_canary_token is called,
-        Then the result matches CANARY-{slug}-{hex8} format.
-        """
         token = generate_canary_token("test-section")
         pattern = r"^CANARY-test-section-[0-9a-f]{8}$"
         assert re.match(pattern, token), f"Token {token!r} does not match expected format"
 
     def test_can01_uniqueness(self):
-        """Successive calls produce different tokens (random hex component)."""
         t1 = generate_canary_token("slug")
         t2 = generate_canary_token("slug")
         assert t1 != t2
 
     def test_can02_leaked_token_detected(self):
-        """Given a CLAUDE.md containing an offloaded canary token,
-        When verify_canary_isolation is called,
-        Then the leaked token is returned.
-        """
         token = generate_canary_token("cli-commands")
         claude_md = f"## What This Is\nSome project.\n\n{token}\n"
         leaked = verify_canary_isolation(claude_md, [token])
         assert token in leaked
 
     def test_can03_no_leak_passes(self):
-        """Given a CLAUDE.md with no canary tokens,
-        When verify_canary_isolation is called,
-        Then the leaked list is empty.
-        """
         token = generate_canary_token("cli-commands")
         claude_md = "## What This Is\nSome project.\n"
         leaked = verify_canary_isolation(claude_md, [token])
         assert leaked == []
 
 
-# =========================================================================
-# VAL — Protocol evaluator tests
-# =========================================================================
-
-
 class TestEvaluateProtocolRun:
-    """VAL-01 through VAL-03: Protocol run evaluation with session/echo thresholds."""
-
     @staticmethod
     def _make_results(n_sessions: int, echo_rate: float) -> list[dict]:
-        """Build a list of session result dicts with the given echo rate."""
         n_echo = int(n_sessions * echo_rate)
         results = []
         for i in range(n_sessions):
@@ -422,10 +309,6 @@ class TestEvaluateProtocolRun:
         return results
 
     def test_val01_passes_20_sessions_85_pct(self):
-        """Given 20 sessions with 85% echo rate,
-        When evaluate_protocol_run is called,
-        Then passed is True.
-        """
         results = self._make_results(20, 0.85)
         evaluation = evaluate_protocol_run(results)
         assert evaluation["passed"] is True
@@ -433,38 +316,19 @@ class TestEvaluateProtocolRun:
         assert evaluation["echo_rate"] >= 0.80
 
     def test_val02_fails_below_20_sessions(self):
-        """Given 19 sessions (below minimum n>=20),
-        When evaluate_protocol_run is called,
-        Then passed is False.
-        """
         results = self._make_results(19, 0.90)
         evaluation = evaluate_protocol_run(results)
         assert evaluation["passed"] is False
 
     def test_val03_fails_below_80_pct_echo(self):
-        """Given 20 sessions with 75% echo rate (below 80% threshold),
-        When evaluate_protocol_run is called,
-        Then passed is False.
-        """
         results = self._make_results(20, 0.75)
         evaluation = evaluate_protocol_run(results)
         assert evaluation["passed"] is False
         assert evaluation["echo_rate"] < 0.80
 
 
-# =========================================================================
-# PTR — Pointer scoring tests
-# =========================================================================
-
-
 class TestScorePointerStrength:
-    """PTR-01 through PTR-03: Pointer text quality scoring."""
-
     def test_ptr01_strong_pointer(self):
-        """Given a pointer with imperative, trigger, path, and consequence,
-        When score_pointer_strength is called,
-        Then score >= 0.7 and rating is 'strong'.
-        """
         pointer = (
             "When you need CLI commands, read `.studio/docs/cli-reference.md`. "
             "Failure to check this file may cause you to use deprecated flags."
@@ -478,10 +342,6 @@ class TestScorePointerStrength:
         assert result["has_consequence"] is True
 
     def test_ptr02_medium_pointer(self):
-        """Given a pointer with imperative and path but no trigger,
-        When score_pointer_strength is called,
-        Then 0.5 <= score < 0.7 and rating is 'medium'.
-        """
         pointer = "See `.studio/docs/cli-reference.md` for the full command list."
         result = score_pointer_strength(pointer)
         assert 0.5 <= result["score"] < 0.7
@@ -489,19 +349,10 @@ class TestScorePointerStrength:
         assert result["has_path"] is True
 
     def test_ptr03_weak_pointer(self):
-        """Given a passive reference with no imperative or trigger,
-        When score_pointer_strength is called,
-        Then score < 0.5 and rating is 'weak'.
-        """
         pointer = "More details are available elsewhere in the documentation."
         result = score_pointer_strength(pointer)
         assert result["score"] < 0.5
         assert result["rating"] == "weak"
-
-
-# ---------------------------------------------------------------------------
-# scan_slash_commands: frontmatter is metadata, not instructions
-# ---------------------------------------------------------------------------
 
 
 def _command(tmp_path, name, text):
@@ -512,16 +363,6 @@ def _command(tmp_path, name, text):
 
 
 class TestScanSkipsFrontmatter:
-    """A section name in a command's metadata is not a dependency on that section.
-
-    ``scan_slash_commands`` warns when offloading a CLAUDE.md section would strand a command
-    that refers to it, and instructions live in the body. A description is prose about the
-    command, where a section name is far likelier to be a coincidence of wording. Measured
-    when descriptions were added: one new match across every command, ``/run-phase`` against
-    the "Architecture" section, because its description says "for a feature's architecture
-    use /spec". That is the word, not the section.
-    """
-
     def test_a_section_named_only_in_frontmatter_is_not_a_reference(self, tmp_path):
         commands = _command(
             tmp_path, "example.md",
@@ -540,7 +381,6 @@ class TestScanSkipsFrontmatter:
         assert [c["references"] for c in conflicts] == [["Architecture"]]
 
     def test_a_crlf_checkout_still_skips_the_frontmatter(self, tmp_path):
-        """Windows line endings must not quietly turn the skip off."""
         commands = _command(
             tmp_path, "example.md",
             '---\r\ndescription: "Use when the Architecture needs explaining."\r\n---\r\n\r\n'
@@ -549,7 +389,6 @@ class TestScanSkipsFrontmatter:
         assert scan_slash_commands(commands, [{"name": "Architecture"}]) == []
 
     def test_a_command_with_no_frontmatter_is_scanned_whole(self, tmp_path):
-        """Every command looked like this before descriptions existed."""
         commands = _command(
             tmp_path, "old.md", "# Old\n\nSee the Architecture section.\n"
         )

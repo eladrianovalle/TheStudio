@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Tests for rerun mode detection and failure context injection."""
 from pathlib import Path
 
 
@@ -14,7 +13,6 @@ from rerun import (
 
 
 def test_rejection_context_format_for_prompt():
-    """Test formatting rejection context for prompt injection."""
     context = RejectionContext(
         iteration=2,
         role="product",
@@ -36,7 +34,6 @@ def test_rejection_context_format_for_prompt():
 
 
 def test_rejection_context_empty_reasons():
-    """Test formatting with no reasons."""
     context = RejectionContext(
         iteration=1,
         role=None,
@@ -49,29 +46,24 @@ def test_rejection_context_empty_reasons():
 
 
 def test_detect_rerun_mode_no_files(temp_run_dir):
-    """Test rerun detection with no existing files."""
     assert detect_rerun_mode(temp_run_dir) is False
 
 
 def test_detect_rerun_mode_with_contrarian_files(temp_run_dir):
-    """Test rerun detection with existing contrarian files."""
     (temp_run_dir / "contrarian_1.md").write_text("VERDICT: APPROVED")
     assert detect_rerun_mode(temp_run_dir) is True
 
 
 def test_detect_rerun_mode_nonexistent_dir():
-    """Test rerun detection with nonexistent directory."""
     assert detect_rerun_mode(Path("/nonexistent/path")) is False
 
 
 def test_find_latest_rejection_no_files(temp_run_dir):
-    """Test finding rejection with no files."""
     result = find_latest_rejection(temp_run_dir)
     assert result is None
 
 
 def test_find_latest_rejection_only_approved(temp_run_dir):
-    """Test finding rejection when all verdicts are approved."""
     (temp_run_dir / "contrarian_1.md").write_text("VERDICT: APPROVED")
     (temp_run_dir / "contrarian_2.md").write_text("VERDICT: APPROVED")
     
@@ -80,7 +72,6 @@ def test_find_latest_rejection_only_approved(temp_run_dir):
 
 
 def test_find_latest_rejection_finds_most_recent(temp_run_dir):
-    """Test finding the most recent rejection."""
     (temp_run_dir / "contrarian_1.md").write_text("VERDICT: REJECTED\nOld rejection")
     (temp_run_dir / "contrarian_2.md").write_text("VERDICT: APPROVED")
     (temp_run_dir / "contrarian_3.md").write_text("VERDICT: REJECTED\nRecent rejection")
@@ -92,7 +83,6 @@ def test_find_latest_rejection_finds_most_recent(temp_run_dir):
 
 
 def test_find_latest_rejection_with_role(temp_run_dir):
-    """Test finding rejection for specific role in studio phase."""
     (temp_run_dir / "contrarian--product--01.md").write_text("VERDICT: REJECTED\nProduct rejection")
     (temp_run_dir / "contrarian--engineering--01.md").write_text("VERDICT: REJECTED\nEngineering rejection")
     
@@ -103,7 +93,6 @@ def test_find_latest_rejection_with_role(temp_run_dir):
 
 
 def test_extract_rejection_reasons_numbered_list():
-    """Test extracting reasons from numbered list format."""
     content = """
 # Contrarian Response
 
@@ -129,7 +118,6 @@ Please address these concerns.
 
 
 def test_extract_rejection_reasons_bullet_points():
-    """Test extracting reasons from bullet point format."""
     content = """
 VERDICT: REJECTED
 
@@ -149,7 +137,6 @@ Key concerns:
 
 
 def test_extract_rejection_reasons_reasons_section():
-    """Test extracting from explicit 'Reasons:' section."""
     content = """
 VERDICT: REJECTED
 
@@ -170,7 +157,6 @@ Timeline is too aggressive
 
 
 def test_extract_rejection_reasons_paragraph_format():
-    """Test extracting from paragraph format (fallback)."""
     content = """
 VERDICT: REJECTED
 
@@ -185,13 +171,11 @@ Third, the go-to-market strategy relies on unproven channels.
     
     reasons = extract_rejection_reasons(content)
     
-    # Paragraph fallback extracts substantive paragraphs after VERDICT
     assert len(reasons) >= 2
     assert any("market validation" in r.lower() for r in reasons)
 
 
 def test_extract_rejection_reasons_no_rejection():
-    """Test extracting from approved verdict."""
     content = """
 VERDICT: APPROVED
 
@@ -203,7 +187,6 @@ The proposal looks solid. Proceed with implementation.
 
 
 def test_extract_rejection_reasons_limits_to_five():
-    """Test that extraction limits to top 5 reasons."""
     content = """
 VERDICT: REJECTED
 
@@ -221,7 +204,6 @@ VERDICT: REJECTED
 
 
 def test_extract_rejection_reasons_cleans_markdown():
-    """Test that markdown formatting is cleaned from reasons."""
     content = """
 VERDICT: REJECTED
 
@@ -231,7 +213,6 @@ VERDICT: REJECTED
     
     reasons = extract_rejection_reasons(content)
     
-    # Should remove markdown formatting
     assert "**" not in reasons[0]
     assert "*" not in reasons[0]
     assert "`" not in reasons[0]
@@ -240,7 +221,6 @@ VERDICT: REJECTED
 
 
 def test_load_rejection_context_success(temp_run_dir):
-    """Test loading rejection context successfully."""
     rejection_content = """
 # Contrarian Response - Iteration 2
 
@@ -265,7 +245,6 @@ Critical issues:
 
 
 def test_load_rejection_context_with_role(temp_run_dir):
-    """Test loading rejection context for specific role."""
     rejection_content = """
 VERDICT: REJECTED
 
@@ -284,7 +263,6 @@ VERDICT: REJECTED
 
 
 def test_load_rejection_context_no_rejection(temp_run_dir):
-    """Test loading when no rejection exists."""
     (temp_run_dir / "contrarian_1.md").write_text("VERDICT: APPROVED")
     
     context = load_rejection_context(temp_run_dir)
@@ -292,7 +270,6 @@ def test_load_rejection_context_no_rejection(temp_run_dir):
 
 
 def test_generate_rerun_instructions_with_rejection(temp_run_dir):
-    """Test generating rerun instructions with rejection context."""
     rejection_content = """
 VERDICT: REJECTED
 
@@ -312,7 +289,6 @@ VERDICT: REJECTED
 
 
 def test_generate_rerun_instructions_with_role(temp_run_dir):
-    """Test generating rerun instructions for specific role."""
     rejection_content = """
 VERDICT: REJECTED
 
@@ -328,7 +304,6 @@ VERDICT: REJECTED
 
 
 def test_generate_rerun_instructions_no_rejection(temp_run_dir):
-    """Test generating instructions when no rejection found."""
     instructions = generate_rerun_instructions(temp_run_dir)
     
     assert "No previous rejections found" in instructions
@@ -336,8 +311,6 @@ def test_generate_rerun_instructions_no_rejection(temp_run_dir):
 
 
 def test_integration_full_workflow(temp_run_dir):
-    """Integration test: full rerun workflow."""
-    # Setup: Create initial rejection
     rejection_content = """
 # Contrarian Response - Tech Phase
 
@@ -358,29 +331,24 @@ Please revise the proposal to address these fundamental issues.
     
     (temp_run_dir / "contrarian_2.md").write_text(rejection_content)
     
-    # Step 1: Detect rerun mode
     assert detect_rerun_mode(temp_run_dir) is True
     
-    # Step 2: Load rejection context
     context = load_rejection_context(temp_run_dir)
     assert context is not None
     assert context.iteration == 2
     assert len(context.reasons) == 5
     
-    # Step 3: Generate rerun instructions
     instructions = generate_rerun_instructions(temp_run_dir)
     assert "Rerun Mode Detected" in instructions
     assert "horizontal scalability" in instructions
 
 
 def test_detect_rerun_mode_with_studio_role_files(temp_run_dir):
-    """Test rerun detection works with studio-phase contrarian--role--N.md files."""
     (temp_run_dir / "contrarian--marketing--01.md").write_text("VERDICT: REJECTED\n\n1. Bad idea")
     assert detect_rerun_mode(temp_run_dir) is True
 
 
 def test_find_latest_rejection_studio_role_files(temp_run_dir):
-    """Test finding rejection across studio-phase files when role=None."""
     (temp_run_dir / "contrarian--marketing--01.md").write_text("VERDICT: REJECTED\n\n1. Bad idea")
     (temp_run_dir / "contrarian--design--01.md").write_text("VERDICT: APPROVED")
 
@@ -390,7 +358,6 @@ def test_find_latest_rejection_studio_role_files(temp_run_dir):
 
 
 def test_load_rejection_context_studio_phase(temp_run_dir):
-    """Test loading rejection context from studio-phase files with role filter."""
     (temp_run_dir / "contrarian--engineering--02.md").write_text(
         "VERDICT: REJECTED\n\n1. Architecture too complex\n2. No monitoring plan"
     )

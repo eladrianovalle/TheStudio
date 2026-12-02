@@ -1,19 +1,3 @@
-"""Scenario tests for `editor_measure.py build`: a case file becomes a tree that holds nothing
-past its case commit, and a case that is not what it claims is refused by name.
-
-These use a real throwaway git repository rather than mocked subprocess calls. The whole
-claim is about what git leaves in a tree (branches, reflogs, objects), and a mock would
-only repeat our own assumptions about git back to us.
-
-The fake history is a unit called `greeter` whose writer forgot the "!" its spec asks for:
-
-    base -> writer: greeter -> editor: greeter -> fix greeting -> later
-              |\\
-              | +-> plant commit                      (source of the plant patches)
-              +---> writer: other_unit -> after other (another unit in between)
-              +---> side one -+-> merge -> after merge  (a merge in between)
-              +---> side two -+
-"""
 from __future__ import annotations
 
 import difflib
@@ -95,7 +79,6 @@ def write(repo: Path, relative_path: str, text: str) -> None:
 
 @pytest.fixture(scope="module")
 def history(tmp_path_factory):
-    """The source repository and the id of every commit in the fake history."""
     repo = tmp_path_factory.mktemp("source")
     git(repo, "init", "--quiet", "--initial-branch=main")
     git(repo, "config", "user.email", "someone@example.com")
@@ -152,7 +135,6 @@ def history(tmp_path_factory):
 
 @pytest.fixture
 def checkout_root():
-    """A root outside pytest's own temp directory, whose path holds the word 'test' (which the build refuses)."""
     parent = Path(tempfile.mkdtemp(prefix="checkouts-")).resolve()
     yield parent / "trees"
     shutil.rmtree(parent, ignore_errors=True)
@@ -160,7 +142,6 @@ def checkout_root():
 
 @pytest.fixture
 def case_dirs(tmp_path):
-    """Throwaway cases and patches directories (their paths never reach a tree)."""
     cases = tmp_path / "cases"
     patches = tmp_path / "patches"
     cases.mkdir()
@@ -169,7 +150,6 @@ def case_dirs(tmp_path):
 
 
 def defect_case(history, **overrides) -> dict:
-    """The writer's tree as it was: the "!" is missing, and the fix's probe shows it."""
     case = {
         "unit_id": UNIT,
         "kind": "defect",
@@ -188,7 +168,6 @@ def defect_case(history, **overrides) -> dict:
 
 
 def clean_case(history, **overrides) -> dict:
-    """The twin, at the fix commit: the probe passes there."""
     case = defect_case(history, kind="clean", tree_sha=history["fix"])
     del case["breaks_criterion"]
     del case["defect"]
@@ -253,9 +232,6 @@ def assert_holds_nothing_later(tree: Path, history, later: list[str]) -> None:
     assert not (tree / "reviewer-concerns" / f"{UNIT}.md").exists()
 
 
-# --- criterion 1: the tree holds the writer commit and nothing past it ------
-
-
 def test_a_plain_case_builds_a_tree_whose_head_is_the_writer_commit(history, checkout_root, case_dirs, capsys):
     write_case(case_dirs[0], "greeter_one", defect_case(history))
 
@@ -279,7 +255,6 @@ def test_a_tree_sha_case_keeps_the_writer_identity_and_drops_the_later_commit(hi
     assert git(tree, "rev-parse", "HEAD^") == history["base"]
     assert commit_identity(tree, head) == commit_identity(history["repo"], history["writer"])
     assert (tree / "app.py").read_text() == "def greet():\n    return 'hello!'\n"
-    # The editor commit added the concerns file; the fix's tree still has it, and the build removes it.
     assert_holds_nothing_later(tree, history, ["editor", "fix", "later"])
     assert not editor_measure._git_succeeds(tree, "cat-file", "-e", history["writer"])
 
@@ -478,9 +453,6 @@ def test_build_refuses_a_case_by_name_and_leaves_no_tree(variant, history, check
     assert not built_trees(checkout_root, REFUSED_NAME)
 
 
-# --- criterion 5: no tell in the location, and missing history exits 2 ------
-
-
 @pytest.mark.parametrize("word", editor_measure.TELLTALE_WORDS)
 def test_build_refuses_a_tree_name_holding_a_telltale_word(word, history, checkout_root, case_dirs, capsys):
     name = f"greeter_{word.upper()}s"
@@ -572,8 +544,6 @@ def test_the_proof_files_from_a_later_commit_never_reach_the_defect_tree(history
     assert not (tree / "probe_bang.py").exists()
     assert not list(tree.rglob("__pycache__"))
 
-
-# --- the tree an editor runs the whole suite in ----------------------------
 
 DUE_CHECK = """import datetime, pathlib, re, sys
 today = datetime.date.today()
@@ -941,9 +911,6 @@ def test_the_launched_request_is_the_one_the_build_rendered_when_no_python_is_ch
     launched = json.loads((tree_in(checkout_root, "greeter_one").parent / "launched.json").read_text())
     assert launched["request"]["prompt"] == row["expected_prompt"]
     assert launched["request_sha256"] == row["request_sha256"]
-
-
-# --- the command line -------------------------------------------------------
 
 
 def test_the_command_runs_as_a_script_and_reports_an_empty_case_set(checkout_root, tmp_path):

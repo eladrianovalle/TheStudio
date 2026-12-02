@@ -1,4 +1,3 @@
-"""Run the public CLI against real repositories, with provider-free planning."""
 import json
 import os
 from pathlib import Path

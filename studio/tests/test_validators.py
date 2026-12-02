@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Tests for document and code validators."""
 import pytest
 
 from validators.document_validator import DocumentValidator, ValidationResult
@@ -8,20 +7,15 @@ from validators.code_validator import CodeValidator, CheckResult
 
 @pytest.fixture
 def doc_validator():
-    """Create DocumentValidator instance."""
     return DocumentValidator()
 
 
 @pytest.fixture
 def code_validator():
-    """Create CodeValidator instance."""
     return CodeValidator(timeout=5)
 
 
-# Document Validator Tests
-
 def test_validation_result_has_issues():
-    """Test ValidationResult.has_issues property."""
     result1 = ValidationResult(passed=True, issues=[], warnings=[])
     assert not result1.has_issues
     
@@ -33,7 +27,6 @@ def test_validation_result_has_issues():
 
 
 def test_check_completeness_missing_file(doc_validator, temp_dir):
-    """Test completeness check with missing file."""
     result = doc_validator.check_completeness(
         temp_dir / "nonexistent.md",
         ["Section 1", "Section 2"]
@@ -44,7 +37,6 @@ def test_check_completeness_missing_file(doc_validator, temp_dir):
 
 
 def test_check_completeness_all_sections_present(doc_validator, temp_dir):
-    """Test completeness check with all sections present."""
     doc_path = temp_dir / "test.md"
     doc_path.write_text("""
 # Document Title
@@ -72,7 +64,6 @@ Even more content.
 
 
 def test_check_completeness_missing_sections(doc_validator, temp_dir):
-    """Test completeness check with missing sections."""
     doc_path = temp_dir / "test.md"
     doc_path.write_text("""
 # Document Title
@@ -93,7 +84,6 @@ Content here.
 
 
 def test_check_completeness_partial_match(doc_validator, temp_dir):
-    """Test completeness check with partial section name matches."""
     doc_path = temp_dir / "test.md"
     doc_path.write_text("""
 # Document Title
@@ -116,7 +106,6 @@ More content.
 
 
 def test_check_consistency_missing_files(doc_validator, temp_dir):
-    """Test consistency check with missing files."""
     result = doc_validator.check_consistency(
         temp_dir / "advocate.md",
         temp_dir / "contrarian.md"
@@ -127,7 +116,6 @@ def test_check_consistency_missing_files(doc_validator, temp_dir):
 
 
 def test_check_consistency_addresses_points(doc_validator, temp_dir):
-    """Test consistency check when contrarian addresses advocate points."""
     advocate_path = temp_dir / "advocate.md"
     advocate_path.write_text("""
 # Advocate Proposal
@@ -158,14 +146,11 @@ VERDICT: REJECTED
     
     result = doc_validator.check_consistency(advocate_path, contrarian_path)
 
-    # Should pass (always passes, uses warnings)
     assert result.passed
-    # All advocate points are addressed — no warnings expected
     assert len(result.warnings) == 0
 
 
 def test_check_consistency_unaddressed_points(doc_validator, temp_dir):
-    """Test consistency check when contrarian ignores advocate points."""
     advocate_path = temp_dir / "advocate.md"
     advocate_path.write_text("""
 # Advocate Proposal
@@ -196,16 +181,12 @@ VERDICT: REJECTED
 
     result = doc_validator.check_consistency(advocate_path, contrarian_path)
 
-    # Should pass (consistency never hard-fails)
     assert result.passed
-    # Should have warnings because >3 advocate points are unaddressed
     assert len(result.warnings) > 0
-    # Warnings should contain the unaddressed advocate points
     assert any("serverless" in w.lower() or "graphql" in w.lower() for w in result.warnings)
 
 
 def test_check_format_valid_document(doc_validator, temp_dir):
-    """Test format check with valid document."""
     doc_path = temp_dir / "test.md"
     doc_path.write_text("""
 # Document Title
@@ -232,7 +213,6 @@ This document has sufficient content and proper formatting.
 
 
 def test_check_format_too_short(doc_validator, temp_dir):
-    """Test format check with too-short document."""
     doc_path = temp_dir / "test.md"
     doc_path.write_text("# Title\n\nShort.")
     
@@ -243,7 +223,6 @@ def test_check_format_too_short(doc_validator, temp_dir):
 
 
 def test_check_format_missing_title(doc_validator, temp_dir):
-    """Test format check with missing title."""
     doc_path = temp_dir / "test.md"
     doc_path.write_text("""
 This document has no title header.
@@ -258,7 +237,6 @@ This is enough content to pass the length check but should warn about missing ti
 
 
 def test_check_format_bad_list_formatting(doc_validator, temp_dir):
-    """Test format check with improperly formatted lists."""
     doc_path = temp_dir / "test.md"
     doc_path.write_text("""
 # Document Title
@@ -280,7 +258,6 @@ This document has enough content but poor list formatting.
 
 
 def test_check_verdict_approved(doc_validator, temp_dir):
-    """Test verdict check with APPROVED verdict."""
     contrarian_path = temp_dir / "contrarian.md"
     contrarian_path.write_text("""
 # Contrarian Response
@@ -299,7 +276,6 @@ Proceed with implementation.
 
 
 def test_check_verdict_rejected_with_reasons(doc_validator, temp_dir):
-    """Test verdict check with REJECTED verdict and reasons."""
     contrarian_path = temp_dir / "contrarian.md"
     contrarian_path.write_text("""
 # Contrarian Response
@@ -319,7 +295,6 @@ Reasons:
 
 
 def test_check_verdict_rejected_without_reasons(doc_validator, temp_dir):
-    """Test verdict check with REJECTED verdict but no reasons."""
     contrarian_path = temp_dir / "contrarian.md"
     contrarian_path.write_text("""
 # Contrarian Response
@@ -331,12 +306,11 @@ This proposal needs more work.
     
     result = doc_validator.check_verdict(contrarian_path)
     
-    assert result.passed  # Still passes
-    assert len(result.warnings) > 0  # But has warning
+    assert result.passed
+    assert len(result.warnings) > 0
 
 
 def test_check_verdict_missing(doc_validator, temp_dir):
-    """Test verdict check with missing verdict."""
     contrarian_path = temp_dir / "contrarian.md"
     contrarian_path.write_text("""
 # Contrarian Response
@@ -351,8 +325,6 @@ This document has no verdict statement.
 
 
 def test_validate_run_complete(doc_validator, temp_dir):
-    """Test full run validation with complete artifacts."""
-    # Create advocate and contrarian files
     (temp_dir / "advocate_1.md").write_text("""
 # Advocate Proposal
 
@@ -387,7 +359,6 @@ Reasons:
     
     result = doc_validator.validate_run(temp_dir, "market")
 
-    # Structure is valid — advocate/contrarian paired, verdict present with reasons
     assert result.passed is True
     assert isinstance(result.issues, list)
     assert len(result.issues) == 0
@@ -395,7 +366,6 @@ Reasons:
 
 
 def test_validate_run_missing_files(doc_validator, temp_dir):
-    """Test run validation with missing files."""
     result = doc_validator.validate_run(temp_dir, "market")
     
     assert not result.passed
@@ -403,10 +373,7 @@ def test_validate_run_missing_files(doc_validator, temp_dir):
     assert any("contrarian" in issue.lower() for issue in result.issues)
 
 
-# Code Validator Tests
-
 def test_check_result_summary():
-    """Test CheckResult.summary property."""
     result1 = CheckResult(check_name="pytest", passed=True, output="All tests passed")
     assert "✓ PASSED" in result1.summary
     assert "pytest" in result1.summary
@@ -417,7 +384,6 @@ def test_check_result_summary():
 
 
 def test_run_check_success(code_validator, temp_dir):
-    """Test running a successful check."""
     result = code_validator.run_check(["echo", "test"], cwd=temp_dir)
     
     assert result.passed
@@ -426,7 +392,6 @@ def test_run_check_success(code_validator, temp_dir):
 
 
 def test_run_check_failure(code_validator, temp_dir):
-    """Test running a failing check."""
     result = code_validator.run_check(["false"], cwd=temp_dir)
     
     assert not result.passed
@@ -434,7 +399,6 @@ def test_run_check_failure(code_validator, temp_dir):
 
 
 def test_run_check_not_found(code_validator, temp_dir):
-    """Test running a check with command not found."""
     result = code_validator.run_check(["nonexistent_command_xyz"], cwd=temp_dir)
     
     assert not result.passed
@@ -442,7 +406,6 @@ def test_run_check_not_found(code_validator, temp_dir):
 
 
 def test_run_check_timeout(temp_dir):
-    """Test check timeout."""
     validator = CodeValidator(timeout=1)
     result = validator.run_check(["sleep", "5"], cwd=temp_dir)
     
@@ -451,7 +414,6 @@ def test_run_check_timeout(temp_dir):
 
 
 def test_format_results(code_validator):
-    """Test formatting check results."""
     results = [
         CheckResult(check_name="pytest", passed=True, output="5 passed", duration_seconds=1.2),
         CheckResult(check_name="mypy", passed=False, output="Error: type mismatch", duration_seconds=0.5),
@@ -468,7 +430,6 @@ def test_format_results(code_validator):
 
 
 def test_validate_implementation_unknown_check(code_validator, temp_dir):
-    """Test validation with unknown check name."""
     results = code_validator.validate_implementation(temp_dir, checks=["unknown_check"])
     
     assert len(results) == 1
@@ -477,7 +438,6 @@ def test_validate_implementation_unknown_check(code_validator, temp_dir):
 
 
 def test_extract_key_points(doc_validator):
-    """Test extracting key points from document."""
     content = """
 # Document
 
@@ -502,7 +462,6 @@ Some regular text that shouldn't be extracted.
 
 
 def test_is_addressed(doc_validator):
-    """Test checking if point is addressed."""
     point = "Market opportunity is significant with $500M TAM"
     
     contrarian_content1 = """
@@ -515,19 +474,12 @@ The technical approach is sound but the timeline is too aggressive.
 We need to consider resource constraints.
 """
     
-    # Should be addressed in content1 (has "market" and "opportunity")
     assert doc_validator._is_addressed(point, contrarian_content1)
     
-    # Should not be addressed in content2 (missing key terms)
     assert not doc_validator._is_addressed(point, contrarian_content2)
 
 
-# ---------------------------------------------------------------------------
-# Blind spot tests
-# ---------------------------------------------------------------------------
-
 def test_check_verdict_case_insensitive(doc_validator, temp_dir):
-    """Verdict matching should be case-insensitive."""
     contrarian_path = temp_dir / "contrarian.md"
     contrarian_path.write_text("# Response\n\nverdict: approved\n\nLooks good.")
 
@@ -536,14 +488,12 @@ def test_check_verdict_case_insensitive(doc_validator, temp_dir):
 
 
 def test_check_verdict_missing_file(doc_validator, temp_dir):
-    """Verdict check on missing file should fail gracefully."""
     result = doc_validator.check_verdict(temp_dir / "nonexistent.md")
     assert not result.passed
     assert "not found" in result.issues[0].lower()
 
 
 def test_check_format_empty_file(doc_validator, temp_dir):
-    """Format check on empty file should fail."""
     doc_path = temp_dir / "empty.md"
     doc_path.write_text("")
 
@@ -552,7 +502,6 @@ def test_check_format_empty_file(doc_validator, temp_dir):
 
 
 def test_validate_run_studio_phase(doc_validator, temp_dir):
-    """validate_run for studio phase should look for role-based files."""
     (temp_dir / "advocate--marketing--01.md").write_text(
         "# Marketing Advocate\n\n## Hook\n\nViral concept that leverages the nostalgia of classic arcade games with modern social mechanics.\n\n## Audience\n\nGamers aged 25-40 who grew up with retro titles and now seek cozy experiences.\n\n## Strategy\n\nLaunch on Steam with a free demo, then expand to mobile platforms.\n"
     )
@@ -568,7 +517,6 @@ def test_validate_run_studio_phase(doc_validator, temp_dir):
 
 
 def test_validate_run_tech_phase(doc_validator, temp_dir):
-    """validate_run for tech phase should look for standard files."""
     (temp_dir / "advocate_1.md").write_text(
         "# Tech Advocate\n\n## Architecture\n\nMicroservices architecture with event-driven communication between services. Each service owns its data store and communicates via async message queues.\n\n## Stack\n\nPython + FastAPI for API gateway, PostgreSQL for persistence, Redis for caching and pub/sub.\n"
     )
