@@ -70,24 +70,6 @@ NOTHING_TO_REPORT = re.compile(
     r"(?i)\(?(?:none|nothing|n/a)(?:\s+(?:new|else|outstanding|blocking|to report|from this diff))?[.!]?\)?"
 )
 FIRST_SENTENCE = re.compile(r"(?s)^(.*?(?:[.!](?=\s)|\n|$))")
-CHECK_COMMAND_SPAN = re.compile(r"`(?:python3?|pytest|node|npm|npx|ruff|mypy|make)\b[^`]*`")
-PARENTHETICAL = re.compile(r"\s*\([^()]*\)")
-SENTENCE_BREAK = re.compile(r"(?<=\.)\s+")
-CHECK_COMMANDS = r"§(?:(?:\s*(?:,|;|\band\b))+\s*§)*"
-CHECKS_RUN_SENTENCE = re.compile(
-    rf"(?i)(?:focused checks? passed(?: on [\w ]*?head)?(?::\s*{CHECK_COMMANDS})?"
-    rf"|local verification:\s*(?:{CHECK_COMMANDS}(?:\s+passed with \d+ tests)?|\d+ tests passed)"
-    rf"|verified\b(?!\s+that\b)[^:§]*?(?:\bwith\b|:)\s*{CHECK_COMMANDS})\.?"
-)
-CHECKS_SKIPPED_SENTENCE = re.compile(r"(?i)(?:i did not re-?run the focused (?:tests|suites)\b|not run;).*")
-TOOL_MISSING_SENTENCE = re.compile(
-    r"(?i)(?=.*\binstalled (?:here|in this (?:local )?environment)\b)(?:.*\bi could not run\b|ci should cover\b).*"
-)
-REVIEWER_PROCESS_SENTENCES = (CHECKS_RUN_SENTENCE, CHECKS_SKIPPED_SENTENCE, TOOL_MISSING_SENTENCE)
-LIST_INTRODUCTION = re.compile(
-    r"(?is)^(?:these(?:\s+(?:two|three|four|five|six|seven|eight|nine|ten|\d+))?|the following)"
-    r"\s+(?:are|were|remain|still)\b.*|.*:$"
-)
 REPOSITORY_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 GitHub = Callable[[list[str]], object]
@@ -294,17 +276,8 @@ def _says_nothing(text: str) -> bool:
     return bool(NOTHING_TO_REPORT.fullmatch(first_sentence))
 
 
-def _reviewer_process_only(text: str) -> bool:
-    skeleton = PARENTHETICAL.sub("", CHECK_COMMAND_SPAN.sub("§", text.strip("*_ ")))
-    sentences = SENTENCE_BREAK.split(" ".join(skeleton.split()))
-    return all(
-        any(pattern.fullmatch(sentence) for pattern in REVIEWER_PROCESS_SENTENCES)
-        for sentence in sentences
-    )
-
-
-def _is_housekeeping(text: str) -> bool:
-    return _says_nothing(text) or _reviewer_process_only(text)
+def _introduces_list(paragraph: list[str]) -> bool:
+    return bool(paragraph) and "\n".join(paragraph).rstrip().endswith(":")
 
 
 def split_findings(body: str) -> dict[str, list[str]] | None:
@@ -316,12 +289,15 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
     section_has_list = False
     section_list_indent = 0
     after_blank_line = False
+    paragraph_start = 0
 
     def close_finding() -> None:
+        nonlocal paragraph_start
         text = "\n".join(current_lines).strip()
-        if current_section is not None and text and not _is_housekeeping(text):
+        if current_section is not None and text and not _says_nothing(text):
             sections[current_section].append(text)
         current_lines.clear()
+        paragraph_start = 0
 
     for line in body.splitlines():
         heading = SECTION_HEADING.match(line)
@@ -350,12 +326,13 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
         paragraph_after_list = after_blank_line and section_has_list and not line[0].isspace()
         indent = len(line) - len(line.lstrip())
         nested_item = item and section_has_list and current_lines and indent > section_list_indent
+        starts_paragraph = after_blank_line
         after_blank_line = False
         if nested_item:
             current_lines.append(line.strip())
         elif item:
-            if not section_has_list and LIST_INTRODUCTION.fullmatch("\n".join(current_lines).strip()):
-                current_lines.clear()
+            if not section_has_list and _introduces_list(current_lines[paragraph_start:]):
+                del current_lines[paragraph_start:]
             close_finding()
             if not section_has_list:
                 section_list_indent = indent
@@ -365,6 +342,8 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
             close_finding()
             current_section = None
         else:
+            if starts_paragraph:
+                paragraph_start = len(current_lines)
             current_lines.append(line.strip())
     close_finding()
     return sections

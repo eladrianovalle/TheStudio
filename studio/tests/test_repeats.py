@@ -296,23 +296,35 @@ def test_a_dash_after_a_section_heading_carries_its_content():
     assert repeats.split_findings(body) == {"must_fix": ["Drop the retry."], "consider": []}
 
 
-@pytest.mark.parametrize("lead_in", [
-    "These three are carried over unchanged from last round, because this push didn't touch either file:",
-    "These are carried over from the review at `38c135ce`. The code is unchanged, so they still apply.",
-])
-def test_a_sentence_introducing_the_list_is_not_a_finding(lead_in):
+def test_a_paragraph_ending_in_a_colon_introduces_the_list_and_is_not_a_finding():
     body = "\n".join([
         "APPROVED",
         "",
         "**Consider**",
         "",
-        lead_in,
+        "These three are carried over unchanged from last round, because this push didn't touch either file:",
         "",
         "- Mark the search sentence as provisional.",
         "- Give the re-run rows a wall time.",
     ])
     assert repeats.split_findings(body) == {
         "consider": ["Mark the search sentence as provisional.", "Give the re-run rows a wall time."],
+    }
+
+
+def test_only_the_introducing_paragraph_is_dropped_when_prose_comes_before_it():
+    body = "\n".join([
+        "REJECTED",
+        "",
+        "**Must fix**",
+        "",
+        "The empty path bypasses validation.",
+        "",
+        "These are carried over from the last review:",
+        "- The retry deletes the ledger.",
+    ])
+    assert repeats.split_findings(body) == {
+        "must_fix": ["The empty path bypasses validation.", "The retry deletes the ledger."],
     }
 
 
@@ -334,39 +346,17 @@ def test_a_list_after_a_heading_that_says_none_belongs_to_no_section():
     }
 
 
-def test_prose_before_a_list_that_does_not_introduce_it_stays_a_finding():
-    for prose in ("The empty path bypasses validation.", "These retries bypass validation."):
-        inline = f"REJECTED\n\n**Must fix** — {prose}\n- The retry deletes the ledger.\n"
-        paragraph = f"REJECTED\n\n**Must fix**\n\n{prose}\n\n- The retry deletes the ledger.\n"
-        for body in (inline, paragraph):
-            assert repeats.split_findings(body) == {
-                "must_fix": [prose, "The retry deletes the ledger."],
-            }
-
-
-def test_a_checks_run_note_on_the_heading_leaves_the_section_open():
-    body = "APPROVED\n\n**Consider**: Verified with `pytest`.\n- Tighten the regex.\n"
-    assert repeats.split_findings(body) == {"consider": ["Tighten the regex."]}
-
-
-@pytest.mark.parametrize("report", [
-    "Focused checks passed.",
-    "Local verification: 40 tests passed.",
-    "Focused checks passed: `node --test workflow-shells.test.mjs`; `python3 -m pytest tests/test_workflow_shells.py -q`.",
-    "Focused check passed on the current head: `python3 -m pytest tests/test_spec_verification.py -q`.",
-    "Verified with `python3 -m pytest studio/tests/ -q`.",
-    "Verified locally on the PR head: `python3 -m pytest tests/test_doc_parity.py -q` (`15 passed`).",
-    "Verified the touched setup behavior with `python3 -m pytest tests/test_setup.py -q` (167 passed).",
-    "Local verification: `python3 -m pytest tests/ -q` passed with 911 tests. I could not run local ruff because neither `ruff` nor `python3 -m ruff` is installed here.",
-    "Verified with `python3 -m pytest tests/test_spec_verification.py -q`, `python3 -m pytest tests/ -q`, and `python3 run_phase.py stats`.",
-    "I did not rerun the focused tests; this follow-up delta is documentation-only.",
-    "Not run; documentation-only diff.",
-    "Ruff is not installed in this local environment, so I could not run the static gate here.",
-    "CI should cover Ruff; it was not installed in this local environment.",
+@pytest.mark.parametrize("prose", [
+    "The empty path bypasses validation.",
+    "These are unsafe defaults.",
+    "These are carried over from the review at `38c135ce`. The code is unchanged, so they still apply.",
+    "Verified with `pytest`.",
 ])
-def test_a_report_of_which_checks_the_reviewer_ran_is_not_a_finding(report):
-    body = f"APPROVED\n\n**Must fix**\n\nNone.\n\n**Consider**\n\n- {report}\n- Tighten the regex.\n"
-    assert repeats.split_findings(body) == {"must_fix": [], "consider": ["Tighten the regex."]}
+def test_prose_before_a_list_without_a_colon_stays_a_finding(prose):
+    inline = f"REJECTED\n\n**Must fix** — {prose}\n- The retry deletes the ledger.\n"
+    paragraph = f"REJECTED\n\n**Must fix**\n\n{prose}\n\n- The retry deletes the ledger.\n"
+    for body in (inline, paragraph):
+        assert repeats.split_findings(body) == {"must_fix": [prose, "The retry deletes the ledger."]}
 
 
 @pytest.mark.parametrize("nothing", [
@@ -395,6 +385,9 @@ def test_a_section_saying_nothing_new_has_no_findings(nothing):
     "The hook crashes when Ruff is not installed in this local environment; skip the optional lint step.",
     "Verified that the retry skips `validate()`.",
     "Verified data loss in `save()`.",
+    "Verified data loss with `pytest`.",
+    "Verified a crash with `node.emit()`.",
+    "Focused checks passed: `node --test workflow-shells.test.mjs`.",
 ])
 def test_findings_that_open_like_a_non_finding_are_kept(finding):
     body = f"REJECTED\n\n**Must fix**\n\n- {finding}\n"

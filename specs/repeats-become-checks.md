@@ -90,8 +90,9 @@ the installed entry point `.studio/source/run_phase.py` on an install fixture as
   APPROVED review's Consider items count: `CLAUDE.md` says an approved review can still carry
   Considers worth acting on.
 - Split each body into findings by section (`must_fix`, `consider`). A body without the sections is
-  counted as unparsed and listed in the report, never guessed. A line that introduces a list, a note
-  of which checks the reviewer ran, and a section that says there is nothing new are not findings.
+  counted as unparsed and listed in the report, never guessed. A section that says there is nothing
+  to report, and a paragraph ending in a colon that introduces a list, are not findings; telling any
+  other prose apart is the judge's job, not the parser's.
 - A source is keyed by its GitHub global node id. When a body is edited, it is parsed again:
   findings whose text is unchanged keep their assignments; changed or removed findings are
   invalidated. Before any quote is published, its current text is fetched and compared.
