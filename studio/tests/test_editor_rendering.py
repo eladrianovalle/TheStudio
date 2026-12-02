@@ -14,27 +14,59 @@ def test_renders_the_pinned_prompt():
     assert rendered["schema"]["type"] == "object" and rendered["model"] == "opus"
 
 
-def test_fingerprint_tracks_behavior_and_gate_source(tmp_path):
-    source = (measurement.WORKFLOWS / "implementation-loop.js").read_text()
-    script = tmp_path / "loop.js"
+HOST_FILES = ("forge_host.mjs", "forge_loop.mjs", "forge_claude.mjs", "forge_codex.mjs", "code_comments.py", "gate_routes.py")
+SHARED_CHANGES = [
+    ("forge_loop.mjs", "if (!graded.length) return true", "if (graded.length === 0) return true"),
+    ("forge_loop.mjs", "editor.mvi_verdict && !unconfirmed.length", "editor.mvi_verdict && unconfirmed.length === 0"),
+]
+PROVIDER_CHANGES = {
+    "claude": [
+        ("forge_claude.mjs", "'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput'", "'Read,Edit,Write,Grep,Bash,StructuredOutput'"),
+        ("forge_claude.mjs", "['git hash-object -- *', ...commands]", "['git log *', ...commands]"),
+        ("forge_claude.mjs", "'acceptEdits'", "'default'"),
+        ("forge_claude.mjs", "'--setting-sources', 'project,local'", "'--setting-sources', 'user,project,local'"),
+    ],
+    "codex": [
+        ("forge_codex.mjs", "approvalPolicy: 'never'", "approvalPolicy: 'on-request'"),
+        ("forge_codex.mjs", "'workspace-write'", "'danger-full-access'"),
+    ],
+}
+
+
+def host_copy(folder):
+    folder.mkdir()
+    for name in HOST_FILES:
+        shutil.copyfile(measurement.STUDIO / name, folder / name)
+    return folder / "forge_host.mjs"
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_the_provider_fingerprint_moves_with_what_its_editor_receives(provider, tmp_path):
     knobs = measurement.settings()
+    host = host_copy(tmp_path / "host")
+    expected = measurement.provider_fingerprint(provider, knobs)
+    assert measurement.provider_fingerprint(provider, knobs, host) == expected
 
-    def fingerprint(code=source, **changes):
-        script.write_text(code)
-        return measurement.fingerprints(tmp_path, tmp_path, {**knobs, **changes}, script)["prompt_fingerprint"]
+    for file_name, old, new in [*SHARED_CHANGES, *PROVIDER_CHANGES[provider]]:
+        path = host.parent / file_name
+        original = path.read_text()
+        assert old in original
+        path.write_text(original.replace(old, new))
+        assert measurement.provider_fingerprint(provider, knobs, host) != expected, (file_name, new)
+        path.write_text(original)
 
-    expected = fingerprint()
-    assert fingerprint("// A comment outside the gate.\n" + source) == expected
-    for old, new in [
-        ("You are the EDITOR", "You are the REVIEWER"), ("Default to deletion", "Prefer deletion"),
-        ("cd there before you do anything else, and stay there.", "run commands from wherever your shell started."),
-        ("const EDITOR_HANDOFF = {", "const EDITOR_HANDOFF = { description: 'Edited schema',"),
-        ("const EDITOR_MODEL = 'opus'", "const EDITOR_MODEL = 'different'"),
-        ("function unconfirmedCriteria(criteria, verdicts) {", "function unconfirmedCriteria(criteria, verdicts) { // revised"),
-        ("function passesExitGate(editor, unconfirmed) {", "function passesExitGate(editor, unconfirmed) { // revised"),
-    ]:
-        assert old in source and fingerprint(source.replace(old, new)) != expected
-    assert fingerprint(output_budget=knobs["output_budget"] + 10) != expected
-    other_scope = "touched" if knobs["read_scope"] != "touched" else "touched+importers"
-    assert fingerprint(read_scope=other_scope) != expected
-    assert fingerprint(observe_command="capture-board") != expected
+    moved_pin = {**knobs, "editor_models": {**knobs["editor_models"], provider: "another-model"}}
+    assert measurement.provider_fingerprint(provider, moved_pin) != expected
+    other = "codex" if provider == "claude" else "claude"
+    moved_other_pin = {**knobs, "editor_models": {**knobs["editor_models"], other: "another-model"}}
+    assert measurement.provider_fingerprint(provider, moved_other_pin) == expected
+
+
+def test_fingerprints_cover_each_provider_and_the_cases(tmp_path):
+    knobs = measurement.settings()
+    found = measurement.fingerprints(tmp_path, tmp_path, knobs)
+    assert found["cases_fingerprint"] == measurement.cases_fingerprint(tmp_path, tmp_path)
+    assert found["providers"] == {
+        provider: {"pinned_model": pin, "prompt_fingerprint": measurement.provider_fingerprint(provider, knobs)}
+        for provider, pin in knobs["editor_models"].items()
+    }

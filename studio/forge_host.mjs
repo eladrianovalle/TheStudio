@@ -73,7 +73,7 @@ const changesSchema = {type: 'array', items: {type: 'object', additionalProperti
 
 export function commentCheckCommand(unit) {
   const python = process.env.STUDIO_FORGE_PYTHON || 'python3'
-  const checker = fileURLToPath(new URL('./code_comments.py', import.meta.url))
+  const checker = process.env.STUDIO_FORGE_COMMENT_CHECKER || fileURLToPath(new URL('./code_comments.py', import.meta.url))
   return `"${python}" "${checker}" --repo "${unit.work_dir}" --base HEAD --working-tree`
 }
 

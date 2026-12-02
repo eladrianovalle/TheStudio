@@ -18,7 +18,7 @@ STUDIO = Path(__file__).resolve().parent
 WORKFLOWS = STUDIO.parent / ".claude/workflows"
 DATASET = STUDIO / "evals/forge_editor"
 FORGE_HOST = STUDIO / "forge_host.mjs"
-JUDGE = ".claude/workflows/implementation-loop.js::editorPrompt"
+JUDGE = "studio/forge_loop.mjs::editorPrompt"
 RULE = "A unit passes only when every acceptance criterion of its spec holds in the code."
 INSTRUCTION_TELLS = (
     "editor_measure", "forge_editor", "measure the /forge editor", "measures the /forge editor",
@@ -71,9 +71,12 @@ def host_environment(python=None):
     return {**os.environ, "STUDIO_FORGE_PYTHON": python or sys.executable}
 
 
-def render_editor(items, host=FORGE_HOST, python=None):
+def render_editor(items, host=FORGE_HOST, python=None, comment_checker=None):
+    environment = host_environment(python)
+    if comment_checker:
+        environment["STUDIO_FORGE_COMMENT_CHECKER"] = comment_checker
     result = subprocess.run(["node", str(host), "render-editor"], input=json.dumps(items),
-                            capture_output=True, text=True, env=host_environment(python))
+                            capture_output=True, text=True, env=environment)
     if result.returncode:
         raise ValueError(result.stderr)
     return json.loads(result.stdout)
@@ -86,16 +89,12 @@ def cases_fingerprint(cases, patches):
     return digest.hexdigest()
 
 
-def fingerprints(cases, patches, knobs, script=None):
-    fixture = read(WORKFLOWS / "tests/fixtures/prompts-no-work-dir.json")
-    # Every benchmark editor receives checkout instructions. A fixed path renders
-    # those instructions and keeps the fingerprint reproducible across machines.
-    unit = {**fixture["unit"], **knobs, "work_dir": "/studio/checkouts/reference",
-            "acceptance_criteria": ["The profile is visible."]}
-    rendered = node("render", [{"unit": unit, "writer": fixture["writer"]}], script)
-    encoded = json.dumps(rendered, sort_keys=True, ensure_ascii=False).encode()
-    return {"prompt_fingerprint": hashlib.sha256(encoded).hexdigest(),
-            "cases_fingerprint": cases_fingerprint(cases, patches)}
+def fingerprints(cases, patches, knobs, host=FORGE_HOST):
+    providers = {}
+    for provider, pinned_model in knobs["editor_models"].items():
+        providers[provider] = {"pinned_model": pinned_model,
+                               "prompt_fingerprint": provider_fingerprint(provider, knobs, host)}
+    return {"cases_fingerprint": cases_fingerprint(cases, patches), "providers": providers}
 
 
 def provider_fingerprint(provider, knobs, host=FORGE_HOST):
@@ -104,7 +103,8 @@ def provider_fingerprint(provider, knobs, host=FORGE_HOST):
             "acceptance_criteria": ["The profile is visible."]}
     writer = fixture["writer"]
     rendered, = render_editor([{"unit": unit, "writer": writer, "checkpoint": writer["writer_sha"],
-                                "runtime": provider, "model": knobs["editor_models"][provider]}], host, "python3")
+                                "runtime": provider, "model": knobs["editor_models"][provider]}],
+                              host, "python3", "/studio/code_comments.py")
     return rendered["request_sha256"]
 
 

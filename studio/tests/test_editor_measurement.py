@@ -1,4 +1,4 @@
-"""Regression gate for the newest recorded measurement of the current editor and cases."""
+import copy
 import re
 import shutil
 from collections import Counter
@@ -8,161 +8,247 @@ import pytest
 import editor_results as measurement
 from test_enforced_rules import JUDGED
 
-MEASURE_AGAIN = (
-    "Run `python studio/editor_measure.py build` in a fresh worktree and paste the line it prints."
-)
-NO_RECORDED_LAUNCH = (
-    "The mark was set from runs with no recorded launch. Record two baseline runs and set the mark again."
-)
+OUTCOMES = {"caught", "missed", "repaired", "passed", "false_alarm"}
+CURRENT_KEYS = ("pinned_model", "prompt_fingerprint", "cases_fingerprint")
 
 
-def check_mark(results, linked):
-    assert results["judge"] == measurement.JUDGE
-    mark = results["mark"]
-    assert (mark is not None) == linked, "Set the mark and the editor rule's results link together"
-    if mark is None:
-        return
-    by_id = {run["run_id"]: run for run in results["runs"]}
-    ids = mark["baseline_runs"]
-    assert len(ids) == len(set(ids)) == 2 and all(i in by_id for i in ids), "Missing or repeated baseline"
-    for key in ("prompt_fingerprint", "cases_fingerprint"):
-        assert by_id[ids[0]][key] == by_id[ids[1]][key], f"Baseline runs differ in {key}"
+def not_measured(provider):
+    return (f"{provider} is not measured for the current editor. "
+            f"Run `python studio/editor_measure.py run --provider {provider}` from a terminal.")
 
 
-def check_run(results, current, names, model):
-    if not results["runs"]:
-        assert results["mark"] is None
-        return
-    run = next((r for r in reversed(results["runs"]) if all(r[k] == v for k, v in current.items())), None)
-    if run is None:
-        moved = [key for key, value in current.items() if value != results["runs"][-1][key]]
-        raise AssertionError(f"{', '.join(moved)} changed. {MEASURE_AGAIN}")
-    assert model in run["model"], f"Unexpected editor model {run['model']}"
-    assert Counter(r["case"] for r in run["cases"]) == Counter(names), "Missing, extra or repeated case"
+def check_run_shape(run, provider, names):
     for row in run["cases"]:
-        assert row["outcome"] in {"caught", "missed", "repaired", "passed", "false_alarm"}, row
-        if row.get("ruled"):
-            assert row.get("note", "").strip(), row
-    if mark := results["mark"]:
-        baselines = [r for r in results["runs"] if r["run_id"] in mark["baseline_runs"]]
-        if run.get("launch_fingerprint"):
-            assert all(b.get("launch_fingerprint") for b in baselines), NO_RECORDED_LAUNCH
-        counts = measurement.totals(run)
-        assert counts["missed"] <= mark["max_missed"] and counts["false_alarm"] <= mark["max_false_alarms"], (
-            f"Measured {counts['missed']} missed, {counts['false_alarm']} false alarms against {mark}"
+        assert row["outcome"] in OUTCOMES, (
+            f"{provider}: run {run['run_id']} has case {row['case']} with outcome {row['outcome']}"
         )
+        if row.get("ruled"):
+            assert row.get("note", "").strip(), f"{provider}: run {run['run_id']} rules case {row['case']} with no note"
+    repeated = [name for name, count in Counter(row["case"] for row in run["cases"]).items() if count > 1]
+    assert not repeated, f"{provider}: run {run['run_id']} repeats {', '.join(repeated)}"
+    assert Counter(row["case"] for row in run["cases"]) == Counter(names), (
+        f"{provider}: run {run['run_id']} is missing a case or has an extra one"
+    )
 
 
-def test_tracked_mark_matches_rule():
+def check_mark(results, provider, names):
+    mark = results["mark"].get(provider)
+    assert mark, f"{provider} has no mark"
+    ids = mark["baseline_runs"]
+    assert len(ids) == len(set(ids)) == 2, f"{provider}'s mark needs two distinct baseline runs, not {ids}"
+    by_id = {run["run_id"]: run for run in results["runs"]}
+    for run_id in ids:
+        assert run_id in by_id, f"{provider}'s baseline run {run_id} is not recorded"
+        measured_on = by_id[run_id].get("provider")
+        assert measured_on == provider, (
+            f"{provider}'s baseline run {run_id} was measured on {measured_on or 'no provider'}"
+        )
+        check_run_shape(by_id[run_id], provider, names)
+    first, second = (by_id[run_id] for run_id in ids)
+    for key in ("prompt_fingerprint", "cases_fingerprint"):
+        assert first[key] == second[key], f"{provider}'s baseline runs differ in {key}"
+    return mark
+
+
+def check_link(results, providers, linked):
+    assert results["judge"] == measurement.JUDGE
+    assert (results["mark"] is not None) == linked, "Set the marks and the editor rule's results link together"
+    if results["mark"] is not None:
+        assert set(results["mark"]) == set(providers), f"Marks are set for {sorted(results['mark'])}, not {sorted(providers)}"
+
+
+def check_provider(results, provider, current, names):
+    run = next((r for r in reversed(results["runs"])
+                if r.get("provider") == provider and all(r.get(key) == current[key] for key in CURRENT_KEYS)), None)
+    assert run is not None, not_measured(provider)
+    check_run_shape(run, provider, names)
+    mark = check_mark(results, provider, names)
+    counts = measurement.totals(run)
+    assert counts["missed"] <= mark["max_missed"] and counts["false_alarm"] <= mark["max_false_alarms"], (
+        f"{provider}: run {run['run_id']} measured {counts['missed']} missed and {counts['false_alarm']} "
+        f"false alarms against its mark of {mark['max_missed']} and {mark['max_false_alarms']}"
+    )
+
+
+def check_gate(results, current, names, linked):
+    check_link(results, current["providers"], linked)
+    if results["mark"] is None:
+        return
+    failures = []
+    for provider, provider_current in current["providers"].items():
+        try:
+            check_provider(results, provider, {**provider_current, "cases_fingerprint": current["cases_fingerprint"]}, names)
+        except AssertionError as failure:
+            failures.append(str(failure))
+    assert not failures, "\n".join(failures)
+
+
+def editor_row():
     row, = [r for r in JUDGED if r.rule == measurement.RULE]
+    return row
+
+
+def test_tracked_marks_match_rule():
+    row = editor_row()
     path = measurement.DATASET / "results.json"
     if row.results is not None:
         assert measurement.STUDIO.parent / row.results == path and path.is_file()
-    check_mark(measurement.read_results(path), row.results is not None)
+    providers = measurement.settings()["editor_models"]
+    results = measurement.read_results(path)
+    check_link(results, providers, row.results is not None)
+    if results["mark"] is not None:
+        names = [path.stem for path in (measurement.DATASET / "cases").glob("*.json")]
+        for provider in providers:
+            check_mark(results, provider, names)
 
 
-def test_tracked_cases_have_a_measurement():
-    results = measurement.read_results(measurement.DATASET / "results.json")
-    if results["runs"]:
-        fingerprint = measurement.cases_fingerprint(measurement.DATASET / "cases", measurement.DATASET / "patches")
-        assert any(r["cases_fingerprint"] == fingerprint for r in results["runs"]), (
-            f"cases_fingerprint changed. {MEASURE_AGAIN}"
-        )
-
-
-def test_tracked_run_matches_editor_and_cases():
-    results = measurement.read_results(measurement.DATASET / "results.json")
-    if not results["runs"]:
-        return
+def test_tracked_results_hold_each_provider_to_its_mark():
+    if not shutil.which("node"):
+        pytest.skip("computing the current editor fingerprints requires node")
     cases = measurement.DATASET / "cases"
     patches = measurement.DATASET / "patches"
-    if not shutil.which("node"):
-        pytest.skip("computing the current editor fingerprint requires node")
     current = measurement.fingerprints(cases, patches, measurement.settings())
-    model = measurement.node("render", [])["model"]
-    check_run(results, current, [p.stem for p in cases.glob("*.json")], model)
+    results = measurement.read_results(measurement.DATASET / "results.json")
+    check_gate(results, current, [p.stem for p in cases.glob("*.json")], editor_row().results is not None)
 
 
-def sample():
-    return {"judge": measurement.JUDGE, "mark": None, "runs": [
-        {"run_id": "a", "model": "claude-opus", "cases": [{"case": "oak", "outcome": "missed"}],
-         "prompt_fingerprint": "p", "cases_fingerprint": "c"}]}
+NAMES = ["oak", "elm"]
+CURRENT = {"cases_fingerprint": "cases", "providers": {
+    "claude": {"pinned_model": "opus", "prompt_fingerprint": "claude-prompt"},
+    "codex": {"pinned_model": "gpt-6.2-sol", "prompt_fingerprint": "codex-prompt"},
+}}
 
 
-CURRENT = {"prompt_fingerprint": "p", "cases_fingerprint": "c"}
+def hand_run(run_id, provider, outcomes=("caught", "passed")):
+    return {"run_id": run_id, "provider": provider, **CURRENT["providers"][provider],
+            "cases_fingerprint": "cases",
+            "cases": [{"case": name, "outcome": outcome} for name, outcome in zip(NAMES, outcomes)]}
 
 
-@pytest.mark.parametrize("key", list(CURRENT))
-def test_changed_and_restored_fingerprint(key):
-    results = sample()
-    with pytest.raises(AssertionError, match=re.escape(f"{key} changed. {MEASURE_AGAIN}")):
-        check_run(results, {**CURRENT, key: "different"}, ["oak"], "opus")
-    results["runs"].append({**results["runs"][0], key: "different", "cases": []})
-    check_run(results, CURRENT, ["oak"], "opus")
+def hand_built():
+    legacy = {"run_id": "legacy", "model": "claude-opus", "prompt_fingerprint": "claude-prompt",
+              "cases_fingerprint": "cases", "cases": [{"case": "oak", "outcome": "caught"}, {"case": "elm", "outcome": "passed"}]}
+    return {"judge": measurement.JUDGE, "mark": {
+        "claude": {"max_missed": 1, "max_false_alarms": 0, "baseline_runs": ["claude-1", "claude-2"], "set_on": "2026-12-01"},
+        "codex": {"max_missed": 1, "max_false_alarms": 0, "baseline_runs": ["codex-1", "codex-2"], "set_on": "2026-12-01"},
+    }, "runs": [legacy, hand_run("claude-1", "claude"), hand_run("codex-1", "codex"),
+                hand_run("claude-2", "claude"), hand_run("codex-2", "codex")]}
 
 
-@pytest.mark.parametrize("changes", [
-    {"cases": []}, {"cases": [{"case": "elm", "outcome": "passed"}]},
-    {"cases": [{"case": "oak", "outcome": "needs_ruling"}]},
-    {"cases": [{"case": "oak", "outcome": "caught", "ruled": True, "note": " "}]},
-    {"model": "sonnet"},
-])
-def test_refuses_invalid_newest_matching_run(changes):
-    results = sample()
-    results["runs"].append({**results["runs"][0], **changes})
-    with pytest.raises(AssertionError):
-        check_run(results, CURRENT, ["oak"], "opus")
+def gate_failure(results, current=CURRENT):
+    with pytest.raises(AssertionError) as failure:
+        check_gate(results, current, NAMES, True)
+    return str(failure.value)
 
 
-def test_marks_require_two_matching_baselines_and_a_link():
-    results = sample()
-    with pytest.raises(AssertionError):
-        check_mark(results, True)
-    results["mark"] = {"baseline_runs": ["a", "b"], "max_missed": 0, "max_false_alarms": 0}
-    with pytest.raises(AssertionError):
-        check_mark(results, False)
-    with pytest.raises(AssertionError):
-        check_mark(results, True)
-    results["runs"].append({**results["runs"][0], "run_id": "b", "cases_fingerprint": "d"})
-    with pytest.raises(AssertionError):
-        check_mark(results, True)
-    results["runs"][-1]["cases_fingerprint"] = "c"
-    check_mark(results, True)
-    for outcome in ("missed", "false_alarm"):
-        results["runs"][-1]["cases"][0]["outcome"] = outcome
-        with pytest.raises(AssertionError, match="against"):
-            check_run(results, CURRENT, ["oak"], "opus")
+def test_passes_with_both_providers_measured_and_within_their_marks():
+    check_gate(hand_built(), CURRENT, NAMES, True)
 
 
-def test_a_run_with_a_recorded_launch_is_not_judged_against_a_mark_set_without_one():
-    results = sample()
-    results["runs"].append({**results["runs"][0], "run_id": "b"})
-    results["mark"] = {"baseline_runs": ["a", "b"], "max_missed": 1, "max_false_alarms": 0}
-    check_mark(results, True)
-    check_run(results, CURRENT, ["oak"], "opus")
-
-    results["runs"].append({**results["runs"][0], "run_id": "c", "launch_fingerprint": "launch-1"})
-    with pytest.raises(AssertionError, match=re.escape(NO_RECORDED_LAUNCH)):
-        check_run(results, CURRENT, ["oak"], "opus")
-
-    results["runs"][1]["launch_fingerprint"] = "launch-1"
-    with pytest.raises(AssertionError, match=re.escape(NO_RECORDED_LAUNCH)):
-        check_run(results, CURRENT, ["oak"], "opus")
-
-    results["runs"][0]["launch_fingerprint"] = "launch-0"
-    check_run(results, CURRENT, ["oak"], "opus")
+def test_fails_naming_the_provider_with_no_run():
+    results = hand_built()
+    results["runs"] = [run for run in results["runs"] if run.get("provider") != "codex"]
+    assert not_measured("codex") in gate_failure(results)
 
 
-def test_baselines_and_spread_compare_only_the_prompt_and_cases_fingerprints(capsys):
-    row = {"case": "oak", "kind": "clean", "outcome": "passed", "gate": {"passed": True}}
-    results = sample()
-    results["runs"] = [
-        {**results["runs"][0], "run_id": "a", "cases": [row]},
-        {**results["runs"][0], "run_id": "b", "cases": [{**row, "outcome": "false_alarm"}],
-         "launch_fingerprint": "launch-1", "claude_code_version": "2.1.332"},
-    ]
-    results["mark"] = {"baseline_runs": ["a", "b"], "max_missed": 0, "max_false_alarms": 1}
-    check_mark(results, True)
+def test_fails_naming_the_provider_measured_on_its_previous_fingerprint():
+    current = copy.deepcopy(CURRENT)
+    current["providers"]["codex"]["prompt_fingerprint"] = "codex-prompt-next"
+    assert not_measured("codex") in gate_failure(hand_built(), current)
 
-    measurement.report(results, results["runs"][1])
-    assert "Spread from a: 1 oak" in capsys.readouterr().out
+
+def test_fails_naming_the_provider_whose_pin_changed():
+    current = copy.deepcopy(CURRENT)
+    current["providers"]["claude"]["pinned_model"] = "opus-next"
+    assert not_measured("claude") in gate_failure(hand_built(), current)
+
+
+@pytest.mark.parametrize("baseline, measured_on", [("codex-1", "codex"), ("legacy", "no provider")])
+def test_fails_naming_the_provider_whose_baseline_comes_from_elsewhere(baseline, measured_on):
+    results = hand_built()
+    results["mark"]["claude"]["baseline_runs"] = ["claude-1", baseline]
+    assert f"claude's baseline run {baseline} was measured on {measured_on}" in gate_failure(results)
+
+
+def test_fails_naming_the_provider_whose_baseline_is_repeated():
+    results = hand_built()
+    results["mark"]["codex"]["baseline_runs"] = ["codex-2", "codex-2"]
+    assert "codex's mark needs two distinct baseline runs" in gate_failure(results)
+
+
+@pytest.mark.parametrize("outcome", ["needs_ruling", "flagged"])
+def test_fails_naming_the_provider_with_a_disallowed_outcome(outcome):
+    results = hand_built()
+    results["runs"][-1]["cases"][0]["outcome"] = outcome
+    assert f"codex: run codex-2 has case oak with outcome {outcome}" in gate_failure(results)
+
+
+def test_an_older_baseline_awaiting_a_ruling_fails_until_it_is_ruled():
+    results = hand_built()
+    older = results["runs"][1]
+    older["cases"][0]["outcome"] = "needs_ruling"
+    assert "claude: run claude-1 has case oak with outcome needs_ruling" in gate_failure(results)
+
+    older["cases"][0].update(outcome="caught", ruled=True, note="The editor named the defect.")
+    check_gate(results, CURRENT, NAMES, True)
+
+
+def test_a_ruled_row_needs_a_note():
+    results = hand_built()
+    results["runs"][-1]["cases"][0].update(ruled=True, note=" ")
+    assert "codex: run codex-2 rules case oak with no note" in gate_failure(results)
+
+
+@pytest.mark.parametrize("outcome", ["missed", "false_alarm"])
+def test_fails_naming_only_the_provider_over_its_mark(outcome):
+    results = hand_built()
+    results["runs"][-1]["cases"] = [{"case": "oak", "outcome": outcome}, {"case": "elm", "outcome": outcome}]
+    failure = gate_failure(results)
+    assert failure.startswith("codex: run codex-2 measured") and "claude" not in failure
+
+
+def test_marks_are_set_for_every_provider_and_only_with_the_link():
+    results = hand_built()
+    with pytest.raises(AssertionError, match="together"):
+        check_gate(results, CURRENT, NAMES, False)
+    del results["mark"]["codex"]
+    with pytest.raises(AssertionError, match=re.escape("Marks are set for ['claude']")):
+        check_gate(results, CURRENT, NAMES, True)
+    results["mark"] = None
+    check_gate(results, CURRENT, NAMES, False)
+    with pytest.raises(AssertionError, match="together"):
+        check_gate(results, CURRENT, NAMES, True)
+
+
+def test_the_current_run_holds_every_case_once():
+    results = hand_built()
+    results["runs"][-1]["cases"].append({"case": "oak", "outcome": "caught"})
+    assert "codex: run codex-2 repeats oak" in gate_failure(results)
+    results["runs"][-1]["cases"] = [{"case": "oak", "outcome": "caught"}]
+    assert "codex: run codex-2 is missing a case" in gate_failure(results)
+
+
+def test_report_and_spread_use_the_run_providers_own_mark(capsys):
+    results = hand_built()
+    results["runs"][-1]["cases"] = [{**row, "kind": "clean", "gate": {"passed": True}} for row in results["runs"][-1]["cases"]]
+    results["runs"][2]["cases"] = [{**row, "kind": "clean", "gate": {"passed": True}, "outcome": "false_alarm"}
+                                   for row in results["runs"][2]["cases"]]
+    measurement.report(results, results["runs"][-1])
+    output = capsys.readouterr().out
+    assert "against the codex mark" in output and "Spread from codex-1: 2 oak, elm" in output
+
+
+def test_a_baseline_missing_a_case_fails_naming_the_provider_and_the_run():
+    results = hand_built()
+    baseline = next(run for run in results["runs"] if run["run_id"] == "claude-1")
+    baseline["cases"] = [row for row in baseline["cases"] if row["case"] != "elm"]
+    failure = gate_failure(results)
+    assert "claude" in failure and "claude-1" in failure and "missing a case" in failure
+
+
+def test_a_change_that_moves_both_fingerprints_names_both_providers():
+    moved = copy.deepcopy(CURRENT)
+    for provider in moved["providers"].values():
+        provider["prompt_fingerprint"] += "-edited"
+    failure = gate_failure(hand_built(), moved)
+    assert not_measured("claude") in failure and not_measured("codex") in failure

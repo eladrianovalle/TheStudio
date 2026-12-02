@@ -197,6 +197,8 @@ stdout -> [{"request": {...}, "request_sha256": "…"}]
 `build` calls it once per case to store `expected_prompt` and `request_sha256` in the manifest.
 The gate (unit 6) calls it on the reference unit: the `prompts-no-work-dir.json` fixture with
 `work_dir "/studio/checkouts/reference"`, a fixed checkpoint, today's knobs and the provider's pin.
+It also sets `STUDIO_FORGE_COMMENT_CHECKER=/studio/code_comments.py`, because the editor prompt
+names the comment checker by the host's absolute path, which differs in every checkout.
 That request's digest is the provider's `prompt_fingerprint`. A Codex permission change therefore
 re-measures Codex only, and a pin change moves only its provider.
 
@@ -551,6 +553,10 @@ citation and the results link (decision 14).
 - [ ] The tracked `results.json` holds two distinct, fully ruled runs per provider whose fingerprints equal today's, and `mark.claude` and `mark.codex`, each set from its own provider's two runs; the tracked gate tests pass against it.
 - [ ] `fingerprints()` computes each provider's fingerprint through `render-editor`; the gate no longer calls `node("render")` or checks `EDITOR_MODEL`; `NO_RECORDED_LAUNCH` is gone; and `test_editor_rendering.py` asserts the provider fingerprint moves under each change unit 4's digest criterion lists.
 - [ ] `specs/judged-rules.md`'s results-file, mark, gate and failure-table text, README, `CLAUDE_CODE_USAGE.md` and `ARCHITECTURE.md` describe per-provider runs and marks and this merge sequence, and `git grep -n -i "no recorded launch" -- README.md studio specs/judged-rules.md` finds nothing.
+
+**The owner's marks (2026-12-01):** each provider's mark is the worse of its two baseline runs.
+`claude`: `max_missed` 4, `max_false_alarms` 3, `baseline_runs` `c56ea04c` and `17165c0a`. `codex`:
+`max_missed` 5, `max_false_alarms` 1, `baseline_runs` `25d063a5` and `eb5275d1`. `set_on` 2026-12-01.
 
 **Out of scope:** the four baseline runs themselves and the choice of each mark. Those are the
 owner's, and the judged-rules Verification's transcript audit covers all four.
