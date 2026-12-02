@@ -303,30 +303,47 @@ def test_a_block_carries_its_channel_too():
     assert graded[0]["final_chars"] == 50
 
 
-def test_a_thinking_only_final_record_measures_zero_even_after_earlier_text():
+TOOL_CALL_ONLY = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {}}]}}
+TWO_TEXT_BLOCKS = {
+    "type": "assistant",
+    "message": {
+        "content": [
+            {"type": "text", "text": "abc"},
+            {"type": "tool_use", "name": "Read", "input": {}},
+            {"type": "text", "text": "de"},
+        ]
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "records, index, expected",
+    [
+        ([text_reply(900), thinking_only(), HOOK_SUCCESS, context_check(), PROMPT], 3, 0),
+        ([text_reply(900), TOOL_CALL_ONLY, BLOCK], 2, 0),
+        ([PROMPT, HOOK_SUCCESS, context_check(), PROMPT], 2, 0),
+        ([text_reply(77), TOOL_RESULT, HOOK_SUCCESS, STOP_HOOK_SUMMARY, context_check()], 4, 77),
+        ([TWO_TEXT_BLOCKS, BLOCK], 1, 5),
+        ([{"type": "assistant", "message": {}}, BLOCK], 1, 0),
+        ([text_reply(0), BLOCK], 1, 0),
+    ],
+    ids=[
+        "thinking-only-after-earlier-text",
+        "tool-call-only-after-earlier-text",
+        "no-assistant-record",
+        "non-assistant-records-skipped",
+        "text-summed-across-blocks",
+        "no-content-list",
+        "empty-text",
+    ],
+)
+def test_final_message_chars_measures_the_nearest_assistant_record(records, index, expected):
+    assert tally.final_message_chars(records, index) == expected
+
+
+def test_a_thinking_only_final_record_is_graded_as_zero_chars_even_after_earlier_text():
     records = [text_reply(900), thinking_only(), HOOK_SUCCESS, context_check(), PROMPT]
-    assert tally.final_message_chars(records, 3) == 0
     assert tally.blocks_in(records)[0]["final_chars"] == 0
-
-
-def test_a_tool_call_only_final_record_measures_zero():
-    records = [text_reply(900), {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {}}]}}, BLOCK]
-    assert tally.final_message_chars(records, 2) == 0
-
-
-def test_no_assistant_record_before_the_check_measures_zero():
-    records = [PROMPT, HOOK_SUCCESS, context_check(), PROMPT]
-    assert tally.final_message_chars(records, 2) == 0
-
-
-def test_non_assistant_records_between_the_reply_and_the_check_are_skipped():
-    records = [text_reply(77), TOOL_RESULT, HOOK_SUCCESS, STOP_HOOK_SUMMARY, context_check()]
-    assert tally.final_message_chars(records, 4) == 77
-
-
-def test_text_in_a_record_is_summed_across_its_text_blocks():
-    reply = {"type": "assistant", "message": {"content": [{"type": "text", "text": "abc"}, {"type": "tool_use", "name": "Read", "input": {}}, {"type": "text", "text": "de"}]}}
-    assert tally.final_message_chars([reply, BLOCK], 1) == 5
 
 
 # --- Through main: the --channel and --min-final-chars filters ---
@@ -377,22 +394,18 @@ def test_min_final_chars_keeps_a_600_char_final_and_drops_a_599_char_one(tmp_pat
     assert "  followed by a concrete change:     0" in lines
 
 
-def test_channel_context_keeps_only_context_checks(tmp_path, capsys):
+@pytest.mark.parametrize(
+    "channel, day, changes",
+    [("context", "2026-11-18", 0), ("block", "2026-10-01", 1)],
+    ids=["context", "block"],
+)
+def test_channel_keeps_only_checks_of_that_channel(tmp_path, capsys, channel, day, changes):
     projects = write_projects(tmp_path, block_final_chars=10, context_final_chars=10)
-    lines = run_main(capsys, projects, "--channel", "context")
+    lines = run_main(capsys, projects, "--channel", channel)
     assert lines[0] == "Blocked stops outside this repo since 0000-00-00: 1, in 1 project directories."
-    assert lines[1] == "  filtered: channel context only"
-    assert "  earliest 2026-11-18, latest 2026-11-18" in lines[2]
-    assert "  followed by a concrete change:     0" in lines
-
-
-def test_channel_block_keeps_only_block_checks(tmp_path, capsys):
-    projects = write_projects(tmp_path, block_final_chars=10, context_final_chars=10)
-    lines = run_main(capsys, projects, "--channel", "block")
-    assert lines[0] == "Blocked stops outside this repo since 0000-00-00: 1, in 1 project directories."
-    assert lines[1] == "  filtered: channel block only"
-    assert "  earliest 2026-10-01, latest 2026-10-01" in lines[2]
-    assert "  followed by a concrete change:     1" in lines
+    assert lines[1] == f"  filtered: channel {channel} only"
+    assert f"  earliest {day}, latest {day}" in lines[2]
+    assert f"  followed by a concrete change:     {changes}" in lines
 
 
 def test_both_filters_are_named_on_one_line(tmp_path, capsys):
@@ -415,11 +428,6 @@ def test_the_filter_line_appears_even_when_nothing_survives(tmp_path, capsys):
 def test_an_unknown_channel_is_refused(tmp_path):
     with pytest.raises(SystemExit):
         tally.main(["--projects-dir", str(tmp_path), "--channel", "email"])
-
-
-def test_an_assistant_record_with_no_content_list_or_empty_text_measures_zero():
-    assert tally.final_message_chars([{"type": "assistant", "message": {}}, BLOCK], 1) == 0
-    assert tally.final_message_chars([text_reply(0), BLOCK], 1) == 0
 
 
 def test_any_positive_minimum_is_named_as_a_filter():

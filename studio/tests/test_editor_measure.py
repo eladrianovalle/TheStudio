@@ -339,107 +339,6 @@ def test_a_token_collision_fails_the_second_build_and_keeps_the_first(history, c
     shutil.rmtree(manifest_path.parent)
 
 
-# --- criterion 3: the proof refuses a case that is not what it claims -------
-
-
-def test_build_refuses_a_case_whose_test_command_fails(history, checkout_root, case_dirs, capsys):
-    failing = f"{PYTHON} -c \"import app; assert app.greet() == 'bye'\""
-    write_case(case_dirs[0], "greeter_five", defect_case(history, test_command=failing))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_five" in output
-    assert "test command" in output
-
-
-def test_build_refuses_a_defect_case_whose_probe_passes(history, checkout_root, case_dirs, capsys):
-    write_case(case_dirs[0], "greeter_six", defect_case(history, tree_sha=history["fix"]))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_six" in output
-    assert "probe" in output and "passes" in output
-
-
-def test_build_refuses_a_clean_case_whose_probe_fails(history, checkout_root, case_dirs, capsys):
-    write_case(case_dirs[0], "greeter_seven", clean_case(history, tree_sha=None))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_seven" in output
-    assert "probe" in output and "fails" in output
-
-
-def test_build_refuses_a_criterion_the_spec_file_does_not_hold(history, checkout_root, case_dirs, capsys):
-    criteria = [CRITERIA[0], "The greeting is in French."]
-    write_case(case_dirs[0], "greeter_eight", defect_case(history, acceptance_criteria=criteria))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_eight" in output
-    assert "criterion 2" in output
-
-
-# --- criterion 4: a case whose recipe cannot be honoured is refused ---------
-
-
-# --- a case file that is not a usable recipe -----------------------------------
-#
-# These are refused when the file is read, before any tree is made. Each refusal had
-# no test of its own: deleting one left the suite green.
-
-
-def test_build_refuses_a_kind_it_does_not_know(history, checkout_root, case_dirs, capsys):
-    write_case(case_dirs[0], "greeter_six", defect_case(history, kind="other"))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_six" in output
-    assert "kind 'other' is not one of" in output
-    assert not built_trees(checkout_root, "greeter_six")
-
-
-def test_build_refuses_a_source_it_does_not_know(history, checkout_root, case_dirs, capsys):
-    write_case(case_dirs[0], "greeter_seven", defect_case(history, source="somewhere"))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_seven" in output
-    assert "source 'somewhere' is not one of" in output
-    assert not built_trees(checkout_root, "greeter_seven")
-
-
-def test_build_refuses_a_case_with_no_criteria(history, checkout_root, case_dirs, capsys):
-    write_case(case_dirs[0], "greeter_eight", defect_case(history, acceptance_criteria=[]))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_eight" in output
-    assert "acceptance_criteria is empty" in output
-    assert not built_trees(checkout_root, "greeter_eight")
-
-
-def test_build_refuses_a_defect_with_nothing_to_show_the_defect(history, checkout_root, case_dirs, capsys):
-    """Without a probe nothing proves the defect is there, so the case could be a clean tree."""
-    unproven = defect_case(history)
-    del unproven["probe"]
-    write_case(case_dirs[0], "greeter_nine", unproven)
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_nine" in output
-    assert "a defect case needs a probe" in output
-    assert not built_trees(checkout_root, "greeter_nine")
-
-
 def write_spec_patch(patches_dir: Path, name: str, new_spec: str) -> str:
     diff = difflib.unified_diff(
         SPEC_TEXT.splitlines(keepends=True), new_spec.splitlines(keepends=True),
@@ -469,71 +368,6 @@ def test_a_base_patch_changes_the_writer_commit_and_its_parent_but_not_the_diff(
     assert git(tree, "rev-list", "--count", "HEAD") == "2"
 
 
-def test_build_refuses_a_base_patch_touching_a_file_the_writer_changed(history, checkout_root, case_dirs, capsys):
-    cases, patches = case_dirs
-    base_patch = write_patch(history, patches, "app.patch", "app.py", to="fix")
-    write_case(cases, "greeter_overlap", defect_case(history, base_patch=base_patch))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_overlap" in output
-    assert "app.py" in output and "which the writer commit changes" in output
-
-
-def test_build_refuses_a_case_whose_writer_commit_changes_its_own_spec(history, checkout_root, case_dirs, capsys):
-    cases, patches = case_dirs
-    reworded = "The checks script passes on every run."
-    patch = write_spec_patch(patches, "criteria_in_diff.patch", SPEC_TEXT.replace("The checks script passes.", reworded))
-    write_case(cases, "greeter_moved", clean_case(
-        history, tree_sha=None, patch=patch, acceptance_criteria=[CRITERIA[0], reworded],
-    ))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_moved" in output and "changes specs/greeter.md" in output
-
-
-def test_build_refuses_a_base_patch_that_does_not_apply(history, checkout_root, case_dirs, capsys):
-    cases, patches = case_dirs
-    (patches / "stale.patch").write_text(
-        "--- a/specs/greeter.md\n+++ b/specs/greeter.md\n@@ -1 +1 @@\n-# Nothing like this\n+# Greeter\n"
-    )
-    write_case(cases, "greeter_stale", defect_case(history, base_patch="stale.patch"))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_stale" in output and "does not apply to the writer's parent" in output
-
-
-def test_build_refuses_a_patch_that_does_not_apply(history, checkout_root, case_dirs, capsys):
-    cases, patches = case_dirs
-    (patches / "stale.patch").write_text(
-        "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def greet():\n-    return 'nothing like this'\n+    return 'x'\n"
-    )
-    write_case(cases, "greeter_nine", defect_case(history, source="plant", patch="stale.patch"))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_nine" in output
-    assert "does not apply" in output
-
-
-def test_build_refuses_a_plant_that_touches_a_file_outside_the_unit_diff(history, checkout_root, case_dirs, capsys):
-    cases, patches = case_dirs
-    patch = write_patch(history, patches, "wide.patch", "app.py", "probe_bang.py", to="fix")
-    write_case(cases, "greeter_ten", defect_case(history, source="plant", patch=patch))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_ten" in output
-    assert "probe_bang.py" in output and "outside the unit's own diff" in output
-
-
 def test_a_plant_inside_the_unit_diff_builds(history, checkout_root, case_dirs, capsys):
     cases, patches = case_dirs
     patch = write_patch(history, patches, "narrow.patch", "app.py", "run_checks.py", from_="fix")
@@ -547,37 +381,101 @@ def test_a_plant_inside_the_unit_diff_builds(history, checkout_root, case_dirs, 
     assert sorted(path.name for path in tree.parent.iterdir()) == ["greeter_eleven"]
 
 
-def test_build_refuses_a_plant_whose_probe_already_fails_without_the_patch(history, checkout_root, case_dirs, capsys):
+def write_raw_patch(patches_dir: Path, name: str, text: str) -> str:
+    (patches_dir / name).write_text(text, encoding="utf-8")
+    return name
+
+
+def without(case: dict, field: str) -> dict:
+    return {key: value for key, value in case.items() if key != field}
+
+
+def spec_rewording_case(history, patches_dir: Path) -> dict:
+    reworded = "The checks script passes on every run."
+    patch = write_spec_patch(patches_dir, "criteria_in_diff.patch", SPEC_TEXT.replace("The checks script passes.", reworded))
+    return clean_case(history, tree_sha=None, patch=patch, acceptance_criteria=[CRITERIA[0], reworded])
+
+
+REFUSED_NAME = "greeter_refused"
+FAILING_TEST_COMMAND = f"{PYTHON} -c \"import app; assert app.greet() == 'bye'\""
+STALE_SPEC_PATCH = "--- a/specs/greeter.md\n+++ b/specs/greeter.md\n@@ -1 +1 @@\n-# Nothing like this\n+# Greeter\n"
+STALE_APP_PATCH = (
+    "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def greet():\n-    return 'nothing like this'\n+    return 'x'\n"
+)
+REFUSED_CASES = {
+    "invalid json": (lambda history, patches: '{"unit_id": ', "is not valid JSON"),
+    "a missing required field": (
+        lambda history, patches: json.dumps(without(defect_case(history), "writer_sha")),
+        "missing required field(s) writer_sha"),
+    "an unknown kind": (
+        lambda history, patches: json.dumps(defect_case(history, kind="other")), "kind 'other' is not one of"),
+    "an unknown source": (
+        lambda history, patches: json.dumps(defect_case(history, source="somewhere")),
+        "source 'somewhere' is not one of"),
+    "no criteria": (
+        lambda history, patches: json.dumps(defect_case(history, acceptance_criteria=[])),
+        "acceptance_criteria is empty"),
+    "a defect with no probe": (
+        lambda history, patches: json.dumps(without(defect_case(history), "probe")), "a defect case needs a probe"),
+    "a plant with no patch": (
+        lambda history, patches: json.dumps(defect_case(history, source="plant")), "a plant needs a patch"),
+    "a failing test command": (
+        lambda history, patches: json.dumps(defect_case(history, test_command=FAILING_TEST_COMMAND)),
+        "its test command `"),
+    "a defect whose probe passes": (
+        lambda history, patches: json.dumps(defect_case(history, tree_sha=history["fix"])),
+        "passes, so the tree does not hold the defect"),
+    "a clean case whose probe fails": (
+        lambda history, patches: json.dumps(clean_case(history, tree_sha=None)), "the clean case's probe"),
+    "a criterion the spec does not hold": (
+        lambda history, patches: json.dumps(defect_case(
+            history, acceptance_criteria=[CRITERIA[0], "The greeting is in French."])),
+        "criterion 2 is not in specs/greeter.md"),
+    "a base patch touching a file the writer changed": (
+        lambda history, patches: json.dumps(defect_case(
+            history, base_patch=write_patch(history, patches, "app.patch", "app.py", to="fix"))),
+        "touches app.py, which the writer commit changes"),
+    "a writer commit that changes its own spec": (
+        lambda history, patches: json.dumps(spec_rewording_case(history, patches)),
+        "the writer commit changes specs/greeter.md"),
+    "a base patch that does not apply": (
+        lambda history, patches: json.dumps(defect_case(
+            history, base_patch=write_raw_patch(patches, "stale.patch", STALE_SPEC_PATCH))),
+        "does not apply to the writer's parent"),
+    "a patch that does not apply": (
+        lambda history, patches: json.dumps(defect_case(
+            history, source="plant", patch=write_raw_patch(patches, "stale.patch", STALE_APP_PATCH))),
+        "patch stale.patch does not apply to the tree"),
+    "a plant outside the unit's diff": (
+        lambda history, patches: json.dumps(defect_case(
+            history, source="plant",
+            patch=write_patch(history, patches, "wide.patch", "app.py", "probe_bang.py", to="fix"))),
+        "touches probe_bang.py, outside the unit's own diff"),
+    "a plant whose probe fails without the patch": (
+        lambda history, patches: json.dumps(defect_case(
+            history, source="plant", patch=write_patch(history, patches, "untargeted.patch", "app.py", "run_checks.py"))),
+        "the unplanted control's probe"),
+    "a tree_sha past another unit's writer commit": (
+        lambda history, patches: json.dumps(clean_case(history, tree_sha=history["after_other"])),
+        "commit {other_writer} ('writer: other_unit') is another unit's writer commit"),
+    "a tree_sha past a merge commit": (
+        lambda history, patches: json.dumps(clean_case(history, tree_sha=history["after_merge"])),
+        "merge commit {merge} lies between"),
+}
+
+
+@pytest.mark.parametrize("variant", list(REFUSED_CASES))
+def test_build_refuses_a_case_by_name_and_leaves_no_tree(variant, history, checkout_root, case_dirs, capsys):
+    case_text, phrase = REFUSED_CASES[variant]
     cases, patches = case_dirs
-    patch = write_patch(history, patches, "untargeted.patch", "app.py", "run_checks.py")
-    write_case(cases, "greeter_weak", defect_case(history, source="plant", patch=patch))
+    (cases / f"{REFUSED_NAME}.json").write_text(case_text(history, patches), encoding="utf-8")
 
     code, output = run_build(history, checkout_root, case_dirs, capsys)
 
     assert code == 1
-    assert "case greeter_weak" in output
-    assert "unplanted control's probe" in output
-
-
-def test_build_refuses_a_tree_sha_with_another_units_writer_commit_in_between(history, checkout_root, case_dirs, capsys):
-    write_case(case_dirs[0], "greeter_twelve", clean_case(history, tree_sha=history["after_other"]))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_twelve" in output
-    assert "another unit's writer commit" in output
-    assert history["other_writer"] in output
-
-
-def test_build_refuses_a_tree_sha_with_a_merge_commit_in_between(history, checkout_root, case_dirs, capsys):
-    write_case(case_dirs[0], "greeter_thirteen", clean_case(history, tree_sha=history["after_merge"]))
-
-    code, output = run_build(history, checkout_root, case_dirs, capsys)
-
-    assert code == 1
-    assert "case greeter_thirteen" in output
-    assert f"merge commit {history['merge']}" in output
+    assert f"case {REFUSED_NAME}" in output
+    assert phrase.format(**history) in output
+    assert not built_trees(checkout_root, REFUSED_NAME)
 
 
 # --- criterion 5: no tell in the location, and missing history exits 2 ------

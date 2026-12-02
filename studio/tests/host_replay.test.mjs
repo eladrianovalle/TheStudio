@@ -203,23 +203,25 @@ test('replay-editor rejects a missing writer handoff without blocking a retry', 
   assert.equal(records(record).length, 1)
 })
 
-for (const mismatch of ['writer_sha is not HEAD', 'both bases skip a commit', 'unit_id', 'stage']) {
-  test('replay-editor refuses a writer handoff whose ' + mismatch + ' does not match', () => {
+const writerMismatches = [
+  {name: 'writer_sha is not HEAD', arrange: fixture => ({...writerCommit(fixture), writer_sha: fixture.unit.base_sha})},
+  {name: 'both bases skip a commit', arrange: fixture => {
+    writeFileSync(join(fixture.cwd, 'between.txt'), 'between')
+    fixture.git('add', 'between.txt')
+    fixture.git('commit', '-qm', 'between')
+    const writer = writerCommit(fixture)
+    assert.notEqual(fixture.git('rev-parse', 'HEAD^'), fixture.unit.base_sha)
+    return writer
+  }},
+  {name: 'unit_id', arrange: fixture => ({...writerCommit(fixture), unit_id: 'other'})},
+  {name: 'stage', arrange: fixture => ({...writerCommit(fixture), stage: 'editor'})},
+]
+
+for (const {name, arrange} of writerMismatches) {
+  test('replay-editor refuses a writer handoff whose ' + name + ' does not match', () => {
     const fixture = tree()
     const {git, unit} = fixture
-    let writer
-    if (mismatch === 'both bases skip a commit') {
-      writeFileSync(join(fixture.cwd, 'between.txt'), 'between')
-      git('add', 'between.txt')
-      git('commit', '-qm', 'between')
-      writer = writerCommit(fixture)
-      assert.notEqual(git('rev-parse', 'HEAD^'), unit.base_sha)
-    } else {
-      writer = writerCommit(fixture)
-    }
-    if (mismatch === 'writer_sha is not HEAD') writer.writer_sha = unit.base_sha
-    if (mismatch === 'unit_id') writer.unit_id = 'other'
-    if (mismatch === 'stage') writer.stage = 'editor'
+    const writer = arrange(fixture)
     const head = git('rev-parse', 'HEAD')
     const {env, record} = replayEnvironment()
     const result = runHost(['replay-editor'], {unit, writer}, {cwd: fixture.cwd, env})
