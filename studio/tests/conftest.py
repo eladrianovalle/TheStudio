@@ -1,4 +1,3 @@
-"""Shared fixtures for Studio tests."""
 from __future__ import annotations
 
 import hashlib
@@ -9,31 +8,20 @@ from types import SimpleNamespace
 
 import pytest
 
-# Ensure studio/ is on the import path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
-# ---------------------------------------------------------------------------
-# Temp directory fixtures
-# ---------------------------------------------------------------------------
-
 @pytest.fixture
 def temp_dir(tmp_path):
-    """A plain temporary directory (no Studio structure)."""
     return tmp_path
 
 
 @pytest.fixture
 def temp_run_dir(tmp_path):
-    """A temporary directory simulating a single run directory."""
     run_dir = tmp_path / "run_test_000000"
     run_dir.mkdir()
     return run_dir
 
-
-# ---------------------------------------------------------------------------
-# Studio root fixture
-# ---------------------------------------------------------------------------
 
 MINIMAL_MANIFEST = {
     "phases": {
@@ -85,17 +73,14 @@ MINIMAL_MANIFEST = {
 
 
 def _seed_studio_root(root: Path) -> None:
-    """Populate *root* with the minimum files needed by run_phase."""
     (root / "output").mkdir(exist_ok=True)
     (root / "knowledge").mkdir(exist_ok=True)
     (root / "config").mkdir(exist_ok=True)
 
-    # Manifest
     (root / "studio.manifest.json").write_text(
         json.dumps(MINIMAL_MANIFEST, indent=2), encoding="utf-8"
     )
 
-    # Role pack
     packs_dir = root / "role_packs"
     packs_dir.mkdir(exist_ok=True)
     (packs_dir / "studio_core.json").write_text(
@@ -106,7 +91,6 @@ def _seed_studio_root(root: Path) -> None:
         encoding="utf-8",
     )
 
-    # Prompt docs
     docs_dir = root / "docs" / "role_prompts"
     docs_dir.mkdir(parents=True, exist_ok=True)
     for role in ("marketing", "design", "engineering", "test_engineer"):
@@ -115,7 +99,6 @@ def _seed_studio_root(root: Path) -> None:
 
 @pytest.fixture
 def studio_root(tmp_path, monkeypatch):
-    """A fully seeded temporary Studio root with env vars configured."""
     root = tmp_path / "studio"
     root.mkdir()
     _seed_studio_root(root)
@@ -125,10 +108,6 @@ def studio_root(tmp_path, monkeypatch):
     monkeypatch.chdir(root)
     return root
 
-
-# ---------------------------------------------------------------------------
-# Arg builders (mirrors run_phase CLI args as SimpleNamespace)
-# ---------------------------------------------------------------------------
 
 def make_prepare_args(**overrides) -> SimpleNamespace:
     defaults = {

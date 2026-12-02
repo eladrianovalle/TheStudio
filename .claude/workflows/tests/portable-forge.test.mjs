@@ -197,7 +197,6 @@ test('branch switch rejects an intervening commit before dispatch', async () => 
 test('a concurrently staged file cannot enter the writer checkpoint', async () => {
   const {cwd, git, unit} = fixture()
   const bin = mkdtempSync(join(tmpdir(), 'forge-snapshot-'))
-  // Insert an unrelated edit immediately before Git snapshots the shared index.
   writeFileSync(join(bin, 'git'), `#!/bin/sh
 PATH=\${PATH#*:}
 if [ "$2" = write-tree ]; then

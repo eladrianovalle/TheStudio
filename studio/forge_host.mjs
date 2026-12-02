@@ -34,8 +34,6 @@ function execution({runtime, model}) {
     observed_models: [], confirmed_aliases: [], reroutes: [], completed: false, status: 'skipped'}
 }
 
-// Structured-output transports require every property to be required. Null represents
-// an absent optional handoff field on the wire; native callers keep their original schema.
 function transportSchema(schema) {
   if (schema.type === 'array') return {...schema, items: transportSchema(schema.items)}
   if (schema.type !== 'object') return schema
@@ -78,8 +76,6 @@ export function commentCheckCommand(unit) {
 }
 
 function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
-  // Keep the common mandate, unit, criteria, read scope and gate instructions. The native
-  // agent owns commits and recovery; the portable host performs those operations itself.
   if (stage === 'writer') {
     prompt = prompt.slice(0, prompt.indexOf('- When (and only when) tests pass, COMMIT'))
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
@@ -104,7 +100,6 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
     'Do not write handoff files or reviewer concern records yourself.'
 }
 
-// Headless Claude needs explicit approval for Git inspection and configured gates.
 export function claudeCommands(unit, stage, writer) {
   const git = `git -C "${unit.work_dir}"`
   const observe = unit.observe_command ? [unit.observe_command, unit.observe_command + ' *'] : []
@@ -246,8 +241,6 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     if (branch() !== expected || head() !== checkpoint) throw Error('Branch or HEAD moved; preserving checkout')
   }
   function status() {
-    // Installed projects can choose to track their Studio directory. Ignore only
-    // untracked records in this unit's reserved journal namespace.
     return git('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all')
       .split('\0').filter(line => line && !(line.startsWith('?? ' + output) &&
         /^(attempt-[0-9a-f-]{36}|impl--[a-z0-9_]+--(writer|editor))\.json$/.test(line.slice(3 + output.length))))
@@ -266,7 +259,6 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       if (info && !info.isFile()) throw Error('Unsupported file type; preserving checkout')
       const blob = info ? git('hash-object', '--', path).trim() : null
       if (blob !== manifest.get(path)) throw Error('Change content differs from role handoff; preserving checkout')
-      // A blob identifies content, not a chmod. Refuse ambiguous changes of mode.
       if (code === ' M' && git('diff', '--summary', '--', path).includes('mode change')) {
         throw Error('Unverified file mode change; preserving checkout')
       }
@@ -352,15 +344,11 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     const paths = changes.map(c => c.path)
     if (paths.length) git('add', '--', ...paths)
     ensureLocation()
-    // Verify the immutable tree that commit-tree will use, even if another process
-    // changes the index between staging and taking this snapshot.
     const tree = git('write-tree').trim()
     if (tree !== checkedTree) throw Error('Content changed after comment verification')
     const message = label + ': ' + unit.unit_id
     const next = git('commit-tree', tree, '-p', checkpoint, '-m', message).trim()
     ensureLocation()
-    // Compare-and-swap the named branch. A branch switch cannot redirect this commit,
-    // and Git refuses an intervening commit without overwriting it.
     git('update-ref', '-m', message, 'refs/heads/' + unit.branch, next, checkpoint)
     if (branch() !== unit.branch || git('rev-parse', next + '^').trim() !== checkpoint) throw Error('Unexpected commit')
     checkpoint = next
@@ -369,7 +357,6 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   const isThisLaunch = record => typeof record.started_at === 'string' &&
     record.unit_id === unit.unit_id && record.started_at === unit.launched_at
   function dropUndispatchedRecord() {
-    // No role ran, so --check has nothing to check and the retry must not be refused.
     let record
     try { record = JSON.parse(readFileSync(loopRecord, 'utf8')) }
     catch { return }
@@ -417,8 +404,6 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     const save = () => saveJson(recordPath, state)
     save()
     for (const role of ['writer', 'editor']) {
-      // Every portable result lives in its attempt record. Retain older native handoffs
-      // as well before removing their "current" name for this attempt.
       const path = handoffPath(role)
       if (existsSync(path)) {
         const archive = join(dir, 'attempt-' + randomUUID() + '.json')

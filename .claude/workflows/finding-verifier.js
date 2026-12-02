@@ -9,14 +9,9 @@ export const meta = {
   ],
 }
 
-// ---------------------------------------------------------------------------
-// args = the run directory containing findings.json. A bare string path is
-// accepted; a { run_dir } object also works. The runtime forwards args as a
-// JSON-encoded STRING, so normalize before use (same as implementation-loop.js).
-// ---------------------------------------------------------------------------
 let parsedArgs = args
 if (typeof parsedArgs === 'string') {
-  try { parsedArgs = JSON.parse(parsedArgs) } catch { /* leave as a raw path string */ }
+  try { parsedArgs = JSON.parse(parsedArgs) } catch { }
 }
 const runDir = (parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs))
   ? parsedArgs.run_dir
@@ -27,37 +22,17 @@ if (!runDir) {
 }
 log(`Run dir: ${runDir}`)
 
-// ---------------------------------------------------------------------------
-// Handoff schema — the typed baton from each fresh verifier agent. finding_id is
-// the finding's position (index) in the ordered findings.json list, which is how
-// the write-back matches a verdict back to its Finding.
-// ---------------------------------------------------------------------------
 const VERIFIER_HANDOFF = {
   type: 'object',
   required: ['verdict', 'one_line_reason'],
   additionalProperties: false,
   properties: {
-    // No finding_id: the write-back keys each verdict to its finding by the loop's item.index (which
-    // we trust over an agent-echoed index anyway), so making the agent return one is wasted output.
     verdict: { type: 'string', enum: ['confirmed', 'unconfirmed', 'uncertain'] },
-    // No resulting_confidence override: confidence tracks veracity (two voices agree -> promote),
-    // never severity. The write-back always derives it from the verdict — confirmed promotes,
-    // unconfirmed demotes, uncertain leaves it. Whether a real flaw is *minor* is a separate axis.
-    // one_line_reason is deliberately scaffolding: it isn't persisted, but forcing the agent to state
-    // its own read of the code sharpens the independent verdict.
     one_line_reason: { type: 'string', description: 'one line, from the verifier\'s own read of the code — not the contrarian\'s argument (it never saw it)' },
   },
 }
 
-// ---------------------------------------------------------------------------
-// Select — an agent runs the Python core to list the Medium findings as JSON.
-// Each row carries the index (position in findings.json) + the quote, which is
-// the ONLY thing the per-finding verifier is allowed to see.
-// ---------------------------------------------------------------------------
 phase('Select')
-// The whole selector is one real Python function (verifier.select_rows_for_run), so this stays a
-// single valid statement-per-`;` line. The earlier form built a multi-line list comprehension and
-// joined it with '; ', which is a SyntaxError — it only ran because the agent hand-fixed it.
 const SELECT_SNIPPET =
   'import json, sys; from verifier import select_rows_for_run; print(json.dumps(select_rows_for_run(sys.argv[1])))'
 const selected = await agent(
@@ -71,8 +46,6 @@ const selected = await agent(
     `Return a JSON object { "findings": [...] } wrapping the array it prints (a list of { index, quote } objects). If it prints [], return { "findings": [] }.`,
   ].join('\n'),
   {
-    // NOTE: a custom tool's top-level input schema MUST be an object — the Anthropic API rejects a
-    // bare top-level array (400 input_schema.type). So the array of findings is wrapped in `findings`.
     schema: { type: 'object', additionalProperties: false, required: ['findings'], properties: { findings: { type: 'array', items: { type: 'object', required: ['index', 'quote'], additionalProperties: false, properties: { index: { type: 'integer' }, quote: { type: 'string' } } } } } },
     label: 'select-medium-findings',
     phase: 'Select',
@@ -85,19 +58,7 @@ if (eligible.length === 0) {
   return { verified: 0, confirmed: 0, demoted: 0, uncertain: 0 }
 }
 
-// ---------------------------------------------------------------------------
-// Verify — one FRESH agent per finding. THE FIREWALL: the prompt carries ONLY
-// the finding's quote (the `file:line` + the quoted text) and the demotion
-// rules. The contrarian's flaw description and reasoning are deliberately absent
-// — that anchoring is exactly what this feature exists to avoid. The verifier
-// MAY open the real code at file:line and judge it independently; it must never
-// be handed the argument for why the code is wrong.
-// ---------------------------------------------------------------------------
 phase('Verify')
-// The per-finding verifications are independent (each fresh agent sees only its own quote — the
-// firewall), so they run concurrently instead of one slow round-trip at a time. parallel() is a
-// barrier: it awaits every thunk and returns results in input order; a thunk that errors resolves
-// to null, so we filter before use. The runtime caps real concurrency, so passing all findings is safe.
 const verdicts = (await parallel(eligible.map((item) => () =>
   agent(
     [
@@ -126,11 +87,6 @@ for (const v of verdicts) {
   log(`Finding #${v.index}: ${v.verdict}`)
 }
 
-// ---------------------------------------------------------------------------
-// Write-back — apply every verdict to findings.json via the Python core. The
-// finding record IS the overlay (no separate verifier artifact); apply_verdicts_
-// to_run loads, applies, and saves in place.
-// ---------------------------------------------------------------------------
 phase('Write-back')
 const verdictsJson = JSON.stringify(verdicts)
 const WRITEBACK_SNIPPET = [

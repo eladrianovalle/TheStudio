@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-Scope-based iteration allocation for Studio runs.
-
-Enables users to allocate iteration budgets by scope level (alignment/depth/polish),
-spending more iterations on alignment (cheap to change) and fewer
-on polish (expensive to change).
-
-Also the home of the shared contrarian prompt data: ``CONTRARIAN_MANDATE`` (the
-always-on contrarian editor + evidence-gate identity) and the injection of
-``FINDING_BLOCK_TEMPLATE`` (from ``findings.py``) into the contrarian's
-instructions, so the finding emit-format and its parser cannot drift apart.
-"""
 from __future__ import annotations
 
 from config_loading import tomllib
@@ -25,10 +13,6 @@ from findings import FINDING_BLOCK_TEMPLATE
 VALID_DEBATE_MODES = {"all_roles", "per_role"}
 
 
-# Shared contrarian identity, injected into every deliverable-producing contrarian
-# prompt (single-phase, flat studio, and scoped studio alike). The contrarian is not
-# only a flaw-hunter. It is an editor with a bias toward removal. The advocate adds;
-# the contrarian carves out the essence. This is always on by default.
 CONTRARIAN_MANDATE = [
     "**Contrarian Mandate — you are an editor, not only a critic.**",
     "",
@@ -56,12 +40,11 @@ CONTRARIAN_MANDATE = [
 
 @dataclass
 class ScopeConfig:
-    """Configuration for a single scope level."""
     name: str
     focus: str
     max_iterations: int
-    output_budget: int | None = None    # word cap per stance doc (None = unlimited)
-    debate_mode: str = "per_role"       # "all_roles" or "per_role"
+    output_budget: int | None = None
+    debate_mode: str = "per_role"
 
     def __post_init__(self):
         if self.max_iterations < 1:
@@ -74,26 +57,16 @@ class ScopeConfig:
 
 @dataclass
 class ScopesConfig:
-    """Complete scopes configuration for a Studio run."""
     scopes: List[ScopeConfig]
     
     @property
     def total_iterations(self) -> int:
-        """Total iteration budget across all scopes."""
         return sum(scope.max_iterations for scope in self.scopes)
     
     def get_scope(self, name: str) -> ScopeConfig | None:
-        """Get scope by name, falling back to canonical alias lookup.
-
-        Canonical aliases map the standard tier names (alignment, depth, polish)
-        to scopes by position (0, 1, 2) so that slash commands work regardless
-        of the names used in the user's scopes.toml.
-        """
-        # Exact name match first
         for scope in self.scopes:
             if scope.name == name:
                 return scope
-        # Canonical alias fallback: alignment→0, depth→1, polish→2
         _CANONICAL = {"alignment": 0, "depth": 1, "polish": 2}
         idx = _CANONICAL.get(name)
         if idx is not None and idx < len(self.scopes):
@@ -102,34 +75,6 @@ class ScopesConfig:
 
 
 def load_scopes_config(config_path: Path) -> ScopesConfig:
-    """
-    Load scopes configuration from TOML file.
-    
-    Expected format:
-    ```toml
-    [scopes.alignment]
-    focus = "Directional alignment — should we go this way at all?"
-    max_iterations = 2
-
-    [scopes.depth]
-    focus = "Detailed analysis per discipline"
-    max_iterations = 3
-
-    [scopes.polish]
-    focus = "Cross-discipline gut-check"
-    max_iterations = 1
-    ```
-    
-    Args:
-        config_path: Path to .toml configuration file
-        
-    Returns:
-        ScopesConfig with parsed scope definitions
-        
-    Raises:
-        FileNotFoundError: If config file doesn't exist
-        ValueError: If config format is invalid
-    """
     if not config_path.exists():
         raise FileNotFoundError(f"Scopes config not found: {config_path}")
     
@@ -182,45 +127,18 @@ def load_scopes_config(config_path: Path) -> ScopesConfig:
 
 
 def allocate_iterations(scopes_config: ScopesConfig, total_budget: int | None = None) -> Dict[str, int]:
-    """
-    Allocate iteration budget across scopes.
-    
-    If total_budget is provided and differs from config total, scales proportionally.
-    Otherwise uses max_iterations from each scope directly.
-    
-    Args:
-        scopes_config: Loaded scopes configuration
-        total_budget: Optional total iteration budget (overrides config totals)
-        
-    Returns:
-        Dict mapping scope name to allocated iterations
-        
-    Example:
-        >>> config = ScopesConfig(scopes=[
-        ...     ScopeConfig("high_level", "Architecture", 3),
-        ...     ScopeConfig("implementation", "Code", 2),
-        ... ])
-        >>> allocate_iterations(config)
-        {'high_level': 3, 'implementation': 2}
-        >>> allocate_iterations(config, total_budget=10)
-        {'high_level': 6, 'implementation': 4}
-    """
     config_total = scopes_config.total_iterations
     
     if total_budget is None or total_budget == config_total:
-        # Use config values directly
         return {scope.name: scope.max_iterations for scope in scopes_config.scopes}
     
-    # Scale proportionally to match total_budget
     allocations: Dict[str, int] = {}
     remaining_budget = total_budget
     
     for i, scope in enumerate(scopes_config.scopes):
         if i == len(scopes_config.scopes) - 1:
-            # Last scope gets remaining budget to avoid rounding errors
             allocations[scope.name] = remaining_budget
         else:
-            # Proportional allocation
             proportion = scope.max_iterations / config_total
             allocated = max(1, int(total_budget * proportion))
             allocations[scope.name] = allocated
@@ -245,33 +163,6 @@ def generate_scope_prompt(
     rejection_context: str | None = None,
     question_mode: bool = False,
 ) -> str:
-    """Generate scope-specific agent instructions for a single agent prompt.
-
-    Returns a complete prompt fragment telling the agent what scope it's in,
-    what prior-scope files to read, the decision point protocol, and
-    scope-specific focus guidance.
-
-    Args:
-        scope: The scope config for the current tier.
-        scope_index: 0-based index (0=alignment, 1=depth, 2=polish).
-        role_title: Human-readable role name (e.g., "Marketing").
-        stance: "advocate" or "contrarian".
-        run_dir: Path string for the run directory.
-        advocate_focus: Advocate focus description from manifest.
-        contrarian_focus: Contrarian focus description from manifest.
-        deliverables: List of deliverable strings from manifest.
-        user_text: The user's original input/objective text.
-        decisions_md_exists: Whether decisions.md exists in run_dir.
-        s1_files: For S2/S3: list of S1 file paths this agent should read.
-        s2_brief_exists: Whether S2-brief.md exists in run_dir.
-        rejection_context: Rejection reasons from prior iteration, if any.
-        question_mode: When True, this is a question-surfacing run. The
-            contrarian editor mandate (bias toward cutting) is suppressed so it
-            does not drop genuinely-open questions.
-
-    Returns:
-        Markdown prompt fragment for inclusion in agent instructions.
-    """
     scope_labels = {0: "ALIGNMENT", 1: "DEPTH", 2: "POLISH"}
     scope_label = scope_labels.get(scope_index, scope.name.upper())
     focus = advocate_focus if stance == "advocate" else contrarian_focus
@@ -286,19 +177,15 @@ def generate_scope_prompt(
         "",
     ]
 
-    # Contrarian editor mandate: always on for the contrarian stance, except in
-    # question-surfacing mode where cutting questions is exactly wrong.
     if stance == "contrarian" and not question_mode:
         lines.extend(CONTRARIAN_MANDATE)
         lines.append("")
 
-    # Word cap
     if scope.output_budget:
         lines.append(f"**Word cap:** Keep your response under {scope.output_budget} words.")
         lines.append("")
 
-    # Scope-specific guidance
-    if scope_index == 0:  # Alignment
+    if scope_index == 0:
         lines.extend([
             "**Scope guidance:** This is a directional alignment pass. Focus on:",
             "- Your high-level stance on the approach",
@@ -313,7 +200,7 @@ def generate_scope_prompt(
             "- This scope is complete when all participating roles have stated their high-level stance, surfaced fatal flaws, and named their assumptions.",
             "",
         ])
-    elif scope_index == 1:  # Depth
+    elif scope_index == 1:
         lines.extend([
             "**Scope guidance:** This is the full-depth analysis pass. Produce:",
         ])
@@ -329,7 +216,7 @@ def generate_scope_prompt(
             "- End each deliverable section with a verification sentence: \"This is complete when [testable condition].\"",
             "",
         ])
-    elif scope_index >= 2:  # Polish
+    elif scope_index >= 2:
         lines.extend([
             "**Scope guidance:** This is the cross-discipline polish pass. Focus ONLY on:",
             "- Unresolved cross-discipline conflicts",
@@ -345,7 +232,6 @@ def generate_scope_prompt(
             "",
         ])
 
-    # Prior-scope context
     if s1_files and scope_index >= 1:
         lines.append("**Prior-scope context (Alignment):** Read these S1 files:")
         for f in s1_files:
@@ -356,7 +242,6 @@ def generate_scope_prompt(
         lines.append(f"**S2 brief:** Read `{run_dir}/S2-brief.md` for condensed cross-role context.")
         lines.append("")
 
-    # Rejection context
     if rejection_context:
         lines.extend([
             "**Prior rejection context:** The previous iteration was REJECTED. Address these concerns:",
@@ -364,14 +249,12 @@ def generate_scope_prompt(
             "",
         ])
 
-    # Settled decisions
     if decisions_md_exists:
         lines.extend([
             f"**Settled decisions:** Read `{run_dir}/decisions.md` — treat as hard constraints. Do not re-litigate.",
             "",
         ])
 
-    # Decision point protocol
     lines.extend([
         "**Decision Point Protocol:** When you encounter a gap, ambiguity, or fork that could meaningfully change your approach, flag it inline:",
         "",
@@ -402,16 +285,6 @@ def generate_scope_prompt(
 
 
 def generate_scope_instructions(scopes_config: ScopesConfig, allocations: Dict[str, int]) -> str:
-    """
-    Generate human-readable scope instructions for inclusion in run instructions.
-    
-    Args:
-        scopes_config: Loaded scopes configuration
-        allocations: Iteration allocations per scope
-        
-    Returns:
-        Formatted markdown string describing scopes and iteration budgets
-    """
     lines = [
         "## Scope-Based Iteration Plan",
         "",

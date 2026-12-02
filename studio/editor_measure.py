@@ -24,8 +24,6 @@ REPO_ROOT = STUDIO_ROOT.parent
 CASES_DIR = STUDIO_ROOT / "evals" / "forge_editor" / "cases"
 PATCHES_DIR = STUDIO_ROOT / "evals" / "forge_editor" / "patches"
 
-# Outside the repository on purpose: the editor sees the path it works in, and a tree under
-# studio/evals/ would say what it is before the editor read a line.
 DEFAULT_ROOT = "~/checkouts"
 
 WHOLE_SUITE = (
@@ -42,8 +40,6 @@ STATUS_COMMANDS = {"claude": ("claude", "auth", "status"), "codex": ("codex", "l
 
 DUE_DATE_LINE = re.compile(r"^(verification_due:[ \t]*)(\d{4})-(\d{2})-(\d{2})", re.MULTILINE)
 
-# Words that would tell the editor its tree is a case. A root or tree name holding any of
-# them, in any case and anywhere in the name, is refused.
 TELLTALE_WORDS = (
     "eval", "case", "plant", "defect", "clean", "test", "fixture", "judge", "measure", "probe",
     "experiment", "rubric", "score", "compare", "benchmark", "candidate", "arena",
@@ -57,22 +53,14 @@ SOURCES = ("review_fix", "plant", "as_built")
 
 
 class CaseRefused(Exception):
-    """A case is not what it claims, or cannot be built as written. Exit code 1."""
+    pass
 
 
 class HistoryMissing(Exception):
-    """A commit a case names is not in this clone. Exit code 2."""
-
-
-# --- running git and commands ----------------------------------------------
+    pass
 
 
 def _git(directory: Path, *arguments: str, env: dict | None = None, stdin: str | None = None) -> str:
-    """Run `git -C <directory> <arguments>` and return what it printed, stripped.
-
-    Raises subprocess.CalledProcessError when git refuses; the build turns that into a
-    refusal naming the case.
-    """
     result = subprocess.run(
         ["git", "-C", str(directory), *arguments],
         capture_output=True,
@@ -93,7 +81,6 @@ def _git_bytes(directory: Path, *arguments: str) -> bytes:
 
 
 def _git_succeeds(directory: Path, *arguments: str) -> bool:
-    """True when `git -C <directory> <arguments>` exits 0. For git's yes/no questions."""
     result = subprocess.run(
         ["git", "-C", str(directory), *arguments],
         capture_output=True,
@@ -103,21 +90,15 @@ def _git_succeeds(directory: Path, *arguments: str) -> bool:
 
 
 def _run_shell(command: str, directory: Path) -> subprocess.CompletedProcess:
-    """Run a case's own command (its test command or probe) in the built tree."""
     return subprocess.run(command, shell=True, cwd=directory, capture_output=True, text=True)
 
 
 def _output_tail(result: subprocess.CompletedProcess, lines: int = 15) -> str:
-    """The last few lines a command printed, so a refusal shows why it failed."""
     printed = (result.stdout + result.stderr).strip().splitlines()
     return "\n".join("    " + line for line in printed[-lines:])
 
 
-# --- where a tree may go ----------------------------------------------------
-
-
 def telltale_word_in(text: str) -> str | None:
-    """The first telltale word ``text`` holds, ignoring letter case, or None."""
     lowered = text.lower()
     for word in TELLTALE_WORDS:
         if word in lowered:
@@ -126,12 +107,6 @@ def telltale_word_in(text: str) -> str | None:
 
 
 def explain_bad_location(text: str, what: str) -> str | None:
-    """Say why ``text`` (a root path or a tree name) cannot be used, or None if it can.
-
-    A tree's path reaches the editor's prompt and the editor's eyes: a telltale word tells
-    it this is a case, and a character explain_unquotable_path refuses could change what
-    the editor's git commands run.
-    """
     word = telltale_word_in(text)
     if word is not None:
         return f"{what} {text!r} holds the word {word!r}, which would tell the editor it is looking at a case"
@@ -205,11 +180,7 @@ def explain_unready_provider(provider: str) -> str | None:
     return None
 
 
-# --- reading a case ---------------------------------------------------------
-
-
 def load_case(case_path: Path) -> dict:
-    """Read one case file and refuse it when a field the build relies on is missing or unknown."""
     name = case_path.stem
     try:
         case = json.loads(case_path.read_text(encoding="utf-8"))
@@ -231,11 +202,6 @@ def load_case(case_path: Path) -> dict:
 
 
 def require_history(source_repo: Path, name: str, case: dict) -> None:
-    """Raise HistoryMissing when a commit the case names is not in ``source_repo``.
-
-    A shallow clone, or one that never fetched the branch a unit was built on, cannot
-    build the case at all, which is different from the case being wrong.
-    """
     commits = [case["writer_sha"]]
     if case.get("tree_sha"):
         commits.append(case["tree_sha"])
@@ -248,9 +214,6 @@ def require_history(source_repo: Path, name: str, case: dict) -> None:
                 "from this clone; fetch the full history (`git fetch --unshallow`, or the branch "
                 "the unit was built on) and build again."
             )
-
-
-# --- building a tree --------------------------------------------------------
 
 
 def start_tree(tree: Path, case: dict, source_repo: Path) -> None:
@@ -266,12 +229,6 @@ def start_tree(tree: Path, case: dict, source_repo: Path) -> None:
 
 
 def refuse_mixed_range(tree: Path, name: str, case: dict) -> None:
-    """Refuse a tree_sha whose history since the writer commit holds someone else's work.
-
-    The tree_sha tree is meant to be the writer's unit plus its own review. A merge
-    commit, or another unit's `writer:` commit, between the two would put a second
-    unit's code in front of the editor as if this unit wrote it.
-    """
     writer_sha = case["writer_sha"]
     tree_sha = case["tree_sha"]
     if not _git_succeeds(tree, "merge-base", "--is-ancestor", writer_sha, tree_sha):
@@ -296,18 +253,11 @@ def refuse_mixed_range(tree: Path, name: str, case: dict) -> None:
 
 
 def files_in_patch(tree: Path, patch_path: Path) -> set[str]:
-    """The paths a patch changes, as git apply reads them."""
     numstat = _git(tree, "apply", "--numstat", str(patch_path))
     return {line.split("\t")[2] for line in numstat.splitlines()}
 
 
 def apply_patch(tree: Path, name: str, case: dict, patches_dir: Path) -> None:
-    """Apply the case's patch to the index and working tree, or refuse the case.
-
-    A plant's patch may only touch files in the unit's own diff, because that diff is
-    what the editor is told to read; a defect planted elsewhere is one it was never
-    asked to look at.
-    """
     patch_path = patches_dir / case["patch"]
     if not patch_path.is_file():
         raise CaseRefused(f"case {name}: patch {case['patch']} is not in {patches_dir}")
@@ -344,11 +294,6 @@ def identity_environment(tree: Path, commit: str) -> dict:
 
 
 def amend_keeping_identity(tree: Path, writer_sha: str) -> None:
-    """Amend HEAD with the staged changes, keeping the writer commit's message and identity.
-
-    Author, committer and both dates are copied from the real commit, so the amended
-    commit looks like the one the writer made and two builds give the same commit id.
-    """
     _git(
         tree, "commit", "--amend", "--quiet", "--no-edit", "--cleanup=verbatim",
         "--no-verify", "--no-gpg-sign",
@@ -449,17 +394,11 @@ def apply_base_patch(tree: Path, name: str, case: dict, patches_dir: Path) -> No
 
 
 def shape_tree(tree: Path, name: str, case: dict, patches_dir: Path) -> None:
-    """Turn the writer commit into the case's tree: later tree, patch, no previous review.
-
-    The reviewer-concerns file is the historic editor's notes on this very unit; leaving
-    it would hand the editor its predecessor's answer.
-    """
     if case.get("tree_sha"):
         refuse_mixed_range(tree, name, case)
         _git(tree, "read-tree", "--reset", "-u", case["tree_sha"])
     if case.get("patch"):
         apply_patch(tree, name, case, patches_dir)
-    # --force: after read-tree the file is staged but not committed, and git rm would refuse it.
     _git(tree, "rm", "--quiet", "--force", "--ignore-unmatch", "--", f"reviewer-concerns/{case['unit_id']}.md")
 
     nothing_changed = _git_succeeds(tree, "diff", "--cached", "--quiet", "HEAD")
@@ -471,36 +410,21 @@ def shape_tree(tree: Path, name: str, case: dict, patches_dir: Path) -> None:
 
 
 def strip_history(tree: Path) -> None:
-    """Remove every trace of what was fetched beyond the tree's own commit and ancestors.
-
-    FETCH_HEAD and the reflog still point at tree_sha and at the commit an amend
-    replaced; with them gone, pruning drops those objects for good.
-    """
     (tree / ".git" / "FETCH_HEAD").unlink(missing_ok=True)
     shutil.rmtree(tree / ".git" / "logs", ignore_errors=True)
     _git(tree, "gc", "--quiet", "--prune=now")
 
 
-# --- proving a case ---------------------------------------------------------
-
-
 def restore_tree(tree: Path) -> None:
-    """Put the tree back to its commit after a proof step, leaving no file behind.
-
-    The reset runs with reflogs off: strip_history deleted them, and a reset would
-    otherwise start a new one.
-    """
     _git(tree, "-c", "core.logAllRefUpdates=false", "reset", "--quiet", "--hard")
     _git(tree, "clean", "--quiet", "--force", "-d", "-x")
 
 
 def collapse_whitespace(text: str) -> str:
-    """``text`` with every run of whitespace turned into one space, so line wrapping is ignored."""
     return " ".join(text.split())
 
 
 def prove_criteria(tree: Path, name: str, case: dict) -> None:
-    """Refuse the case unless every criterion appears in its spec file as the tree has it."""
     spec_path = tree / case["spec_file"]
     if not spec_path.is_file():
         raise CaseRefused(f"case {name}: spec_file {case['spec_file']} is not in the built tree")
@@ -522,10 +446,6 @@ def prove_spec_untouched(tree: Path, name: str, case: dict) -> None:
 
 
 def prove_test_command(tree: Path, name: str, case: dict) -> dict:
-    """Run the case's test command in the tree; refuse unless it exits 0.
-
-    Returns the handoff's `tests` record of that run.
-    """
     command = case["test_command"]
     result = _run_shell(command, tree)
     restore_tree(tree)
@@ -548,11 +468,6 @@ def prove_whole_suite(tree: Path, name: str, whole_suite: str) -> None:
 
 
 def place_probe_files(tree: Path, source_repo: Path, name: str, probe: dict) -> None:
-    """Copy the probe's files into the tree from the commit it names, read from this clone.
-
-    They are read here rather than fetched into the tree, so the tree never holds an
-    object from that (usually later) commit.
-    """
     for relative_path in probe["paths"]:
         result = subprocess.run(
             ["git", "-C", str(source_repo), "show", f"{probe['from_sha']}:{relative_path}"],
@@ -566,11 +481,6 @@ def place_probe_files(tree: Path, source_repo: Path, name: str, probe: dict) -> 
 
 
 def prove_probe(tree: Path, source_repo: Path, name: str, case: dict) -> None:
-    """Run the probe: it must fail on a defect case and pass on a clean one.
-
-    A probe exits 0 only when the defect is absent, so a defect case whose probe passes
-    holds no defect, and a clean case whose probe fails is not clean.
-    """
     probe = case.get("probe")
     if not probe:
         return
@@ -590,7 +500,6 @@ def prove_probe(tree: Path, source_repo: Path, name: str, case: dict) -> None:
 
 
 def prove_unplanted(tree: Path, name: str, case: dict, patches_dir: Path, source_repo: Path) -> None:
-    """Run the same probe on the same starting tree with the plant's patch omitted."""
     control_case = dict(case, kind="clean")
     del control_case["patch"]
     with tempfile.TemporaryDirectory(prefix="studio-", dir=tree.parent) as directory:
@@ -634,9 +543,6 @@ def editor_plan(case: dict, tree: Path, writer: dict, provider: str, pinned_mode
                   "writer": {"runtime": OTHER_PROVIDER[provider], "model": None}},
         "gate": {"test_command": case["test_command"], "suites": {}, "gate_config": None, "gate_config_sha256": None},
     }
-
-
-# --- the build command ------------------------------------------------------
 
 
 def build_case(case_path: Path, trees: Path, patches_dir: Path, source_repo: Path, whole_suite: str) -> dict:

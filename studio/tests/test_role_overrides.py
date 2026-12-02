@@ -1,4 +1,3 @@
-"""Unit tests for role_overrides.py."""
 from __future__ import annotations
 
 import json
@@ -17,22 +16,13 @@ from run_phase_roles import build_role_details
 from conftest import MINIMAL_MANIFEST
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 def _write_override(project_root: Path, role_name: str, data: dict) -> Path:
-    """Write a role override file under .studio/roles/."""
     roles_dir = project_root / ".studio" / "roles"
     roles_dir.mkdir(parents=True, exist_ok=True)
     path = roles_dir / f"{role_name}.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
-
-# ---------------------------------------------------------------------------
-# validate_role_override
-# ---------------------------------------------------------------------------
 
 class TestValidateRoleOverride:
     def test_valid_override(self):
@@ -85,10 +75,6 @@ class TestValidateRoleOverride:
             )
 
 
-# ---------------------------------------------------------------------------
-# load_role_overrides
-# ---------------------------------------------------------------------------
-
 class TestLoadRoleOverrides:
     def test_returns_empty_when_no_dir(self, tmp_path):
         result = load_role_overrides(tmp_path)
@@ -133,10 +119,6 @@ class TestLoadRoleOverrides:
         result = load_role_overrides(tmp_path)
         assert list(result.keys()) == ["marketing"]
 
-
-# ---------------------------------------------------------------------------
-# apply_role_overrides
-# ---------------------------------------------------------------------------
 
 class TestApplyRoleOverrides:
     def test_no_overrides_returns_original(self):
@@ -183,22 +165,18 @@ class TestApplyRoleOverrides:
         assert base["marketing"]["title"] == "Base"
 
 
-# ---------------------------------------------------------------------------
-# Integration: build_role_details with overrides
-# ---------------------------------------------------------------------------
-
 class TestBuildRoleDetailsWithOverrides:
     def test_override_changes_advocate_focus(self):
         overrides = {"marketing": {"advocate_focus": "Custom marketing focus"}}
         details = build_role_details(MINIMAL_MANIFEST, ["marketing"], overrides=overrides)
         assert details[0].advocate_focus == "Custom marketing focus"
-        assert details[0].title == "Marketing Lead"  # inherited
+        assert details[0].title == "Marketing Lead"
 
     def test_override_changes_title(self):
         overrides = {"marketing": {"title": "Growth Hacker"}}
         details = build_role_details(MINIMAL_MANIFEST, ["marketing"], overrides=overrides)
         assert details[0].title == "Growth Hacker"
-        assert details[0].advocate_focus == "Sell the idea."  # inherited
+        assert details[0].advocate_focus == "Sell the idea."
 
     def test_no_override_for_role_unchanged(self):
         overrides = {"design": {"title": "Custom Design"}}
@@ -218,14 +196,10 @@ class TestBuildRoleDetailsWithOverrides:
             MINIMAL_MANIFEST, ["marketing", "design"], overrides=overrides
         )
         assert details[0].title == "Custom Marketing"
-        assert details[0].advocate_focus == "Sell the idea."  # inherited
-        assert details[1].title == "Design Lead"  # inherited
+        assert details[0].advocate_focus == "Sell the idea."
+        assert details[1].title == "Design Lead"
         assert details[1].advocate_focus == "Custom design focus"
 
-
-# ---------------------------------------------------------------------------
-# End-to-end: load from disk + apply
-# ---------------------------------------------------------------------------
 
 class TestEndToEnd:
     def test_override_file_affects_role_spec(self, tmp_path):
@@ -237,5 +211,5 @@ class TestEndToEnd:
         details = build_role_details(MINIMAL_MANIFEST, ["marketing"], overrides=overrides)
         assert details[0].advocate_focus == "Project-specific marketing focus"
         assert details[0].deliverables == ["Custom D1", "Custom D2"]
-        assert details[0].title == "Marketing Lead"  # inherited
-        assert details[0].contrarian_focus == "Question growth claims."  # inherited
+        assert details[0].title == "Marketing Lead"
+        assert details[0].contrarian_focus == "Question growth claims."

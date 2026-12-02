@@ -1,4 +1,3 @@
-"""End-to-end tests exercising run_phase.py as a CLI subprocess."""
 from __future__ import annotations
 
 import json
@@ -15,7 +14,6 @@ RUN_PHASE = str(Path(__file__).resolve().parents[1] / "run_phase.py")
 
 @pytest.fixture
 def cli_studio_root(tmp_path):
-    """Seeded studio root for CLI tests (no monkeypatch — uses env in subprocess)."""
     root = tmp_path / "studio"
     root.mkdir()
     _seed_studio_root(root)
@@ -47,7 +45,6 @@ class TestCLIPrepare:
         assert result.returncode == 0, result.stderr
         assert "run_market_" in result.stdout
 
-        # Verify files were created
         output_dir = cli_studio_root / "output" / "market"
         run_dirs = list(output_dir.glob("run_market_*"))
         assert len(run_dirs) == 1
@@ -82,7 +79,6 @@ class TestCLIPrepare:
 
 class TestCLIFinalize:
     def test_finalize_completes_run(self, cli_studio_root):
-        # Prepare
         prep = _run_cli(
             "prepare", "--phase", "tech",
             "--text", "Build API",
@@ -90,7 +86,6 @@ class TestCLIFinalize:
             studio_root=cli_studio_root,
         )
         assert prep.returncode == 0
-        # Extract run_id from stdout
         run_id = None
         for line in prep.stdout.splitlines():
             if "run_tech_" in line:
@@ -103,13 +98,11 @@ class TestCLIFinalize:
         run_dir = cli_studio_root / "output" / "tech" / run_id
         assert run_dir.exists()
 
-        # Create artifacts
         (run_dir / "advocate_1.md").write_text("# Advocate\nProposal")
         (run_dir / "contrarian_1.md").write_text("# Contrarian\nVERDICT: APPROVED")
         (run_dir / "summary.md").write_text("# Summary\nDone")
         record_fixture_roles(run_dir)
 
-        # Finalize
         fin = _run_cli(
             "finalize", "--phase", "tech",
             "--run-id", run_id,
@@ -132,8 +125,6 @@ class TestCLIFinalize:
         return Path(json.loads(prep.stdout.splitlines()[-1])["run_dir"])
 
     def test_a_run_stopped_at_its_pre_flight_finalizes_on_its_summary_alone(self, cli_studio_root):
-        # The pre-flight is allowed to end a run: no debate happened, so there
-        # are no advocate or contrarian files, only a summary saying why.
         run_dir = self._prepare_tech_run(cli_studio_root)
         (run_dir / "summary.md").write_text("# Summary\nStopped: the baseline never failed.")
 
@@ -160,7 +151,6 @@ class TestCLIFinalize:
         assert "summary" in fin.stderr.lower()
 
     def test_a_completed_run_with_only_a_summary_is_still_refused(self, cli_studio_root):
-        # Only the stopped status skips the debate files; every other status keeps the checklist.
         run_dir = self._prepare_tech_run(cli_studio_root)
         (run_dir / "summary.md").write_text("# Summary\nDone")
 
@@ -172,7 +162,6 @@ class TestCLIFinalize:
         assert "advocate" in fin.stderr.lower()
 
     def test_finalize_fails_on_missing_artifacts(self, cli_studio_root):
-        # Prepare
         prep = _run_cli(
             "prepare", "--phase", "market",
             "--text", "Test",
@@ -189,7 +178,6 @@ class TestCLIFinalize:
                         break
         assert run_id is not None
 
-        # Finalize without creating artifacts
         fin = _run_cli(
             "finalize", "--phase", "market",
             "--run-id", run_id,
@@ -201,13 +189,6 @@ class TestCLIFinalize:
 
 
 class TestCLIRecordDecisions:
-    """`record-decisions` refuses a decision missing its priority, question or answer.
-
-    There are two ways in. Flags (`--question`/`--answer`/`--priority`) get a sentence
-    naming all three. A `--decisions-file` entry gets a sentence naming which entry it is
-    and what it lacks. A blank value counts as missing on both. Both exit 1 and write nothing.
-    """
-
     COMPLETE_FLAGS = {"--priority": "P0", "--question": "Ship on Steam?", "--answer": "Yes"}
     COMPLETE_ENTRY = {"priority": "P0", "question": "Ship on Steam?", "answer": "Yes"}
 
@@ -222,7 +203,6 @@ class TestCLIRecordDecisions:
         return [part for flag, value in flags.items() for part in (flag, value)]
 
     def test_complete_flags_are_recorded(self, cli_studio_root):
-        # The control: the same call with nothing missing succeeds.
         run_dir = self._run_dir(cli_studio_root)
         result = _run_cli(
             "record-decisions", "--run-dir", str(run_dir), *self._flags(self.COMPLETE_FLAGS),
@@ -278,7 +258,6 @@ class TestCLIRecordDecisions:
 
     @pytest.mark.parametrize("blank_key", ["priority", "question", "answer"])
     def test_a_decisions_file_entry_with_a_blank_value_is_refused(self, cli_studio_root, tmp_path, blank_key):
-        """An entry handed back with its answer still empty is not an answer."""
         run_dir = self._run_dir(cli_studio_root)
         decisions_file = tmp_path / "answers.json"
         decisions_file.write_text(json.dumps([{**self.COMPLETE_ENTRY, blank_key: "  "}]), encoding="utf-8")
@@ -307,7 +286,6 @@ class TestCLIRecordDecisions:
 
         assert result.returncode == 1
         assert "entry 2 has no answer" in result.stderr
-        # The good first entry is not recorded either: the file is taken whole or not at all.
         assert "Recorded" not in result.stdout
         assert not (run_dir / "decisions.json").exists()
 
@@ -336,7 +314,6 @@ class TestCLICleanup:
 
 class TestCLIValidate:
     def test_validate_with_artifacts(self, cli_studio_root):
-        # Prepare a run
         prep = _run_cli(
             "prepare", "--phase", "market",
             "--text", "Test validation",
@@ -362,13 +339,10 @@ class TestCLIValidate:
             "--run-id", run_id,
             studio_root=cli_studio_root,
         )
-        # Validate should run without crashing (may have warnings)
         assert result.returncode == 0
 
 
 class TestRetiredVolunteerCommands:
-    """Nothing left asks a person to type a number in."""
-
     @pytest.mark.parametrize("command", ["rate", "export-outcomes", "import-outcomes"])
     def test_command_is_rejected_as_an_invalid_choice(self, cli_studio_root, command):
         result = _run_cli(command, "--help", studio_root=cli_studio_root)
@@ -378,13 +352,6 @@ class TestRetiredVolunteerCommands:
 
 
 class TestShippedFeaturesBlock:
-    """The dashboard's outcome data is read off spec frontmatter, not typed in.
-
-    ``cli_studio_root`` puts STUDIO_ROOT and STUDIO_ARTIFACT_ROOT on the same
-    directory, which is the source-repo shape: ``specs/`` then sits beside it,
-    one level up. The consuming-repo case gets its own artifact root below.
-    """
-
     def _write_spec(self, specs_dir: Path, slug: str, *, status="shipped",
                     impact="major", changed="cut the volunteer path") -> None:
         specs_dir.mkdir(parents=True, exist_ok=True)
@@ -454,7 +421,6 @@ class TestShippedFeaturesBlock:
         ) in dashboard.stdout
 
     def test_empty_state_survives_a_repo_with_no_runs_at_all(self, cli_studio_root):
-        """The zero-runs early return is a second path through the block, not a hole."""
         dashboard = _run_cli("stats", studio_root=cli_studio_root)
 
         assert dashboard.returncode == 0, dashboard.stderr
@@ -465,11 +431,6 @@ class TestShippedFeaturesBlock:
         ) in dashboard.stdout
 
     def test_a_consuming_repos_specs_are_found_under_dot_studio(self, cli_studio_root, tmp_path):
-        """The consuming-repo branch: artifact root elsewhere, specs in .studio/specs.
-
-        This repo has no runs either, so it doubles as the "features before any
-        run" case: specs reach the dashboard without a single finalized run.
-        """
         consumer = tmp_path / "my_game"
         (consumer / ".studio").mkdir(parents=True)
         self._write_spec(
@@ -499,8 +460,6 @@ class TestShippedFeaturesBlock:
 
 
 class TestRetiredMetricsCommands:
-    """The volunteer-fed metrics commands are gone, not deprecated."""
-
     @pytest.mark.parametrize("command", ["record-metrics", "show-metrics"])
     def test_command_is_rejected_as_an_invalid_choice(self, cli_studio_root, command):
         result = _run_cli(command, "--help", studio_root=cli_studio_root)
@@ -509,21 +468,12 @@ class TestRetiredMetricsCommands:
         assert command in result.stderr
 
     def test_a_command_that_survived_still_works(self, cli_studio_root):
-        """Guards the test above: the CLI itself is fine, these two names are not."""
         result = _run_cli("show-clarity", "--help", studio_root=cli_studio_root)
         assert result.returncode == 0, result.stderr
 
 
 class TestRetiredEfficiencyMetrics:
-    """Nothing on the dashboard reports a number a human had to type in.
-
-    ``--hours`` and ``--cost`` were the only way tokens, cost, and hours ever
-    reached ``run.json``, and nobody ever passed them. The flags, the numbers they
-    fed, and the two dashboard blocks that read them are all gone together.
-    """
-
     def _finalize_a_run(self, root: Path) -> str:
-        """Prepare and finalize one real run, returning its run id."""
         prep = _run_cli(
             "prepare", "--phase", "tech", "--text", "Build API", "--no-scopes",
             studio_root=root,
@@ -549,11 +499,6 @@ class TestRetiredEfficiencyMetrics:
         return run_id
 
     def test_finalize_rejects_the_retired_flags(self, cli_studio_root):
-        """argparse refuses the flags before finalize runs, so no run is needed.
-
-        The stderr assertion is what carries this: it pins the failure to the
-        retired flags rather than to anything about the run itself.
-        """
         result = _run_cli(
             "finalize", "--phase", "tech", "--run-id", "run_tech_20260101_000000",
             "--cost", "5", "--hours", "2",
@@ -594,6 +539,5 @@ class TestRetiredEfficiencyMetrics:
             assert key not in payload
 
     def test_trend_alerts_is_gone_from_stats(self):
-        """The whole feature, not just its inputs: importing it must fail."""
         with pytest.raises(ImportError):
             from stats import detect_trend_alerts  # noqa: F401

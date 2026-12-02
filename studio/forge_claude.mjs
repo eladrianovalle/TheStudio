@@ -1,5 +1,3 @@
-// Claude Code's print-mode wire protocol. Only the terminal result carries the
-// validated handoff. Tool input, text, account metadata and stderr stay private.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -76,8 +74,6 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
   child.once('error', error => { launchError = error.code; });
   child.once('spawn', () => { execution.actual_runtime = 'claude'; });
   const closed = new Promise(resolve => child.once('close', resolve));
-  // A failed startup can close stdin while the prompt is in flight. The exit
-  // status and the terminal result below cover this case without leaking input.
   child.stdin.on('error', () => {});
   const initialize = { type: 'control_request', request_id: requestId, request: { subtype: 'initialize' } };
   const turn = { type: 'user', session_id: sessionId, parent_tool_use_id: null,
@@ -97,7 +93,6 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
     for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
       if (!line.trim()) continue;
       const event = JSON.parse(line);
-      // Only the reply to this process's initialize request can resolve its pin.
       if (event.type === 'control_response') {
         const reply = event.response;
         if (model && reply?.subtype === 'success' && reply.request_id === requestId) {

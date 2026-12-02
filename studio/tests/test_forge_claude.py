@@ -1,4 +1,3 @@
-"""Exercise the headless transport through stdin/stdout, in a fresh working directory."""
 import json
 import os
 from pathlib import Path
@@ -15,7 +14,6 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="portable Forge requires No
 ENVELOPE = {"handoff": {"stage": "writer"}, "changes": [{"path": "sample", "blob": "a" * 40}]}
 SECRET = "CREDENTIAL-TRANSCRIPT-SENTINEL"
 
-# The stub substitutes this invocation's generated IDs in sanitized wire messages.
 FAKE_CLI = r'''
 import json, os, pathlib, sys
 args = sys.argv[1:]

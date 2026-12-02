@@ -1,11 +1,6 @@
-"""Scenario tests for finish_check_tally: grading a blocked stop by the turn that followed it.
-
-Each transcript here is built from the record shapes Claude Code writes: a block is a
-`user` record flagged `isMeta` carrying the hook's paragraph, tool results arrive as
-`user` records too, and only a real prompt from the person ends the turn.
-"""
-
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -128,8 +123,6 @@ def test_report_says_when_there_are_too_few_blocks():
 
 
 def test_report_prints_the_record_span_delegation_and_windows():
-    # 31 blocks, one a day: the first 8 changed something, so the first window has 8,
-    # the last (blocks 2..31) has 7, and one of the two windows meets the criterion.
     blocks = [
         dict(
             BLOCK,
@@ -144,7 +137,6 @@ def test_report_prints_the_record_span_delegation_and_windows():
     ]
     text = tally.report(blocks, "2026-09-29")
     assert "earliest 2026-10-01, latest 2026-10-31" in text
-    # Day 1 delegated but also changed something, so only day 20 is delegation alone.
     assert "delegated to an agent, no change of its own: 1 " in text
     assert "with at least 8 changes: 1 of 2." in text
     assert "first window: 8   last window: 7   worst window: 7" in text
@@ -171,13 +163,6 @@ def test_report_prints_the_record_span_delegation_and_windows():
 def test_which_shell_commands_count_as_writing(command, writes):
     assert tally.is_writing({"name": "Bash", "input": {"command": command}}) is writes
 
-
-# --- The two channels: a refused stop ("block") and a context note ("context") ---
-#
-# A context check writes four records: a `hook_success` attachment whose stdout holds the
-# hook's JSON, the `hook_additional_context` attachment, a `stop_hook_summary` system
-# record and an `api-request-blob` holding the system-reminder copy. Only the attachment
-# is the check. A block also writes a `hook_blocking_error` attachment beside its record.
 
 PARAGRAPH = "FINISH-CHECK (automatic, not the user speaking). Re-read..."
 
@@ -346,11 +331,7 @@ def test_a_thinking_only_final_record_is_graded_as_zero_chars_even_after_earlier
     assert tally.blocks_in(records)[0]["final_chars"] == 0
 
 
-# --- Through main: the --channel and --min-final-chars filters ---
-
-
 def write_projects(tmp_path, block_final_chars, context_final_chars):
-    """One consumer project holding one block check and one context check."""
     folder = tmp_path / "-Users-x-Repos-consumer"
     folder.mkdir()
     records = [
@@ -390,7 +371,6 @@ def test_min_final_chars_keeps_a_600_char_final_and_drops_a_599_char_one(tmp_pat
     lines = run_main(capsys, projects, "--min-final-chars", "600")
     assert lines[0] == "Blocked stops outside this repo since 0000-00-00: 1, in 1 project directories."
     assert lines[1] == "  filtered: final message at least 600 characters"
-    # The survivor is the context check, which ran a read-only tool: no change.
     assert "  followed by a concrete change:     0" in lines
 
 
@@ -446,6 +426,23 @@ def test_a_queued_turn_ends_the_window_of_the_check_before_it():
     assert len(graded) == 2
     assert graded[0]["delegated"] is True
     assert graded[0]["changed_something"] is False
+
+
+def test_help_names_every_place_a_window_ends():
+    result = subprocess.run(
+        [sys.executable, tally.__file__, "--help"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    help_text = " ".join(result.stdout.split())
+
+    assert result.stderr == ""
+    assert "next real user prompt" in help_text
+    assert "a queued turn" in help_text
+    assert "next finish-check record in either the block or the context channel" in help_text
+    assert "end of the transcript" in help_text
+    assert "before the next real prompt" not in help_text
 
 
 def test_one_message_split_across_records_counts_its_tokens_once():

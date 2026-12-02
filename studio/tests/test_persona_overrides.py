@@ -1,4 +1,3 @@
-"""Tests for project-local phase persona overrides (persona_overrides.py)."""
 from __future__ import annotations
 
 import copy
@@ -19,10 +18,6 @@ def _write_personas(root, text):
     studio_dir.mkdir(parents=True, exist_ok=True)
     (studio_dir / "personas.toml").write_text(text, encoding="utf-8")
 
-
-# ---------------------------------------------------------------------------
-# load
-# ---------------------------------------------------------------------------
 
 class TestLoad:
     def test_absent_file_returns_empty(self, tmp_path):
@@ -48,10 +43,6 @@ class TestLoad:
             "ECS schedule",
         ]
 
-
-# ---------------------------------------------------------------------------
-# validate
-# ---------------------------------------------------------------------------
 
 class TestValidate:
     def test_unknown_phase(self):
@@ -81,7 +72,6 @@ class TestValidate:
             )
 
     def test_valid_passes(self):
-        # Should not raise.
         validate_persona_overrides(
             {
                 "tech": {
@@ -93,17 +83,12 @@ class TestValidate:
         )
 
 
-# ---------------------------------------------------------------------------
-# apply
-# ---------------------------------------------------------------------------
-
 class TestApply:
     def test_override_advocate_only_inherits_rest(self):
         overrides = {"tech": {"advocate": "Rust Systems Architect"}}
         merged = apply_persona_overrides(PHASE_DETAILS, overrides)
 
         assert merged["tech"]["advocate"] == "Rust Systems Architect"
-        # contrarian / notes / implementer inherit defaults.
         assert merged["tech"]["contrarian"] == PHASE_DETAILS["tech"]["contrarian"]
         assert merged["tech"]["notes"] == PHASE_DETAILS["tech"]["notes"]
         assert merged["tech"]["implementer"] == PHASE_DETAILS["tech"]["implementer"]
@@ -137,5 +122,4 @@ class TestApply:
         }
         apply_persona_overrides(PHASE_DETAILS, overrides)
         assert PHASE_DETAILS == snapshot
-        # Spot-check the neutral default survived.
         assert "Technical Architect" in PHASE_DETAILS["tech"]["advocate"]

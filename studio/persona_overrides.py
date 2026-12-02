@@ -1,34 +1,3 @@
-"""
-Project-local phase persona overrides.
-
-Loads ``.studio/personas.toml`` and merges per-phase persona definitions over
-the shipped ``PHASE_DETAILS`` defaults using shallow key-level replacement:
-an overridden key replaces the default, unspecified keys inherit.
-
-This is the single-phase analogue of ``role_overrides.py`` (which customizes
-studio multi-role personas). It lets a project tailor the advocate /
-contrarian / implementer / integrator personas for the market, design, tech,
-and studio phases without editing the shipped defaults. For example, a Rust
-codebase can swap the tech advocate's default "Technical Architect" for a
-"Rust Systems Architect".
-
-File schema (all tables and keys optional; absent keys inherit defaults)::
-
-    [tech]
-    advocate = "Rust Systems Architect: define a performant ECS architecture."
-    contrarian = "Senior Systems SRE: flag perf and determinism risks."
-    notes = "Hold AI-TDD discipline; account for native build constraints."
-
-    [tech.implementer]
-    title = "Rust Systems Architect & Code Generator"
-    deliverables = ["Crate layout", "ECS schedule", "Test specs", "Impl code"]
-
-    [studio]
-    integrator = "Systems Integrator & Ops Lead: merge vision + constraints."
-
-``integrator`` is valid only under ``[studio]``; ``implementer`` is valid only
-under the non-studio phases (market, design, tech).
-"""
 from __future__ import annotations
 
 from config_loading import tomllib
@@ -40,20 +9,16 @@ from typing import Dict, Optional
 
 PERSONAS_FILENAME = "personas.toml"
 
-# Phases that own an `implementer` table (and never an `integrator`).
 _IMPLEMENTER_PHASES = frozenset({"market", "design", "tech"})
-# Phases that own an `integrator` key (and never an `implementer`).
 _INTEGRATOR_PHASES = frozenset({"studio"})
 _VALID_PHASES = _IMPLEMENTER_PHASES | _INTEGRATOR_PHASES
 
-# Per-phase string-valued persona keys allowed for every phase.
 _COMMON_STRING_KEYS = frozenset({"advocate", "contrarian", "notes"})
-# Keys allowed inside an `[phase.implementer]` table.
 _IMPLEMENTER_KEYS = frozenset({"title", "deliverables"})
 
 
 class PersonaOverrideError(RuntimeError):
-    """Raised when a persona override file is invalid."""
+    pass
 
 
 def _personas_path(project_root: Path) -> Path:
@@ -61,11 +26,6 @@ def _personas_path(project_root: Path) -> Path:
 
 
 def load_persona_overrides(project_root: Path) -> Dict[str, Dict]:
-    """Load ``.studio/personas.toml`` into a ``{phase: {fields}}`` dict.
-
-    Returns an empty dict when the file is absent. Raises
-    ``PersonaOverrideError`` on malformed TOML or failed validation.
-    """
     path = _personas_path(project_root)
     if not path.is_file():
         return {}
@@ -85,11 +45,6 @@ def load_persona_overrides(project_root: Path) -> Dict[str, Dict]:
 def validate_persona_overrides(
     data: Dict, path: Optional[Path] = None
 ) -> None:
-    """Validate structural correctness of persona overrides.
-
-    Raises ``PersonaOverrideError`` on unknown phase/key, wrong type, or a
-    misplaced ``integrator`` / ``implementer`` table.
-    """
     loc = f" at {path}" if path else ""
 
     if not isinstance(data, dict):
@@ -169,13 +124,6 @@ def _validate_implementer(impl: object, ploc: str) -> None:
 def apply_persona_overrides(
     base: Dict[str, Dict], overrides: Dict[str, Dict]
 ) -> Dict[str, Dict]:
-    """Return a new ``PHASE_DETAILS``-shaped dict with overrides merged in.
-
-    Per-phase shallow key-level replacement; the nested ``implementer`` table
-    is merged one level deeper so ``title`` and ``deliverables`` override
-    independently. Overrides for phases absent from ``base`` are ignored.
-    ``base`` is never mutated.
-    """
     if not overrides:
         return base
 

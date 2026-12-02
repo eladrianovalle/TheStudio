@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Tests for TTL and budget-based cleanup of run artifacts."""
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,7 +25,6 @@ def _write_run(
     *,
     run_json_content: str | None = None,
 ) -> Path:
-    """Create a fake run directory with run.json and an artifact of *size_bytes*."""
     run_dir = output_root / phase / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     if run_json_content is not None:
@@ -38,9 +36,6 @@ def _write_run(
         )
     (run_dir / "artifact.bin").write_bytes(b"x" * size_bytes)
     return run_dir
-
-
-# ── existing tests ────────────────────────────────────────────────────
 
 
 def test_load_cleanup_settings_defaults_when_missing(tmp_path):
@@ -73,7 +68,6 @@ def test_cleanup_runs_enforces_ttl_and_size_budget(tmp_path):
 
 
 def _write_finalized_run(output_root, phase, run_id, created_iso, size_bytes, verdict="APPROVED"):
-    """A run that finalize has been through — status is no longer PENDING."""
     return _write_run(
         output_root, phase, run_id, created_iso, size_bytes,
         run_json_content=(
@@ -84,12 +78,6 @@ def _write_finalized_run(output_root, phase, run_id, created_iso, size_bytes, ve
 
 
 def test_a_finalized_run_survives_the_ttl_forever(tmp_path):
-    """The debate is the product and it cannot be reproduced; age is no reason to destroy it.
-
-    Cleanup runs automatically on every prepare, so before this an approved debate with
-    its transcript, decisions and findings was deleted on its 31st day exactly like an
-    abandoned prepare. Thirty-one consumer runs went that way.
-    """
     old = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
     _write_finalized_run(tmp_path, "tech", "run_tech_ancient", old, 10)
 
@@ -100,7 +88,6 @@ def test_a_finalized_run_survives_the_ttl_forever(tmp_path):
 
 
 def test_an_unfinished_prepare_is_still_deleted_on_age(tmp_path):
-    """The other half: a prepare nobody finished is cheap to throw away and re-issue."""
     old = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
     _write_run(tmp_path, "tech", "run_tech_abandoned", old, 10)
 
@@ -110,7 +97,6 @@ def test_an_unfinished_prepare_is_still_deleted_on_age(tmp_path):
 
 
 def test_the_size_budget_yields_to_finalized_runs_and_says_by_how_much(tmp_path):
-    """The budget is a disk convenience; it never buys space by destroying a debate."""
     recent = datetime.now(timezone.utc).isoformat()
     _write_finalized_run(tmp_path, "tech", "run_tech_big", recent, 3 * 1024 * 1024)
 
@@ -122,12 +108,6 @@ def test_the_size_budget_yields_to_finalized_runs_and_says_by_how_much(tmp_path)
 
 
 def test_a_run_whose_metadata_cannot_be_read_is_treated_as_unfinished(tmp_path):
-    """Unreadable metadata must not silently make a run undeletable and immortal.
-
-    With no parseable run.json there is no status to read, so "finalized" stays False and
-    the run keeps its old behaviour — it ages out on the directory's own timestamp, which
-    is the fallback this code already used for its date.
-    """
     stamp = datetime.now(timezone.utc) - timedelta(days=400)
     run_dir = _write_run(
         tmp_path, "tech", "run_tech_corrupt", stamp.isoformat(), 10,
@@ -153,11 +133,7 @@ def test_cleanup_runs_dry_run_does_not_delete(tmp_path):
     assert run_dir.exists()
 
 
-# ── TTL boundary tests ────────────────────────────────────────────────
-
-
 def test_ttl_boundary_exact_30_days_kept(tmp_path):
-    """A run created exactly 30 days ago should NOT be deleted (cutoff is strict <)."""
     output_root = tmp_path / "output"
     now = datetime(2025, 2, 1, tzinfo=timezone.utc)
     boundary_iso = (now - timedelta(days=30)).isoformat()
@@ -172,7 +148,6 @@ def test_ttl_boundary_exact_30_days_kept(tmp_path):
 
 
 def test_ttl_boundary_31_days_deleted(tmp_path):
-    """A run created 31 days ago should be deleted by TTL."""
     output_root = tmp_path / "output"
     now = datetime(2025, 2, 1, tzinfo=timezone.utc)
     old_iso = (now - timedelta(days=31)).isoformat()
@@ -186,11 +161,7 @@ def test_ttl_boundary_31_days_deleted(tmp_path):
     assert not run_dir.exists()
 
 
-# ── Budget-only test ──────────────────────────────────────────────────
-
-
 def test_budget_only_deletes_oldest_first(tmp_path):
-    """Runs within TTL but exceeding budget: oldest runs deleted first."""
     output_root = tmp_path / "output"
     now = datetime(2025, 2, 1, tzinfo=timezone.utc)
 
@@ -213,11 +184,7 @@ def test_budget_only_deletes_oldest_first(tmp_path):
     assert newest_run.exists()
 
 
-# ── TTL-only test ─────────────────────────────────────────────────────
-
-
 def test_ttl_only_within_budget(tmp_path):
-    """Expired runs are deleted even when total size is within budget."""
     output_root = tmp_path / "output"
     now = datetime(2025, 3, 1, tzinfo=timezone.utc)
 
@@ -237,11 +204,7 @@ def test_ttl_only_within_budget(tmp_path):
     assert fresh_run.exists()
 
 
-# ── Corrupt run.json test ─────────────────────────────────────────────
-
-
 def test_corrupt_run_json_does_not_crash(tmp_path):
-    """A run directory with invalid JSON in run.json should not crash cleanup."""
     output_root = tmp_path / "output"
     now = datetime(2025, 2, 1, tzinfo=timezone.utc)
 
@@ -265,14 +228,7 @@ def test_corrupt_run_json_does_not_crash(tmp_path):
     assert valid_run.exists()
 
 
-# ── format_bytes edge cases ──────────────────────────────────────────
-
-
-# ── Loose file cleanup tests ─────────────────────────────────────────
-
-
 def _write_loose_file(output_root: Path, *parts: str, age_days: int = 0) -> Path:
-    """Create a loose file and backdate its mtime."""
     path = output_root.joinpath(*parts)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("legacy content", encoding="utf-8")
@@ -284,7 +240,6 @@ def _write_loose_file(output_root: Path, *parts: str, age_days: int = 0) -> Path
 
 
 def test_loose_files_deleted_when_older_than_ttl(tmp_path):
-    """Loose files older than TTL are removed."""
     output_root = tmp_path / "output"
     old_file = _write_loose_file(output_root, "old_pipeline.json", age_days=45)
     fresh_file = _write_loose_file(output_root, "recent.json", age_days=5)
@@ -298,10 +253,8 @@ def test_loose_files_deleted_when_older_than_ttl(tmp_path):
 
 
 def test_loose_files_in_phase_dirs_cleaned(tmp_path):
-    """Loose files inside phase subdirectories are also cleaned."""
     output_root = tmp_path / "output"
     old_file = _write_loose_file(output_root, "market", "market_20251220.md", age_days=100)
-    # A run directory should be untouched by loose file cleanup
     run_dir = output_root / "market" / "run_market_20260101"
     run_dir.mkdir(parents=True)
     (run_dir / "instructions.md").write_text("keep me")
@@ -314,7 +267,6 @@ def test_loose_files_in_phase_dirs_cleaned(tmp_path):
 
 
 def test_index_md_preserved(tmp_path):
-    """index.md is preserved even when older than TTL."""
     output_root = tmp_path / "output"
     index = _write_loose_file(output_root, "index.md", age_days=100)
 
@@ -325,7 +277,6 @@ def test_index_md_preserved(tmp_path):
 
 
 def test_loose_files_dry_run_via_cleanup_runs(tmp_path):
-    """Loose files are not deleted in dry_run mode (via cleanup_runs integration)."""
     output_root = tmp_path / "output"
     old_file = _write_loose_file(output_root, "legacy.json", age_days=60)
 
@@ -337,7 +288,6 @@ def test_loose_files_dry_run_via_cleanup_runs(tmp_path):
 
 
 def test_loose_files_no_dir_no_error(tmp_path):
-    """No error when output root doesn't exist."""
     output_root = tmp_path / "nonexistent"
     settings = CleanupSettings(ttl_days=30, size_limit_mb=900)
     errors = _cleanup_loose_files(output_root, settings)
@@ -345,7 +295,6 @@ def test_loose_files_no_dir_no_error(tmp_path):
 
 
 def test_loose_files_ttl_zero_skips(tmp_path):
-    """TTL of 0 means no TTL enforcement — loose files not cleaned."""
     output_root = tmp_path / "output"
     old_file = _write_loose_file(output_root, "ancient.json", age_days=500)
 
@@ -354,9 +303,6 @@ def test_loose_files_ttl_zero_skips(tmp_path):
 
     assert old_file.exists()
     assert errors == []
-
-
-# ── format_bytes edge cases ──────────────────────────────────────────
 
 
 @pytest.mark.parametrize(

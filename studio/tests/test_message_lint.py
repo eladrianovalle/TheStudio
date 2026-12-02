@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""Tests for the /message-draft linter.
-
-Each test is a draft a person might really produce, and what the linter must say about it.
-"""
 import subprocess
 import sys
 from pathlib import Path
@@ -45,7 +41,6 @@ def test_a_header_missing_the_ask_is_flagged():
 
 @pytest.mark.parametrize("platform", PLATFORMS)
 def test_a_message_too_long_for_one_discord_message_fails_on_every_platform(platform):
-    # Short lines and no filler, so the only thing wrong is the length.
     long_message = "\n".join(["Short line of words here."] * 100)
     assert len(long_message) > CHARACTER_CEILING
     issues = check_draft(draft(long_message), platform)
@@ -115,7 +110,6 @@ def test_filler_phrases_are_flagged():
 
 
 def test_a_word_containing_a_filler_word_is_not_flagged():
-    # "robustly" is not "robust"; only whole words and phrases count.
     assert check_draft(draft("It now retries robustly.\n"), "plain") == []
 
 
@@ -157,7 +151,6 @@ def test_an_empty_point_is_flagged_even_with_a_line_after_it():
 
 
 def test_a_separator_inside_a_header_line_does_not_count():
-    # The copy command looks for the separator on a line of its own, so this copies nothing.
     issues = check_draft("Point: Ready.\nAsk: none---8<---\nReady.\n", "plain")
     assert any("Point:" in issue for issue in issues)
 

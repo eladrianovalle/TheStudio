@@ -1,4 +1,3 @@
-"""Resolve one portable Forge unit before starting its Node orchestration host."""
 from datetime import datetime, timezone
 import json
 import os
@@ -77,7 +76,6 @@ def resolve_unit(args, cwd):
     entry = next(m for m in UNIT_OPENER.finditer(section) if m[1] == unit.unit_id)
     following = section[entry.end():]
     following = re.split(r"(?m)^ {0,3}#{1,3}\s|" + UNIT_OPENER.pattern, following, maxsplit=1)[0]
-    # Preserve wrapped Markdown sentences, including their punctuation and inline markup.
     criteria = []
     current = []
     for line in following.splitlines():
@@ -123,7 +121,6 @@ def run(args):
     gate_config = knobs.pop("gate_config")
     gate = {"test_command": knobs["test_command"], "suites": knobs.pop("suites"), "gate_config": gate_config,
             "gate_config_sha256": file_digest(cwd / gate_config) if gate_config is not None else None}
-    # The portable CLI has no predicted paths. Apply tokenized checks after files are known.
     branch = subprocess.check_output(["git", "-C", cwd, "branch", "--show-current"], text=True).strip()
     if not branch:
         raise ValueError("Detached HEAD; check out a feature branch first")

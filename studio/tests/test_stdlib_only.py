@@ -1,14 +1,3 @@
-"""Studio imports the standard library and nothing else.
-
-CLAUDE.md states the constraint — "No heavy dependencies: stdlib only (plus `tomli` on
-Python 3.10)" — and until now nothing enforced it. A reviewer on a consuming repo's update
-asked whether newly-snapshotted modules pulled in anything that `versions.lock` would not
-cover, and the only way to answer was to read their imports by hand. This answers it once,
-for every module and every future review.
-
-`tomli` is the one allowance, and it is conditional: Python 3.11 ships `tomllib`, so the
-import sits behind a version check rather than at module top level.
-"""
 from __future__ import annotations
 
 import ast
@@ -21,7 +10,6 @@ _ALLOWED_THIRD_PARTY = {"tomli", "tomllib"}
 
 
 def _studio_modules() -> list[Path]:
-    """Every Studio module, excluding the tests and the vendored source snapshot."""
     return sorted(
         path
         for path in _STUDIO.rglob("*.py")
@@ -30,21 +18,18 @@ def _studio_modules() -> list[Path]:
 
 
 def _imported_roots(path: Path) -> set[str]:
-    """Top-level package names imported by one module, however the import is spelled."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     roots: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             roots.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            # A relative import has no module of its own to resolve.
             if node.level == 0 and node.module:
                 roots.add(node.module.split(".")[0])
     return roots
 
 
 def _is_local(name: str) -> bool:
-    """True for Studio's own modules and packages, which sit beside the importer."""
     return (_STUDIO / f"{name}.py").exists() or (_STUDIO / name / "__init__.py").exists()
 
 
@@ -69,7 +54,6 @@ def test_every_studio_module_imports_only_the_standard_library():
 
 
 def test_the_modules_it_walks_are_actually_there():
-    """A guard that finds nothing proves nothing — fail loudly if the glob goes empty."""
     modules = _studio_modules()
     assert len(modules) > 20, f"only found {len(modules)} Studio modules; the glob is wrong"
     assert any(path.name == "run_phase.py" for path in modules)

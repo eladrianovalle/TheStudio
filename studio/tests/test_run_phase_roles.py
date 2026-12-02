@@ -1,4 +1,3 @@
-"""Unit tests for run_phase_roles.py."""
 from __future__ import annotations
 
 
@@ -21,10 +20,6 @@ from run_phase_roles import (
 from conftest import MINIMAL_MANIFEST
 
 
-# ---------------------------------------------------------------------------
-# load_manifest
-# ---------------------------------------------------------------------------
-
 class TestLoadManifest:
     def test_loads_valid_manifest(self, studio_root):
         manifest = load_manifest(studio_root)
@@ -40,10 +35,6 @@ class TestLoadManifest:
         with pytest.raises(RoleConfigError, match="not valid JSON"):
             load_manifest(tmp_path)
 
-
-# ---------------------------------------------------------------------------
-# get_role_spec
-# ---------------------------------------------------------------------------
 
 class TestGetRoleSpec:
     def test_returns_role_details(self):
@@ -73,10 +64,6 @@ class TestGetRoleSpec:
         assert details.escalate_on == []
 
 
-# ---------------------------------------------------------------------------
-# default_role_pack_name
-# ---------------------------------------------------------------------------
-
 class TestDefaultRolePackName:
     def test_returns_default_pack(self):
         assert default_role_pack_name(MINIMAL_MANIFEST) == "studio_core"
@@ -89,10 +76,6 @@ class TestDefaultRolePackName:
         with pytest.raises(RoleConfigError, match="missing"):
             default_role_pack_name({"defaults": {"studio_role_pack": ""}})
 
-
-# ---------------------------------------------------------------------------
-# load_role_pack
-# ---------------------------------------------------------------------------
 
 class TestLoadRolePack:
     def test_loads_valid_pack(self, studio_root):
@@ -110,10 +93,6 @@ class TestLoadRolePack:
         with pytest.raises(RoleConfigError, match="invalid JSON"):
             load_role_pack(studio_root, "bad")
 
-
-# ---------------------------------------------------------------------------
-# resolve_role_list
-# ---------------------------------------------------------------------------
 
 class TestResolveRoleList:
     def test_base_pack_roles(self):
@@ -163,7 +142,6 @@ class TestResolveRoleList:
         assert result == ["marketing", "design"]
 
     def test_engineering_auto_injects_test_engineer(self):
-        """When engineering is in the pack, test_engineer is injected after it."""
         pack = {"roles": ["marketing", "engineering"]}
         result = resolve_role_list(MINIMAL_MANIFEST, pack)
         assert "test_engineer" in result
@@ -172,31 +150,26 @@ class TestResolveRoleList:
         assert te_idx == eng_idx + 1
 
     def test_engineering_added_via_override_injects_test_engineer(self):
-        """Adding +engineering via override also injects test_engineer."""
         pack = {"roles": ["marketing"]}
         result = resolve_role_list(MINIMAL_MANIFEST, pack, ["+engineering"])
         assert "test_engineer" in result
 
     def test_no_duplicate_when_test_engineer_already_present(self):
-        """If test_engineer is already in the pack, don't inject a duplicate."""
         pack = {"roles": ["engineering", "test_engineer"]}
         result = resolve_role_list(MINIMAL_MANIFEST, pack)
         assert result.count("test_engineer") == 1
 
     def test_explicit_removal_of_test_engineer_honored(self):
-        """User can explicitly remove test_engineer with -test_engineer."""
         pack = {"roles": ["engineering", "test_engineer"]}
         result = resolve_role_list(MINIMAL_MANIFEST, pack, ["-test_engineer"])
         assert "test_engineer" not in result
 
     def test_no_injection_without_engineering(self):
-        """Without engineering, test_engineer is not auto-injected."""
         pack = {"roles": ["marketing", "design"]}
         result = resolve_role_list(MINIMAL_MANIFEST, pack)
         assert "test_engineer" not in result
 
     def test_no_dependency_without_config(self):
-        """Manifests without role_dependencies skip injection."""
         manifest_no_deps = {
             "roles": MINIMAL_MANIFEST["roles"],
             "defaults": {"studio_role_pack": "studio_core"},
@@ -205,10 +178,6 @@ class TestResolveRoleList:
         result = resolve_role_list(manifest_no_deps, pack)
         assert result == ["engineering"]
 
-
-# ---------------------------------------------------------------------------
-# build_role_details
-# ---------------------------------------------------------------------------
 
 class TestBuildRoleDetails:
     def test_builds_multiple(self):
@@ -221,10 +190,6 @@ class TestBuildRoleDetails:
         with pytest.raises(RoleConfigError):
             build_role_details(MINIMAL_MANIFEST, ["marketing", "ghost"])
 
-
-# ---------------------------------------------------------------------------
-# normalize_role_filename
-# ---------------------------------------------------------------------------
 
 class TestNormalizeRoleFilename:
     def test_advocate(self):
@@ -246,13 +211,8 @@ class TestNormalizeRoleFilename:
         assert normalize_role_filename("engineering", 2, "contrarian", scope="S2") == "contrarian--engineering--S2-02.md"
 
     def test_no_scope_default(self):
-        """Without scope parameter, produces flat filename."""
         assert normalize_role_filename("qa", 1, "advocate", scope=None) == "advocate--qa--01.md"
 
-
-# ---------------------------------------------------------------------------
-# parse_iteration_from_filename
-# ---------------------------------------------------------------------------
 
 class TestParseIterationFromFilename:
     def test_standard_pattern(self):
@@ -277,15 +237,11 @@ class TestParseIterationFromFilename:
         assert parse_iteration_from_filename("run_dir/advocate--qa--S3-01.md") == 1
 
 
-# ---------------------------------------------------------------------------
-# collect_role_artifacts
-# ---------------------------------------------------------------------------
-
 class TestCollectRoleArtifacts:
     def test_finds_matching_files(self, temp_run_dir):
         (temp_run_dir / "advocate--marketing--01.md").write_text("a1")
         (temp_run_dir / "advocate--marketing--02.md").write_text("a2")
-        (temp_run_dir / "advocate--design--01.md").write_text("d1")  # different role
+        (temp_run_dir / "advocate--design--01.md").write_text("d1")
 
         result = collect_role_artifacts(temp_run_dir, "marketing", "advocate")
         assert len(result) == 2
@@ -302,7 +258,6 @@ class TestCollectRoleArtifacts:
         assert len(result) == 1
 
     def test_collects_scoped_artifacts(self, temp_run_dir):
-        """collect_role_artifacts finds files with scope prefixes."""
         (temp_run_dir / "advocate--marketing--S1-01.md").write_text("s1")
         (temp_run_dir / "advocate--marketing--S2-01.md").write_text("s2")
         (temp_run_dir / "advocate--marketing--S2-02.md").write_text("s2r2")

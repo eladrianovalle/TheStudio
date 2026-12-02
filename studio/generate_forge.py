@@ -1,4 +1,3 @@
-"""Render the import-free Claude Workflow from the portable JavaScript loop."""
 from pathlib import Path
 
 STUDIO = Path(__file__).resolve().parent
@@ -11,7 +10,7 @@ def render():
     while lines and (lines[-1].lstrip().startswith('//') or not lines[-1].strip()):
         lines.pop()
     declarations = '\n'.join(lines) + '\n\n'
-    return ('// Generated from studio/forge_loop.mjs by studio/generate_forge.py.\n' + declarations
+    return (declarations
             + "throw Error('Use /forge or run_phase.py forge to run the writer and editor on opposite runtimes.')\n")
 
 
