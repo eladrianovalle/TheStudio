@@ -296,13 +296,17 @@ def test_a_dash_after_a_section_heading_carries_its_content():
     assert repeats.split_findings(body) == {"must_fix": ["Drop the retry."], "consider": []}
 
 
-def test_a_sentence_introducing_the_list_is_not_a_finding():
+@pytest.mark.parametrize("lead_in", [
+    "These three are carried over unchanged from last round, because this push didn't touch either file:",
+    "These are carried over from the review at `38c135ce`. The code is unchanged, so they still apply.",
+])
+def test_a_sentence_introducing_the_list_is_not_a_finding(lead_in):
     body = "\n".join([
         "APPROVED",
         "",
         "**Consider**",
         "",
-        "These three are carried over unchanged from last round, because this push didn't touch either file:",
+        lead_in,
         "",
         "- Mark the search sentence as provisional.",
         "- Give the re-run rows a wall time.",
@@ -339,6 +343,8 @@ def test_a_list_after_a_heading_that_says_none_belongs_to_no_section():
     "Local verification: `python3 -m pytest tests/ -q` passed with 911 tests.",
     "I did not rerun the focused tests; this follow-up delta is documentation-only.",
     "Not run; documentation-only diff.",
+    "Ruff is not installed in this local environment, so I could not run the static gate here.",
+    "CI should cover Ruff; it was not installed in this local environment.",
 ])
 def test_a_report_of_which_checks_the_reviewer_ran_is_not_a_finding(report):
     body = f"APPROVED\n\n**Must fix**\n\nNone.\n\n**Consider**\n\n- {report}\n- Tighten the regex.\n"
@@ -366,6 +372,7 @@ def test_a_section_saying_nothing_new_has_no_findings(nothing):
     "Verified the gate this has to clear: the spec has no `## Verification` section, so rule 5 bites.",
     "Still open from last time: #225 is open, and merging this switches the nudge on.",
     "The checks passed, but `test_ledger` never asserts the second row.",
+    "The hook fails when Ruff is not installed, instead of skipping the lint step.",
 ])
 def test_findings_that_open_like_a_non_finding_are_kept(finding):
     body = f"REJECTED\n\n**Must fix**\n\n- {finding}\n"

@@ -73,6 +73,7 @@ FIRST_SENTENCE = re.compile(r"(?s)^(.*?(?:[.!](?=\s)|\n|$))")
 CHECKS_RUN_REPORT = re.compile(
     r"(?i)^(?:focused checks? passed|local verification:|verified\b[^.]*?(?:with|:)\s*`|i did not re-?run\b|not run;)"
 )
+REVIEWER_ENVIRONMENT_NOTE = re.compile(r"(?i)\bnot installed in this (?:local )?environment\b")
 REPOSITORY_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 GitHub = Callable[[list[str]], object]
@@ -277,7 +278,11 @@ def fetch_sources(github: GitHub, name_with_owner: str, pull_request: dict) -> I
 def _is_housekeeping(text: str) -> bool:
     plain = text.strip("*_ ")
     first_sentence = FIRST_SENTENCE.match(plain).group(1).strip()
-    return bool(NOTHING_TO_REPORT.fullmatch(first_sentence) or CHECKS_RUN_REPORT.match(plain))
+    return bool(
+        NOTHING_TO_REPORT.fullmatch(first_sentence)
+        or CHECKS_RUN_REPORT.match(plain)
+        or REVIEWER_ENVIRONMENT_NOTE.search(plain)
+    )
 
 
 def split_findings(body: str) -> dict[str, list[str]] | None:
@@ -327,7 +332,7 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
         if nested_item:
             current_lines.append(line.strip())
         elif item:
-            if not section_has_list and current_lines and current_lines[-1].endswith(":"):
+            if not section_has_list:
                 current_lines.clear()
             close_finding()
             if not section_has_list:
