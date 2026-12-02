@@ -70,19 +70,24 @@ NOTHING_TO_REPORT = re.compile(
     r"(?i)\(?(?:none|nothing|n/a)(?:\s+(?:new|else|outstanding|blocking|to report|from this diff))?[.!]?\)?"
 )
 FIRST_SENTENCE = re.compile(r"(?s)^(.*?(?:[.!](?=\s)|\n|$))")
-CODE_SPAN = re.compile(r"`[^`]*`")
+CHECK_COMMAND_SPAN = re.compile(r"`(?:python3?|pytest|node|npm|npx|ruff|mypy|make)\b[^`]*`")
 PARENTHETICAL = re.compile(r"\s*\([^()]*\)")
 SENTENCE_BREAK = re.compile(r"(?<=\.)\s+")
+CHECK_COMMANDS = r"§(?:(?:\s*(?:,|;|\band\b))+\s*§)*"
 CHECKS_RUN_SENTENCE = re.compile(
-    r"(?i)(?:focused checks? passed|verified|local verification)\b[^:§]*?(?:\bwith\b|:)?"
-    r"\s*§(?:(?:\s*(?:,|;|\band\b))+\s*§)*(?:\s+passed with \d+ tests)?\.?"
+    rf"(?i)(?:focused checks? passed(?: on [\w ]*?head)?(?::\s*{CHECK_COMMANDS})?"
+    rf"|local verification:\s*(?:{CHECK_COMMANDS}(?:\s+passed with \d+ tests)?|\d+ tests passed)"
+    rf"|verified\b(?!\s+that\b)[^:§]*?(?:\bwith\b|:)\s*{CHECK_COMMANDS})\.?"
 )
 CHECKS_SKIPPED_SENTENCE = re.compile(r"(?i)(?:i did not re-?run the focused (?:tests|suites)\b|not run;).*")
 TOOL_MISSING_SENTENCE = re.compile(
     r"(?i)(?=.*\binstalled (?:here|in this (?:local )?environment)\b)(?:.*\bi could not run\b|ci should cover\b).*"
 )
 REVIEWER_PROCESS_SENTENCES = (CHECKS_RUN_SENTENCE, CHECKS_SKIPPED_SENTENCE, TOOL_MISSING_SENTENCE)
-LIST_INTRODUCTION = re.compile(r"(?is)^(?:these|the following)\b.*|.*:$")
+LIST_INTRODUCTION = re.compile(
+    r"(?is)^(?:these(?:\s+(?:two|three|four|five|six|seven|eight|nine|ten|\d+))?|the following)"
+    r"\s+(?:are|were|remain|still)\b.*|.*:$"
+)
 REPOSITORY_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 GitHub = Callable[[list[str]], object]
@@ -290,7 +295,7 @@ def _says_nothing(text: str) -> bool:
 
 
 def _reviewer_process_only(text: str) -> bool:
-    skeleton = PARENTHETICAL.sub("", CODE_SPAN.sub("§", text.strip("*_ ")))
+    skeleton = PARENTHETICAL.sub("", CHECK_COMMAND_SPAN.sub("§", text.strip("*_ ")))
     sentences = SENTENCE_BREAK.split(" ".join(skeleton.split()))
     return all(
         any(pattern.fullmatch(sentence) for pattern in REVIEWER_PROCESS_SENTENCES)

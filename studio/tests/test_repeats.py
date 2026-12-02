@@ -335,12 +335,13 @@ def test_a_list_after_a_heading_that_says_none_belongs_to_no_section():
 
 
 def test_prose_before_a_list_that_does_not_introduce_it_stays_a_finding():
-    inline = "REJECTED\n\n**Must fix** — The empty path bypasses validation.\n- The retry deletes the ledger.\n"
-    paragraph = "REJECTED\n\n**Must fix**\n\nThe empty path bypasses validation.\n\n- The retry deletes the ledger.\n"
-    for body in (inline, paragraph):
-        assert repeats.split_findings(body) == {
-            "must_fix": ["The empty path bypasses validation.", "The retry deletes the ledger."],
-        }
+    for prose in ("The empty path bypasses validation.", "These retries bypass validation."):
+        inline = f"REJECTED\n\n**Must fix** — {prose}\n- The retry deletes the ledger.\n"
+        paragraph = f"REJECTED\n\n**Must fix**\n\n{prose}\n\n- The retry deletes the ledger.\n"
+        for body in (inline, paragraph):
+            assert repeats.split_findings(body) == {
+                "must_fix": [prose, "The retry deletes the ledger."],
+            }
 
 
 def test_a_checks_run_note_on_the_heading_leaves_the_section_open():
@@ -349,6 +350,8 @@ def test_a_checks_run_note_on_the_heading_leaves_the_section_open():
 
 
 @pytest.mark.parametrize("report", [
+    "Focused checks passed.",
+    "Local verification: 40 tests passed.",
     "Focused checks passed: `node --test workflow-shells.test.mjs`; `python3 -m pytest tests/test_workflow_shells.py -q`.",
     "Focused check passed on the current head: `python3 -m pytest tests/test_spec_verification.py -q`.",
     "Verified with `python3 -m pytest studio/tests/ -q`.",
@@ -390,6 +393,8 @@ def test_a_section_saying_nothing_new_has_no_findings(nothing):
     "The hook fails when Ruff is not installed, instead of skipping the lint step.",
     "Verified with `pytest`: `publish()` still raises on an empty path.",
     "The hook crashes when Ruff is not installed in this local environment; skip the optional lint step.",
+    "Verified that the retry skips `validate()`.",
+    "Verified data loss in `save()`.",
 ])
 def test_findings_that_open_like_a_non_finding_are_kept(finding):
     body = f"REJECTED\n\n**Must fix**\n\n- {finding}\n"
