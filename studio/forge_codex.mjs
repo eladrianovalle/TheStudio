@@ -47,11 +47,13 @@ export async function runCodex({cwd, prompt, schema, model, execution, readOnly 
         }
         finalText ??= p.turn.items?.filter(i => i.type === 'agentMessage').at(-1)?.text
         if (!finalText) return finish('Codex completed without a model response')
+        let handoff
+        try { handoff = JSON.parse(finalText) }
+        catch { return finish('Malformed Codex handoff') }
         execution.completed = true
         const served = execution.reroutes.at(-1)?.to ?? selected
         if (served) execution.observed_models.push(served)
-        try { finish(null, JSON.parse(finalText)) }
-        catch { finish('Malformed Codex handoff') }
+        finish(null, handoff)
       }
     }
 

@@ -91,8 +91,10 @@ for (const [scenario, error] of [
 }
 
 test('Codex fails a turn whose final message is not a JSON handoff', async () => {
-  const {outcome} = await callCodex({scenario: 'malformed handoff', model: 'writer-pin'})
+  const {record, outcome} = await callCodex({scenario: 'malformed handoff', model: 'writer-pin'})
   assert.deepEqual(outcome, {error: 'Malformed Codex handoff'})
+  assert.equal(record.completed, false)
+  assert.deepEqual(record.observed_models, [])
 })
 
 test('Codex reports a missing executable without claiming the runtime ran', async () => {
