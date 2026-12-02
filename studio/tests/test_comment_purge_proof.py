@@ -102,7 +102,7 @@ def python_behaviour(data):
 
 
 def python_directives(data):
-    lines = data.split(b"\n")
+    lines = io.BytesIO(data).readlines()
     directives = []
     readline = io.BytesIO(data).readline
     for token in tokenize.tokenize(readline):
@@ -170,7 +170,8 @@ def single_line_pattern(line, spans_in_line):
     code_positions = [index for index, segment in enumerate(segments) if segment.strip()]
     if not code_positions:
         return None
-    indent = b"" if code_positions[0] == 0 else segments[0]
+    if code_positions[0] != 0:
+        return re.escape(line)
     last_segment = len(segments) - 1
     pieces = []
     for index in code_positions:
@@ -180,11 +181,11 @@ def single_line_pattern(line, spans_in_line):
         if index < last_segment:
             piece = piece.rstrip()
         pieces.append(re.escape(piece))
-    return re.escape(indent) + rb"[ \t]+".join(pieces)
+    return rb"[ \t]+".join(pieces)
 
 
 def expected_lines(data, spans):
-    lines = data.split(b"\n")
+    lines = data.split(b"\n") if data else []
     starts = line_starts(data)
     expected = [("exact", re.escape(line)) for line in lines]
     locked = set()
@@ -320,7 +321,7 @@ def changed_code_files(base):
         new_path = REPO_ROOT / path
         new = new_path.read_bytes() if new_path.is_file() else b""
         old = git("cat-file", "blob", old_id) if old_id and set(old_id) != {"0"} else b""
-        name = code_language(path, old) if old else code_language(path, new)
+        name = (code_language(path, old) if old else None) or code_language(path, new)
         if name:
             code_changes.append((path, status, old_mode, new_mode, old, new, name))
     return code_changes
@@ -465,6 +466,7 @@ ACCEPTED = {
         "javascript",
     ),
     "a final comment without a newline goes": (b"run()\n// done", b"run()\n", "javascript"),
+    "an otherwise empty file loses its final newline": (b"\n", b"", "javascript"),
     "a template literal holding // text stays": (
         b"const url = `http://example.org\n\n// path`  // trailing\n",
         b"const url = `http://example.org\n\n// path`\n",
@@ -502,6 +504,10 @@ REJECTED = {
     ),
     "two operators joined": (
         b"a +/* c */++b\n", b"a +++b\n", "javascript", "100644", "100644",
+        "old line 1 changed beyond comment removal",
+    ),
+    "a leading block comment stripped from a code line": (
+        b"/* c */ run()\n", b"run()\n", "javascript", "100644", "100644",
         "old line 1 changed beyond comment removal",
     ),
     "a return that swallows its line break": (
@@ -543,9 +549,27 @@ def test_a_shebang_may_not_be_gained():
     ]
 
 
-def test_a_kept_directive_line_must_stay_byte_identical():
+def test_a_newly_recognized_code_file_is_checked(tmp_path, monkeypatch):
+    old, new = b"placeholder\n", b"#!/bin/bash\ntrue\n"
+    (tmp_path / "launcher").write_bytes(new)
+    old_id = "a" * 40
+    results = {
+        ("diff", "--raw", "-z", "--no-renames", "--no-abbrev", "base"):
+            f":100644 100644 {old_id} {'0' * 40} M\0launcher\0".encode(),
+        ("ls-files", "--others", "--exclude-standard", "-z"): b"",
+        ("cat-file", "blob", old_id): old,
+    }
+    monkeypatch.setattr(sys.modules[__name__], "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(sys.modules[__name__], "git", lambda *arguments: results[arguments])
+    assert changed_code_files("base") == [("launcher", "M", "100644", "100644", old, new, "bash")]
+
+
+@pytest.mark.parametrize("new", [
+    b"from install import  X  # noqa: E402\n",
+    b"from install import X  # noqa: E402",
+])
+def test_a_kept_directive_line_must_stay_byte_identical(new):
     old = b"from install import X  # noqa: E402\n"
-    new = b"from install import  X  # noqa: E402\n"
     assert comparison_problems(old, new, "python") == [
         "a line holding a tool directive is not byte-identical",
     ]
