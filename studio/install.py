@@ -67,6 +67,8 @@ SOURCE_FILES = [
     "session.py",
     "message_lint.py",
     "packs.py",
+    "repeats.py",
+    "repeats_judge.py",
     "studio.manifest.json",
     "validators/__init__.py",
     "validators/document_validator.py",

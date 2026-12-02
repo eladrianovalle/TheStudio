@@ -22,8 +22,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-if sys.argv[1:2] == ["forge"]:
-    sys.dont_write_bytecode = True  # --plan also works in a pristine installed snapshot.
+if sys.argv[1:2] in (["forge"], ["repeats"]):
+    sys.dont_write_bytecode = True
 
 from cleanup import (
     cleanup_runs,
@@ -1808,6 +1808,8 @@ def build_parser() -> argparse.ArgumentParser:
     import forge
     forge.add_parser(subparsers)
     add_debate_parser(subparsers)
+    import repeats
+    repeats.add_parser(subparsers)
 
     prepare_parser = subparsers.add_parser("prepare", help="Create a new run_id and instructions.")
     prepare_parser.add_argument("--runtime", choices=RUNTIMES, help="Runtime for every advocate in this run.")
@@ -3706,6 +3708,9 @@ def _dispatch(args: argparse.Namespace) -> None:
     elif args.command == "check-packs":
         import packs
         sys.exit(packs.check_packs(args.config))
+    elif args.command == "repeats":
+        import repeats
+        sys.exit(repeats.run(args))
     else:
         raise ValueError("Unknown command")
 
