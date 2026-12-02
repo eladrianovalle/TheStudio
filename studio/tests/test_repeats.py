@@ -334,13 +334,28 @@ def test_a_list_after_a_heading_that_says_none_belongs_to_no_section():
     }
 
 
+def test_prose_before_a_list_that_does_not_introduce_it_stays_a_finding():
+    inline = "REJECTED\n\n**Must fix** — The empty path bypasses validation.\n- The retry deletes the ledger.\n"
+    paragraph = "REJECTED\n\n**Must fix**\n\nThe empty path bypasses validation.\n\n- The retry deletes the ledger.\n"
+    for body in (inline, paragraph):
+        assert repeats.split_findings(body) == {
+            "must_fix": ["The empty path bypasses validation.", "The retry deletes the ledger."],
+        }
+
+
+def test_a_checks_run_note_on_the_heading_leaves_the_section_open():
+    body = "APPROVED\n\n**Consider**: Verified with `pytest`.\n- Tighten the regex.\n"
+    assert repeats.split_findings(body) == {"consider": ["Tighten the regex."]}
+
+
 @pytest.mark.parametrize("report", [
     "Focused checks passed: `node --test workflow-shells.test.mjs`; `python3 -m pytest tests/test_workflow_shells.py -q`.",
     "Focused check passed on the current head: `python3 -m pytest tests/test_spec_verification.py -q`.",
     "Verified with `python3 -m pytest studio/tests/ -q`.",
     "Verified locally on the PR head: `python3 -m pytest tests/test_doc_parity.py -q` (`15 passed`).",
     "Verified the touched setup behavior with `python3 -m pytest tests/test_setup.py -q` (167 passed).",
-    "Local verification: `python3 -m pytest tests/ -q` passed with 911 tests.",
+    "Local verification: `python3 -m pytest tests/ -q` passed with 911 tests. I could not run local ruff because neither `ruff` nor `python3 -m ruff` is installed here.",
+    "Verified with `python3 -m pytest tests/test_spec_verification.py -q`, `python3 -m pytest tests/ -q`, and `python3 run_phase.py stats`.",
     "I did not rerun the focused tests; this follow-up delta is documentation-only.",
     "Not run; documentation-only diff.",
     "Ruff is not installed in this local environment, so I could not run the static gate here.",
@@ -373,6 +388,8 @@ def test_a_section_saying_nothing_new_has_no_findings(nothing):
     "Still open from last time: #225 is open, and merging this switches the nudge on.",
     "The checks passed, but `test_ledger` never asserts the second row.",
     "The hook fails when Ruff is not installed, instead of skipping the lint step.",
+    "Verified with `pytest`: `publish()` still raises on an empty path.",
+    "The hook crashes when Ruff is not installed in this local environment; skip the optional lint step.",
 ])
 def test_findings_that_open_like_a_non_finding_are_kept(finding):
     body = f"REJECTED\n\n**Must fix**\n\n- {finding}\n"

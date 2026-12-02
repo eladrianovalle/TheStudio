@@ -70,10 +70,19 @@ NOTHING_TO_REPORT = re.compile(
     r"(?i)\(?(?:none|nothing|n/a)(?:\s+(?:new|else|outstanding|blocking|to report|from this diff))?[.!]?\)?"
 )
 FIRST_SENTENCE = re.compile(r"(?s)^(.*?(?:[.!](?=\s)|\n|$))")
-CHECKS_RUN_REPORT = re.compile(
-    r"(?i)^(?:focused checks? passed|local verification:|verified\b[^.]*?(?:with|:)\s*`|i did not re-?run\b|not run;)"
+CODE_SPAN = re.compile(r"`[^`]*`")
+PARENTHETICAL = re.compile(r"\s*\([^()]*\)")
+SENTENCE_BREAK = re.compile(r"(?<=\.)\s+")
+CHECKS_RUN_SENTENCE = re.compile(
+    r"(?i)(?:focused checks? passed|verified|local verification)\b[^:§]*?(?:\bwith\b|:)?"
+    r"\s*§(?:(?:\s*(?:,|;|\band\b))+\s*§)*(?:\s+passed with \d+ tests)?\.?"
 )
-REVIEWER_ENVIRONMENT_NOTE = re.compile(r"(?i)\bnot installed in this (?:local )?environment\b")
+CHECKS_SKIPPED_SENTENCE = re.compile(r"(?i)(?:i did not re-?run the focused (?:tests|suites)\b|not run;).*")
+TOOL_MISSING_SENTENCE = re.compile(
+    r"(?i)(?=.*\binstalled (?:here|in this (?:local )?environment)\b)(?:.*\bi could not run\b|ci should cover\b).*"
+)
+REVIEWER_PROCESS_SENTENCES = (CHECKS_RUN_SENTENCE, CHECKS_SKIPPED_SENTENCE, TOOL_MISSING_SENTENCE)
+LIST_INTRODUCTION = re.compile(r"(?is)^(?:these|the following)\b.*|.*:$")
 REPOSITORY_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 GitHub = Callable[[list[str]], object]
@@ -275,14 +284,22 @@ def fetch_sources(github: GitHub, name_with_owner: str, pull_request: dict) -> I
         )["pullRequest"]
 
 
-def _is_housekeeping(text: str) -> bool:
-    plain = text.strip("*_ ")
-    first_sentence = FIRST_SENTENCE.match(plain).group(1).strip()
-    return bool(
-        NOTHING_TO_REPORT.fullmatch(first_sentence)
-        or CHECKS_RUN_REPORT.match(plain)
-        or REVIEWER_ENVIRONMENT_NOTE.search(plain)
+def _says_nothing(text: str) -> bool:
+    first_sentence = FIRST_SENTENCE.match(text.strip("*_ ")).group(1).strip()
+    return bool(NOTHING_TO_REPORT.fullmatch(first_sentence))
+
+
+def _reviewer_process_only(text: str) -> bool:
+    skeleton = PARENTHETICAL.sub("", CODE_SPAN.sub("§", text.strip("*_ ")))
+    sentences = SENTENCE_BREAK.split(" ".join(skeleton.split()))
+    return all(
+        any(pattern.fullmatch(sentence) for pattern in REVIEWER_PROCESS_SENTENCES)
+        for sentence in sentences
     )
+
+
+def _is_housekeeping(text: str) -> bool:
+    return _says_nothing(text) or _reviewer_process_only(text)
 
 
 def split_findings(body: str) -> dict[str, list[str]] | None:
@@ -310,7 +327,7 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
             section_has_list = False
             after_blank_line = False
             inline_content = heading.group(2)
-            if inline_content and _is_housekeeping(inline_content):
+            if inline_content and _says_nothing(inline_content):
                 current_section = None
             elif inline_content:
                 current_lines.append(inline_content)
@@ -332,7 +349,7 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
         if nested_item:
             current_lines.append(line.strip())
         elif item:
-            if not section_has_list:
+            if not section_has_list and LIST_INTRODUCTION.fullmatch("\n".join(current_lines).strip()):
                 current_lines.clear()
             close_finding()
             if not section_has_list:
