@@ -1,28 +1,4 @@
 #!/usr/bin/env python3
-"""Check a /message-draft draft before the user pastes and sends it.
-
-A draft file is a header, a ``---8<---`` line, then the message:
-
-    Point: the one takeaway, in one sentence
-    Ask: the one action wanted from the reader, or none
-    ---8<---
-    The message itself.
-
-The checks hold the message to what /message-draft promises: the point and the ask come
-first, the message is short enough to read in one pass, it pastes cleanly into the
-platform it is going to, and it never exceeds 2,000 characters, which is Discord's limit
-for a standard account
-(https://support.discord.com/hc/en-us/articles/360034632292-Sending-Messages). That
-ceiling applies on every platform, so any draft can be pasted anywhere.
-
-The linter cannot judge the argument. A clean result means the shape is right; the lead
-still has to be reread by a person.
-
-Usage:
-    python3 message_lint.py <draft file> [--to slack|discord|github|plain]
-
-Exit status is 0 when the draft is clean, 1 when there is something to fix.
-"""
 
 from __future__ import annotations
 
@@ -35,16 +11,12 @@ from typing import List, Tuple
 SEPARATOR = "---8<---"
 PLATFORMS = ("slack", "discord", "github", "plain")
 
-# Discord's per-message limit for a standard account:
-# https://support.discord.com/hc/en-us/articles/360034632292-Sending-Messages
 CHARACTER_CEILING = 2000
 WORD_TARGET = 150
 LINE_LENGTH_LIMIT = 250
 LABEL_LIMIT = 2
 BULLET_LIMIT = 3
 
-# Formatting that does not survive the paste, per platform. Each entry is a pattern and
-# what to tell the writer when it matches. GitHub renders all of it, so it has none.
 _TABLE = (r"^\s*\|.*\|\s*$", "table (pastes as pipes)")
 _HEADING = (r"^\s{0,3}#{1,6}\s", "# heading (use a short bold label)")
 _MARKDOWN_LINK = (r"\[[^\]\n]+\]\([^)\n]+\)", "[text](url) link (paste the bare URL)")
@@ -75,8 +47,6 @@ PASTE_CHECKS = {
     ],
 }
 
-# Phrases that read as machine-written or as padding. A short list on purpose: each entry
-# is something a person would cut on a reread, not a style preference.
 FILLER_PHRASES = [
     "i hope this helps",
     "i hope this message finds you",
@@ -103,11 +73,6 @@ EM_DASH_LIMIT = 1
 
 
 def split_draft(text: str) -> Tuple[str, str]:
-    """Return the header and the message.
-
-    The separator only counts on a line of its own, since that is the line the copy command
-    looks for. With no such line, the whole text is the message.
-    """
     lines = text.split("\n")
     if SEPARATOR not in lines:
         return "", text
@@ -120,16 +85,10 @@ def without_code_blocks(message: str) -> str:
 
 
 def without_urls(text: str) -> str:
-    """Stand a placeholder in for each URL, so its underscores and asterisks aren't markup.
-
-    A URL never contains a backtick or a pipe, and never ends in emphasis markers or
-    sentence punctuation, so markup wrapped around it is left in place to be checked.
-    """
     return re.sub(r"https?://[^\s)>`|]*[^\s)>`|*_.,;:!?]", "URL", text)
 
 
 def is_label(line: str) -> bool:
-    """A label is a short line that is only bold text, like *Why* or **Why**, not a bullet."""
     return re.fullmatch(r"(\*\*?)[^*\s](?:[^*]*[^*\s])?\1", line.strip()) is not None
 
 
@@ -158,8 +117,6 @@ def check_message(message: str, platform: str) -> List[str]:
         )
 
     prose = without_code_blocks(message)
-    # Plain text has no code blocks: the fence and everything inside it reach the
-    # reader as typed, so a plain draft is checked whole.
     pasted = message if platform == "plain" else prose
     for pattern, warning in PASTE_CHECKS[platform]:
         if re.search(pattern, without_urls(pasted), re.M):

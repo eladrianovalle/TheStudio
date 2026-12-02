@@ -51,7 +51,10 @@ These were settled deliberately; each rejects a plausible alternative.
   The editor computes `git diff <base_sha>..<writer_sha>` for an unambiguous picture of what the writer
   changed (no conflation with pre-existing uncommitted work, no bleed between sequential units in
   one tree, and every commit the writer made rather than only its last), then reads the touched
-  files directly.
+  files directly. The range ends at `writer_sha`: a bare `git diff <writer_sha>..` compares that
+  commit with the tree it just committed and prints nothing, and an editor that took it literally
+  reviewed an empty diff and called the unit clean. A missing `base_sha`, or one equal to
+  `writer_sha`, is a misreport, so the range falls back to the parent of the writer's commit.
 
 ## The portable core (provider-neutral data)
 
@@ -187,7 +190,11 @@ invocation. The gate still needs **net-new glue** to aggregate `List[CheckResult
 unit-scoped `tests.command`, and capture the attested signals. The mutation check now runs a
 real tool (`mutation_command`) and reports its result, but it still sits in the attested half:
 the writer runs it and reports, and no deterministic exit-gate blocks on survivors yet, so
-calling it "non-negotiable" would still overstate it.
+calling it "non-negotiable" would still overstate it. Two handoff gaps are logged to the transcript
+rather than gated: an absent `static_ok` passes the entry gate, so a writer that never reached the
+check does not fail over a missing field, but with `static_checks` configured the log says it passed
+as unknown; and `mutation_check` with `performed: false` and no `reason` is named, because JSON
+Schema could require the reason only through if/then, which the loop does not use.
 
 #### Code comments
 
@@ -394,12 +401,19 @@ The generated `.claude/workflows/implementation-loop.js` retains the prompt, sch
 definitions used by the evaluation tools. The generator stops copying before the `runLoop`
 export. Invoking the generated file always throws before any agent dispatch and directs the
 caller to `/forge` or `run_phase.py forge`.
+The JavaScript shell tests load `forge_loop.mjs` constants with a single-line pattern, so a
+constant they read (`EDITOR_MODEL`, `concernsDir`, `concernsPath`, `gitIn`) stays on one line, and
+`concernsDir` stays above `concernsPath` because the loader adds them in the order a test lists
+them; anything longer, such as `editorMandate()` or `concernsDisplayPath()`, is a named function.
 
 ### Building in a git worktree (`--work-dir`)
 
 Forge starts both provider processes and runs its Git and test commands in the selected
 worktree. The default is the repository root. A separate worktree limits the blast radius of
 edits. The prompts also name that directory so the agents know where to inspect and edit files.
+They open with a `cd` into it and pin each git command with `git -C` as a backstop: the test
+command, the static check and the mutation run are not git, so pinning git alone would let an agent
+commit to the right branch and then report green tests from a different tree.
 
 **The path is validated before the loop starts.** `/forge` resolves and checks it during planning, before
 a single agent spawns, and stops the run naming which of four reasons it hit: `missing` (nothing at
@@ -541,7 +555,9 @@ units, it delivers:
 - at an editor-pass token cost **≤ ~50% of the writer pass** (tunable, but a stated ceiling).
 
 Below that bar, the editor defaults to `mandate = "off"`: the loop ships dormant rather than
-doubling per-unit cost for marginal gain. This is the kill switch.
+doubling per-unit cost for marginal gain. This is the kill switch. With the editor off, a unit that
+carried acceptance criteria still ships flagged, because nobody graded them and an unflagged result
+would be a silent downgrade to an ungraded run; a unit without criteria ships unflagged.
 
 ## Cadence lab
 

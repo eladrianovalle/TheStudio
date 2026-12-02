@@ -1,20 +1,3 @@
-"""
-Decision point parsing and formatting for Studio runs.
-
-Agents flag inline decision points in their output using markdown blockquotes
-with a distinctive header pattern. The format is readable by humans, AI agents,
-and any assistant that handles standard markdown.
-
-Example decision point in agent output::
-
-    > **DECISION [P0]:** Should the mechanic be real-time or turn-based?
-    > **Unblocks:** Core loop design — fundamentally different gameplay
-    > **Options:** (a) Real-time (b) Turn-based
-
-Mostly a pure function library. The exceptions touch the filesystem:
-extract_decisions_from_run reads a run directory, and
-save_decisions_json/load_decisions_json write and read decisions.json.
-"""
 from __future__ import annotations
 
 import itertools
@@ -28,14 +11,6 @@ from typing import List, Optional
 
 _PRIORITY_ORDER = {"P0": 0, "P1": 1, "P2": 2}
 
-# --- Canonical emit format (single source of truth) --------------------------
-# Agents are TOLD to emit this exact blockquote shape, and parse_decision_points
-# READS it back. The instruction generators (run_phase.build_instruction_doc and
-# scopes.py) import these constants instead of hand-writing the format, so "what
-# we ask agents to emit" and "what we parse" cannot silently drift apart: the
-# failure mode where a doc tweak quietly makes every extraction return nothing.
-# The round-trip test in tests/test_decision_points.py parses both of these
-# (and the output of format_decision_point) to prove they stay in sync.
 DECISION_BLOCK_TEMPLATE = (
     "> **DECISION [P0]:** [question]\n"
     "> **Unblocks:** [what this decision affects]\n"
@@ -48,18 +23,10 @@ DECISION_BLOCK_EXAMPLE = (
     "> **Options:** (a) Real-time (Among Us style) (b) Turn-based (Mafia style)"
 )
 
-# Regex to count DECISION lines (used by validator for quick counting).
-# Accepts both `**DECISION [P0]:**` and `**DECISION [P0]: ...**`
 DECISION_LINE_RE = re.compile(
     r"^>\s*\*\*DECISION\s*\[P[012]\]:", re.MULTILINE | re.IGNORECASE
 )
 
-# Regex to capture a decision point blockquote.
-# Matches lines starting with "> " where the first line has **DECISION [P0-2]:
-# Handles two variants agents produce:
-#   > **DECISION [P0]:** question text here     (canonical: colon outside bold)
-#   > **DECISION [P0]: question text here**     (natural: question inside bold)
-# and continues as long as lines start with "> ".
 _BLOCK_RE = re.compile(
     r"^> \*\*DECISION \[(P[012])\]:\*\*\s*(.+)\n"
     r"((?:> .+\n?)*)",
@@ -71,7 +38,6 @@ _BLOCK_RE_ALT = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 
-# Field extractors inside blockquote body lines (after stripping "> " prefix).
 _UNBLOCKS_RE = re.compile(
     r"\*\*Unblocks:\*\*\s*(.+)", re.IGNORECASE
 )
@@ -83,25 +49,18 @@ _OPTION_ITEM_RE = re.compile(r"\([a-z]\)\s*([^()]+)")
 
 @dataclass
 class DecisionPoint:
-    """A single decision point extracted from agent output."""
-
-    priority: str  # P0, P1, or P2
+    priority: str
     question: str
     unblocks: str
     options: Optional[List[str]] = field(default=None)
     source_file: Optional[str] = field(default=None)
     answer: Optional[str] = field(default=None)
-    answered_by: Optional[str] = field(default=None)  # "user" or "assumption"
+    answered_by: Optional[str] = field(default=None)
 
 
 def parse_decision_points(
     text: str, source_file: str | None = None
 ) -> list[DecisionPoint]:
-    """Parse all decision points from agent output text.
-
-    Handles extra whitespace, missing Options field, and mixed-case tags.
-    Returns list sorted by priority (P0 first).
-    """
     results: list[DecisionPoint] = []
     seen_spans: set[tuple[int, int]] = set()
 
@@ -114,7 +73,6 @@ def parse_decision_points(
         question = match.group(2).strip()
         body_lines = match.group(3)
 
-        # Strip "> " prefix from body lines
         body = "\n".join(
             line[2:] if line.startswith("> ") else line
             for line in body_lines.splitlines()
@@ -146,7 +104,6 @@ def parse_decision_points(
 
 
 def format_decision_point(dp: DecisionPoint) -> str:
-    """Render a DecisionPoint back to the standard blockquote format."""
     lines = [
         f"> **DECISION [{dp.priority}]:** {dp.question}",
         f"> **Unblocks:** {dp.unblocks}",
@@ -160,10 +117,6 @@ def format_decision_point(dp: DecisionPoint) -> str:
 
 
 def format_decisions_log(decisions: list[DecisionPoint]) -> str:
-    """Format all decision points as a decisions.md file.
-
-    Groups by priority, includes source file attribution.
-    """
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     sections: list[str] = [f"# Decision Points\n\n_Generated {now}_\n"]
 
@@ -195,14 +148,6 @@ def format_decisions_log(decisions: list[DecisionPoint]) -> str:
 
 
 def extract_decisions_from_run(run_dir: Path) -> list[DecisionPoint]:
-    """Scan agent output files in a run directory for decision points.
-
-    Reads advocate_*.md, contrarian_*.md and their studio variants
-    (advocate--role--NN.md, advocate--role--S1-NN.md). Annotates each
-    DecisionPoint with its source file name.
-
-    Returns combined list sorted by priority (P0 first).
-    """
     results: list[DecisionPoint] = []
     run_path = Path(run_dir)
 
@@ -211,7 +156,6 @@ def extract_decisions_from_run(run_dir: Path) -> list[DecisionPoint]:
 
     for md_file in sorted(run_path.glob("*.md")):
         name = md_file.name
-        # Match simple (advocate_1.md) and studio (advocate--role--01.md) names.
         is_advocate = name.startswith("advocate")
         is_contrarian = name.startswith("contrarian")
         if not (is_advocate or is_contrarian):
@@ -228,12 +172,6 @@ def extract_decisions_from_run(run_dir: Path) -> list[DecisionPoint]:
 def merge_decisions(
     existing: list[DecisionPoint], extracted: list[DecisionPoint]
 ) -> list[DecisionPoint]:
-    """Merge extracted decisions into existing list, deduplicating by question.
-
-    Existing decisions (typically from decisions.json) take precedence:
-    extracted decisions are only added if their question text is new.
-    Mutates and returns *existing*.
-    """
     existing_qs = {dp.question for dp in existing}
     for dp in extracted:
         if dp.question not in existing_qs:
@@ -245,20 +183,11 @@ def merge_decisions(
 def filter_unsettled(
     extracted: list[DecisionPoint], settled: list[DecisionPoint]
 ) -> list[DecisionPoint]:
-    """Return only decisions not already answered in the settled list.
-
-    Matches by exact question text, the same key used by merge_decisions().
-    """
     answered_qs = {dp.question for dp in settled if dp.answer is not None}
     return [dp for dp in extracted if dp.question not in answered_qs]
 
 
 def format_settled_decisions(decisions: list[DecisionPoint]) -> str:
-    """Format answered decision points as a settled-decisions markdown document.
-
-    Only includes decisions that have an answer set. Produces a summary table
-    followed by a details section with full metadata.
-    """
     answered = [dp for dp in decisions if dp.answer is not None]
 
     if not answered:
@@ -294,7 +223,6 @@ def format_settled_decisions(decisions: list[DecisionPoint]) -> str:
 
 
 def save_decisions_json(run_dir: Path, decisions: list[DecisionPoint]) -> Path:
-    """Save decisions to decisions.json in the run directory. Returns the path."""
     data = [
         {
             "priority": dp.priority,
@@ -313,7 +241,6 @@ def save_decisions_json(run_dir: Path, decisions: list[DecisionPoint]) -> Path:
 
 
 def load_decisions_json(run_dir: Path) -> list[DecisionPoint]:
-    """Load decisions from decisions.json. Returns empty list if file missing."""
     path = run_dir / "decisions.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

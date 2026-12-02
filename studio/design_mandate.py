@@ -1,21 +1,7 @@
 #!/usr/bin/env python3
-"""
-Design-phase critique guide: the anti-slop blacklist, the embarrassment
-self-gate, the anti-convergence directive, and the Goodwill Reservoir.
-
-DESIGN_CRITIQUE_GUIDE mirrors CONTRARIAN_MANDATE in scopes.py — a list of
-markdown lines injected into a prompt. It is gated to the DESIGN phase only
-(see run_phase.build_instruction_doc), because these checks are specific to
-game UI, HUDs, menus, and store/marketing pages, not to market or tech work.
-
-Borrowed from gstack's design skills (R6 + R7) and adapted for games.
-"""
 from __future__ import annotations
 
 
-# The blacklist, the self-gate, the anti-convergence directive, and the
-# Goodwill Reservoir. Injected into the DESIGN phase's Agent Roles section
-# so both the advocate and the contrarian design against it.
 DESIGN_CRITIQUE_GUIDE = [
     "## Design Critique Guide (design phase)",
     "",

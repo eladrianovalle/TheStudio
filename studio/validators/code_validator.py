@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""
-Code validation for Studio implementation phase outputs.
-
-Validates generated code using deterministic checks like pytest, mypy, ruff.
-"""
 from __future__ import annotations
 
 import subprocess
@@ -14,7 +9,6 @@ from typing import List
 
 @dataclass
 class CheckResult:
-    """Result of a code check."""
     check_name: str
     passed: bool
     output: str
@@ -22,34 +16,15 @@ class CheckResult:
     
     @property
     def summary(self) -> str:
-        """Get one-line summary of check result."""
         status = "✓ PASSED" if self.passed else "✗ FAILED"
         return f"{status} - {self.check_name}"
 
 
 class CodeValidator:
-    """Validator for Studio implementation phase code."""
-    
     def __init__(self, timeout: int = 60):
-        """
-        Initialize code validator.
-        
-        Args:
-            timeout: Maximum seconds to wait for each check
-        """
         self.timeout = timeout
     
     def run_check(self, command: List[str], cwd: Path = None) -> CheckResult:
-        """
-        Run a single code check command.
-        
-        Args:
-            command: Command to run as list of strings
-            cwd: Working directory for command
-            
-        Returns:
-            CheckResult with command output and pass/fail status
-        """
         import time
         
         check_name = command[0]
@@ -99,16 +74,6 @@ class CodeValidator:
             )
     
     def run_pytest(self, project_dir: Path, test_path: str = None) -> CheckResult:
-        """
-        Run pytest on project.
-        
-        Args:
-            project_dir: Project root directory
-            test_path: Optional specific test file/directory
-            
-        Returns:
-            CheckResult for pytest
-        """
         command = ["pytest", "-v"]
         if test_path:
             command.append(test_path)
@@ -116,45 +81,14 @@ class CodeValidator:
         return self.run_check(command, cwd=project_dir)
     
     def run_mypy(self, project_dir: Path, target: str = ".") -> CheckResult:
-        """
-        Run mypy type checking.
-        
-        Args:
-            project_dir: Project root directory
-            target: Target file/directory to check
-            
-        Returns:
-            CheckResult for mypy
-        """
         command = ["mypy", target, "--strict"]
         return self.run_check(command, cwd=project_dir)
     
     def run_ruff(self, project_dir: Path, target: str = ".") -> CheckResult:
-        """
-        Run ruff linting.
-        
-        Args:
-            project_dir: Project root directory
-            target: Target file/directory to check
-            
-        Returns:
-            CheckResult for ruff
-        """
         command = ["ruff", "check", target]
         return self.run_check(command, cwd=project_dir)
     
     def run_black(self, project_dir: Path, target: str = ".", check_only: bool = True) -> CheckResult:
-        """
-        Run black code formatting check.
-        
-        Args:
-            project_dir: Project root directory
-            target: Target file/directory to check
-            check_only: If True, only check formatting without modifying files
-            
-        Returns:
-            CheckResult for black
-        """
         command = ["black", target]
         if check_only:
             command.append("--check")
@@ -162,16 +96,6 @@ class CodeValidator:
         return self.run_check(command, cwd=project_dir)
     
     def validate_implementation(self, project_dir: Path, checks: List[str] = None) -> List[CheckResult]:
-        """
-        Run all configured checks on implementation.
-        
-        Args:
-            project_dir: Project root directory
-            checks: List of check names to run (default: all)
-            
-        Returns:
-            List of CheckResults
-        """
         if checks is None:
             checks = ["pytest", "mypy", "ruff"]
         
@@ -196,15 +120,6 @@ class CodeValidator:
         return results
     
     def format_results(self, results: List[CheckResult]) -> str:
-        """
-        Format check results as human-readable string.
-        
-        Args:
-            results: List of CheckResults
-            
-        Returns:
-            Formatted string with all results
-        """
         lines = ["# Code Validation Results", ""]
         
         passed_count = sum(1 for r in results if r.passed)
@@ -223,7 +138,6 @@ class CodeValidator:
             if not result.passed:
                 lines.append("**Output**:")
                 lines.append("```")
-                # Limit output to first 50 lines
                 output_lines = result.output.split('\n')[:50]
                 lines.extend(output_lines)
                 if len(result.output.split('\n')) > 50:

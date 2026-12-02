@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""
-Rerun mode detection and failure context injection for Studio runs.
-
-Enables Studio to feed previous rejection reasons back into the next advocate
-prompt, improving convergence speed by addressing specific concerns from
-previous iterations.
-"""
 from __future__ import annotations
 
 import re
@@ -18,14 +11,12 @@ from verdict import extract_verdict
 
 @dataclass
 class RejectionContext:
-    """Context extracted from a previous rejection."""
     iteration: int
-    role: str | None  # None for non-studio phases
+    role: str | None
     reasons: List[str]
     full_text: str
     
     def format_for_prompt(self) -> str:
-        """Format rejection context for inclusion in advocate prompt."""
         if not self.reasons:
             return ""
         
@@ -38,43 +29,21 @@ class RejectionContext:
 
 
 def _parse_iter_number(filename: str) -> int:
-    """Extract iteration number from a contrarian filename for proper numeric sorting."""
     match = re.search(r'(\d+)', filename)
     return int(match.group(1)) if match else 0
 
 
 def detect_rerun_mode(run_dir: Path) -> bool:
-    """
-    Detect if this is a rerun by checking for existing contrarian files.
-    
-    Args:
-        run_dir: Path to the Studio run directory
-        
-    Returns:
-        True if previous contrarian files exist, False otherwise
-    """
     if not run_dir.exists():
         return False
     
-    # Check for any contrarian files (both contrarian_N.md and contrarian--role--N.md)
     return any(run_dir.glob("contrarian*.md"))
 
 
 def find_latest_rejection(run_dir: Path, role: str | None = None) -> Path | None:
-    """
-    Find the most recent contrarian file containing a REJECTED verdict.
-    
-    Args:
-        run_dir: Path to the Studio run directory
-        role: Optional role name for studio phase (e.g., "product", "engineering")
-        
-    Returns:
-        Path to the latest rejection file, or None if no rejections found
-    """
     if not run_dir.exists():
         return None
     
-    # Build pattern based on role
     if role:
         pattern = f"contrarian--{role}--*.md"
     else:
@@ -95,28 +64,11 @@ def find_latest_rejection(run_dir: Path, role: str | None = None) -> Path | None
 
 
 def extract_rejection_reasons(contrarian_content: str) -> List[str]:
-    """
-    Extract structured rejection reasons from contrarian response.
-    
-    Looks for common patterns:
-    - Numbered lists after "REJECTED"
-    - Sections like "## Critical Issues" or "## Reasons"
-    - Bullet points with concerns
-    - Paragraph-based concerns
-    
-    Args:
-        contrarian_content: Full text of contrarian response
-        
-    Returns:
-        List of extracted rejection reasons
-    """
     reasons: List[str] = []
     
-    # Check for rejection
     if "REJECTED" not in contrarian_content.upper():
         return reasons
     
-    # Strategy 1: Look for sections with issues/reasons/concerns
     section_patterns = [
         r'##\s*(?:Critical\s+)?Issues?\s*\n\n.+?\n\n(.+?)(?=\n##|$)',
         r'##\s*(?:Rejection\s+)?Reasons?\s*\n\n.+?\n\n(.+?)(?=\n##|$)',
@@ -130,7 +82,6 @@ def extract_rejection_reasons(contrarian_content: str) -> List[str]:
             section_content = match.group(1)
             break
     
-    # If no section found, use content after VERDICT: REJECTED
     if not section_content:
         verdict_match = re.search(
             r'VERDICT:\s*REJECTED.*?(?=\n##|$)',
@@ -139,8 +90,6 @@ def extract_rejection_reasons(contrarian_content: str) -> List[str]:
         )
         section_content = verdict_match.group(0) if verdict_match else contrarian_content
     
-    # Pattern 1: Numbered lists with bold titles and descriptions
-    # Format: "1. **Title** - description"
     numbered_bold_pattern = r'^\s*\d+\.\s*\*\*(.+?)\*\*\s*-\s*(.+?)(?=\n\d+\.|\n\n|$)'
     numbered_matches = list(re.finditer(numbered_bold_pattern, section_content, re.MULTILINE | re.DOTALL))
     
@@ -151,20 +100,17 @@ def extract_rejection_reasons(contrarian_content: str) -> List[str]:
             reason = f"{title} - {description}"
             reasons.append(reason)
     
-    # Pattern 2: Simple numbered lists (1. reason)
     if not reasons:
         simple_numbered_pattern = r'^\s*\d+\.\s*(.+?)(?=\n\d+\.|\n\n|$)'
         simple_matches = re.finditer(simple_numbered_pattern, section_content, re.MULTILINE | re.DOTALL)
         for match in simple_matches:
             reason = match.group(1).strip()
-            # Clean markdown
             reason = re.sub(r'\*\*(.+?)\*\*', r'\1', reason)
             reason = re.sub(r'\*(.+?)\*', r'\1', reason)
             reason = reason.strip()
             if reason and len(reason) > 10:
                 reasons.append(reason)
     
-    # Pattern 3: Bullet points (- reason, * reason)
     if not reasons:
         bullet_pattern = r'^\s*[-*]\s*(.+?)(?=\n\s*[-*]|\n\n|$)'
         bullet_matches = re.finditer(bullet_pattern, section_content, re.MULTILINE)
@@ -173,7 +119,6 @@ def extract_rejection_reasons(contrarian_content: str) -> List[str]:
             if reason and len(reason) > 10:
                 reasons.append(reason)
     
-    # Pattern 4: "Reasons:" section
     if not reasons:
         reasons_match = re.search(
             r'(?:Reasons?|Concerns?|Issues?):\s*\n(.+?)(?=\n##|\n\*\*|$)',
@@ -182,50 +127,33 @@ def extract_rejection_reasons(contrarian_content: str) -> List[str]:
         )
         if reasons_match:
             reasons_text = reasons_match.group(1)
-            # Split on newlines and clean
             for line in reasons_text.split('\n'):
                 line = line.strip().lstrip('-*•').strip()
                 if line and len(line) > 10:
                     reasons.append(line)
     
-    # Pattern 5: Paragraph extraction (fallback)
     if not reasons:
-        # Split into paragraphs and take first few substantive ones
         paragraphs = [p.strip() for p in section_content.split('\n\n') if p.strip()]
-        for para in paragraphs[:3]:  # Limit to first 3 paragraphs
-            # Skip the verdict line itself
+        for para in paragraphs[:3]:
             if 'VERDICT:' in para.upper():
                 continue
             if len(para) > 20 and not para.startswith('#'):
                 reasons.append(para)
     
-    # Clean up reasons
     cleaned_reasons = []
     for reason in reasons:
-        # Remove markdown formatting
-        reason = re.sub(r'\*\*(.+?)\*\*', r'\1', reason)  # Bold
-        reason = re.sub(r'\*(.+?)\*', r'\1', reason)      # Italic
-        reason = re.sub(r'`(.+?)`', r'\1', reason)        # Code
+        reason = re.sub(r'\*\*(.+?)\*\*', r'\1', reason)
+        reason = re.sub(r'\*(.+?)\*', r'\1', reason)
+        reason = re.sub(r'`(.+?)`', r'\1', reason)
         reason = reason.strip()
         
-        # Skip very short or empty reasons
         if len(reason) > 15:
             cleaned_reasons.append(reason)
     
-    return cleaned_reasons[:5]  # Limit to top 5 reasons
+    return cleaned_reasons[:5]
 
 
 def load_rejection_context(run_dir: Path, role: str | None = None) -> RejectionContext | None:
-    """
-    Load rejection context from the most recent rejected contrarian response.
-    
-    Args:
-        run_dir: Path to the Studio run directory
-        role: Optional role name for studio phase
-        
-    Returns:
-        RejectionContext if a rejection is found, None otherwise
-    """
     rejection_file = find_latest_rejection(run_dir, role)
     if not rejection_file:
         return None
@@ -244,16 +172,6 @@ def load_rejection_context(run_dir: Path, role: str | None = None) -> RejectionC
 
 
 def generate_rerun_instructions(run_dir: Path, role: str | None = None) -> str:
-    """
-    Generate instructions for a rerun with failure context.
-    
-    Args:
-        run_dir: Path to the Studio run directory
-        role: Optional role name for studio phase
-        
-    Returns:
-        Markdown-formatted instructions for the rerun
-    """
     context = load_rejection_context(run_dir, role)
     
     if not context:

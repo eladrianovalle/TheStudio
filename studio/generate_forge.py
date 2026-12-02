@@ -1,4 +1,3 @@
-"""Render the import-free Claude Workflow from the portable JavaScript loop."""
 from pathlib import Path
 
 STUDIO = Path(__file__).resolve().parent
