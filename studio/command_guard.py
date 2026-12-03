@@ -639,7 +639,7 @@ def body_file_text(directory: str, path: str | None) -> str | None:
     if path is None or path == "-":
         return None
     try:
-        return (Path(directory) / path).read_text(encoding="utf-8")
+        return (Path(directory) / Path(path).expanduser()).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 

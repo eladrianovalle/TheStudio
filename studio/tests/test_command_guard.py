@@ -1266,6 +1266,22 @@ def test_a_body_file_naming_another_pull_request_asks(plain_repository):
     assert decision["permissionDecisionReason"] == PR_REFERENCE_MESSAGE.format(reference="PRs #349")
 
 
+def test_a_body_file_under_the_home_directory_is_read(plain_repository, tmp_path):
+    home = tmp_path / "home"
+    write(home / "body.md", "Follows PR #12.\n")
+
+    decision = decision_of(
+        run_guard(
+            "gh pr create --title T --body-file ~/body.md",
+            plain_repository,
+            env={**os.environ, "HOME": str(home)},
+        )
+    )
+
+    assert decision is not None
+    assert decision["permissionDecisionReason"] == PR_REFERENCE_MESSAGE.format(reference="PR #12")
+
+
 def test_naming_another_pull_request_is_denied_where_nobody_can_answer(plain_repository):
     decision = decision_of(
         run_guard('gh pr create --title T --body "Builds on PR #12."', plain_repository, permission_mode=None)
