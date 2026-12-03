@@ -66,7 +66,10 @@ HORIZONTAL_RULE = re.compile(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")
 REVIEW_TRAILER = re.compile(r"(?i)^\s*reviewed at (?:head|commit)\b")
 OTHER_HEADING = re.compile(r"^\s{0,3}(?:#{1,6}\s|\*\*[^*]+\*\*\s*:?\s*$)")
 LIST_ITEM = re.compile(r"^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$")
-NOTHING_TO_REPORT = re.compile(r"(?i)(?:none|nothing(?: to report)?|n/a)[.!]?")
+NOTHING_TO_REPORT = re.compile(
+    r"(?i)\(?(?:none|nothing|n/a)(?:\s+(?:new|else|outstanding|blocking|to report|from this diff))?[.!]?\)?"
+)
+FIRST_SENTENCE = re.compile(r"(?s)^(.*?(?:[.!](?=\s)|\n|$))")
 REPOSITORY_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 GitHub = Callable[[list[str]], object]
@@ -268,6 +271,15 @@ def fetch_sources(github: GitHub, name_with_owner: str, pull_request: dict) -> I
         )["pullRequest"]
 
 
+def _says_nothing(text: str) -> bool:
+    first_sentence = FIRST_SENTENCE.match(text.strip("*_ ")).group(1).strip()
+    return bool(NOTHING_TO_REPORT.fullmatch(first_sentence))
+
+
+def _introduces_list(paragraph: list[str]) -> bool:
+    return bool(paragraph) and "\n".join(paragraph).rstrip().endswith(":")
+
+
 def split_findings(body: str) -> dict[str, list[str]] | None:
     if not VERDICT_LINE.search(body):
         return None
@@ -277,12 +289,15 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
     section_has_list = False
     section_list_indent = 0
     after_blank_line = False
+    paragraph_start = 0
 
     def close_finding() -> None:
+        nonlocal paragraph_start
         text = "\n".join(current_lines).strip()
-        if current_section is not None and text and not NOTHING_TO_REPORT.fullmatch(text.strip("*_ ")):
+        if current_section is not None and text and not _says_nothing(text):
             sections[current_section].append(text)
         current_lines.clear()
+        paragraph_start = 0
 
     for line in body.splitlines():
         heading = SECTION_HEADING.match(line)
@@ -292,8 +307,11 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
             sections.setdefault(current_section, [])
             section_has_list = False
             after_blank_line = False
-            if heading.group(2):
-                current_lines.append(heading.group(2))
+            inline_content = heading.group(2)
+            if inline_content and _says_nothing(inline_content):
+                current_section = None
+            elif inline_content:
+                current_lines.append(inline_content)
             continue
         if OTHER_HEADING.match(line) or VERDICT_LINE.match(line) or HORIZONTAL_RULE.match(line) or REVIEW_TRAILER.match(line):
             close_finding()
@@ -308,10 +326,13 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
         paragraph_after_list = after_blank_line and section_has_list and not line[0].isspace()
         indent = len(line) - len(line.lstrip())
         nested_item = item and section_has_list and current_lines and indent > section_list_indent
+        starts_paragraph = after_blank_line
         after_blank_line = False
         if nested_item:
             current_lines.append(line.strip())
         elif item:
+            if not section_has_list and _introduces_list(current_lines[paragraph_start:]):
+                del current_lines[paragraph_start:]
             close_finding()
             if not section_has_list:
                 section_list_indent = indent
@@ -321,6 +342,8 @@ def split_findings(body: str) -> dict[str, list[str]] | None:
             close_finding()
             current_section = None
         else:
+            if starts_paragraph:
+                paragraph_start = len(current_lines)
             current_lines.append(line.strip())
     close_finding()
     return sections

@@ -296,6 +296,104 @@ def test_a_dash_after_a_section_heading_carries_its_content():
     assert repeats.split_findings(body) == {"must_fix": ["Drop the retry."], "consider": []}
 
 
+def test_a_paragraph_ending_in_a_colon_introduces_the_list_and_is_not_a_finding():
+    body = "\n".join([
+        "APPROVED",
+        "",
+        "**Consider**",
+        "",
+        "These three are carried over unchanged from last round, because this push didn't touch either file:",
+        "",
+        "- Mark the search sentence as provisional.",
+        "- Give the re-run rows a wall time.",
+    ])
+    assert repeats.split_findings(body) == {
+        "consider": ["Mark the search sentence as provisional.", "Give the re-run rows a wall time."],
+    }
+
+
+def test_only_the_introducing_paragraph_is_dropped_when_prose_comes_before_it():
+    body = "\n".join([
+        "REJECTED",
+        "",
+        "**Must fix**",
+        "",
+        "The empty path bypasses validation.",
+        "",
+        "These are carried over from the last review:",
+        "- The retry deletes the ledger.",
+    ])
+    assert repeats.split_findings(body) == {
+        "must_fix": ["The empty path bypasses validation.", "The retry deletes the ledger."],
+    }
+
+
+def test_a_list_after_a_heading_that_says_none_belongs_to_no_section():
+    body = "\n".join([
+        "APPROVED",
+        "",
+        "**Must fix** — none.",
+        "",
+        "Verified claims:",
+        "- `update_studio` does call `check_studio` with an explicit dir.",
+        "",
+        "**Consider**",
+        "- Decide whether plain needs-updating should exit non-zero.",
+    ])
+    assert repeats.split_findings(body) == {
+        "must_fix": [],
+        "consider": ["Decide whether plain needs-updating should exit non-zero."],
+    }
+
+
+@pytest.mark.parametrize("prose", [
+    "The empty path bypasses validation.",
+    "These are unsafe defaults.",
+    "These are carried over from the review at `38c135ce`. The code is unchanged, so they still apply.",
+    "Verified with `pytest`.",
+])
+def test_prose_before_a_list_without_a_colon_stays_a_finding(prose):
+    inline = f"REJECTED\n\n**Must fix** — {prose}\n- The retry deletes the ledger.\n"
+    paragraph = f"REJECTED\n\n**Must fix**\n\n{prose}\n\n- The retry deletes the ledger.\n"
+    for body in (inline, paragraph):
+        assert repeats.split_findings(body) == {"must_fix": [prose, "The retry deletes the ledger."]}
+
+
+@pytest.mark.parametrize("nothing", [
+    "None new.",
+    "Nothing new.",
+    "Nothing else. This is the eighth approval across eight heads.",
+    "None outstanding. An explicit missing `path` now raises `FileNotFoundError`.",
+    "None blocking. The gotchas are well captured here.",
+    "Nothing from this diff.",
+    "(none)",
+    "None.\nVerified with `python3 -m pytest tests/ -q` (903 passed).",
+])
+def test_a_section_saying_nothing_new_has_no_findings(nothing):
+    body = f"APPROVED\n\n**Consider**\n\n{nothing}\n"
+    assert repeats.split_findings(body) == {"consider": []}
+
+
+@pytest.mark.parametrize("finding", [
+    "None of the tests cover the empty path.",
+    "Nothing stops a second run from deleting the ledger.",
+    "Verified the gate this has to clear: the spec has no `## Verification` section, so rule 5 bites.",
+    "Still open from last time: #225 is open, and merging this switches the nudge on.",
+    "The checks passed, but `test_ledger` never asserts the second row.",
+    "The hook fails when Ruff is not installed, instead of skipping the lint step.",
+    "Verified with `pytest`: `publish()` still raises on an empty path.",
+    "The hook crashes when Ruff is not installed in this local environment; skip the optional lint step.",
+    "Verified that the retry skips `validate()`.",
+    "Verified data loss in `save()`.",
+    "Verified data loss with `pytest`.",
+    "Verified a crash with `node.emit()`.",
+    "Focused checks passed: `node --test workflow-shells.test.mjs`.",
+])
+def test_findings_that_open_like_a_non_finding_are_kept(finding):
+    body = f"REJECTED\n\n**Must fix**\n\n- {finding}\n"
+    assert repeats.split_findings(body) == {"must_fix": [finding]}
+
+
 def test_a_word_approved_inside_a_finding_is_not_a_verdict():
     assert repeats.split_findings("Looks fine.\n\n- APPROVED reviews carry Considers too.") is None
 
