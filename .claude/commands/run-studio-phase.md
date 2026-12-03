@@ -201,7 +201,7 @@ If `count > 0`, follow the Decision Point Handling protocol above. Since S2 is s
 
 **Goal:** Cross-discipline gut-check. "Anything still broken across disciplines?"
 
-After all Scope 2 roles are approved, run **one consolidated agent**, not per-role pairs.
+After all roles in Scope 2 are approved, run **one consolidated agent**, not per-role pairs.
 
 **Consolidated polish prompt (ONE agent):**
 > You are the **Cross-Discipline Polish Reviewer** for this Studio run.

@@ -34,6 +34,12 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_no_code_comments.py::test_a_planted_comment_fails_with_fix_and_see",
     ),
     EnforcedRule(
+        rule="The living docs state no count of the repository's tests, roles, packs, commands, modules, rules, specs or skills.",
+        stated_in="CLAUDE.md",
+        enforcer="studio/tests/test_docs_state_no_counts.py::stated_counts",
+        proof="studio/tests/test_docs_state_no_counts.py::test_a_planted_count_fails_with_fix_and_see",
+    ),
+    EnforcedRule(
         rule="A `--work-dir` with nothing at that path is refused.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
@@ -294,7 +300,7 @@ NOT_YET_ENFORCED: list[str] = [
     "A `/message-draft` draft is saved outside the repository under a new name and handed over by code.",
     "`/studio-update` and `/studio-setup` stop and say what is next themselves: up to date, restart needed, not installed, or status only.",
     "`/handoff` picks its mode and its directory in code and prints the resume command.",
-    "A handoff note's branch, commit and pull-request state match git and GitHub when it is written.",
+    "A handoff note records identifiers and settled facts, never a count or a state that can still change.",
     "`/smoke` takes its profile from config in code, names it, reports an ambiguous stack, and stops when the build fails.",
     "`/smoke` hands over only after its health check answers.",
     "`/detest` and `/unstale` run the suite before and after their fixes themselves.",
@@ -303,12 +309,11 @@ NOT_YET_ENFORCED: list[str] = [
     "`/unstale` takes its profile from config in code and names it.",
     "An agent asks before closing an issue or deleting a tracking file.",
     "An `/unstale` run creates no new document and only adds to the changelog.",
-    "The counts the docs state match the code.",
     "An approved spec is a tracked file under the specs directory.",
     "A pull request that changes a command file or a CLI subcommand also changes the usage docs.",
 ]
 
-NOT_YET_ENFORCED_COUNT = 48
+NOT_YET_ENFORCED_COUNT = 47
 
 
 class JudgedRule(NamedTuple):
