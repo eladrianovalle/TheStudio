@@ -189,6 +189,7 @@ For `gh`: the last `cd`, else `cwd`.
 | `worktree-artifacts` | everywhere | `git worktree remove <path>`, forced or not | a file git does not track under `<path>/.studio/output/`, `<path>/studio/output/` or `<path>/reviewer-concerns/` has no file at the same relative path in the main checkout | deny |
 | `ask-before-merge` | opt-in | `gh pr merge` | `ask_before_merge = true`, and the command's tree belongs to the guard's repository | ask |
 | `pr-base` | opt-in | `gh pr create` or `gh pr edit` with `--base X`, `--base=X` or `-B X` | `pr_base` is set, `X` differs, and the command's tree belongs to the guard's repository | deny |
+| `no-pr-references` | everywhere | `gh pr create` or `gh pr edit` with `--title`, `--body` or `--body-file <path>` | the text names a pull request: `PR #N`, `PRs #N`, `pull request #N` or a `/pull/N` link; an issue mention such as `Closes #N` passes | ask |
 
 - **"Live"** means the record exists, has never been checked, and started less than four hours ago.
 - **`git checkout` is a switch** when it carries `-b`, `-B`, `--detach` or `--orphan`, or when it has
@@ -229,6 +230,7 @@ transcripts.
 | `worktree-artifacts` | `<path>` holds run artifacts that exist nowhere else and that `git worktree remove` would delete: `<up to five paths>`. Copy them first with `<cp -R line>`, then remove the worktree. |
 | `ask-before-merge` | This repository asks a person to approve every merge. Merge `<arguments>`? |
 | `pr-base` | Pull requests in this repository target `<pr_base>`; this one targets `<X>`. A fix to an open pull request is a commit on that pull request's branch, not a second pull request aimed at it. |
+| `no-pr-references` | This title or body names another pull request (`<match>`). A pull request stands on what is in the branch it merges into, and a mention of another one goes stale as soon as that one merges or closes. Fix: take the mention out, or keep it only if this change cannot be understood without it. See CLAUDE.md. Send it anyway? |
 
 `<check command>` is the exact command, built from the guard's own location:
 `"<python>" "<dir>/impl_loop.py" --check --work-dir "<tree>"`.

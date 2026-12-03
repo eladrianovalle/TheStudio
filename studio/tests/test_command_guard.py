@@ -1222,3 +1222,68 @@ def test_studios_own_repository_commits_its_policy_with_both_rules_on():
     assert denial_reason("gh pr create --base develop", STUDIO_DIR).startswith("Studio guard (pr-base): ")
     merge = decision_of(run_guard("gh pr merge 12", STUDIO_DIR))
     assert merge["permissionDecision"] == "ask"
+
+
+PR_REFERENCE_MESSAGE = (
+    "Studio guard (no-pr-references): This title or body names another pull request (`{reference}`). "
+    "A pull request stands on what is in the branch it merges into, and a mention of another one goes stale "
+    "as soon as that one merges or closes. Fix: take the mention out, or keep it only if this change cannot "
+    "be understood without it. See CLAUDE.md. Send it anyway?"
+)
+
+
+@pytest.fixture
+def plain_repository(tmp_path):
+    git(tmp_path, "init", "-q")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "command, reference",
+    [
+        ('gh pr create --title "Add the check" --body "Builds on PR #12."', "PR #12"),
+        ('gh pr create -t "Fix (PR#12 follow-up)" -b "Adds the check."', "PR#12"),
+        ("gh pr edit 5 --body 'Same as https://github.com/owner/repo/pull/9'", "/pull/9"),
+        ("gh pr create --title T --body \"$(cat <<'EOF'\nSee pull request #40 first.\nEOF\n)\"", "pull request #40"),
+    ],
+)
+def test_a_title_or_body_naming_another_pull_request_asks(plain_repository, command, reference):
+    decision = decision_of(run_guard(command, plain_repository))
+
+    assert decision is not None
+    assert decision["permissionDecision"] == "ask"
+    assert decision["permissionDecisionReason"] == PR_REFERENCE_MESSAGE.format(reference=reference)
+    assert "Fix: take the mention out" in decision["permissionDecisionReason"]
+    assert "See CLAUDE.md" in decision["permissionDecisionReason"]
+
+
+def test_a_body_file_naming_another_pull_request_asks(plain_repository):
+    write(plain_repository / "body.md", "## What changed\n\nFollows PRs #349 and #363.\n")
+
+    decision = decision_of(run_guard("gh pr create --title T --body-file body.md", plain_repository))
+
+    assert decision is not None
+    assert decision["permissionDecisionReason"] == PR_REFERENCE_MESSAGE.format(reference="PRs #349")
+
+
+def test_naming_another_pull_request_is_denied_where_nobody_can_answer(plain_repository):
+    decision = decision_of(
+        run_guard('gh pr create --title T --body "Builds on PR #12."', plain_repository, permission_mode=None)
+    )
+
+    assert decision is not None
+    assert decision["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'gh pr create --title "Add the check" --body "Closes #207."',
+        'gh pr create --title "Add the check" --body-file -',
+        'gh pr create --title "Add the check" --body-file missing.md',
+        "gh pr create --fill",
+        'gh pr merge 12 --body "Follows PR #11."',
+    ],
+)
+def test_a_pull_request_that_names_no_other_pull_request_passes(plain_repository, command):
+    assert decision_of(run_guard(command, plain_repository)) is None

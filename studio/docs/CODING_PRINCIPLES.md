@@ -72,6 +72,8 @@ Draft is a signal about the state of the work, not a ceremony every PR passes th
 
 **Every pull request targets the main branch.** Never open one into another pull request's branch. A fix to code on an open pull request is a **commit on that pull request's branch**, not a second pull request aimed at it. Stacked pull requests are only for when a human asks for them by name — otherwise the moment the base branch merges or closes, the work stacked on top is orphaned, and that has already happened here.
 
+**A pull request does not name another pull request.** It stands on what is in the branch it merges into, so its title, body and commits describe this change alone. A mention of another pull request goes stale as soon as that one merges or closes. Keep one only when this change cannot be understood without it, which should almost never happen.
+
 **One pull request per feature, not per commit-sized piece.** A pull request should carry a complete MVI unit — something usable on its own — and when a spec's units only make sense together, one pull request carries the whole spec. Splitting a feature across several pull requests makes a reviewer judge half a thing, and it strands the later halves when the earlier ones merge.
 
 **"The PR got rejected" means a review comment, not a GitHub state.**

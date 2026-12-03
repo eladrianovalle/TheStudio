@@ -16,8 +16,8 @@ STATED_COUNT = re.compile(
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 FIX_AND_SEE = (
-    "  Fix: delete the count, or give the command that produces it. A figure stays only when a test holds it "
-    "or it is a dated measurement someone will judge.\n"
+    "  Fix: delete the count, or give the command that produces it. A measured figure belongs in its dated "
+    "results file, not in a living doc.\n"
     "  See CLAUDE.md"
 )
 
