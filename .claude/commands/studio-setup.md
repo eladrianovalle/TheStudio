@@ -63,8 +63,8 @@ Read each pack file to get names, descriptions, and roles. Present them as a num
 
 ```
 Available role packs:
-1. studio_core (7 roles) — Default pod: marketing, product, design, art, engineering, test_engineer, qa
-2. studio_core_with_ml (9 roles) — Core + ML and PMM
+1. studio_core — Default pod: marketing, product, design, art, engineering, test_engineer, qa
+2. studio_core_with_ml — Core + ML and PMM
 ```
 
 Ask the user: **"Which role pack fits your project? (pick a number, or type a pack name)"**

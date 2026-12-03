@@ -65,7 +65,7 @@ Launch **five** agents in parallel (skip Agent 5 if no tracking systems were fou
 
 Check every doc matched by `doc_globs` (README, CHANGELOG, CLAUDE.md/AGENTS.md, everything under `docs/`) for:
 
-- **Wrong counts:** test counts, module counts, role counts that don't match the Phase 1 snapshot
+- **Stated counts:** a doc that says how many tests, modules or roles there are. Delete the count rather than correcting it, since the next change makes it wrong again; give the command that counts instead
 - **Dead references:** mentions of files, modules, functions, or CLI commands that no longer exist
 - **Missing coverage:** features that exist in code but aren't documented anywhere
 - **Stale examples:** usage examples with wrong flags, removed options, or outdated output
@@ -87,7 +87,7 @@ Check source files matched by `source_globs` for:
 
 Check all files in the memory directory and any `*_PLAN.md` / `*_GUIDE.md` files in the repo root for:
 
-- **Stale project status:** plans marked "in progress" that shipped, wrong test counts, outdated module lists
+- **Stale project status:** plans marked "in progress" that shipped, stated test counts, outdated module lists
 - **Outdated memories:** memory files referencing features, patterns, or conventions that changed
 - **Missing memories:** significant decisions or conventions from recent work that aren't captured
 - **Dead plan items:** milestones or tasks in plan docs that are done but not marked complete

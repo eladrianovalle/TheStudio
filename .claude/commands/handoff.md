@@ -68,6 +68,7 @@ Rules for what goes in it:
 - **State, not history.** Never narrate the conversation — no "we discussed", no "then I tried". Record where things *are*. The next session does not need the story.
 - **Overwrite, don't append.** The note is a snapshot of now, not a log. Stale layers are exactly what this avoids.
 - **Absolute dates only** (`2026-07-29`) — never "today" or "yesterday".
+- **No figures that go stale.** Record identifiers (PR numbers, branches, commits, paths) and settled facts such as a merge. Leave out counts and any state that can still change, such as draft, open, CI or ahead-of-main: resuming reads those live.
 - **Be honest about what is unfinished.** If something is 80% done, name the missing 20% and why it stalled. That last stretch is what usually dies with the session.
 
 Then say, in one short paragraph: what was saved, that it is safe to `/clear` now, and the literal command to resume, `/handoff resume <slug>`, on a line of its own so it can be copied as is.

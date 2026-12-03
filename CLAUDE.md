@@ -85,6 +85,8 @@ Draft is a signal about the state of the work, not a ceremony every PR passes th
 
 **Every pull request targets the main branch.** Never open one into another pull request's branch. A fix to code on an open pull request is a **commit on that pull request's branch**, not a second pull request aimed at it. Stacked pull requests are only for when a human asks for them by name — otherwise the moment the base branch merges or closes, the work stacked on top is orphaned, and that has already happened here.
 
+**A pull request does not name another pull request.** It stands on what is in the branch it merges into, so its title, body and commits describe this change alone. A mention of another pull request goes stale as soon as that one merges or closes. Keep one only when this change cannot be understood without it, which should almost never happen.
+
 **One pull request per feature, not per commit-sized piece.** A pull request should carry a complete MVI unit — something usable on its own — and when a spec's units only make sense together, one pull request carries the whole spec. Splitting a feature across several pull requests makes a reviewer judge half a thing, and it strands the later halves when the earlier ones merge.
 
 **"The PR got rejected" means a review comment, not a GitHub state.**
@@ -106,7 +108,7 @@ Mind the word collision. Studio's contrarian also ends with `VERDICT: APPROVED` 
 - Cut the tells of machine-written prose: inflated phrasing, filler, hedging, and padding add length without adding meaning.
 - Say what a thing does and why it matters, not just its name. "Refuses to overwrite your local edits" beats "enforces the clobber-guard precondition."
 - Match the voice already in the file instead of importing your own.
-- **Prose about the code says nothing the code can stop backing.** It is the counterpart of the zero-comments rule below, for PR descriptions, commit messages and docs. Say what changed, why, and how to check it: the command, not its output. Leave out run results such as frame counts, timings and pass tallies unless the PR asks the reviewer to judge them, like a performance number a rule requires, and never describe behavior the code does not have. Prose like that goes stale on the next push, and a reviewer then spends a round reconciling text with code that is fine.
+- **Prose about the code says nothing the code can stop backing.** It is the counterpart of the zero-comments rule below, for PR descriptions, commit messages, docs and handoff notes. Say what changed, why, and how to check it: the command, not its output. State a figure only when a test holds it, or when it is a dated measurement someone will judge or compare against, like a performance number a rule requires. Leave out every other count, tally, timing and status, and never describe behavior the code does not have. Prose like that goes stale on the next push, and a reviewer then spends a round reconciling text with code that is fine.
 - Match the length of a file to what it actually has to say — no filler sections, no restating one point three ways. CLAUDE.md and architecture docs drift toward bloat because appending is easier than editing, so prefer editing a line over appending a section.
 - The test: could a teammate who is new to the code read it once and understand it, without asking you to translate?
 

@@ -124,7 +124,7 @@ Your decisions accumulate in `decisions.md` and become hard constraints for all 
 
 ## Multi-Role Studio Runs
 
-The `studio` phase brings multiple disciplines into a structured debate. The default `studio_core` pack includes 7 roles:
+The `studio` phase brings multiple disciplines into a structured debate. The default `studio_core` pack includes these roles:
 
 | Role | Advocate Focus | Contrarian Focus |
 |------|---------------|-----------------|
@@ -397,13 +397,13 @@ studio/
   editor_measure.py         # Builds the proved case trees the /forge editor is measured on (not shipped to installs)
   integrations/             # Outbound run-digest webhooks (slack_digest.py → Slack/n8n)
   validators/               # DocumentValidator + CodeValidator
-  studio.manifest.json      # Role definitions (14 disciplines)
+  studio.manifest.json      # Role definitions
   role_packs/*.json          # Curated role sets (studio_core, etc.)
   config/scopes.toml         # Default scope configuration
   config/studio_settings.toml # Cleanup settings
   config/implementation_loop.toml # Implementation writer/editor loop defaults
   docs/                     # Guides, role prompts, architecture
-  tests/                    # 992 tests (pytest)
+  tests/                    # pytest suite
 ```
 
 ---
@@ -414,7 +414,7 @@ studio/
 cd studio && python -m pytest tests/ -v
 ```
 
-992 tests covering: prepare/finalize lifecycle, role resolution with dependency injection, TTL/budget cleanup with boundary conditions, loose file cleanup, scope allocation, rerun detection, fresh-run/cross-phase context reset, verdict extraction, document validation, code validation, decision point parsing, contrarian FINDING-block parsing and the independent finding verifier, the design-phase critique guide (AI-slop blacklist + Goodwill Reservoir) gating, doc-parity (CLI/config docs vs source), installer ship-list parity (every slash command and workflow on disk is one the installer actually copies, so a new command can't work here and nowhere else), the spec-verification convention (a prompt-shaped spec may not be called shipped while its evidence file is unfilled, or has one of its headings dropped or left unanswered, every hand-copy of the evidence skeleton's rules must still match the live one, and an approved spec whose `verification_due` date has passed reds the suite without any `shipped` claim at all), clarity scoring, role overrides, phase persona overrides, cross-repo artifact routing, install/update workflows (incl. stale-snapshot resolution), CLAUDE.md principles injection, cross-run stats, the shipped-features block read off spec frontmatter, session-health records, CLAUDE.md offload analysis, unstale audit configuration, smoke test configuration, setup wizard configuration, and Slack/n8n run-digest webhooks.
+The tests cover prepare/finalize lifecycle, role resolution with dependency injection, TTL/budget cleanup with boundary conditions, loose file cleanup, scope allocation, rerun detection, fresh-run/cross-phase context reset, verdict extraction, document validation, code validation, decision point parsing, contrarian FINDING-block parsing and the independent finding verifier, the design-phase critique guide (AI-slop blacklist + Goodwill Reservoir) gating, doc-parity (CLI/config docs vs source), installer ship-list parity (every slash command and workflow on disk is one the installer actually copies, so a new command can't work here and nowhere else), the spec-verification convention (a prompt-shaped spec may not be called shipped while its evidence file is unfilled, or has one of its headings dropped or left unanswered, every hand-copy of the evidence skeleton's rules must still match the live one, and an approved spec whose `verification_due` date has passed reds the suite without any `shipped` claim at all), clarity scoring, role overrides, phase persona overrides, cross-repo artifact routing, install/update workflows (incl. stale-snapshot resolution), CLAUDE.md principles injection, cross-run stats, the shipped-features block read off spec frontmatter, session-health records, CLAUDE.md offload analysis, unstale audit configuration, smoke test configuration, setup wizard configuration, and Slack/n8n run-digest webhooks.
 
 Python 3.10+ required. stdlib only, plus `tomli` on Python 3.10 (see `pyproject.toml`).
 

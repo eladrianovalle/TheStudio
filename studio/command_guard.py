@@ -39,6 +39,10 @@ PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "-o", "--push-option
 PR_HEAD_OPTIONS = {"-H", "--head"}
 PR_BASE_OPTIONS = {"-B", "--base"}
 POLICY_PR_VERBS = ("create", "edit", "merge")
+PR_TITLE_OPTIONS = {"-t", "--title"}
+PR_BODY_OPTIONS = {"-b", "--body"}
+PR_BODY_FILE_OPTIONS = {"-F", "--body-file"}
+PULL_REQUEST_REFERENCE = re.compile(r"(?i)\b(?:PRs?|pull requests?)\s*#\d+|/pull/\d+")
 POLICY_FILE_NAME = "guard.toml"
 PR_VALUE_OPTIONS = PR_HEAD_OPTIONS | PR_BASE_OPTIONS | {
     "-a", "--assignee", "-b", "--body", "-F", "--body-file",
@@ -631,8 +635,49 @@ def policy_decision(
     )
 
 
+def body_file_text(directory: str, path: str | None) -> str | None:
+    if path is None or path == "-":
+        return None
+    candidates = [Path(path)]
+    try:
+        candidates.insert(0, Path(path).expanduser())
+    except RuntimeError:
+        pass
+    texts = []
+    for candidate in candidates:
+        try:
+            texts.append((Path(directory) / candidate).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return "\n".join(texts) if texts else None
+
+
+def pr_reference_decision(directory: str, arguments: list[str], permission_mode: str | None) -> Decision | None:
+    texts = [
+        pr_option_value(arguments, PR_TITLE_OPTIONS),
+        pr_option_value(arguments, PR_BODY_OPTIONS),
+        body_file_text(directory, pr_option_value(arguments, PR_BODY_FILE_OPTIONS)),
+    ]
+    for text in texts:
+        if text is None:
+            continue
+        reference = PULL_REQUEST_REFERENCE.search(text)
+        if reference is None:
+            continue
+        return asking(
+            permission_mode,
+            f"Studio guard (no-pr-references): This title or body names another pull request "
+            f"(`{reference.group(0)}`). A pull request stands on what is in the branch it merges into, and a "
+            "mention of another one goes stale as soon as that one merges or closes. Fix: take the mention "
+            "out, or keep it only if this change cannot be understood without it. See CLAUDE.md. Send it anyway?",
+        )
+    return None
+
+
 def gh_decisions(directory: str, verb_and_arguments: list[str], permission_mode: str | None) -> list:
     decisions = [policy_decision(directory, verb_and_arguments, permission_mode)]
+    if verb_and_arguments[0] in ("create", "edit"):
+        decisions.append(pr_reference_decision(directory, verb_and_arguments[1:], permission_mode))
     if verb_and_arguments[0] == "create":
         branches = pr_branches(verb_and_arguments[1:])
         decisions.append(check_before_push_decision(directory, branches, permission_mode))
