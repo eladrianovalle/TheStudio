@@ -643,12 +643,13 @@ def body_file_text(directory: str, path: str | None) -> str | None:
         candidates.insert(0, Path(path).expanduser())
     except RuntimeError:
         pass
+    texts = []
     for candidate in candidates:
         try:
-            return (Path(directory) / candidate).read_text(encoding="utf-8")
+            texts.append((Path(directory) / candidate).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             continue
-    return None
+    return "\n".join(texts) if texts else None
 
 
 def pr_reference_decision(directory: str, arguments: list[str], permission_mode: str | None) -> Decision | None:
