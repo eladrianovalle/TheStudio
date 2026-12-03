@@ -13,7 +13,7 @@ STATED_COUNT = re.compile(
     r"(?<![-–])\b\d[\d,]* (?:tests|rules|role packs|packs|roles|slash commands|subcommands|commands|modules|specs|skills|personas)\b",
     re.IGNORECASE,
 )
-FENCE = re.compile(r"^\s*(?:```|~~~)")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 FIX_AND_SEE = (
     "  Fix: delete the count, or give the command that produces it. A figure stays only when a test holds it "
@@ -25,18 +25,25 @@ FIX_AND_SEE = (
 def stated_counts(docs: list[tuple[str, str]]) -> list[str]:
     findings: list[str] = []
     for path, text in docs:
-        inside_code_block = False
+        open_fence = ""
         for line_number, line in enumerate(text.splitlines(), start=1):
-            if FENCE.match(line):
-                inside_code_block = not inside_code_block
+            fence = FENCE.match(line)
+            if not open_fence and fence:
+                open_fence = fence.group(1)
                 continue
-            if inside_code_block:
+            if open_fence:
+                if fence and closes(open_fence, fence.group(1), line[fence.end():]):
+                    open_fence = ""
                 continue
             for match in STATED_COUNT.finditer(line):
                 findings.append(f"{path}:{line_number}: states a count: {match.group(0)!r}")
     if findings:
         findings.append(FIX_AND_SEE)
     return findings
+
+
+def closes(open_fence: str, candidate: str, rest: str) -> bool:
+    return candidate[0] == open_fence[0] and len(candidate) >= len(open_fence) and not rest.strip()
 
 
 def living_docs(root: Path) -> list[tuple[str, str]]:
@@ -105,6 +112,23 @@ def test_a_count_after_a_code_block_is_still_found():
     text = "```\nsample\n```\nThere are 9 roles.\n"
 
     assert stated_counts([("doc.md", text)]) == ["doc.md:4: states a count: '9 roles'", FIX_AND_SEE]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "```\n~~~\n10 specs at status: shipped\n```\n",
+        "````\n```\n10 specs at status: shipped\n```\n````\n",
+    ],
+)
+def test_only_a_matching_fence_closes_a_code_block(text):
+    assert stated_counts([("doc.md", text)]) == []
+
+
+def test_a_count_after_a_nested_fence_example_is_still_found():
+    text = "````\n```\nsample\n```\n````\nThere are 9 roles.\n"
+
+    assert stated_counts([("doc.md", text)]) == ["doc.md:6: states a count: '9 roles'", FIX_AND_SEE]
 
 
 def test_dated_comparison_studies_are_not_living_docs(tmp_path):
