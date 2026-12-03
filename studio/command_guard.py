@@ -638,10 +638,17 @@ def policy_decision(
 def body_file_text(directory: str, path: str | None) -> str | None:
     if path is None or path == "-":
         return None
+    candidates = [Path(path)]
     try:
-        return (Path(directory) / Path(path).expanduser()).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
+        candidates.insert(0, Path(path).expanduser())
+    except RuntimeError:
+        pass
+    for candidate in candidates:
+        try:
+            return (Path(directory) / candidate).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+    return None
 
 
 def pr_reference_decision(directory: str, arguments: list[str], permission_mode: str | None) -> Decision | None:
