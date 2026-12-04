@@ -229,11 +229,15 @@ def _fingerprint(path: Path) -> str:
     if stat.S_ISDIR(info.st_mode):
         if not (path / ".git").exists():
             return "directory"
-        head = subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], cwd=path, capture_output=True).stdout
+        head = _head(path)
         contents = repr((head, sorted(tree_snapshot(path).items())))
         return "repository " + hashlib.sha256(contents.encode()).hexdigest()
     mode = "100755" if info.st_mode & stat.S_IXUSR else "100644"
     return mode + " " + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _head(root: Path) -> bytes:
+    return subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], cwd=root, capture_output=True).stdout
 
 
 def tree_snapshot(root: Path) -> dict:
@@ -283,6 +287,7 @@ def _read_report(stdout: str, department: Department) -> tuple[list[str], int]:
 
 
 def check_department(department: Department, root: Path) -> DepartmentResult:
+    head_before = _head(root)
     before = tree_snapshot(root)
     completed = subprocess.run(
         department.asset_command,
@@ -293,11 +298,14 @@ def check_department(department: Department, root: Path) -> DepartmentResult:
         errors="replace",
     )
     after = tree_snapshot(root)
+    head_after = _head(root)
     problems: list[str] = []
     asset_count = 0
     if completed.returncode != 0:
         problems.append(f"asset command exited {completed.returncode}: {department.asset_command}")
     changed_path = first_changed_path(before, after)
+    if changed_path is None and head_after != head_before:
+        changed_path = "HEAD"
     if changed_path is not None:
         problems.append(f"the asset command changed {changed_path}; it must leave the working tree unchanged")
     if completed.returncode == 0:
