@@ -334,6 +334,13 @@ def test_a_command_that_edits_a_clean_tracked_file_fails_naming_it(repo, tmp_pat
     assert "game.art: the asset command changed README.md; it must leave the working tree unchanged" in result.stdout
 
 
+def test_a_command_that_edits_and_commits_a_tracked_file_fails_naming_head(repo, tmp_path):
+    command = report_command(tmp_path, CLEAN_REPORT, before="echo more >> README.md && git commit -qam edit")
+    result = run_declared(repo, tmp_path, command)
+    assert result.returncode == 1
+    assert "game.art: the asset command changed HEAD; it must leave the working tree unchanged" in result.stdout
+
+
 def test_a_command_that_appends_to_an_already_modified_tracked_file_fails_naming_it(repo, tmp_path):
     commit(repo, {"notes.txt": "first\n"})
     (repo / "notes.txt").write_text("the writer's change\n")
