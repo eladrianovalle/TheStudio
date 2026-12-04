@@ -97,6 +97,8 @@ def test_a_suites_value_that_is_not_a_table_is_refused():
         ({"command": "c", "paths": [" "]}, 'path " " must be repo-relative'),
         ({"command": "c", "paths": ["web//"]}, 'path "web//" must be repo-relative'),
         ({"command": "c", "paths": ["web/./"]}, 'path "web/./" must be repo-relative'),
+        ({"command": "c", "paths": ["C:/repo/web/"]}, 'path "C:/repo/web/" must be repo-relative'),
+        ({"command": "c", "paths": ["c:web/"]}, 'path "c:web/" must be repo-relative'),
         ({"command": "c", "paths": ["web/*.js"]}, 'path "web/*.js" has a glob character'),
         ({"command": "c", "paths": ["web/app?.js"]}, 'path "web/app?.js" has a glob character'),
         ({"command": "c", "paths": ["web/[ab].js"]}, 'path "web/[ab].js" has a glob character'),
@@ -105,6 +107,7 @@ def test_a_suites_value_that_is_not_a_table_is_refused():
         "not-a-table", "unknown-key", "no-command", "blank-command", "command-not-text",
         "no-paths", "empty-paths", "paths-not-a-list", "path-not-text", "leading-slash", "backslash",
         "dot-dot-inside", "dot-dot-leading", "leading-dot-slash", "blank-path", "empty-segment", "dot-segment",
+        "drive-letter", "drive-relative",
         "star", "question-mark",
         "bracket",
     ],
@@ -289,7 +292,7 @@ def test_gate_routes_imports_only_the_standard_library():
             imported.add((node.module or "").split(".")[0])
     studio_modules = {path.stem for path in STUDIO_ROOT.glob("*.py")}
 
-    assert imported <= {"__future__", "argparse", "hashlib", "json", "subprocess", "sys", "pathlib", "tomllib", "tomli"}
+    assert imported <= {"__future__", "argparse", "hashlib", "json", "re", "subprocess", "sys", "pathlib", "tomllib", "tomli"}
     assert not imported & studio_modules
     assert Path(gate_routes.__file__).resolve() == STUDIO_ROOT / "gate_routes.py"
 

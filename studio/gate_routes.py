@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -36,6 +37,7 @@ def _path_shape_reason(path: str) -> str | None:
     if (
         not path.strip()
         or path.startswith("/")
+        or re.match(r"[A-Za-z]:", path)
         or path.startswith("./")
         or "\\" in path
         or ".." in segments
