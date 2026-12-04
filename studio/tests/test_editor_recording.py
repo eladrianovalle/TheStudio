@@ -2,6 +2,8 @@ import json
 import re
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -555,24 +557,76 @@ def test_a_manifest_or_launch_change_voids_the_case_naming_it_and_the_cause(scen
     assert_void_names(error, first, message)
 
 
-def test_record_and_rule_change_nothing_while_another_holds_the_lock(scene, capsys):
+def started(scene, *args):
+    exit_codes = []
+    thread = threading.Thread(target=lambda: exit_codes.append(scene.cli(*args)))
+    thread.start()
+    return thread, exit_codes
+
+
+def finished(racer):
+    thread, exit_codes = racer
+    thread.join(timeout=60)
+    assert not thread.is_alive()
+    return exit_codes
+
+
+def test_record_and_rule_wait_while_another_holds_the_lock_then_land(scene, capsys):
     fcntl = pytest.importorskip("fcntl")
     pending = {**LEGACY_RUN, "cases": [{**LEGACY_RUN["cases"][0], "outcome": "needs_ruling"}]}
     measurement.write(scene.results, {"judge": measurement.JUDGE, "mark": None, "runs": [pending]})
     scene.add(CLAUDE_PLAIN)
     scene.publish("d3e4f5a6", "claude")
-    ruling = ("rule", "--run", "wf_old", "--case", "oak", "--outcome", "caught", "--note", "Seen")
     before = scene.results.read_bytes()
 
     with (scene.output / ".lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        assert scene.cli("record", "--run", "d3e4f5a6") == 1
-        assert scene.cli(*ruling) == 1
+        recording = started(scene, "record", "--run", "d3e4f5a6")
+        time.sleep(0.5)
+        assert recording[0].is_alive()
         assert scene.results.read_bytes() == before
+        fcntl.flock(lock, fcntl.LOCK_UN)
+    assert finished(recording) == [0], capsys.readouterr().err
 
-    assert scene.cli("record", "--run", "d3e4f5a6") == 0, capsys.readouterr().err
-    assert scene.cli(*ruling) == 0, capsys.readouterr().err
-    assert scene.results.read_bytes() != before
+    with (scene.output / ".lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ruling = started(scene, "rule", "--run", "wf_old", "--case", "oak", "--outcome", "caught", "--note", "Seen")
+        time.sleep(0.5)
+        assert ruling[0].is_alive()
+        fcntl.flock(lock, fcntl.LOCK_UN)
+    assert finished(ruling) == [0], capsys.readouterr().err
+
+    runs = measurement.read(scene.results)["runs"]
+    assert [run["run_id"] for run in runs] == ["wf_old", "d3e4f5a6"]
+    assert runs[0]["cases"][0]["outcome"] == "caught"
+
+
+def test_two_records_racing_on_one_output_folder_both_land(scene, capsys):
+    fcntl = pytest.importorskip("fcntl")
+    claude_run = recorded_capture(scene, "claude", token="1a2b3c4d")
+    codex_run = recorded_capture(scene, "codex", token="5e6f7a8b")
+
+    with (scene.output / ".lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        racers = [started(scene, "record", "--run", run_id) for run_id in (claude_run, codex_run)]
+        time.sleep(0.5)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+
+    assert [finished(racer) for racer in racers] == [[0], [0]], capsys.readouterr().err
+    recorded = {run["run_id"] for run in measurement.read(scene.results)["runs"]}
+    assert recorded == {claude_run, codex_run}
+
+
+def test_a_record_that_cannot_get_the_lock_names_the_command_that_saves_it_later(scene, monkeypatch, capsys):
+    token = recorded_capture(scene, "claude")
+
+    def held_elsewhere(output):
+        raise measurement.LockBusy(f"{output / '.lock'} stayed locked by another editor_measure command")
+    monkeypatch.setattr(measurement, "exclusive", held_elsewhere)
+
+    assert scene.cli("record", "--run", token) == 1
+    assert f"editor_measure.py record --run {token}" in capsys.readouterr().err
+    assert not scene.results.exists()
 
 
 def test_a_final_commit_that_is_not_one_editor_commit_on_the_writer_is_void(scene, capsys):
