@@ -460,8 +460,10 @@ export async function runLoop(args, {agent, phase, log}) {
 
   const criteriaVerdicts = (editor && Array.isArray(editor.criteria_verdicts)) ? editor.criteria_verdicts : []
 
+  const verdictsOnDeliveredTree = (editor && editor.reverted) ? [] : criteriaVerdicts
+
   const criteria = unitCriteria(unit)
-  const unconfirmed = unconfirmedCriteria(criteria, criteriaVerdicts)
+  const unconfirmed = unconfirmedCriteria(criteria, verdictsOnDeliveredTree)
   const exitGate = passesExitGate(editor, unconfirmed)
 
   if (editor && editor.tests && editor.tests.passed === false && !editor.reverted) {

@@ -592,3 +592,22 @@ test('the loop starts its writer when its args carry the launch stamp, as an obj
     assert.deepEqual(result, { delivered: false, reason: 'writer_failed' })
   }
 })
+
+const runWithEditorReply = async (editorReply) => {
+  const unit = { ...UNIT, static_checks: [], acceptance_criteria: ['feature.txt exists'], launched_at: '2026-12-03T12:00:00+00:00' }
+  const writerReply = { ...GREEN_WRITER, ...WRITER, unit_id: unit.unit_id, stage: 'writer' }
+  const agent = async (prompt, options) => options.label.startsWith('writer:') ? writerReply : editorReply
+  return runLoop(unit, {agent, phase: () => {}, log: () => {}})
+}
+
+test('a criterion met only by an edit the editor reverted earns no credit, so the unit stays flagged', async () => {
+  const gradedOnItsOwnEdit = {
+    ...GREEN, unit_id: 'unit_demo', stage: 'editor', edits: 'Added feature.txt',
+    criteria_verdicts: [{ criterion: 'feature.txt exists', verdict: 'pass', evidence: 'test -f feature.txt returned 0' }],
+  }
+  const kept = await runWithEditorReply({ ...gradedOnItsOwnEdit, reverted: false, committed: true })
+  assert.equal(kept.flagged, false)
+  const reverted = await runWithEditorReply({ ...gradedOnItsOwnEdit, reverted: true, committed: false })
+  assert.equal(reverted.finalVersion, 'writer')
+  assert.equal(reverted.flagged, true)
+})
