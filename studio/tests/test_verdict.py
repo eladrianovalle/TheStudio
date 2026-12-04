@@ -74,6 +74,11 @@ def test_a_code_fence_only_closes_on_a_matching_fence():
     assert extract_verdict(text) == "REJECTED"
 
 
+def test_a_fence_line_with_an_info_string_does_not_close_a_code_block():
+    text = "```markdown\n```text\nVERDICT: APPROVED\n```\n\nVERDICT: REJECTED\n"
+    assert extract_verdict(text) == "REJECTED"
+
+
 @pytest.mark.parametrize(
     ("line", "verdict"),
     [

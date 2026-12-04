@@ -10,7 +10,7 @@ def extract_verdict(text: str) -> str:
     for line in text.splitlines():
         fence = FENCE.match(line)
         if open_fence:
-            if fence and closes(open_fence, fence.group(1)):
+            if fence and closes(open_fence, fence.group(1), line[fence.end():]):
                 open_fence = ""
             continue
         if fence:
@@ -24,5 +24,5 @@ def extract_verdict(text: str) -> str:
     return "UNKNOWN"
 
 
-def closes(open_fence: str, candidate: str) -> bool:
-    return candidate[0] == open_fence[0] and len(candidate) >= len(open_fence)
+def closes(open_fence: str, candidate: str, rest: str) -> bool:
+    return candidate[0] == open_fence[0] and len(candidate) >= len(open_fence) and not rest.strip()
