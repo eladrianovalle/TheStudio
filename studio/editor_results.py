@@ -31,6 +31,10 @@ class Void(ValueError):
     pass
 
 
+class LockBusy(OSError):
+    pass
+
+
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -50,10 +54,13 @@ def exclusive(output):
         if os.name == "nt":
             import msvcrt
             lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            except OSError as error:
+                raise LockBusy(f"{output / '.lock'} stayed locked by another editor_measure command") from error
         else:
             import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 
