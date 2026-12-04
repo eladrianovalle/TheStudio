@@ -89,7 +89,7 @@ actually reached, not one typed on the command line.
 | `studio/spec_rules.py` | new, in `SOURCE_FILES` | Every way one spec breaks the convention, and the criteria of one unit. Pure: text in, sentences out. |
 | `studio/tests/test_spec_verification.py` | rule code moves out | Stays the proof: imports the moved functions and runs its existing cases. |
 | `studio/run_phase.py` | `check-specs`, `install-guard`, one more sentence in the session brief, the two `finalize` rules, the `inject-context` refusal | CLI wiring only. |
-| `studio/verdict.py` | `extract_verdict` returns the last verdict line | The verdict a file ends with. |
+| `studio/verdict.py` | `extract_verdict` reads only verdict lines of their own, and two that disagree give `UNKNOWN` | The verdict a file states, or none. |
 | `studio/decision_points.py` | add `unanswered_decisions` | Which raised decisions have no answer from the user. |
 | `studio/impl_loop.py` | `--spec`, `--unit`, the loop record, `--check` | Everything `/forge` decides before and after the loop. |
 | `.claude/workflows/implementation-loop.js` | refuses to start without `launched_at` | Unchanged otherwise. |
@@ -398,9 +398,9 @@ the six refusals above block; everything else is reported.
 
 ### The finalize verdict
 
-`extract_verdict` changes to return the last verdict line in a text. All of its callers want the
-verdict a file ends with, and a contrarian that quotes an earlier verdict before its own is misread
-today. `finalize_run` then works out the debate's verdict before it writes anything: from the last
+`extract_verdict` reads a verdict only from a line that starts with it, outside code fences, and
+returns `UNKNOWN` when two such lines disagree, so a contrarian that quotes an earlier verdict is
+never read as the earlier one. `finalize_run` then works out the debate's verdict before it writes anything: from the last
 contrarian file in a single-discipline run, from `integrator.md` in a studio run.
 
 1. `--status stopped`: nothing is compared.
@@ -614,8 +614,8 @@ pass.
   exist, because some repositories commit their run output.
 - **No whole-text search for commands.** A commit message or heredoc that mentions `git push` is
   not a push.
-- **One verdict reader.** `extract_verdict` becomes last-match instead of gaining a sibling that
-  could disagree with it.
+- **One verdict reader.** `extract_verdict` refuses ambiguity (two disagreeing verdict lines are
+  `UNKNOWN`) instead of gaining a sibling that could disagree with it.
 - **The table is the data of one test file**, not a document someone has to keep in step by hand.
 
 **Where the direction comes from.** Lauren Tan's talk "All Code Is Slop (Except Mine)" and the
@@ -744,13 +744,13 @@ characters of a unit id.
 
 ### 4. `finalize_derives_the_verdict` — a finalized run carries the debate's own verdict and cannot be given a different one
 
-What gets built: `extract_verdict` returning the last match, the rule in `finalize_run`, and the
+What gets built: `extract_verdict` reading only verdict lines, the rule in `finalize_run`, and the
 `--verdict` deletions in three command files and the generated instructions.
 
 **Acceptance criteria:**
 - [ ] Finalizing without `--verdict` records the verdict the last contrarian file ends with, or `integrator.md` in a studio run.
 - [ ] Finalizing with a `--verdict` that differs from that verdict exits non-zero and leaves `run.json`, the index and the run log as they were.
-- [ ] `extract_verdict` returns the last verdict line in a text, so a contrarian file that quotes an earlier verdict before its own closing line is read by its closing line, and `test_verdict.py` pins that.
+- [ ] `extract_verdict` reads only lines that start with a verdict, outside code fences, and returns `UNKNOWN` when two disagree, so a contrarian file that quotes an earlier verdict is never read as that verdict, and `test_verdict.py` pins that.
 - [ ] `--status stopped` finalizes with any verdict, and a run whose debate has no verdict line finalizes as it does today.
 - [ ] The three command files and the generated `instructions.md` no longer pass `--verdict` on the completed path.
 
