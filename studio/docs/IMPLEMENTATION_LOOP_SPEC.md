@@ -503,9 +503,8 @@ paths = ["unity/"]
 A suite takes exactly `command` and `paths`. A path ending in `/` covers every file under that folder;
 any other path covers one exact file. Paths are repository-relative, literal and case-sensitive: no
 globs, no leading `/`, `./` or drive letter (`C:`), no `..`, and each one must exist as written,
-so a typo such as `wbe/`
-is refused instead of sending every web change to the default. A file shared by two stacks goes under
-both suites. `test_command` stays the backstop for any changed file no suite covers; prefer one that
+so a typo such as `wbe/` is refused instead of sending every web change to the default. A file
+shared by two stacks goes under both suites. `test_command` stays the backstop for any changed file no suite covers; prefer one that
 covers every stack where that is affordable, because a new top-level folder lands there. A malformed
 suite makes every `impl_loop.py` call exit 1 with a `bad-suite:` message naming the file and the suite.
 Suites are frozen into the launch record, so a unit that edits the config cannot change what checks
