@@ -576,20 +576,20 @@ def test_unity_metadata_and_binary_assets_pass_the_writer_comment_gate(project, 
     assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
 
 
-def test_a_reverted_editor_edit_ships_the_green_writer_version_unflagged(project, mixed_clis, monkeypatch):
+def test_a_reverted_editor_edit_ships_the_green_writer_version_flagged(project, mixed_clis, monkeypatch):
     (project / '.studio/implementation_loop.toml').write_text(
         '[gate]\ntest_command = "IFS= read -r line < hello.txt; [ \\"$line\\" = demo ]"\n'
         'require_mutation_check = false\n')
     command(project, 'git', 'commit', '-qam', 'gate reads hello.txt', check=True)
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'breaks')
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex')
-    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.returncode == 1, run.stdout + run.stderr
     state = read_attempt(project, run)
     editor = state['result']['editor']
     assert editor['reverted'] is True
     assert editor['tests']['passed'] is True
     assert editor['reverted_edit_tests']['passed'] is False
-    assert state['result']['flagged'] is False
+    assert state['result']['flagged'] is True
     assert (project / 'hello.txt').read_text() == 'demo'
     assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'writer: demo_unit'
 

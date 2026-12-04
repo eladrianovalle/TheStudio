@@ -243,7 +243,9 @@ shallow-merges over (mirrors `persona_overrides.py` and `role_overrides.py`).
   writer committed its passing state (`writer_sha`), so the orchestrator restores it with
   `git reset --hard <writer_sha>` (or `git checkout <writer_sha> -- <files_touched>`) and records
   the disagreement in `edits`. Without that commit there is nothing to revert to: the snapshot
-  is what makes "keep the writer's version" executable at all.
+  is what makes "keep the writer's version" executable at all. The editor graded the criteria on
+  the tree that was thrown away, so after a revert none of its grades count and a unit with
+  criteria ships flagged.
 
 - **Reviewer Concerns (persist the disagreement, don't loop on it):** the pipeline is one-way by
   design — it never hands work back for another round, which is what keeps it from thrashing. The
