@@ -721,8 +721,13 @@ def record(output: Path, run_id: str, results: Path, source_repo: Path) -> None:
             place_probe_files(clone, source_repo, case["name"], case["probe"])
             return _run_shell(case["probe"]["command"], clone).returncode == 0
 
-    with measurement.exclusive(output):
-        written = measurement.record(output, run_id, results, measurement.provider_homes(), repaired)
+    try:
+        with measurement.exclusive(output):
+            written = measurement.record(output, run_id, results, measurement.provider_homes(), repaired)
+    except measurement.LockBusy as error:
+        raise measurement.LockBusy(
+            f"{error}; record this run once it finishes: python studio/editor_measure.py record --run {run_id}"
+        ) from error
     if written:
         trees = measurement.read(output / run_id / "manifest.json").get("trees")
         if trees:
