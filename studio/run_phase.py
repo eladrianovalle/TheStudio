@@ -87,6 +87,7 @@ from integrations.slack_digest import (
     notify_run,
 )
 
+import spec_rules
 from config_loading import tomllib
 from obligations import (
     EVIDENCE_FOLLOW_UP,
@@ -2047,6 +2048,16 @@ def build_parser() -> argparse.ArgumentParser:
     offload_parser.add_argument("--rollback", action="store_true", help="Restore from most recent backup.")
     offload_parser.add_argument("--verify", action="store_true", help="Run canary verification.")
 
+    check_specs_parser = subparsers.add_parser(
+        "check-specs",
+        help="Check every spec in the repository's specs directory against Studio's spec "
+             "convention and print each problem. Exits 1 when it finds any.",
+    )
+    check_specs_parser.add_argument(
+        "--target", type=Path, default=Path("."),
+        help="Path to the project directory whose specs to check.",
+    )
+
     check_packs_parser = subparsers.add_parser(
         "check-packs",
         help="Run each declared pack's asset command and judge its report against the pack's contract.",
@@ -2376,7 +2387,7 @@ def _readable_specs(specs_dir: Optional[Path] = None) -> List[Tuple[Path, str]]:
             continue
         try:
             specs.append((spec_path, spec_path.read_text(encoding="utf-8")))
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
     return specs
 
@@ -2891,6 +2902,88 @@ def _unfinished_context(target: Path) -> str:
     )
 
 
+SPEC_CHECK_ADDITIONAL_CONTEXT = (
+    "The spec check found {problems} in {specs}, the first in {first_spec}; "
+    "`{entrypoint} check-specs --target {target}` prints every one."
+)
+
+
+def _read_text_or_none(path: Path) -> Optional[str]:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _skeleton_printed_lines(project_root: Path) -> Optional[frozenset]:
+    command_text = _read_text_or_none(project_root / ".claude" / "commands" / "spec.md")
+    if command_text is None:
+        return None
+    return spec_rules.printed_lines(spec_rules.skeleton_block(command_text))
+
+
+def _spec_check_findings(target: Path) -> List[Tuple[str, List[str]]]:
+    specs_dir = _specs_dir_for(target)
+    if not specs_dir.is_dir():
+        return []
+    project_root = _project_root_for_specs(specs_dir)
+    skeleton_printed_lines = _skeleton_printed_lines(project_root)
+
+    problems_by_spec: Dict[str, List[str]] = {}
+    readable_specs: List[Tuple[str, str]] = []
+    for spec_path in spec_rules.spec_files(specs_dir):
+        spec_text = _read_text_or_none(spec_path)
+        if spec_text is None:
+            continue
+        spec_file = _spec_display_path(spec_path, project_root)
+        readable_specs.append((spec_file, spec_text))
+        results_path = spec_path.with_name(evidence_file_for(spec_path.name))
+        problems = spec_rules.violations(
+            spec_file,
+            spec_text,
+            _spec_display_path(results_path, project_root),
+            _read_text_or_none(results_path),
+            skeleton_printed_lines,
+        )
+        if problems:
+            problems_by_spec[spec_file] = problems
+
+    for duplicate in spec_rules.duplicate_unit_ids(readable_specs):
+        problems_by_spec.setdefault(duplicate.first_spec_file, []).append(duplicate.problem)
+
+    return sorted(problems_by_spec.items())
+
+
+def _do_check_specs(args: argparse.Namespace) -> int:
+    target = Path(args.target).resolve()
+    findings = _spec_check_findings(target)
+    if not findings:
+        print(f"No spec problems in {target}.")
+        return 0
+
+    for spec_file, problems in findings:
+        print(f"{spec_file}:\n")
+        for problem in problems:
+            print(f"{problem}\n")
+    problem_count = sum(len(problems) for _, problems in findings)
+    print(f"{format_count(problem_count, 'problem')} in {format_count(len(findings), 'spec')}.")
+    return 1
+
+
+def _spec_check_context(target: Path) -> str:
+    findings = _spec_check_findings(target)
+    if not findings:
+        return ""
+    problem_count = sum(len(problems) for _, problems in findings)
+    return SPEC_CHECK_ADDITIONAL_CONTEXT.format(
+        problems=format_count(problem_count, "problem"),
+        specs=format_count(len(findings), "spec"),
+        first_spec=findings[0][0],
+        entrypoint=_entrypoint(),
+        target=target,
+    )
+
+
 def _do_check_updates(args: argparse.Namespace) -> None:
     target = Path(args.target).resolve()
     blocks: List[str] = []
@@ -2906,6 +2999,13 @@ def _do_check_updates(args: argparse.Namespace) -> None:
         unfinished = _unfinished_context(target)
         if unfinished:
             blocks.append(unfinished)
+    except Exception:
+        pass
+
+    try:
+        spec_check = _spec_check_context(target)
+        if spec_check:
+            blocks.append(spec_check)
     except Exception:
         pass
 
@@ -3179,6 +3279,8 @@ def _dispatch(args: argparse.Namespace) -> None:
         do_offload(args)
     elif args.command == "setup":
         _do_setup(args)
+    elif args.command == "check-specs":
+        sys.exit(_do_check_specs(args))
     elif args.command == "check-packs":
         import packs
         sys.exit(packs.check_packs(args.config))

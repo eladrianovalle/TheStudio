@@ -169,13 +169,13 @@ ENFORCED: list[EnforcedRule] = [
     EnforcedRule(
         rule="A spec's `status` is one of draft, approved, shipped.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_unknown_status_fails",
     ),
     EnforcedRule(
         rule="An approved spec with a Verification section has an evidence file.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_approved_with_missing_results_file_fails",
     ),
     EnforcedRule(
@@ -184,31 +184,31 @@ ENFORCED: list[EnforcedRule] = [
             "that has not passed."
         ),
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_approved_past_its_due_date_fails",
     ),
     EnforcedRule(
         rule="A shipped spec's evidence file is filled in.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_shipped_with_placeholders_fails",
     ),
     EnforcedRule(
         rule="A shipped spec has `shipped_impact` and `shipped_changed`.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_shipped_without_an_outcome_line_fails",
     ),
     EnforcedRule(
         rule="An approved spec's Build Plan has the heading shape and at least one criterion per unit.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_build_plan_problems",
+        enforcer="studio/spec_rules.py::build_plan_problems",
         proof="studio/tests/test_spec_verification.py::test_approved_with_a_unit_holding_no_criteria_fails",
     ),
     EnforcedRule(
         rule="A `unit_id` is unique across the repository's specs.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_duplicate_unit_ids",
+        enforcer="studio/spec_rules.py::duplicate_unit_ids",
         proof="studio/tests/test_spec_verification.py::test_two_specs_planning_the_same_id_is_caught",
     ),
     EnforcedRule(
