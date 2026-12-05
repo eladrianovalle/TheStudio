@@ -194,9 +194,9 @@ Rule 2 runs before rule 3 because in Studio's own repository `.claude/commands/f
 
 **Message shape.** `protected-path: the <stage> <was refused an edit to|changed> <lexical path>. <remedy>`, one clause per path. The success path appends the stash reference only when something was stashed. The adapter-throw path appends the adapter's cause.
 
-**Retry note** (`retryNote`), appended to the second try's prompt. It is built only from the host's own fields, never from tool input or role output:
+**Retry note** (`retryNote`), appended to the second try's prompt. It is built from the host's own fields, never from a denial's tool input. The one piece of role output it carries is the writer's saved `handoff.stuck`, passed back unfiltered:
 - "Your previous attempt at this stage did not finish."
-- Writer only, when it reported stuck: "It reported stuck: <handoff.stuck>". This is the writer's own text, already saved in its handoff.
+- Writer only, when it reported stuck: "It reported stuck: <handoff.stuck>". This is the writer's own text, already saved in its handoff; Studio does not read or filter it, so the no-command-text guarantee covers denial payloads, not what the writer chose to write.
 - For each refusal: `<tool, or "an action">` `<lexical path when recorded>` `— <kind>`. A policy refusal adds "this repository's settings can refuse actions: <policy_files>", or "the rule is outside the repository's settings files" when the list is empty. A boundary refusal adds "outside the work directory or the network, which /forge roles cannot reach".
 - "Your files from that attempt are stashed as "<message>"; the tree is back at <checkpoint>." Writer only, and only when something was stashed.
 - Writer: "Do not repeat a refused action. Find another way, or set stuck and name what a person has to change."
@@ -208,14 +208,13 @@ No safe operation label exists for a Bash denial without reading its command, so
 
 ```
 <unit.check_command>
-git -C '<work_dir>' branch '<branch>-stopped-<attempt8>' <tip>
-[ "$(git -C '<work_dir>' symbolic-ref --short HEAD)" = '<branch>' ] && [ "$(git -C '<work_dir>' rev-parse HEAD)" = '<tip>' ] && git -C '<work_dir>' reset --keep <base> || echo 'not reset: <branch> moved since the stop; compare it with <branch>-stopped-<attempt8> by hand'
-<unit.resume_command>
+if git -C '<work_dir>' branch '<branch>-stopped-<attempt8>' <tip> && [ "$(git -C '<work_dir>' symbolic-ref --short HEAD)" = '<branch>' ] && [ "$(git -C '<work_dir>' rev-parse HEAD)" = '<tip>' ] && git -C '<work_dir>' reset --keep <base>; then <unit.resume_command>; else echo 'not resumed: <branch> was not preserved and reset (it moved since the stop, or the reset was refused); compare it with <branch>-stopped-<attempt8> by hand'; fi
 ```
 
 - The check command comes first and stands alone. A writer stop can make it exit 1 while still recording the check, which lets the relaunch proceed. Joining it to the rest with `&&` would strand that case.
-- The branch and reset lines are printed only when `<tip> !== <base>`. The preserved branch keeps every host-made commit, and the recipe lists them by SHA and label, so a `writer(stuck)` commit can be cherry-picked back deliberately.
+- The preserve, guard, reset and relaunch line is printed only when `<tip> !== <base>`; otherwise the recipe's second line is `<unit.resume_command>` alone. The preserved branch keeps every host-made commit, and the recipe lists them by SHA and label, so a `writer(stuck)` commit can be cherry-picked back deliberately.
 - The reset runs only while the branch and HEAD are exactly as the host left them. `--keep` refuses to discard uncommitted changes.
+- The relaunch runs only after the preserved branch was created and the reset succeeded. If either fails, or the guard does, the line prints "not resumed" and dispatches nothing, so a later tip never becomes the resumed run's base.
 - When the role left files the host could not verify, the recipe opens with "Commit or stash the files the role left before resuming", naming them.
 - The resumed run starts at `<base>`, so its editor reviews the whole unit (decision 21).
 
@@ -250,7 +249,7 @@ git -C '<work_dir>' branch '<branch>-stopped-<attempt8>' <tip>
 | Failure with no refusal | unchanged | no | yes |
 | `replay-editor` | unchanged | never | no |
 | Tool cache under `~` blocked (decision 6) | a command error, not a refusal; the writer usually reports stuck | once, as stuck | if stuck again |
-| Operator moved the branch after the stop | guarded reset prints "not reset" | — | — |
+| Operator moved the branch after the stop, or the reset is refused | guarded line prints "not resumed" and relaunches nothing | — | — |
 
 ### Dependencies
 
@@ -439,8 +438,8 @@ Built after units 2 and 4. It edits `impl_loop.py`, `forge.py`, `forge_claude.mj
 - [ ] `[loop] refusals` loads as `"allow"` when absent and as `"strict"` when set; any other value fails naming `loop.refusals`. Each refusal carries its kind (Bash is `policy`, a linked `.claude/` path is `linked`, an outside path or WebFetch is `boundary`), and each role record carries `policy_files` captured before dispatch. A settings file holding only an unrelated rule is listed as a candidate and changes no refusal's kind.
 - [ ] By default a completed writer with a Bash refusal delivers with the refusal recorded. Under `"strict"` the same reply fails with `policy-refusal:` naming the config, after one writer dispatch. No second dispatch happens after a protected-path stop, a failure with no refusal, a failed role that left unverifiable files, or in `replay-editor`.
 - [ ] Injected runs give these dispatch counts and outcomes. A first-try refused writer with no accepted reply is cleaned up once and retried at the checkpoint, and when the retry succeeds it exits 0 with no `resume`. Two stuck writers make two dispatches, one `writer(stuck)` commit, `stuck_sha`, a flagged result, and a printed recipe. A refused editor with a schema-valid negative review makes one dispatch. A refused editor with an unusable reply makes two. In every retry case `first_try` is kept.
-- [ ] The retry note is built only from host fields. With denials whose command carries a secret string, that string appears nowhere in the second prompt, the attempt record or the handoff files. The editor's note never mentions `stuck`.
-- [ ] After any unsuccessful run, whether the loop returned or threw, `state.resume` is set before the final save and printed to stderr. In a test repository after an editor stop following a writer commit: the check command runs first on its own; the stopped tip survives on its preserved branch; the guarded reset returns the branch to the original base; and the relaunched run's editor diff starts at that base and includes the first writer's change. If the branch gains a commit after the stop, the guarded line resets nothing, prints "not reset", and the new commit stays.
+- [ ] The retry note is built only from host fields and the writer's saved `handoff.stuck`. With denials whose command carries a secret string, that string appears nowhere in the second prompt, the attempt record or the handoff files. The editor's note never mentions `stuck`.
+- [ ] After any unsuccessful run, whether the loop returned or threw, `state.resume` is set before the final save and printed to stderr. In a test repository after an editor stop following a writer commit: the check command runs first on its own; the stopped tip survives on its preserved branch; the guarded reset returns the branch to the original base; and the relaunched run's editor diff starts at that base and includes the first writer's change. If the branch gains a commit after the stop, or uncommitted edits make `reset --keep` refuse, the guarded line resets nothing, prints "not resumed", dispatches no new run, and the new commit or edits stay.
 - [ ] `IMPLEMENTATION_LOOP_SPEC.md`, `API.md` and `CLAUDE_CODE_USAGE.md` describe the `refusals` key, the one retry, and the resume recipe.
 
 **Out of scope:** a rule matcher, stage-level resume, more than one retry, and retrying failures without a refusal.
