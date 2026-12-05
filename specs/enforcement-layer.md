@@ -58,8 +58,8 @@ flowchart TD
     Check -->|"clean: deletes / problems: stamps"| Record
     Launch -->|writes| Record
 
-    Debate["/run-phase, /spec"] --> Inject["run_phase.py inject-context<br/>refuses while a decision is unanswered"]
-    Debate --> Finalize["run_phase.py finalize<br/>derives the verdict,<br/>refuses while a decision is unanswered"]
+    Debate["/run-phase, /spec"] --> RoleGate["run_phase.py debate-role<br/>refuses while a P0/P1 is unanswered<br/>(specs/debates-usable.md)"]
+    Debate --> Finalize["run_phase.py finalize<br/>derives the verdict,<br/>refuses while a P0/P1 is unanswered"]
     Session["session start"] --> CheckSpecs["run_phase.py check-specs<br/>one sentence in the brief"]
 
     Table["test_enforced_rules.py<br/>ENFORCED + NOT_YET_ENFORCED"] -.->|"names each enforcer and its proof"| Launch
@@ -88,9 +88,9 @@ actually reached, not one typed on the command line.
 | `studio/tests/test_enforced_rules.py` | new | The enforced-rules table and its ratchet. |
 | `studio/spec_rules.py` | new, in `SOURCE_FILES` | Every way one spec breaks the convention, and the criteria of one unit. Pure: text in, sentences out. |
 | `studio/tests/test_spec_verification.py` | rule code moves out | Stays the proof: imports the moved functions and runs its existing cases. |
-| `studio/run_phase.py` | `check-specs`, `install-guard`, one more sentence in the session brief, the two `finalize` rules, the `inject-context` refusal | CLI wiring only. |
+| `studio/run_phase.py` | `check-specs`, `install-guard`, one more sentence in the session brief, the two `finalize` rules | CLI wiring only. |
 | `studio/verdict.py` | `extract_verdict` reads only verdict lines of their own, and two that disagree give `UNKNOWN` | The verdict a file states, or none. |
-| `studio/decision_points.py` | add `unanswered_decisions` | Which raised decisions have no answer from the user. |
+| `studio/decision_points.py` | none here; `held_decisions` is built by specs/debates-usable.md | Which raised decisions have no answer from the user. |
 | `studio/impl_loop.py` | `--spec`, `--unit`, the loop record, `--check` | Everything `/forge` decides before and after the loop. |
 | `.claude/workflows/implementation-loop.js` | refuses to start without `launched_at` | Unchanged otherwise. |
 | `studio/command_guard.py` | new; copied on install, kept out of the manifest | The hook: read one command, print a decision or nothing. No Studio imports. |
@@ -412,19 +412,12 @@ contrarian file in a single-discipline run, from `integrator.md` in a studio run
 
 ### Decisions pause the run
 
-`decision_points.unanswered_decisions(run_dir)` returns every decision block raised in an advocate
-or contrarian file that has no released answer. A decision is released when a recorded entry has the
-same question text, an answer, and `answered_by` other than `assumption`. P0, P1 and P2 are held
-alike. Blocks inside a fenced code example are not raised decisions.
-
-It refuses in two places: `inject-context`, before it writes the context file, and `finalize`,
-before `run.json` is touched. Not with `--status stopped`, and not in a question-mode run. Each
-refusal names every held decision by its source file and prints them as a JSON list in the shape
-`record-decisions --decisions-file` already reads, with `answer` empty, so the cheapest move for the
-orchestrator is to fill in the answers it was given and record that list.
-
-Matching is by exact question text. An answer recorded under changed wording does not release its
-decision; the next refusal prints the raised question again, word for word.
+Superseded by `owner_answers_release_questions` and `held_questions_gate_every_launch` in
+specs/debates-usable.md, which is the source of truth for this rule. In short: P0 and P1 are held,
+P2s are listed as optional and never held, and only an answer recorded with `answered_by: user`
+releases a question. The gate sits in `debate-role` and covers every launch, scoped or not;
+`inject-context` writes a file, spends nothing and is not gated. `finalize` refuses on the same
+condition.
 
 ### The enforced-rules table
 
@@ -490,8 +483,8 @@ Rows 5 to 7 cite the branch check from pull request #249, which must be merged b
 **Starting `NOT_YET_ENFORCED` entries**, 20 of them. Each later unit moves its rules across.
 
 1. A push to a branch whose pull request already merged.
-2. A run is not finalized, and a scoped run does not brief its next agent, while a raised decision is unanswered. *(moved by `decisions_pause_the_run`)*
-3. An unscoped run pauses before its next agent while a raised decision is unanswered.
+2. A run is not finalized, and a scoped run does not start its next agent, while a raised P0 or P1 is unanswered. *(moved by `held_questions_gate_every_launch`)*
+3. An unscoped run does not start its next agent while a raised P0 or P1 is unanswered. *(moved by `held_questions_gate_every_launch`)*
 4. A `/spec` run commits only the spec and opens its pull request at `status: draft`.
 5. A `unit_id` is not renamed after approval.
 6. A unit carries three to six criteria.
@@ -510,7 +503,7 @@ Rows 5 to 7 cite the branch check from pull request #249, which must be merged b
 19. An agent asks before merging. *(moved by `guard_repo_policy_rules`)*
 20. Pull requests target the main branch. *(moved by `guard_repo_policy_rules`)*
 
-When the last unit lands the count is 11.
+When the last unit lands, with `held_questions_gate_every_launch` from specs/debates-usable.md, the count is 10.
 
 Judgment rules are in neither list. The file's docstring says so and names the follow-up; a later
 list for them can sit beside these two without changing either.
@@ -525,13 +518,13 @@ list for them can sit beside these two without changing either.
 | `forge.md` Step 5 | The paragraph that stops when criteria meet a disabled editor | The `no-grader` refusal. The command gains `--unit` and `--spec`, passes `launched_at` on, and the refusal list gains `unchecked-loop` and `unreadable-record` |
 | `forge.md` Step 6 | "final test status (`editor.tests` / `writer.tests`)" | "Run `--check` first and lead with its `clean` and its problems". The closing sentence about `flagged` stays: the check says whether the tests pass and the commits are where planned, `flagged` says what the editor concluded |
 | `run-phase.md`, `run-studio-phase.md`, `spec.md` finalize steps | `--verdict {APPROVED\|REJECTED}` on the completed path | Nothing; finalize derives it. `spec.md` keeps `--status stopped --verdict N/A` |
-| `run_phase.py` generated instructions | `--verdict <APPROVED\|REJECTED\|N/A>` in the finalize snippet; "For P1s, state your assumption and proceed but flag it for override. Log P2s only."; "Log it for completeness but do not pause" | Every raised decision is asked |
-| `CLAUDE_CODE_USAGE.md` | "human can override later" for P1, and the P2 "logged only" behaviour | Every raised decision is asked |
+| `run_phase.py` generated instructions | `--verdict <APPROVED\|REJECTED\|N/A>` in the finalize snippet; "For P1s, state your assumption and proceed but flag it for override. Log P2s only."; "Log it for completeness but do not pause" | Every P0 and P1 is asked and held until the owner answers; P2s are offered as optional (specs/debates-usable.md) |
+| `CLAUDE_CODE_USAGE.md` | "human can override later" for P1, and the P2 "logged only" behaviour | Every P0 and P1 is asked and held until the owner answers; P2s are offered as optional (specs/debates-usable.md) |
 
-The text given to the agent writing a file ("state your assumption and continue") stays, because
-that agent cannot pause. What changes is what the orchestrator does next. The principles in
-`CLAUDE.md` ("every pull request targets the main branch", "merging is the human's step") stay too.
-They say why; the guard is the step.
+The text given to the agent writing a file ("state your assumption and continue") goes too, under
+`held_questions_gate_every_launch`: the first advocate opens with its open questions, and the gate
+holds them before the next agent starts. The principles in `CLAUDE.md` ("every pull request targets
+the main branch", "merging is the human's step") stay too. They say why; the guard is the step.
 
 ### Failure modes
 
@@ -590,8 +583,8 @@ pass.
   in the failure modes above.
 - **`/forge --spec` refuses only on what it needs to read the requested unit.** Updating Studio must
   not stop `/forge` on specs that were buildable the day before.
-- **Every raised decision pauses the run**, whatever its priority, and only an answer attributed to
-  the user releases it. Priority is context, not permission to skip.
+- **A P0 or P1 pauses the run**, and only an answer attributed to the user releases it. P2s are
+  shown with each batch and never block (owner ruling 8 in specs/debates-usable.md).
 - **The table lists only rules with one right answer.** Judgment rules are a separate piece of work.
 - **The push hold covers the unit's branch, not the whole checkout**, so a record cannot outlive
   the work it describes.
@@ -630,8 +623,6 @@ check, at the highest level that works, and write prose last.
 - **A push to a branch whose pull request already merged.** It needs a network call on every push;
   the first guard keeps to what it can check locally. It heads the not-yet-enforced list.
 - **Comparing the criteria the editor graded with the spec's.** Counted from transcripts first.
-- **The pause between agents in an unscoped run**, which never calls `inject-context`. Finalize is
-  the backstop there.
 - **Decision ids or fuzzy matching** of reworded questions. If the evidence shows rewording is
   common, ids are the follow-up.
 - **Personal, machine-level rules** such as a private list of names. Those belong in one person's

@@ -130,11 +130,17 @@ launched) and by `held-decisions` and `finalize` (with none). It returns a refus
 
 - **(i) An unanswered blocking question.** `held_decisions(run_dir)` is non-empty (see the release
   rule).
-- **(ii) Another role is still running.** An artifact other than this one is **running**: it has an
-  entry in `.roles/attempts.jsonl`, its Markdown file is not published, and its last entry is not
-  `ended` with `outcome: failed`. The one exception is a **parallel peer**: both artifacts are scoped
-  role files (`advocate--{role}--S{n}-{k}.md` or `contrarian--…`) of the same stance with the same
-  `S{n}-{k}`, and scope n (the n-th entry of `run.json`'s `scopes`) has `debate_mode: "all_roles"`.
+- **(ii) Another role is still running.** An artifact other than this one is **running** while its
+  Markdown file is not published and either it has an **outstanding attempt** (a `started` entry in
+  `.roles/attempts.jsonl` with no `ended` entry carrying the same `attempt` id) or one of its attempts
+  ended with `outcome: ok`. Attempts are matched by id, never by order, so a failed attempt never
+  hides another attempt still in flight: `started(A1), started(A2), ended(A1, failed)` leaves A2
+  outstanding and the artifact running. Only an artifact whose every attempt ended `failed` is idle.
+  Once its file is published it is not running, whatever is outstanding: publishing is
+  first-write-wins, so a late attempt cannot change the file or add a question to it. The one
+  exception is a **parallel peer**: both artifacts are scoped role files
+  (`advocate--{role}--S{n}-{k}.md` or `contrarian--…`) of the same stance with the same `S{n}-{k}`,
+  and scope n (the n-th entry of `run.json`'s `scopes`) has `debate_mode: "all_roles"`.
 
 Why this does not deadlock:
 
@@ -148,8 +154,10 @@ Why this does not deadlock:
 - **A peer that finishes early** and raises a P1 before a slow peer was even launched makes (i)
   refuse the slow one. The orchestrator waits for the running peers, asks one batch, and launches it.
   One extra round trip, no deadlock.
-- **A role killed mid-call** stays running. Relaunching that same artifact is always allowed (it is
-  not "another role"); stopping the run is the other exit.
+- **A role killed mid-call** leaves an attempt that never ends, so it stays running. Relaunching that
+  same artifact is always allowed (it is not "another role") and starts a new attempt; the hold
+  lifts when an attempt publishes the file, not when the relaunch fails. Stopping the run is the
+  other exit.
 - **A record saved but not yet published** stays running until `debate-role` for that artifact
   republishes it, which makes no provider call and is never gated.
 
@@ -231,9 +239,10 @@ adds `- Depth: lite (alignment only; pass --depth full for depth and polish)`; `
 --max-iterations)` iterations. `inject-context` refuses a scope that is not in `run.json`'s list.
 
 **Attempt ledger** (`.roles/attempts.jsonl`, one JSON object per line, appended):
-`{"artifact", "event": "started"}` under the launch lock, then
-`{"artifact", "event": "ended", "outcome": "ok"|"failed", "usage": {...}|null}` when the call
-returns, fails or raises (written in a `finally`). `usage` is
+`{"artifact", "attempt", "event": "started"}` under the launch lock, then
+`{"artifact", "attempt", "event": "ended", "outcome": "ok"|"failed", "usage": {...}|null}` when the
+call returns, fails or raises (written in a `finally`). `attempt` is a fresh random id
+(`uuid4().hex`) per `debate-role` call, the same on both entries. `usage` is
 `{"input_tokens", "cached_input_tokens", "output_tokens"}` from the provider's own final report.
 `input_tokens` is all input the provider processed, cached included: for Claude, the `result`
 event's `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`; for Codex, the
@@ -299,7 +308,7 @@ No migration. A run in flight on update day is gated like any other; finalizing 
 | Grounding | No board or game evidence | `grounding.md` says what is missing; the advocate says so before judging novelty |
 | Usage | Main log unopenable | Line goes to the local log |
 | Usage | Write fails after opening | Warning on stderr; no duplicate line |
-| Tokens | A provider omits usage, or an attempt has `started` and no `ended` | That replay pair is inconclusive, never zero |
+| Tokens | A provider omits usage, or an attempt has `started` and no matching `ended` | That replay pair is inconclusive, never zero |
 
 ### Dependencies
 
@@ -373,7 +382,7 @@ reference or rejection quota.
 ## Risks & Open Questions
 
 - **The pre-flight now lives in the first advocate** (owner ruling, 2026-12-05). `CLAUDE.md` and
-  `CLAUDE_CODE_USAGE.md` point readers at Step 0; unit 8 updates them with the commands.
+  `CLAUDE_CODE_USAGE.md` point readers at Step 0; unit 3, which removes Step 0, updates them.
 
 - **`/spec` publishes before `finalize`.** If the orchestrator skips `held-decisions` before Step 3,
   a draft PR can go up on an unanswered final-review P1; `finalize` then refuses, but after
@@ -408,8 +417,8 @@ Partly prompt-shaped: routing, triggers and creative quality have no test that f
   same cached-input convention. Distinct questions: distinct question texts actually presented to the
   owner, counted from the orchestrator exchange in both arms. New questions in a replay are answered
   live by the owner and noted.
-- **Inconclusive.** A `started` entry with no `ended`, a `null` usage, a session without a usage
-  total, or an unrecoverable question count in either arm makes that pair, and the replay,
+- **Inconclusive.** A `started` entry with no matching `ended`, a `null` usage, a session without a
+  usage total, or an unrecoverable question count in either arm makes that pair, and the replay,
   inconclusive. No question is replaced after results are seen.
 - **Where the evidence goes.** `specs/debates-usable-eval-results.md`, created from the skeleton when
   this spec is approved. Public results carry only Q1–Q3, the measures, verdicts, observed hand-offs
@@ -450,7 +459,7 @@ What gets built: usage capture in both adapters, `usage` in `debateRole`'s resul
 - [ ] A stubbed Claude stream whose `result` event carries `input_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens` yields an `ended` entry whose `input_tokens` is their sum, `cached_input_tokens` the cache-read value and `output_tokens` the stub's.
 - [ ] A stubbed Codex stream with several `thread/tokenUsage/updated` notifications yields one `ended` entry holding the last cumulative input and output totals, with the cached subset reported and not added to the input.
 - [ ] A provider failure writes a `started` and an `ended` entry with `outcome: failed` before the command exits non-zero, and a stream with no usage report yields `"usage": null` while the role still completes.
-- [ ] Two concurrent `debate-role` calls for the same artifact with a stub provider leave two `started` and two `ended` entries and one published file.
+- [ ] Two concurrent `debate-role` calls for the same artifact with a stub provider leave two `started` and two `ended` entries, two distinct `attempt` ids each on exactly one `started` and one `ended`, and one published file.
 - [ ] The existing `host_replay` tests pass unchanged, including session-persistence and ephemeral defaults.
 
 **Out of scope:** summing a run's tokens in code; cost in dollars.
@@ -473,13 +482,15 @@ duplicate merging, the `held-decisions` subcommand's output, and owner-only sett
 
 What gets built: `launch_refusal` and its lock in `run_debate_role`; `debate_mode` per scope in
 `run.json`; the running condition in `held-decisions`; Step 0 folded into the first advocate's
-prompt; the protocol text in `build_instruction_doc` and `scopes.py`; the ratchet rows; the docs.
+prompt; the protocol text in `build_instruction_doc` and `scopes.py`; the ratchet rows; the docs,
+including the Step 0 pointers in `CLAUDE.md` and `CLAUDE_CODE_USAGE.md`.
 
 **Acceptance criteria:**
 - [ ] With a stub provider, `debate-role` makes zero provider calls, writes no file and no ledger entry while one P1 is unanswered, while eight of nine are answered, or while the only answer is an assumption; recording owner answers lets the next launch proceed, in single-discipline, scoped studio and flat studio runs alike.
 - [ ] In an `all_roles` scope, every advocate of one `S{n}-{k}` launches while its peers are running; that round's contrarians, the integrator and any next-iteration role are refused while any of those advocates or a delayed contrarian is still running, naming it.
 - [ ] A two-role full run driven in its documented order (S1 in parallel, S2 one role at a time, Product before Marketing) and a flat run driven one advocate–contrarian pair at a time complete with no refusal other than held questions; a run whose `run.json` lacks `debate_mode` refuses a second parallel launch.
-- [ ] An artifact with a `started` entry and no `ended` entry blocks every other launch until `debate-role` is run for that same artifact; a record saved but not published is republished without a provider call or a gate check.
+- [ ] An artifact with a `started` entry and no matching `ended` entry blocks every other launch until an attempt for that same artifact publishes its file; a relaunch of it that fails leaves the block in place; a record saved but not published is republished without a provider call or a gate check.
+- [ ] With no file published for artifact A, a ledger of `started(A1)`, `started(A2)`, `ended(A1, failed)` makes a different role's `debate-role`, `held-decisions` and `finalize --status completed` refuse, naming A; once A2 ends and publishes a file raising a P1, the refusal moves to that held question.
 - [ ] A question-mode run is never refused by the gate.
 - [ ] The generated instructions and scope prompt contain no Step 0 pre-flight and no "Log P2s only", "do not pause", "State your assumption and continue", "state your assumption and proceed" or "MUST surface at least 1 decision point"; they tell the first advocate to open with its open questions and every role not to raise what `decisions.md` or the repository answers; `ENFORCED` carries both pause rules with those phrases as `retired_prose`, and `NOT_YET_ENFORCED_COUNT` drops by two.
 
