@@ -1051,7 +1051,7 @@ def build_instruction_doc(
     finalize_snippet = textwrap.dedent(
         f"""
         ```
-        python "{get_studio_root()}/run_phase.py" finalize --phase {phase} --run-id {meta['run_id']} --status completed --verdict <APPROVED|REJECTED|N/A>
+        python "{get_studio_root()}/run_phase.py" finalize --phase {phase} --run-id {meta['run_id']} --status completed
         ```
         """
     ).strip()
@@ -1411,6 +1411,40 @@ def _write_session_record(
         print(f"Session record skipped: {exc}", file=sys.stderr)
 
 
+def _debate_verdict(run_dir: Path, phase: str) -> Optional[str]:
+    if phase == "studio":
+        verdict_file = run_dir / "integrator.md"
+    else:
+        contrarian_files = _ordered_agent_files(run_dir, phase, "contrarian")
+        if not contrarian_files:
+            return None
+        verdict_file = contrarian_files[-1]
+    if not verdict_file.exists():
+        return None
+    verdict = extract_verdict(verdict_file.read_text(encoding="utf-8"))
+    if verdict == "UNKNOWN":
+        return None
+    return verdict
+
+
+def _final_verdict(
+    run_dir: Path, phase: str, status: str, requested_verdict: Optional[str]
+) -> Optional[str]:
+    requested = requested_verdict.upper() if requested_verdict else None
+    if status == STOPPED_STATUS:
+        return requested
+    debate_verdict = _debate_verdict(run_dir, phase)
+    if debate_verdict is None:
+        return requested
+    if requested is not None and requested != debate_verdict:
+        raise ValueError(
+            f"--verdict {requested} does not match the debate's verdict, {debate_verdict}. Nothing was written.\n"
+            f"  Fix: drop --verdict to record {debate_verdict}, or finalize with --status stopped.\n"
+            f"  See .claude/commands/run-phase.md"
+        )
+    return debate_verdict
+
+
 def finalize_run(args: argparse.Namespace) -> None:
     run_id = args.run_id
     phase = (args.phase or _phase_from_run_id(run_id)).lower()
@@ -1421,6 +1455,7 @@ def finalize_run(args: argparse.Namespace) -> None:
 
     meta = load_json(meta_path)
     meta["status"] = args.status.upper()
+    final_verdict = _final_verdict(run_dir, phase, meta["status"], args.verdict)
     if args.summary:
         meta["summary_path"] = args.summary
     summary_path = _ensure_summary_path(meta, run_dir)
@@ -1435,8 +1470,8 @@ def finalize_run(args: argparse.Namespace) -> None:
     if meta.get("advocate_runtime") and meta["status"] != STOPPED_STATUS:
         verify_roles(run_dir, meta)
 
-    if args.verdict:
-        meta["verdict"] = args.verdict.upper()
+    if final_verdict:
+        meta["verdict"] = final_verdict
     meta["iterations_run"] = args.iterations_run if args.iterations_run is not None else iterations_count
     if phase == "studio":
         studio_meta = meta.setdefault("studio_roles", {})

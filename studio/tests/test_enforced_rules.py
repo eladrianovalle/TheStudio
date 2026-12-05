@@ -224,6 +224,13 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_packs.py::test_metric_above_its_max_fails",
     ),
     EnforcedRule(
+        rule="The finalize verdict is the debate's own.",
+        stated_in=".claude/commands/run-phase.md",
+        enforcer="studio/run_phase.py::_final_verdict",
+        proof="studio/tests/test_finalize_verdict.py::test_a_different_verdict_flag_is_refused_and_changes_nothing",
+        retired_prose="--verdict {APPROVED|REJECTED}",
+    ),
+    EnforcedRule(
         rule="A unit is called clean only if Studio ran the tests itself.",
         stated_in=".claude/commands/forge.md",
         enforcer="studio/impl_loop.py::check_loop",
@@ -296,7 +303,6 @@ NOT_YET_ENFORCED: list[str] = [
     "Each debate iteration has one advocate file and one contrarian file.",
     "`integrator.md` carries its three sections.",
     "The criteria the editor graded are the spec's own words.",
-    "The finalize verdict is the debate's own.",
     "`/forge` does not build against a spec that is not approved without the user's go-ahead on record.",
     "The static-check commands `/forge` passes have their paths filled in by code, and a command with no paths is dropped.",
     "`/forge` and `/spec` print their plan from code, and `--plan` starts nothing.",
@@ -331,7 +337,7 @@ NOT_YET_ENFORCED: list[str] = [
     "A pull request that changes a command file or a CLI subcommand also changes the usage docs.",
 ]
 
-NOT_YET_ENFORCED_COUNT = 45
+NOT_YET_ENFORCED_COUNT = 44
 
 
 class JudgedRule(NamedTuple):

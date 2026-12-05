@@ -269,10 +269,11 @@ Write `{run_dir}/summary.md` covering:
 ### Step 6: Finalize
 
 ```bash
-python ".studio/source/run_phase.py" finalize --phase studio --run-id {run_id} --status completed --verdict {APPROVED|REJECTED}
+python ".studio/source/run_phase.py" finalize --phase studio --run-id {run_id} --status completed
 ```
 
-`finalize` refuses a studio run with no `integrator.md`, and one in which no role completed both
+`finalize` records the verdict `integrator.md` ends with, and refuses a `--verdict` that differs
+from it. It also refuses a studio run with no `integrator.md`, and one in which no role completed both
 stances (an advocate file and a contrarian file).
 
 ---

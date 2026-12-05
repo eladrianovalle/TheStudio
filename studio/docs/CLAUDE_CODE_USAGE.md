@@ -449,7 +449,7 @@ python "$STUDIO_ROOT/run_phase.py" prepare --phase market --text "your idea"
 # 2. Use the debate-role command in instructions.md for each advocate and contrarian
 
 # 3. Finalize
-python "$STUDIO_ROOT/run_phase.py" finalize --phase market --run-id run_market_... --status completed --verdict APPROVED
+python "$STUDIO_ROOT/run_phase.py" finalize --phase market --run-id run_market_... --status completed
 ```
 
 ## Studio Phase (Multi-Role)
