@@ -293,11 +293,11 @@ def test_draft_acknowledgement_and_legacy_plan_entry(project):
 
 def test_extensionless_path_preserves_wrapped_criterion(project):
     spec = project / '.studio/specs/demo.md'
-    spec.write_text(spec.read_text().replace('Prints **demo**.',
-                                             'Prints **demo**\n  followed by a newline.'))
+    text = spec.read_text().replace('- [ ] Prints **demo**.', '* [ ] Prints **demo**\n  followed by `demo\tvalue`.')
+    spec.write_text(text + '  ### Notes\n- [ ] Unrelated checklist item.\n')
     r = cli(project, '--spec', '.studio/specs/demo', '--plan')
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout)['acceptance_criteria'] == ['Prints **demo** followed by a newline.']
+    assert json.loads(r.stdout)['acceptance_criteria'] == ['Prints **demo** followed by `demo\tvalue`.']
 
 
 @pytest.mark.parametrize(('selection', 'writer_runtime', 'editor_runtime'), [
@@ -743,6 +743,10 @@ def test_same_runtime_and_disabled_editor_refuse_before_start(project, host):
         config.write('[editor]\nmandate="off"\n')
     result = cli(project, "Demo")
     assert result.returncode and "independent editor" in result.stderr
+    result = cli(project, "--spec", "demo")
+    assert result.returncode == 1
+    assert "no-grader" in result.stderr
+    assert str(project / ".studio/implementation_loop.toml") in result.stderr
     assert command(project, "git", "branch", "--show-current").stdout.strip() == "main"
 
 

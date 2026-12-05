@@ -34,11 +34,6 @@ status: approved
 """
 
 
-def git(directory: Path, *arguments: str) -> str:
-    completed = subprocess.run(["git", *arguments], cwd=str(directory), check=True, capture_output=True, text=True)
-    return completed.stdout.strip()
-
-
 def run_impl_loop(directory: Path, *arguments: str) -> subprocess.CompletedProcess:
     environment = {name: value for name, value in os.environ.items() if name != "STUDIO_ARTIFACT_ROOT"}
     return subprocess.run(
@@ -211,21 +206,6 @@ def test_the_editor_off_without_a_spec_still_prints_the_knobs(repo):
 
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout)["editor_enabled"] is False
-
-
-def test_a_refused_spec_writes_no_loop_record(repo):
-    git(repo, "init", "-q")
-    git(repo, "config", "user.email", "test@example.com")
-    git(repo, "config", "user.name", "Test")
-    git(repo, "add", ".")
-    git(repo, "commit", "-q", "-m", "initial")
-    git(repo, "checkout", "-q", "-b", "impl/first_unit")
-
-    completed = resolve(repo, "--branch", "impl/first_unit", "--spec", "feature")
-
-    assert completed.returncode == 1
-    assert "ambiguous-unit" in completed.stderr
-    assert not (repo / ".git" / "studio-forge.json").exists()
 
 
 def test_criteria_end_at_a_blank_line_a_nested_list_item_or_an_unindented_line():

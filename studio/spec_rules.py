@@ -39,11 +39,11 @@ SNAKE_CASE = re.compile(r"^[a-z][a-z0-9_]{2,}$")
 
 TITLE_AFTER_ID = re.compile(r"^—\s*\S")
 
-THIRD_LEVEL_HEADING = re.compile(r"^###\s")
+THIRD_LEVEL_HEADING = re.compile(r"^ {0,3}###\s")
 
 CRITERION = re.compile(r"^\s*-\s+\[[ xX]\]\s*\S", re.M)
 
-CRITERION_BULLET = re.compile(r"^(\s*)-\s+\[[ xX]\]\s+(\S.*)$")
+CRITERION_BULLET = re.compile(r"^(\s*)[-*]\s+\[[ xX]\]\s+(\S.*)$")
 
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 
@@ -70,8 +70,6 @@ class ResolvedUnit(NamedTuple):
 class UnitRefusal(ValueError):
     def __init__(self, reason: str, detail: str, unit_ids: list[str] | None = None):
         self.reason = reason
-        self.detail = detail
-        self.unit_ids = unit_ids
         if unit_ids is None:
             found = ""
         elif unit_ids:
@@ -116,15 +114,16 @@ def criteria_in(entry_body: str) -> list[str]:
     criteria: list[str] = []
     current: list[str] = []
     dash_indent = 0
-    for line in entry_body.expandtabs().splitlines():
+    for line in entry_body.splitlines():
         bullet = CRITERION_BULLET.match(line)
         if bullet:
             if current:
                 criteria.append(" ".join(current))
             current = [bullet.group(2).strip()]
-            dash_indent = len(bullet.group(1))
+            dash_indent = len(bullet.group(1).expandtabs())
             continue
-        indent = len(line) - len(line.lstrip())
+        expanded = line.expandtabs()
+        indent = len(expanded) - len(expanded.lstrip())
         continues = line.strip() and indent > dash_indent and not LIST_ITEM.match(line)
         if current and continues:
             current.append(line.strip())
@@ -147,22 +146,16 @@ def unit_criteria(spec_text: str, unit_id: str | None) -> ResolvedUnit:
 
     entries = unit_entries(build_plan)
     unit_ids = list(dict.fromkeys(entry.unit_id for entry in entries))
-    if unit_id is None:
-        if len(entries) != 1:
-            raise UnitRefusal(
-                AMBIGUOUS_UNIT if entries else UNKNOWN_UNIT,
-                f"the Build Plan plans {len(entries)} units and no unit id was given.",
-                unit_ids,
-            )
-        matches = entries
-    else:
-        matches = [entry for entry in entries if entry.unit_id == unit_id]
-        if not matches:
-            raise UnitRefusal(UNKNOWN_UNIT, f"no Build Plan entry carries `{unit_id}`.", unit_ids)
-        if len(matches) > 1:
-            raise UnitRefusal(
-                AMBIGUOUS_UNIT, f"`{unit_id}` opens {len(matches)} Build Plan entries.", unit_ids,
-            )
+    matches = entries if unit_id is None else [entry for entry in entries if entry.unit_id == unit_id]
+    if len(matches) != 1:
+        reason = AMBIGUOUS_UNIT if matches else UNKNOWN_UNIT
+        if unit_id is None:
+            detail = f"the Build Plan plans {len(entries)} units and no unit id was given."
+        elif matches:
+            detail = f"`{unit_id}` opens {len(matches)} Build Plan entries."
+        else:
+            detail = f"no Build Plan entry carries `{unit_id}`."
+        raise UnitRefusal(reason, detail, unit_ids)
 
     entry = matches[0]
     criteria = criteria_in(entry.body)

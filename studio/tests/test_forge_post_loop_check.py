@@ -211,6 +211,7 @@ def test_a_spec_planning_two_units_does_not_supply_a_unit_id(workspace):
 
     assert completed.returncode == 1
     assert "ambiguous-unit" in completed.stderr
+    assert "Unit ids found: first_unit, second_unit." in completed.stderr
     assert not record_path(workspace["repo"]).exists()
 
 

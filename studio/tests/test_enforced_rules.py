@@ -240,7 +240,7 @@ ENFORCED: list[EnforcedRule] = [
     EnforcedRule(
         rule="Criteria with the editor switched off stop the run.",
         stated_in=".claude/commands/forge.md",
-        enforcer="studio/impl_loop.py::_no_grader_message",
+        enforcer="studio/impl_loop.py::_launch",
         proof="studio/tests/test_forge_resolves_spec_criteria.py::test_criteria_with_the_editor_off_exit_1_with_no_grader_naming_the_config",
         retired_prose="`editor_enabled` is `false`, STOP",
     ),

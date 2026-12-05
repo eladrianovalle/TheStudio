@@ -1016,8 +1016,6 @@ def _gate_config_changed_problem(record: dict) -> dict:
     }
 
 
-NO_GRADER = "no-grader"
-
 _SPEC_REFUSAL_FIXES = {
     spec_rules.MISSING_FILE: "pass the spec's path, or a slug whose file is in specs/ or .studio/specs/.",
     spec_rules.NO_BUILD_PLAN: "give the spec a `## Build Plan` section, or run /forge without --spec to build "
@@ -1064,13 +1062,11 @@ def resolve_spec_unit(spec: str, unit_id: str | None) -> dict:
     }
 
 
-def _no_grader_message(config_path: Path | None) -> str:
+def no_grader_message(config_path: Path | None) -> str:
     config = str(config_path) if config_path is not None else "the loop config"
     return _with_fix(
-        f"{NO_GRADER}: the spec gives this unit acceptance criteria, but [editor] mandate is \"off\" in {config}, "
-        "so no editor would grade them.",
-        f"set [editor] mandate = \"contrarian\" in {config}, or run /forge without --spec to build the unit "
-        "ungraded against its title.",
+        f'no-grader: Forge requires an independent editor, but [editor] mandate is "off" in {config}.',
+        f'set [editor] mandate = "contrarian" in {config}.',
     )
 
 
@@ -1121,7 +1117,7 @@ def _launch(args: argparse.Namespace) -> str:
     knobs = load_knobs(path)
     if unit is not None:
         if not knobs["editor_enabled"]:
-            raise SpecUnitError(_no_grader_message(_resolve_config_path(path, STUDIO_ROOT)))
+            raise SpecUnitError(no_grader_message(_resolve_config_path(path, STUDIO_ROOT)))
         knobs.update(unit)
     unit_id = unit["unit_id"] if unit is not None else args.unit
 
