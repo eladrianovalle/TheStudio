@@ -318,7 +318,6 @@ def violations(
                 "describing the feature as working."
             )
 
-    if promised_evidence and status == "shipped" and results_text is not None:
         for heading in REQUIRED_HEADINGS:
             body = section_body(results_text, heading)
             if body is None:

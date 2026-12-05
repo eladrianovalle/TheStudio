@@ -5,6 +5,7 @@ import argparse
 import dataclasses
 import json
 import os
+import shlex
 import subprocess
 import sys
 import textwrap
@@ -2382,9 +2383,7 @@ def _readable_specs(specs_dir: Optional[Path] = None) -> List[Tuple[Path, str]]:
         return []
 
     specs: List[Tuple[Path, str]] = []
-    for spec_path in sorted(specs_dir.glob("*.md")):
-        if spec_path.name.endswith("-eval-results.md"):
-            continue
+    for spec_path in spec_rules.spec_files(specs_dir):
         try:
             specs.append((spec_path, spec_path.read_text(encoding="utf-8")))
         except (OSError, UnicodeDecodeError):
@@ -2902,12 +2901,6 @@ def _unfinished_context(target: Path) -> str:
     )
 
 
-SPEC_CHECK_ADDITIONAL_CONTEXT = (
-    "The spec check found {problems} in {specs}, the first in {first_spec}; "
-    "`{entrypoint} check-specs --target {target}` prints every one."
-)
-
-
 def _read_text_or_none(path: Path) -> Optional[str]:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
@@ -2926,8 +2919,7 @@ def _spec_check_findings(target: Path) -> List[Tuple[str, List[str]]]:
     specs_dir = _specs_dir_for(target)
     if not specs_dir.is_dir():
         return []
-    project_root = _project_root_for_specs(specs_dir)
-    skeleton_printed_lines = _skeleton_printed_lines(project_root)
+    skeleton_printed_lines = _skeleton_printed_lines(target)
 
     problems_by_spec: Dict[str, List[str]] = {}
     readable_specs: List[Tuple[str, str]] = []
@@ -2935,13 +2927,13 @@ def _spec_check_findings(target: Path) -> List[Tuple[str, List[str]]]:
         spec_text = _read_text_or_none(spec_path)
         if spec_text is None:
             continue
-        spec_file = _spec_display_path(spec_path, project_root)
+        spec_file = spec_path.relative_to(target).as_posix()
         readable_specs.append((spec_file, spec_text))
         results_path = spec_path.with_name(evidence_file_for(spec_path.name))
         problems = spec_rules.violations(
             spec_file,
             spec_text,
-            _spec_display_path(results_path, project_root),
+            results_path.relative_to(target).as_posix(),
             _read_text_or_none(results_path),
             skeleton_printed_lines,
         )
@@ -2975,12 +2967,13 @@ def _spec_check_context(target: Path) -> str:
     if not findings:
         return ""
     problem_count = sum(len(problems) for _, problems in findings)
-    return SPEC_CHECK_ADDITIONAL_CONTEXT.format(
-        problems=format_count(problem_count, "problem"),
-        specs=format_count(len(findings), "spec"),
-        first_spec=findings[0][0],
-        entrypoint=_entrypoint(),
-        target=target,
+    command = shlex.join(
+        [sys.executable, str(Path(__file__).resolve()), "check-specs", "--target", str(target)]
+    )
+    return (
+        f"The spec check found {format_count(problem_count, 'problem')} in "
+        f"{format_count(len(findings), 'spec')}, the first in {findings[0][0]}, "
+        f"and `{command}` prints the full report."
     )
 
 

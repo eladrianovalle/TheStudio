@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -153,12 +154,27 @@ def test_every_printed_problem_names_a_path_that_opens_from_the_project_root(tmp
     assert result.stdout.rstrip().endswith("3 problems in 3 specs.")
 
 
+def test_symlinked_specs_are_reported_by_their_paths_in_the_specs_directory(tmp_path):
+    shared = _write(tmp_path / "shared.md", _spec(status="Shipped"))
+    specs_dir = tmp_path / "specs"
+    specs_dir.mkdir()
+    for name in ("one.md", "two.md"):
+        (specs_dir / name).symlink_to(shared)
+
+    result = _check_specs(tmp_path)
+
+    assert result.returncode == 1
+    assert "specs/one.md has `status: Shipped`" in result.stdout
+    assert "specs/two.md has `status: Shipped`" in result.stdout
+    assert result.stdout.rstrip().endswith("2 problems in 2 specs.")
+
+
 def _approved_with_an_unbuilt_unit(target: Path) -> None:
     _write(target / "specs" / "owed.md", _spec(unit_id="still_owed"))
 
 
 def test_the_brief_adds_one_sentence_with_the_count_and_the_first_spec(tmp_path, capsys):
-    target = _init_repo(tmp_path / "repo")
+    target = _init_repo(tmp_path / "repo with spaces")
     _write(target / "specs" / "a-bad.md", _spec(status="Shipped", unit_id="first_unit"))
     _write(target / "specs" / "b-bad.md", _spec(plan="## Build Plan\n\n### 1. `ghost` — x\n"))
 
@@ -166,9 +182,13 @@ def test_the_brief_adds_one_sentence_with_the_count_and_the_first_spec(tmp_path,
 
     sentences = [block for block in context.split("\n\n") if block.startswith("The spec check")]
     assert len(sentences) == 1
-    assert "found 2 problems in 2 specs, the first in specs/a-bad.md;" in sentences[0]
-    assert f"check-specs --target {target}" in sentences[0]
+    assert "found 2 problems in 2 specs, the first in specs/a-bad.md," in sentences[0]
     assert "b-bad.md" not in sentences[0]
+    command = shlex.split(sentences[0].split("`")[1])
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert result.stderr == ""
+    assert result.stdout == _check_specs(target).stdout
 
 
 def test_the_brief_says_nothing_about_specs_check_specs_would_pass(tmp_path, capsys):
@@ -317,17 +337,22 @@ def test_studios_own_specs_pass_check_specs():
     assert result.returncode == 0, result.stdout
 
 
-def test_an_installed_layout_reads_the_spec_command_from_the_project_root(tmp_path):
-    (tmp_path / ".claude" / "commands").mkdir(parents=True)
-    shutil.copy(SPEC_COMMAND, tmp_path / ".claude" / "commands" / "spec.md")
+@pytest.mark.parametrize(
+    ("root_name", "specs_folder"), [("repo", ".studio/specs"), (".studio", "specs")]
+)
+def test_the_spec_command_is_read_from_the_project_root(tmp_path, root_name, specs_folder):
+    target = tmp_path / root_name
+    (target / ".claude" / "commands").mkdir(parents=True)
+    shutil.copy(SPEC_COMMAND, target / ".claude" / "commands" / "spec.md")
     _write(
-        tmp_path / ".studio" / "specs" / "hollow.md",
+        target / specs_folder / "hollow.md",
         _spec(status="shipped", unit_id="hollow_unit", verification=True,
               frontmatter=SHIPPED_FIELDS),
     )
-    _write(tmp_path / ".studio" / "specs" / "hollow-eval-results.md", _hollow_results())
+    _write(target / specs_folder / "hollow-eval-results.md", _hollow_results())
 
-    findings = dict(run_phase._spec_check_findings(tmp_path))
+    findings = dict(run_phase._spec_check_findings(target))
 
-    assert "was written by you" in findings[".studio/specs/hollow.md"][0]
-    assert ".studio/specs/hollow-eval-results.md" in findings[".studio/specs/hollow.md"][0]
+    problem = findings[f"{specs_folder}/hollow.md"][0]
+    assert "was written by you" in problem
+    assert f"{specs_folder}/hollow-eval-results.md" in problem
