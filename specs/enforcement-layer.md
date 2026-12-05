@@ -758,19 +758,7 @@ What gets built: `extract_verdict` reading only verdict lines, the rule in `fina
 
 ### 5. `decisions_pause_the_run` — a run cannot brief its next agent, or be finalized, while a decision an agent raised has no answer from the user
 
-What gets built: `decision_points.unanswered_decisions`, the refusal in `inject_context` and
-`finalize_run`, and the prose changes.
-
-**Acceptance criteria:**
-- [ ] `inject-context` exits non-zero and writes no context file while a decision block in any advocate or contrarian file of the run has no recorded answer under the same question text, or has only one recorded with `answered_by` set to `assumption`; P0, P1 and P2 are held alike.
-- [ ] `finalize` refuses on the same condition before `run.json`, the index or the run log change, and does not refuse with `--status stopped` or in a question-mode run.
-- [ ] Each refusal names every held decision by its source file and prints them as a JSON list in the shape `record-decisions --decisions-file` reads, with `answer` empty; recording that list with the answers filled in lets both commands proceed.
-- [ ] An answer recorded under different wording does not release the decision, and the next refusal still prints the raised question word for word.
-- [ ] A run whose agent files raise no decision, a recorded decision with no agent file behind it, and a decision block inside a fenced code example hold nothing.
-- [ ] The generated instructions and `CLAUDE_CODE_USAGE.md` no longer contain "Log P2s only", "do not pause" or "human can override later", `run-phase.md` and `run-studio-phase.md` say every raised decision is asked, and the table rows carry those phrases as `retired_prose`.
-
-**Out of scope:** matching reworded questions; decision ids; the pause between agents in an
-unscoped run; decisions raised in `integrator.md`; telling a typed "user" from a real one.
+- **Dropped:** 2026-12-05 — superseded by `owner_answers_release_questions` and `held_questions_gate_every_launch` in specs/debates-usable.md, which hold P0 and P1 only, batch each round, and gate every launch in `debate-role`.
 
 ### 6. `forge_post_loop_check` — after a /forge run, one command re-runs the repository's tests itself and says whether the unit is clean
 
