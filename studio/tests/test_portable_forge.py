@@ -158,9 +158,9 @@ def declare_web_suite(project, web_command):
     command(project, 'git', 'commit', '-qm', 'declare the web suite', check=True)
 
 
-@pytest.mark.parametrize(('spec', 'expected'), [(None, 'missing file'), ('', 'no Build Plan'),
-    ('## Build Plan\n### 1. `foo` X\n### 2. `bar` Y', 'ambiguous unit'),
-    ('## Build Plan\n### 1. `foo` X\n', 'empty criteria list')])
+@pytest.mark.parametrize(('spec', 'expected'), [(None, 'missing-file'), ('', 'no-build-plan'),
+    ('## Build Plan\n### 1. `foo` X\n### 2. `bar` Y', 'ambiguous-unit'),
+    ('## Build Plan\n### 1. `foo` X\n', 'no-criteria')])
 def test_invalid_specs_stop_before_dispatch(project, spec, expected):
     path = project / 'bad.md'
     if spec is not None:

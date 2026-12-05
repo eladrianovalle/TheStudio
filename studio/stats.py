@@ -198,7 +198,7 @@ class UnitLedger:
     built_known: bool = True
 
 
-def _entry_title(tail: str) -> str:
+def entry_title(tail: str) -> str:
     return _TITLE_LEAD.sub("", tail.strip()).strip().strip("*").strip()
 
 
@@ -227,7 +227,7 @@ def parse_build_plan(spec_text: str, slug: str, spec_file: str) -> List[PlannedU
             PlannedUnit(
                 slug=slug,
                 unit_id=match.group(1),
-                title=_entry_title(match.group(2)),
+                title=entry_title(match.group(2)),
                 dropped_on=dropped.group(1) if dropped else "",
                 dropped_reason=dropped.group(2).strip() if dropped else "",
                 spec_file=spec_file,

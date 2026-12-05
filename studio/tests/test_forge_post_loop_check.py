@@ -209,8 +209,8 @@ def test_a_spec_planning_two_units_does_not_supply_a_unit_id(workspace):
 
     completed = launch(workspace, "--spec", str(spec))
 
-    assert completed.returncode != 0
-    assert "--branch needs a unit id" in completed.stderr
+    assert completed.returncode == 1
+    assert "ambiguous-unit" in completed.stderr
     assert not record_path(workspace["repo"]).exists()
 
 

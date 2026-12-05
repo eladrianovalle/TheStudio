@@ -231,6 +231,20 @@ ENFORCED: list[EnforcedRule] = [
         retired_prose="final test status (`editor.tests` / `writer.tests`)",
     ),
     EnforcedRule(
+        rule="A unit's criteria come from its spec, or the run stops.",
+        stated_in=".claude/commands/forge.md",
+        enforcer="studio/spec_rules.py::unit_criteria",
+        proof="studio/tests/test_forge_resolves_spec_criteria.py::test_each_refusal_exits_1_under_its_own_name_and_lists_the_unit_ids",
+        retired_prose="Copy each criterion **verbatim**",
+    ),
+    EnforcedRule(
+        rule="Criteria with the editor switched off stop the run.",
+        stated_in=".claude/commands/forge.md",
+        enforcer="studio/impl_loop.py::_no_grader_message",
+        proof="studio/tests/test_forge_resolves_spec_criteria.py::test_criteria_with_the_editor_off_exit_1_with_no_grader_naming_the_config",
+        retired_prose="`editor_enabled` is `false`, STOP",
+    ),
+    EnforcedRule(
         rule="No worktree removal deletes run artifacts that exist nowhere else.",
         stated_in="specs/enforcement-layer.md",
         enforcer="studio/command_guard.py::worktree_artifacts_message",
@@ -282,8 +296,6 @@ NOT_YET_ENFORCED: list[str] = [
     "Each debate iteration has one advocate file and one contrarian file.",
     "`integrator.md` carries its three sections.",
     "The criteria the editor graded are the spec's own words.",
-    "A unit's criteria come from its spec, or the run stops.",
-    "Criteria with the editor switched off stop the run.",
     "The finalize verdict is the debate's own.",
     "`/forge` does not build against a spec that is not approved without the user's go-ahead on record.",
     "The static-check commands `/forge` passes have their paths filled in by code, and a command with no paths is dropped.",
@@ -319,7 +331,7 @@ NOT_YET_ENFORCED: list[str] = [
     "A pull request that changes a command file or a CLI subcommand also changes the usage docs.",
 ]
 
-NOT_YET_ENFORCED_COUNT = 47
+NOT_YET_ENFORCED_COUNT = 45
 
 
 class JudgedRule(NamedTuple):

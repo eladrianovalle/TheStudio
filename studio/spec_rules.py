@@ -11,6 +11,7 @@ from stats import (
     UNIT_HEADING_SHAPE,
     VALID_IMPACT,
     build_plan_section,
+    entry_title,
     indistinguishable_build_plan_headings,
     near_miss_build_plan_headings,
     near_miss_build_plan_section,
@@ -42,12 +43,42 @@ THIRD_LEVEL_HEADING = re.compile(r"^###\s")
 
 CRITERION = re.compile(r"^\s*-\s+\[[ xX]\]\s*\S", re.M)
 
+CRITERION_BULLET = re.compile(r"^(\s*)-\s+\[[ xX]\]\s+(\S.*)$")
+
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+
+MISSING_FILE = "missing-file"
+NO_BUILD_PLAN = "no-build-plan"
+UNKNOWN_UNIT = "unknown-unit"
+AMBIGUOUS_UNIT = "ambiguous-unit"
+NO_CRITERIA = "no-criteria"
+
 
 class UnitEntry(NamedTuple):
     opener: str
     unit_id: str
     tail: str
     body: str
+
+
+class ResolvedUnit(NamedTuple):
+    unit_id: str
+    title: str
+    acceptance_criteria: list[str]
+
+
+class UnitRefusal(ValueError):
+    def __init__(self, reason: str, detail: str, unit_ids: list[str] | None = None):
+        self.reason = reason
+        self.detail = detail
+        self.unit_ids = unit_ids
+        if unit_ids is None:
+            found = ""
+        elif unit_ids:
+            found = f" Unit ids found: {', '.join(unit_ids)}."
+        else:
+            found = " Unit ids found: none."
+        super().__init__(f"{reason}: {detail}{found}")
 
 
 class DuplicateUnitId(NamedTuple):
@@ -79,6 +110,67 @@ def unit_entries(build_plan: str) -> list[UnitEntry]:
             )
         )
     return entries
+
+
+def criteria_in(entry_body: str) -> list[str]:
+    criteria: list[str] = []
+    current: list[str] = []
+    dash_indent = 0
+    for line in entry_body.expandtabs().splitlines():
+        bullet = CRITERION_BULLET.match(line)
+        if bullet:
+            if current:
+                criteria.append(" ".join(current))
+            current = [bullet.group(2).strip()]
+            dash_indent = len(bullet.group(1))
+            continue
+        indent = len(line) - len(line.lstrip())
+        continues = line.strip() and indent > dash_indent and not LIST_ITEM.match(line)
+        if current and continues:
+            current.append(line.strip())
+        elif current:
+            criteria.append(" ".join(current))
+            current = []
+    if current:
+        criteria.append(" ".join(current))
+    return criteria
+
+
+def unit_criteria(spec_text: str, unit_id: str | None) -> ResolvedUnit:
+    build_plan = build_plan_section(spec_text)
+    if build_plan is None:
+        near_misses = near_miss_build_plan_headings(spec_text)
+        detail = "the spec has no `## Build Plan` heading."
+        if near_misses:
+            detail += f" The nearest heading is `{near_misses[0]}`; the heading has to read exactly `## Build Plan`."
+        raise UnitRefusal(NO_BUILD_PLAN, detail)
+
+    entries = unit_entries(build_plan)
+    unit_ids = list(dict.fromkeys(entry.unit_id for entry in entries))
+    if unit_id is None:
+        if len(entries) != 1:
+            raise UnitRefusal(
+                AMBIGUOUS_UNIT if entries else UNKNOWN_UNIT,
+                f"the Build Plan plans {len(entries)} units and no unit id was given.",
+                unit_ids,
+            )
+        matches = entries
+    else:
+        matches = [entry for entry in entries if entry.unit_id == unit_id]
+        if not matches:
+            raise UnitRefusal(UNKNOWN_UNIT, f"no Build Plan entry carries `{unit_id}`.", unit_ids)
+        if len(matches) > 1:
+            raise UnitRefusal(
+                AMBIGUOUS_UNIT, f"`{unit_id}` opens {len(matches)} Build Plan entries.", unit_ids,
+            )
+
+    entry = matches[0]
+    criteria = criteria_in(entry.body)
+    if not criteria:
+        raise UnitRefusal(
+            NO_CRITERIA, f"the `{entry.unit_id}` entry has no `- [ ]` acceptance criteria.", unit_ids,
+        )
+    return ResolvedUnit(entry.unit_id, entry_title(entry.tail), criteria)
 
 
 def _unreadable_unit_headings(build_plan: str) -> list[str]:
