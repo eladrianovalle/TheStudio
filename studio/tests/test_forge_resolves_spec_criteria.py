@@ -153,28 +153,30 @@ def test_no_build_plan_names_a_near_miss_heading(repo):
     assert "## Build Plan (draft)" in completed.stderr
 
 
-def test_numbered_list_entries_and_ids_that_are_not_snake_case_resolve(repo):
+def test_numbered_list_entries_resolve_and_an_id_forge_cannot_run_is_refused_by_name(repo):
     (repo / "specs" / "feature.md").write_text(
         "---\nstatus: approved\n---\n## Build Plan\n\n"
         "1. `Legacy-Unit` the old shape\n"
         "   - [ ] An old criterion\n"
         "     that wraps.\n"
-        "2. `X` another\n"
+        "2. `x` another\n"
         "   - [ ] Its own criterion.\n",
         encoding="utf-8",
     )
 
     legacy = resolve(repo, "--spec", "feature", "--unit", "Legacy-Unit")
-    short = resolve(repo, "--spec", "feature", "--unit", "X")
+    short = resolve(repo, "--spec", "feature", "--unit", "x")
 
-    assert legacy.returncode == 0, legacy.stderr
-    assert json.loads(legacy.stdout)["acceptance_criteria"] == ["An old criterion that wraps."]
+    assert legacy.returncode == 1
+    assert legacy.stdout == ""
+    assert "unrunnable-unit-id" in legacy.stderr
+    assert "`Legacy-Unit`" in legacy.stderr
     assert short.returncode == 0, short.stderr
     assert json.loads(short.stdout)["acceptance_criteria"] == ["Its own criterion."]
 
 
 def test_a_spec_that_breaks_the_build_plan_shape_rules_still_resolves(repo):
-    spec_text = "---\nstatus: approved\n---\n## Build Plan\n\n1. `Bad Id`\n- [ ] Still graded.\n"
+    spec_text = "---\nstatus: approved\n---\n## Build Plan\n\n1. `bad_id`\n- [ ] Still graded.\n"
     (repo / "specs" / "feature.md").write_text(spec_text, encoding="utf-8")
     assert spec_rules.build_plan_problems("specs/feature.md", spec_text)
 
@@ -182,7 +184,7 @@ def test_a_spec_that_breaks_the_build_plan_shape_rules_still_resolves(repo):
 
     assert completed.returncode == 0, completed.stderr
     knobs = json.loads(completed.stdout)
-    assert knobs["unit_id"] == "Bad Id"
+    assert knobs["unit_id"] == "bad_id"
     assert knobs["acceptance_criteria"] == ["Still graded."]
 
 
@@ -221,3 +223,25 @@ def test_criteria_end_at_a_blank_line_a_nested_list_item_or_an_unindented_line()
     ])
 
     assert spec_rules.criteria_in(body) == ["First continues.", "Second is checked", "Third"]
+
+
+def test_the_resolver_and_portable_forge_refuse_the_same_unit_id(repo):
+    (repo / "specs" / "feature.md").write_text(
+        "---\nstatus: approved\n---\n## Build Plan\n\n### 1. `Legacy-Unit` — old\n\n- [ ] A criterion.\n",
+        encoding="utf-8",
+    )
+
+    for git_command in (["init", "-q", "-b", "main"], ["add", "."],
+                        ["-c", "user.name=Studio", "-c", "user.email=studio@example.test", "commit", "-qm", "fixture"]):
+        subprocess.run(["git", *git_command], cwd=repo, check=True, capture_output=True)
+
+    resolved = resolve(repo, "--spec", "feature", "--unit", "Legacy-Unit")
+    forged = subprocess.run(
+        [sys.executable, str(STUDIO_ROOT / "run_phase.py"), "forge", "--spec", "feature", "--unit", "Legacy-Unit", "--plan"],
+        cwd=repo, capture_output=True, text=True,
+    )
+
+    assert resolved.returncode == 1
+    assert forged.returncode != 0
+    assert "unrunnable-unit-id" in resolved.stderr
+    assert "unrunnable-unit-id" in forged.stderr

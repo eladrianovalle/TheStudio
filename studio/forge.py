@@ -83,8 +83,10 @@ def run(args):
     if Path(subprocess.check_output(["git", "-C", cwd, "rev-parse", "--show-toplevel"], text=True).strip()) != cwd:
         raise ValueError("--work-dir must name the worktree root")
     unit = resolve_unit(args, cwd)
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_]*", unit["unit_id"]):
-        raise ValueError("Expected an alphanumeric snake_case unit id")
+    try:
+        spec_rules.require_runnable_unit_id(unit["unit_id"])
+    except spec_rules.UnitRefusal as refusal:
+        raise ValueError(str(refusal)) from refusal
     config = project_config_root(cwd) / ".studio/implementation_loop.toml"
     knobs = load_knobs(config, test_command_fallback=args.test)
     gate_config = knobs.pop("gate_config")

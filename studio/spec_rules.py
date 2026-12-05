@@ -52,6 +52,9 @@ NO_BUILD_PLAN = "no-build-plan"
 UNKNOWN_UNIT = "unknown-unit"
 AMBIGUOUS_UNIT = "ambiguous-unit"
 NO_CRITERIA = "no-criteria"
+UNRUNNABLE_UNIT_ID = "unrunnable-unit-id"
+
+RUNNABLE_UNIT_ID = re.compile(r"[a-z0-9][a-z0-9_]*")
 
 
 class UnitEntry(NamedTuple):
@@ -77,6 +80,15 @@ class UnitRefusal(ValueError):
         else:
             found = " Unit ids found: none."
         super().__init__(f"{reason}: {detail}{found}")
+
+
+def require_runnable_unit_id(unit_id: str) -> None:
+    if not RUNNABLE_UNIT_ID.fullmatch(unit_id):
+        raise UnitRefusal(
+            UNRUNNABLE_UNIT_ID,
+            f"`{unit_id}` is not a unit id /forge can run, because it names the branch, the record folder "
+            "and the commits; it takes lower-case letters, digits and underscores, starting with a letter or digit.",
+        )
 
 
 class DuplicateUnitId(NamedTuple):
@@ -158,6 +170,7 @@ def unit_criteria(spec_text: str, unit_id: str | None) -> ResolvedUnit:
         raise UnitRefusal(reason, detail, unit_ids)
 
     entry = matches[0]
+    require_runnable_unit_id(entry.unit_id)
     criteria = criteria_in(entry.body)
     if not criteria:
         raise UnitRefusal(

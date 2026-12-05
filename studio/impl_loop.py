@@ -1023,6 +1023,8 @@ _SPEC_REFUSAL_FIXES = {
     spec_rules.UNKNOWN_UNIT: "pass --unit with one of the unit ids listed above.",
     spec_rules.AMBIGUOUS_UNIT: "pass --unit with one of the unit ids listed above; if an id opens two entries, "
                                "rename one of them in the spec.",
+    spec_rules.UNRUNNABLE_UNIT_ID: "rename the unit in the spec's Build Plan to lower-case letters, digits and "
+                                   "underscores before its first build.",
     spec_rules.NO_CRITERIA: "add `- [ ]` acceptance criteria to the unit's Build Plan entry, or run /forge "
                             "without --spec to build it ungraded against its title.",
 }
