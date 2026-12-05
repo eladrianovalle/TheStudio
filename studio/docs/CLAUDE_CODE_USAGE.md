@@ -293,7 +293,7 @@ Priority: `--artifact-root` flag > `STUDIO_ARTIFACT_ROOT` env > cwd-based detect
 You don't have to remember to check whether your installed Studio is current, or to go looking for
 work an approved spec planned and nobody built. When you run `studio init` (or `update`), Studio
 installs a small **SessionStart hook** into your project's `.claude/settings.local.json`. At the
-start of each Claude Code session it runs `check-updates`, which has three things it might tell you
+start of each Claude Code session it runs `check-updates`, which has four things it might tell you
 — and says nothing at all when it has none of them.
 
 **1. An update is available.** A quick, cached check: has the Studio source moved past the commit
@@ -320,7 +320,13 @@ read from **all** branches, unmerged ones included, so a teammate who hasn't fet
 different count. For the whole list, including work that was built without any spec planning it, run
 `python studio/run_phase.py stats`.
 
-**3. The packs this repository uses.** When `.studio/implementation_loop.toml` declares a pack, the
+**3. Specs that break the convention.** When `check-specs` would report anything about your specs —
+an unknown `status`, a missing or expired evidence promise, a shipped spec with no outcome lines, a
+Build Plan in the wrong shape, a `unit_id` two specs share — the brief adds one sentence with the
+number of problems and specs, the first spec's path, and the command that prints them all. Nothing
+here blocks anything in your repository; it is a report.
+
+**4. The packs this repository uses.** When `.studio/implementation_loop.toml` declares a pack, the
 brief names the pack's doc by a path you can open from the project root, so an agent reads it before
 building an asset. If the last `check-packs` run found problems, it adds how many and the first one,
 read from the result that run saved; it never runs the asset command itself. A `[packs]` table

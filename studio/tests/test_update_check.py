@@ -275,8 +275,11 @@ def _spec_text(build_plan, *, status="approved", slug="a-feature", verification_
 _TWO_OWED = (
     "## Build Plan\n\n"
     "### 1. `already_built` — the one that is done\n\n"
+    "- [ ] It is done.\n\n"
     "### 2. `still_owed` — the one nobody built\n\n"
-    "### 3. `also_owed` — the one after that\n"
+    "- [ ] It gets built.\n\n"
+    "### 3. `also_owed` — the one after that\n\n"
+    "- [ ] It gets built after.\n"
 )
 
 
@@ -387,6 +390,7 @@ def test_no_news_prints_nothing_and_exits_zero(tmp_path, capsys):
         _TWO_OWED + "\n## Verification\n\nEvidence is promised by the date above.\n",
         verification_due="2099-01-01",
     )
+    (target / "specs" / "a-feature-eval-results.md").write_text("FILL_ME\n", encoding="utf-8")
     for unit_id in ("already_built", "still_owed", "also_owed"):
         _git(target, "commit", "-q", "--allow-empty", "-m", f"writer: {unit_id}")
 
@@ -475,6 +479,9 @@ def test_dropping_a_unit_moves_the_brief_on_and_then_to_the_frontmatter(tmp_path
             "## Build Plan\n\n"
             "### 1. `already_built` — the one that is done\n",
             status="shipped",
+        ).replace(
+            "status: shipped\n",
+            "status: shipped\nshipped_impact: minor\nshipped_changed: The feature works.\n",
         ),
         encoding="utf-8",
     )

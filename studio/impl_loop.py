@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from config_loading import tomllib
 import gate_routes
+import spec_rules
+from stats import parse_frontmatter
 import argparse
 import configparser
 import json
@@ -1014,34 +1016,60 @@ def _gate_config_changed_problem(record: dict) -> dict:
     }
 
 
-def _spec_file(spec: str) -> Path | None:
+_SPEC_REFUSAL_FIXES = {
+    spec_rules.MISSING_FILE: "pass the spec's path, or a slug whose file is in specs/ or .studio/specs/.",
+    spec_rules.NO_BUILD_PLAN: "give the spec a `## Build Plan` section, or run /forge without --spec to build "
+                              "the unit ungraded against its title.",
+    spec_rules.UNKNOWN_UNIT: "pass --unit with one of the unit ids listed above.",
+    spec_rules.AMBIGUOUS_UNIT: "pass --unit with one of the unit ids listed above; if an id opens two entries, "
+                               "rename one of them in the spec.",
+    spec_rules.UNRUNNABLE_UNIT_ID: "rename the unit in the spec's Build Plan to lower-case letters, digits and "
+                                   "underscores before its first build.",
+    spec_rules.NO_CRITERIA: "add `- [ ]` acceptance criteria to the unit's Build Plan entry, or run /forge "
+                            "without --spec to build it ungraded against its title.",
+}
+
+
+class SpecUnitError(ValueError):
+    pass
+
+
+def _spec_candidates(spec: str) -> list[Path]:
     file_name = spec if spec.endswith(".md") else f"{spec}.md"
-    candidates = (
+    return list(dict.fromkeys([
         Path(spec),
         Path(file_name),
         Path("specs") / file_name,
         Path(".studio") / "specs" / file_name,
+    ]))
+
+
+def resolve_spec_unit(spec: str, unit_id: str | None) -> dict:
+    candidates = _spec_candidates(spec)
+    spec_path = next((candidate for candidate in candidates if candidate.is_file()), None)
+    try:
+        if spec_path is None:
+            tried = ", ".join(str(candidate) for candidate in candidates)
+            raise spec_rules.UnitRefusal(spec_rules.MISSING_FILE, f"no spec file at any of: {tried}.")
+        spec_text = spec_path.read_text(encoding="utf-8")
+        resolved = spec_rules.unit_criteria(spec_text, unit_id)
+    except spec_rules.UnitRefusal as refusal:
+        where = "" if spec_path is None else f" ({spec_path})"
+        raise SpecUnitError(_with_fix(f"{refusal}{where}", _SPEC_REFUSAL_FIXES[refusal.reason])) from refusal
+    return {
+        "unit_id": resolved.unit_id,
+        "acceptance_criteria": resolved.acceptance_criteria,
+        "spec_file": str(spec_path),
+        "spec_status": parse_frontmatter(spec_text).get("status") or None,
+    }
+
+
+def no_grader_message(config_path: Path | None) -> str:
+    config = str(config_path) if config_path is not None else "the loop config"
+    return _with_fix(
+        f'no-grader: Forge requires an independent editor, but [editor] mandate is "off" in {config}.',
+        f'set [editor] mandate = "contrarian" in {config}.',
     )
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _launch_unit_id(unit: str | None, spec: str | None) -> str | None:
-    if unit:
-        return unit
-    if not spec:
-        return None
-    from stats import parse_build_plan
-
-    spec_path = _spec_file(spec)
-    if spec_path is None:
-        return None
-    units = parse_build_plan(spec_path.read_text(encoding="utf-8"), spec_path.stem, str(spec_path))
-    if len(units) != 1:
-        return None
-    return units[0].unit_id
 
 
 def _parse_arguments(argv: List[str]) -> argparse.Namespace:
@@ -1080,16 +1108,20 @@ def _parse_arguments(argv: List[str]) -> argparse.Namespace:
         if args.config_path or args.branch or args.unit or args.spec:
             parser.error("--check takes only --work-dir.")
         return args
-    if args.branch:
-        args.unit_id = _launch_unit_id(args.unit, args.spec)
-        if args.unit_id is None:
-            parser.error(_MISSING_UNIT_ID_MESSAGE)
+    if args.branch and not (args.unit or args.spec):
+        parser.error(_MISSING_UNIT_ID_MESSAGE)
     return args
 
 
 def _launch(args: argparse.Namespace) -> str:
     path = Path(args.config_path) if args.config_path else None
+    unit = resolve_spec_unit(args.spec, args.unit) if args.spec else None
     knobs = load_knobs(path)
+    if unit is not None:
+        if not knobs["editor_enabled"]:
+            raise SpecUnitError(no_grader_message(_resolve_config_path(path, STUDIO_ROOT)))
+        knobs.update(unit)
+    unit_id = unit["unit_id"] if unit is not None else args.unit
 
     if args.work_dir:
         knobs["work_dir"] = str(validate_work_dir(args.work_dir))
@@ -1103,7 +1135,7 @@ def _launch(args: argparse.Namespace) -> str:
         knobs["gate_command"] = gate_command(_resolve_config_path(path, STUDIO_ROOT).resolve(), knobs["base_sha"])
         knobs["launched_at"] = open_loop_record(
             tree_being_built,
-            unit_id=args.unit_id,
+            unit_id=unit_id,
             branch=knobs["branch"],
             base_sha=knobs["base_sha"],
             test_command=knobs["test_command"],
@@ -1130,7 +1162,7 @@ def main(argv: List[str]) -> int:
             return 2
     try:
         print(_launch(args))
-    except (WorkDirError, BranchError, LoopConfigError, RecordError) as e:
+    except (WorkDirError, BranchError, LoopConfigError, RecordError, SpecUnitError) as e:
         print(e, file=sys.stderr)
         return 1
     return 0

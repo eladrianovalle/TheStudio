@@ -3,14 +3,29 @@ from __future__ import annotations
 import re
 from datetime import date, timedelta
 from pathlib import Path
-from typing import NamedTuple
 
 import pytest
 
+from obligations import EVIDENCE_PLACEHOLDER as _FILL
+from obligations import EVIDENCE_SUFFIX as _RESULTS_SUFFIX
+from spec_rules import (
+    CRITERION as _CRITERION,
+    DUE_FIELD as _DUE_FIELD,
+    REQUIRED_HEADINGS as _REQUIRED_HEADINGS,
+    SKELETON_TITLE as _SKELETON_TITLE,
+    STATUSES as _STATUSES,
+    TITLE_AFTER_ID as _TITLE_AFTER_ID,
+    duplicate_unit_ids,
+    has_verification_section as _has_verification_section,
+    preamble_rules,
+    printed_lines,
+    section_body as _section_body,
+    skeleton_block,
+    spec_files as _spec_files,
+    unit_entries as _unit_entries,
+    violations,
+)
 from stats import (
-    DROPPED_LINE,
-    UNIT_HEADING_SHAPE,
-    VALID_IMPACT,
     build_plan_section,
     indistinguishable_build_plan_headings,
     near_miss_build_plan_headings,
@@ -24,199 +39,17 @@ SPECS_DIR = REPO_ROOT / "specs"
 SPEC_COMMAND = REPO_ROOT / ".claude" / "commands" / "spec.md"
 FORGE_COMMAND = REPO_ROOT / ".claude" / "commands" / "forge.md"
 
-_STATUSES = {"draft", "approved", "shipped"}
-_RESULTS_SUFFIX = "-eval-results.md"
-_FILL = "FILL_ME"
-
-_DUE_FIELD = "verification_due"
-
-_REQUIRED_HEADINGS = (
-    "## Pass criterion (written before the build)",
-    "## What happened",
-    "## What this doesn't prove",
-    "## Verdict",
-)
-
-_SKELETON_TITLE = "# <Feature> — Verification Results"
-
 _TEMPLATE_FIRST_LINE = "feature: <human title>"
 _APPROVAL_EVIDENCE_STEP = "**If the spec carries a `## Verification` section**"
-
-_ENTRY_OPENER = re.compile(r"^(###\s+\d+\.|\d+\.)\s*\**\s*`([^`\n]+)`(.*)$")
-
-_INTENDED_UNIT_HEADING = re.compile(r"^###\s+" + UNIT_HEADING_SHAPE)
-
-_SNAKE_CASE = re.compile(r"^[a-z][a-z0-9_]{2,}$")
-
-_TITLE_AFTER_ID = re.compile(r"^—\s*\S")
-
-_THIRD_LEVEL_HEADING = re.compile(r"^###\s")
-
-_CRITERION = re.compile(r"^\s*-\s+\[[ xX]\]\s*\S", re.M)
 
 _RETIRED_UNIQUENESS = "unique within this spec"
 
 
-class _UnitEntry(NamedTuple):
-    opener: str
-    unit_id: str
-    tail: str
-    body: str
-
-
-def _unit_entries(build_plan: str) -> list[_UnitEntry]:
-    lines = build_plan.splitlines()
-    openers = [
-        (index, match)
-        for index, line in enumerate(lines)
-        if (match := _ENTRY_OPENER.match(line))
-    ]
-    entries = []
-    for position, (index, match) in enumerate(openers):
-        limit = openers[position + 1][0] if position + 1 < len(openers) else len(lines)
-        end = limit
-        for offset in range(index + 1, limit):
-            if _THIRD_LEVEL_HEADING.match(lines[offset]):
-                end = offset
-                break
-        entries.append(
-            _UnitEntry(
-                opener=match.group(1),
-                unit_id=match.group(2),
-                tail=match.group(3),
-                body="\n".join(lines[index + 1:end]),
-            )
-        )
-    return entries
-
-
-def _unreadable_unit_headings(build_plan: str) -> list[str]:
-    return [
-        line.strip()
-        for line in build_plan.splitlines()
-        if _INTENDED_UNIT_HEADING.match(line) and not _ENTRY_OPENER.match(line)
-    ]
-
-
-def _build_plan_problems(spec_name: str, spec_text: str) -> list[str]:
-    build_plan = build_plan_section(spec_text)
-    if build_plan is None:
-        return [
-            f"specs/{spec_name} has no `## Build Plan` heading, but it does have "
-            f"`{heading}`. The heading has to read exactly `## Build Plan` — the readers "
-            "match it exactly so a superseded plan kept under a label cannot be mistaken for "
-            "the plan in force, which means a renamed heading is not found at all and every "
-            "unit under it is invisible. Write the heading exactly as above — same case, one "
-            "space, no indentation — and put whatever a suffix said in a line beneath it."
-            for heading in near_miss_build_plan_headings(spec_text)
-        ]
-
-    twins = indistinguishable_build_plan_headings(spec_text)
-    if twins:
-        return [
-            f"specs/{spec_name} has a second heading that reads as `## Build Plan` but is not "
-            f"it: `{heading}`. It says the same words with nothing appended — the difference "
-            "is only the case, the spacing or the heading level — so nothing about it says "
-            "this section is not the plan, while the readers match the exact heading and every "
-            "unit under this one is invisible. Make it the exact heading and fold the two "
-            "plans into one, or, if this one is superseded, label it so it says so."
-            for heading in twins
-        ]
-
-    entries = _unit_entries(build_plan)
-    unreadable = _unreadable_unit_headings(build_plan)
-    if not entries and not unreadable:
-        return [
-            f"specs/{spec_name} is marked `status: approved` and has a `## Build Plan` "
-            "section, but nothing in it opens a unit. Every unit starts with a heading like "
-            "``### 1. `some_unit_id` — one-line usable outcome``; the /spec Build Plan "
-            "template shows the whole shape. A plan with no readable units is a plan nothing "
-            "can follow up on."
-        ]
-
-    problems: list[str] = [
-        f"specs/{spec_name} has a Build Plan heading that reads as a unit but cannot be "
-        f"parsed as one: `{heading}`. Write it as ``### N. `some_unit_id` — one-line usable "
-        "outcome``: the ordinal and the backticks around the id are both required, and a "
-        "heading missing either is invisible to everything that reads the plan — the ledger, "
-        "`/forge --unit`, and the id-collision check alike."
-        for heading in unreadable
-    ]
-    for entry in entries:
-        if not entry.opener.startswith("###"):
-            problems.append(
-                f"specs/{spec_name} opens the `{entry.unit_id}` unit with "
-                f"`{entry.opener}` instead of a heading. Write it as "
-                f"``### N. `{entry.unit_id}` — one-line usable outcome``: a heading bounds the "
-                "entry at the next `###`, so a nested list inside a unit can never be read as "
-                "another unit."
-            )
-        if not _SNAKE_CASE.match(entry.unit_id):
-            problems.append(
-                f"specs/{spec_name} plans a unit whose id is `{entry.unit_id}`, which is not "
-                "snake_case (lower-case letters, digits and underscores, starting with a "
-                "letter, at least three characters). The id is what `/forge --spec <slug> "
-                "--unit <id>` takes and what the commit subject records, so an id outside that "
-                "shape cannot be matched back to the work."
-            )
-        if not _TITLE_AFTER_ID.match(entry.tail.lstrip("*").strip()):
-            problems.append(
-                f"specs/{spec_name}'s `{entry.unit_id}` unit has no `— <one-line outcome>` "
-                "after its id. Write an em dash — not a hyphen and not an en dash — and then "
-                "what someone can do once this is built, straight after the backticked id: "
-                "that sentence is what a session brief prints when it names the unit, and an "
-                "id on its own says nothing to whoever reads it next."
-            )
-        if not _CRITERION.search(entry.body) and not DROPPED_LINE.search(entry.body):
-            problems.append(
-                f"specs/{spec_name}'s `{entry.unit_id}` unit has no `- [ ]` acceptance "
-                "criteria. Either write the checkable statements the /forge editor grades the "
-                "built unit against, or, if the unit was dropped on purpose, close it with "
-                "`- **Dropped:** YYYY-MM-DD — <reason>` inside the entry. Both the date and "
-                "the reason are required; a bare 'dropped' stops the nag without deciding "
-                "anything."
-            )
-    return problems
-
-
 def _duplicate_unit_ids(specs: list[tuple[str, str]]) -> list[str]:
-    planned: dict[str, list[str]] = {}
-    approved: set[str] = set()
-    for name, spec_text in specs:
-        if parse_frontmatter(spec_text).get("status") == "approved":
-            approved.add(name)
-        build_plan = build_plan_section(spec_text) or near_miss_build_plan_section(spec_text)
-        if build_plan is None:
-            continue
-        for entry in _unit_entries(build_plan):
-            planned.setdefault(entry.unit_id, []).append(name)
-
-    problems = []
-    for unit_id, names in sorted(planned.items()):
-        owners = sorted(set(names))
-        if not approved.intersection(owners):
-            continue
-        if len(owners) > 1:
-            problems.append(
-                f"`{unit_id}` is planned by more than one spec: "
-                f"{', '.join(f'specs/{name}' for name in owners)}. A commit subject carries no "
-                "slug, so building it once would read as building both. Rename it in whichever "
-                "spec has not been built against yet."
-            )
-        elif len(names) > 1:
-            problems.append(
-                f"`{unit_id}` is planned {len(names)} times inside specs/{owners[0]}. "
-                "`/forge --spec <slug> --unit <id>` is a direct lookup on the id and cannot "
-                "tell the two entries apart, so one of them would be built twice and the other "
-                "never. Rename one."
-            )
-    return problems
-
-
-def _spec_files(specs_dir: Path) -> list[Path]:
-    return sorted(
-        path for path in specs_dir.glob("*.md") if not path.name.endswith(_RESULTS_SUFFIX)
-    )
+    return [
+        duplicate.problem
+        for duplicate in duplicate_unit_ids([(f"specs/{name}", text) for name, text in specs])
+    ]
 
 
 def _approved_specs() -> list[Path]:
@@ -246,79 +79,6 @@ def _spec_template(command_text: str) -> str:
     return inside.split("\n````", 1)[0]
 
 
-def _has_verification_section(spec_text: str) -> bool:
-    return any(line.startswith("## Verification") for line in spec_text.splitlines())
-
-
-def _parse_due(raw_value: str) -> date | None:
-    date_token = raw_value.split("#", 1)[0].strip()
-    try:
-        return date.fromisoformat(date_token)
-    except ValueError:
-        return None
-
-
-def _section_of_first_fill(results_text: str) -> str:
-    heading = "(no heading)"
-    for line in results_text.splitlines():
-        if line.startswith("##"):
-            heading = line.strip()
-        if _FILL in line:
-            return heading
-    return heading
-
-
-def _skeleton_block(command_text: str) -> list[str]:
-    lines = [line.strip() for line in command_text.splitlines()]
-    if _SKELETON_TITLE not in lines:
-        return []
-    block: list[str] = []
-    for line in lines[lines.index(_SKELETON_TITLE):]:
-        if line.startswith("```"):
-            break
-        block.append(line)
-    return block
-
-
-def _printed_lines(skeleton_lines: list[str]) -> frozenset[str]:
-    printed: set[str] = set()
-    in_section = False
-    for line in skeleton_lines:
-        if line.startswith("#"):
-            in_section = line.startswith("## ")
-            continue
-        if in_section and line:
-            printed.add(line)
-    return frozenset(printed)
-
-
-def _preamble_rules(skeleton_lines: list[str]) -> str:
-    preamble: list[str] = []
-    for line in skeleton_lines[1:]:
-        if line.startswith("## "):
-            break
-        preamble.append(line)
-    paragraphs = "\n".join(preamble).strip().split("\n\n")
-    return paragraphs[-1].strip() if paragraphs else ""
-
-
-def _section_body(results_text: str, heading: str) -> str | None:
-    lines = results_text.splitlines()
-    stripped = [line.strip() for line in lines]
-    if heading not in stripped:
-        return None
-    body: list[str] = []
-    for line in lines[stripped.index(heading) + 1:]:
-        if line.strip().startswith("#"):
-            break
-        body.append(line)
-    return "\n".join(body)
-
-
-def _own_words(body: str, printed: frozenset[str]) -> bool:
-    return any(line.strip() and line.strip() not in printed for line in body.splitlines())
-
-
 def _frontmatter_template(command_text: str) -> list[str]:
     lines = command_text.splitlines()
     if _TEMPLATE_FIRST_LINE not in lines:
@@ -338,9 +98,9 @@ def _approval_step(command_text: str) -> str:
     return after_marker.split("```markdown", 1)[0]
 
 
-_SKELETON_LINES = _skeleton_block(SPEC_COMMAND.read_text(encoding="utf-8"))
-_PRINTED_LINES = _printed_lines(_SKELETON_LINES)
-_PREAMBLE_RULES = _preamble_rules(_SKELETON_LINES)
+_SKELETON_LINES = skeleton_block(SPEC_COMMAND.read_text(encoding="utf-8"))
+_PRINTED_LINES = printed_lines(_SKELETON_LINES)
+_PREAMBLE_RULES = preamble_rules(_SKELETON_LINES)
 
 
 def _violations(
@@ -349,102 +109,7 @@ def _violations(
     results_name: str,
     results_text: str | None,
 ) -> list[str]:
-    problems: list[str] = []
-    frontmatter = parse_frontmatter(spec_text)
-    status = frontmatter.get("status", "")
-    promised_evidence = _has_verification_section(spec_text)
-
-    if status not in _STATUSES:
-        problems.append(
-            f"specs/{spec_name} has `status: {status or '(missing)'}`, which is not one of "
-            f"{', '.join(sorted(_STATUSES))}. An unrecognized status silently switches off "
-            "the rest of this convention, so use one of the three."
-        )
-
-    if promised_evidence and status in {"approved", "shipped"} and results_text is None:
-        problems.append(
-            f"specs/{spec_name} has a `## Verification` section and is marked "
-            f"`status: {status}`, but {results_name} does not exist. Create it from the "
-            "skeleton in /spec's approval step — empty, with the criterion copied over — so "
-            "the shape of the answer is committed before the answer is known."
-        )
-
-    if promised_evidence and status == "shipped" and results_text is not None:
-        remaining = results_text.count(_FILL)
-        if remaining:
-            problems.append(
-                f"specs/{spec_name} is marked `status: shipped`, but {results_name} still has "
-                f"{remaining} {_FILL} placeholders — the first under "
-                f"'{_section_of_first_fill(results_text)}'. A results file still at {_FILL} is "
-                "not evidence. Either fill it in with what you actually observed, or set this "
-                "spec back to `status: approved` and stop describing the feature as working."
-            )
-
-    if promised_evidence and status == "shipped" and results_text is not None:
-        for heading in _REQUIRED_HEADINGS:
-            body = _section_body(results_text, heading)
-            if body is None:
-                problems.append(
-                    f"specs/{spec_name} is marked `status: shipped`, but {results_name} no longer "
-                    f"has '{heading}'. These headings were written before the data existed so they "
-                    "could not be dropped once the data turned out inconvenient. Either put the "
-                    "section back and answer it, or set this spec back to `status: approved`."
-                )
-            elif not _own_words(body, _PRINTED_LINES):
-                problems.append(
-                    f"specs/{spec_name} is marked `status: shipped`, but nothing under '{heading}' "
-                    f"in {results_name} was written by you — every line there is one /spec's "
-                    "skeleton printed, so the section is still asking its question with no answer "
-                    "under it. Either write what you actually found, or set this spec back to "
-                    "`status: approved`."
-                )
-
-    if status == "shipped":
-        impact = frontmatter.get("shipped_impact", "")
-        changed = frontmatter.get("shipped_changed", "")
-        if not impact or not changed:
-            fields = (("shipped_impact", impact), ("shipped_changed", changed))
-            missing = " and ".join(name for name, value in fields if not value)
-            problems.append(
-                f"specs/{spec_name} is marked `status: shipped`, but its frontmatter has no "
-                f"{missing}. Shipping is the claim that this feature landed; those two lines "
-                "are the only record of what landing bought, and they are what `stats` reads. "
-                "Fill them in — impact is one of none, minor, major, and changed is one line "
-                "on what actually changed — or set this spec back to `status: approved`."
-            )
-        elif impact not in VALID_IMPACT:
-            problems.append(
-                f"specs/{spec_name} has `shipped_impact: {impact}`, which is not one of "
-                f"{', '.join(VALID_IMPACT)}. An unrecognized value is counted by nothing and "
-                "read by no one, so pick the bucket that fits."
-            )
-
-    if promised_evidence and status == "approved":
-        due = _parse_due(frontmatter.get(_DUE_FIELD, ""))
-        if due is None:
-            problems.append(
-                f"specs/{spec_name} has a `## Verification` section and is marked "
-                f"`status: approved`, but its frontmatter has no readable `{_DUE_FIELD}` "
-                "date (write it as YYYY-MM-DD; 30 days out is the convention). Approving a "
-                "spec that promised evidence means saying when you expect to have it. With "
-                "no date there is no deadline, and this spec can sit here forever holding an "
-                "empty results file while the feature is already in daily use."
-            )
-        elif date.today() > due:
-            problems.append(
-                f"specs/{spec_name} is marked `status: approved` with "
-                f"`{_DUE_FIELD}: {due.isoformat()}`, and that date has passed. Two honest "
-                f"ways out: fill in {results_name} with what you actually observed and run "
-                "/sprint-review, which flips finished specs with the human, or move the date to "
-                "when you now expect the evidence. Moving the date is allowed and sometimes "
-                "correct — the point is that it becomes a visible edit somebody can question, "
-                "rather than silence nobody notices."
-            )
-
-    if status == "approved":
-        problems += _build_plan_problems(spec_name, spec_text)
-
-    return problems
+    return violations(f"specs/{spec_name}", spec_text, results_name, results_text, _PRINTED_LINES)
 
 
 _FUTURE_DUE = (date.today() + timedelta(days=30)).isoformat()

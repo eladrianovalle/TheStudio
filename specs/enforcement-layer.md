@@ -734,8 +734,8 @@ the six refusals, the `forge.md` Step 1, 2, 4 and 5 deletions, and the rows that
 
 **Acceptance criteria:**
 - [ ] `impl_loop.py --spec <slug-or-path> [--unit <id>]` prints `unit_id`, `acceptance_criteria`, `spec_file` and `spec_status` with the knobs, each criterion being the spec's own text in the spec's order with wrapped lines joined.
-- [ ] It exits 1 naming exactly one of `missing-file`, `no-build-plan`, `unknown-unit`, `ambiguous-unit` or `no-criteria`, and lists the unit ids found whenever a plan was readable.
-- [ ] An approved spec whose entries open as numbered list items, or whose unit id is not snake_case, resolves; no Build Plan shape rule refuses a run.
+- [ ] It exits 1 naming exactly one of `missing-file`, `no-build-plan`, `unknown-unit`, `ambiguous-unit`, `unrunnable-unit-id` or `no-criteria`, and lists the unit ids found whenever a plan was readable.
+- [ ] An approved spec whose entries open as numbered list items resolves, and no Build Plan shape rule refuses a run; a unit id `/forge` cannot run (anything but lower-case letters, digits and underscores) is refused by name, `unrunnable-unit-id`, by the same rule the portable host applies.
 - [ ] Criteria together with `[editor] mandate = "off"` exit 1 with `no-grader`, naming the config file.
 - [ ] `forge.md` no longer tells the agent to read the Build Plan or copy criteria, and the table rows for these rules carry `retired_prose` for the removed steps.
 
