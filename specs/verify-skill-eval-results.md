@@ -43,8 +43,9 @@ suite once this spec says `status: shipped` — every heading here needs an answ
 ## What happened
 | Condition | What was run | Times | Criterion met | Notes |
 |---|---|---|---|---|
-| Baseline (feature off) | FILL_ME | FILL_ME | FILL_ME | FILL_ME |
-| With the feature | FILL_ME | FILL_ME | FILL_ME | FILL_ME |
+| Baseline (feature off) | R control arm, 2026-12-04: the phone-speaker unit replayed headless with forge's editor flags, observe entry present, no skill or pointer | 3 | No: the control verified it | Graded the phone-speaker criterion `pass` in 2 of 3, each citing a `listen` capture with the panner in the graph. The third run was void (below). R says a control that verifies a positive case fails R. |
+| With the feature | R treatment arm, same replay plus the skill folder and the pointer line | 3 | No | `pass` in 1 (never opened the map), `unverifiable` in 1 (opened the phone-sound feature file first, then judged "68 panners at the caps" unreachable), void in 1. Negative case, treatment, 3 runs: `fail` in 2, void in 1; R wanted `unverifiable` in 2 of 3. |
+| With the feature | M, 2026-12-04: bare clone of the adopter, one planted wrong URL parameter in one recipe, `/maintain-verification-skill` run with the documented recipe (`--setting-sources project --settings <file> --permission-mode auto`) | 1 | Yes | Named the planted recipe as drift and re-drove it live with the wrong and the right parameter. Its patch touched only the skill directory and applied cleanly. Outcome `blocked` at the open-PR check, because `gh` cannot reach a local origin. $4.47. |
 
 The baseline row should read "no". If the criterion was already met with the feature off, stop and
 say so: a feature that fixes a problem you could never trigger has not been shown to do anything.
@@ -62,9 +63,33 @@ Required — this section is the point of the file.
   you did not test, and the alternative explanation you can't rule out. "Nothing" is not an answer;
   if you can't name a limit, you haven't looked yet.
 
-FILL_ME
+- **R failed as written, and the likely reason is the case, not the map.** The phone-speaker
+  criteria name their own recording file, so any editor holding the observe entry can run it. Both
+  arms did. The original editor graded this criterion `unverifiable` before the observe entry
+  existed; the observe entry alone closes that gap here. R cannot show whether the map helps on a
+  criterion that does not name its recipe.
+- **Three of nine runs were void, one per case.** Each editor ran its pinned `git -C <tree> diff
+  <base>..<writer>` with `--stat` or a path list added. Forge's headless allow-list matches that
+  command exactly, so it was refused, and the editor stopped as its prompt says. Intention to treat
+  is the counts above.
+- **Every replay ran in an untrusted folder,** a deviation agreed before the runs. Headless Claude
+  does not load `CLAUDE.md` there, so the pointer line could not reach any editor. A real `/forge`
+  worktree is a new, usually untrusted path, so this is the common condition. Trusting a parent
+  folder does not trust the folders inside it. No treatment editor ran `observe --help`; the two
+  that touched the map found it by searching the tree.
+- **The one treatment run that read the map gave the strictest grade.** It is one run, so it shows
+  nothing about the map's effect on grading.
+- **The second positive case was not run,** to keep the cost down. R allowed it only when its
+  commits could be recovered.
+- **M is one planted fault, one run.** A first run launched with `--permission-mode acceptEdits`
+  is void: that mode refuses edits under `.claude/`, which is the directory the command exists to
+  edit. Two M runs on the same commit disagreed on whether controller input can be driven headless.
+- **Cost:** the nine replays came to about $6.29; the valid M run $4.47.
+- **F is not measured yet.** No `/forge` unit ran in the adopter between adoption and this write-up.
 
 ## Verdict
 One of **criterion met** / **criterion not met** / **inconclusive, and why**.
 
-FILL_ME
+**Criterion not met.** M holds. R fails: the control arm verified the positive case in 2 of 3 runs,
+and the negative case graded `fail`, not `unverifiable`. F is still open until 2026-12-25 but cannot
+rescue the criterion, because it needs R as well.
