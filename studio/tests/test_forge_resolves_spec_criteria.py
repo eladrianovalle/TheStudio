@@ -171,6 +171,7 @@ def test_numbered_list_entries_resolve_and_an_id_forge_cannot_run_is_refused_by_
     assert legacy.stdout == ""
     assert "unrunnable-unit-id" in legacy.stderr
     assert "`Legacy-Unit`" in legacy.stderr
+    assert "Unit ids found: Legacy-Unit, x." in legacy.stderr
     assert short.returncode == 0, short.stderr
     assert json.loads(short.stdout)["acceptance_criteria"] == ["Its own criterion."]
 
