@@ -45,7 +45,7 @@ suite once this spec says `status: shipped` — every heading here needs an answ
 |---|---|---|---|---|
 | Baseline (feature off) | R control arm, 2026-12-04: the phone-speaker unit replayed headless with forge's editor flags, observe entry present, no skill or pointer | 3 | No: the control verified it | Graded the phone-speaker criterion `pass` in 2 of 3, each citing a `listen` capture with the panner in the graph. The third run was void (below). R says a control that verifies a positive case fails R. |
 | With the feature | R treatment arm, same replay plus the skill folder and the pointer line | 3 | No | `pass` in 1 (never opened the map), `unverifiable` in 1 (opened the phone-sound feature file first, then judged "68 panners at the caps" unreachable), void in 1. Negative case, treatment, 3 runs: `fail` in 2, void in 1; R wanted `unverifiable` in 2 of 3. |
-| With the feature | M, 2026-12-04: bare clone of the adopter, one planted wrong URL parameter in one recipe, `/maintain-verification-skill` run with the documented recipe (`--setting-sources project --settings <file> --permission-mode auto`) | 1 | Yes | Named the planted recipe as drift and re-drove it live with the wrong and the right parameter. Its patch touched only the skill directory and applied cleanly. Outcome `blocked` at the open-PR check, because `gh` cannot reach a local origin. $4.47. |
+| With the feature | M, 2026-12-04: bare clone of the adopter, one planted wrong URL parameter in one recipe, `/maintain-verification-skill` run with the documented recipe (`--setting-sources project --settings <file> --permission-mode auto`) | 1 | Yes | Named the planted recipe as drift and re-drove it live with the wrong and the right parameter. Its patch touched only the skill directory and applied cleanly. Outcome `blocked` at the open-PR check, because `gh` cannot reach a local origin. 6.5M tokens. |
 
 The baseline row should read "no". If the criterion was already met with the feature off, stop and
 say so: a feature that fixes a problem you could never trigger has not been shown to do anything.
@@ -84,7 +84,7 @@ Required — this section is the point of the file.
 - **M is one planted fault, one run.** A first run launched with `--permission-mode acceptEdits`
   is void: that mode refuses edits under `.claude/`, which is the directory the command exists to
   edit. Two M runs on the same commit disagreed on whether controller input can be driven headless.
-- **Cost:** the nine replays came to about $6.29; the valid M run $4.47.
+- **Cost:** the nine replays used 7.6M tokens together (82k of them output) and the valid M run 6.5M (61k output); nearly all the rest are cache reads. They ran on a subscription login, so they drew plan usage rather than API spend.
 - **F is not measured yet.** No `/forge` unit ran in the adopter between adoption and this write-up.
 
 ## Verdict
