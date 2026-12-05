@@ -228,6 +228,7 @@ ENFORCED: list[EnforcedRule] = [
         stated_in=".claude/commands/run-phase.md",
         enforcer="studio/run_phase.py::_final_verdict",
         proof="studio/tests/test_finalize_verdict.py::test_a_different_verdict_flag_is_refused_and_changes_nothing",
+        retired_prose="--verdict {APPROVED|REJECTED}",
     ),
     EnforcedRule(
         rule="A unit is called clean only if Studio ran the tests itself.",

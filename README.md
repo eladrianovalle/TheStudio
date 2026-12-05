@@ -19,7 +19,7 @@ python studio/run_phase.py prepare --phase market --text "A cozy farming sim wit
 #    It will produce advocate_1.md, contrarian_1.md, summary.md
 
 # 4. Finalize the run
-python studio/run_phase.py finalize --phase market --run-id <run_id> --status completed --verdict APPROVED
+python studio/run_phase.py finalize --phase market --run-id <run_id> --status completed
 ```
 
 **With Claude Code**, use slash commands instead:
@@ -184,7 +184,7 @@ python studio/run_phase.py prepare --phase studio --text "..." \
 
 # Finalize a completed run
 python studio/run_phase.py finalize --phase <phase> --run-id <run_id> \
-  --status completed --verdict APPROVED
+  --status completed
 
 # Validate document quality and code
 python studio/run_phase.py validate --phase <phase> --run-id <run_id>
