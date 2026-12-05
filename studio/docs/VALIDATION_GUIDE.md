@@ -366,7 +366,7 @@ Always run validation after finalizing a run:
 # Standard workflow
 python run_phase.py prepare --phase tech --text "Build feature"
 # ... run advocate/contrarian loop ...
-python run_phase.py finalize --phase tech --run-id run_tech_20260227_150000 --status completed --verdict APPROVED
+python run_phase.py finalize --phase tech --run-id run_tech_20260227_150000 --status completed
 python run_phase.py validate --phase tech --run-id run_tech_20260227_150000
 ```
 

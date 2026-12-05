@@ -138,10 +138,11 @@ Write a summary of the entire run (inputs, iterations, verdict, key recommendati
 ### Step 6: Finalize
 
 ```bash
-python ".studio/source/run_phase.py" finalize --phase {phase} --run-id {run_id} --status completed --verdict {APPROVED|REJECTED}
+python ".studio/source/run_phase.py" finalize --phase {phase} --run-id {run_id} --status completed
 ```
 
-`finalize` refuses a run with no advocate file or no contrarian file, and any run with no
+`finalize` records the verdict the last contrarian file ends with, and refuses a `--verdict` that
+differs from it. It also refuses a run with no advocate file or no contrarian file, and any run with no
 `summary.md`.
 
 ## Key Rules

@@ -82,7 +82,7 @@ Inside each run directory:
 | `--phase {market,design,tech,studio}` | ❌ | derived from `--run-id` | Phase associated with the run. Redundant with `--run-id`, which already encodes it, so it's optional. |
 | `--run-id run_<phase>_<timestamp>` | ✅ | - | Identifier printed by `prepare`. |
 | `--status STATUS` | ❌ | `COMPLETED` | Free-form label (“completed”, “abandoned”, etc.). `stopped` is special: it marks a run its pre-flight ended before any debate, and `finalize` then requires only `summary.md`. |
-| `--verdict VERDICT` | ❌ | - | `APPROVED`, `REJECTED`, `N/A`, or any label you prefer. |
+| `--verdict VERDICT` | ❌ | the debate's | Omit it on a completed run: `finalize` records the verdict the last contrarian file ends with (`integrator.md` for `studio`) and refuses a different one. Used as given when the run is `stopped` or its debate has no verdict line. |
 | `--iterations-run N` | ❌ | auto-count | Override if the assistant ran extra loops or skipped iterations. |
 | `--summary PATH` | ❌ | auto-detected | Provide a custom summary path if you store it elsewhere. |
 | `--artifact-root` | ❌ | None | Override where artifacts are written. Defaults to cwd (external repo) or Studio root. |

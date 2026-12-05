@@ -373,8 +373,10 @@ Close out the underlying run so its decisions are captured in the cross-run dash
 
 ```bash
 python ".studio/source/run_phase.py" finalize --phase tech --run-id {run_id} \
-  --status completed --verdict {APPROVED|REJECTED}
+  --status completed
 ```
+
+`finalize` records the verdict the last contrarian file ends with.
 
 If the pre-flight stopped the run before any debate (the baseline never failed, say, and the user
 agreed to drop it), write `summary.md` saying why and finalize with `--status stopped --verdict N/A`.
