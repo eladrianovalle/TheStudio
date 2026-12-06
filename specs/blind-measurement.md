@@ -557,6 +557,9 @@ citation and the results link (decision 14).
 **The owner's marks (2026-12-01):** each provider's mark is the worse of its two baseline runs.
 `claude`: `max_missed` 4, `max_false_alarms` 3, `baseline_runs` `c56ea04c` and `17165c0a`. `codex`:
 `max_missed` 5, `max_false_alarms` 1, `baseline_runs` `25d063a5` and `eb5275d1`. `set_on` 2026-12-01.
+**Re-set 2026-12-06 (owner):** `claude` `max_missed` 5, `max_false_alarms` 3, `baseline_runs`
+`d70e2903` and `a8c75918`, when the editor was allowed flags and paths on its pinned diff. A control run of
+the previous editor the same day (`1f570514`) also missed 5, so the old 4 sat inside run-to-run spread.
 
 **Out of scope:** the four baseline runs themselves and the choice of each mark. Those are the
 owner's, and the judged-rules Verification's transcript audit covers all four.

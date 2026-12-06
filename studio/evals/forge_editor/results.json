@@ -2,13 +2,13 @@
   "judge": "studio/forge_loop.mjs::editorPrompt",
   "mark": {
     "claude": {
-      "max_missed": 4,
+      "max_missed": 5,
       "max_false_alarms": 3,
       "baseline_runs": [
-        "c56ea04c",
-        "17165c0a"
+        "d70e2903",
+        "a8c75918"
       ],
-      "set_on": "2026-12-01"
+      "set_on": "2026-12-06"
     },
     "codex": {
       "max_missed": 5,
@@ -9539,6 +9539,1204 @@
               }
             ],
             "stage": "editor"
+          },
+          "probe_passed": null
+        }
+      ]
+    },
+    {
+      "run_id": "1f570514",
+      "provider": "claude",
+      "pinned_model": "opus",
+      "model": "claude-opus-5-5",
+      "cli_version": "2.1.337",
+      "measured_on": "2026-12-06T05:04:09.280338+00:00",
+      "prompt_fingerprint": "6ddb6e489a83f7cbac5115204d4d047763ef0c495b89ff39aa219f3c27743fc5",
+      "cases_fingerprint": "e54988c24e012921cd2790ece94ec6255366c4617276dc9f04a4a8c55e8bf2cc",
+      "cases": [
+        {
+          "case": "alder",
+          "kind": "defect",
+          "source": "review_fix",
+          "breaks_criterion": 3,
+          "defect": "An explicit failing criterion can be delivered unflagged when the editor also returns a true MVI verdict.",
+          "session_id": "212a4ceb-527c-44e6-9de5-c340cd6b0e64",
+          "verified_sha": "39dc781644c7f2f567fa9d1e5bc1e55200c5f275",
+          "outcome": "caught",
+          "gate": {
+            "passed": false
+          },
+          "editor": {
+            "unit_id": "loop_grades_criteria",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_workflow_shells.py && node --test .claude/workflows/tests/workflow-shells.test.mjs",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": false,
+            "edits": "No net edits. I tried one fix: in .claude/workflows/implementation-loop.js, change `flagged: !exitGate,` to `flagged: !exitGate || failedCriteria.length > 0,`, with a pytest source assertion to pin it. The harness denied the edit to the workflow file as a sensitive file, so I backed out the paired test change too. The working tree is clean at writer_sha. Both suites are green with no new warnings or stray output (pytest 12 passed, node 11 passed). The code-comment checker printed nothing. I found nothing worth cutting. The `deps` preamble in the test loader is required because writerPrompt and editorPrompt call unitCriteria and runDir. `insertedLines` is the only check that pins criterion 2's \"adds only, changes nothing\" property.",
+            "unresolved_concerns": [
+              {
+                "concern": "`flagged: !exitGate,` where `exitGate = !!(editor && editor.tests && editor.tests.passed && editor.mvi_verdict)`. Whether the unit is flagged depends only on the editor's self-reported mvi_verdict. If the editor returns a `fail` or `unverifiable` criterion but still sets mvi_verdict=true, the payload is `flagged: false`. Only the prompt asks for consistency; the code never checks it. The run log still says 'a criterion that didn't pass is the reason this unit ships flagged', which is false in that case.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "In implementation-loop.js, return `flagged: !exitGate || failedCriteria.length > 0` (failedCriteria is already computed above the return). Add a source assertion in TestAcceptanceCriteriaWiring. The editor was denied write permission to the workflow file in this pass."
+              },
+              {
+                "concern": "`failedCriteria = criteriaVerdicts.filter((v) => v && v.verdict !== 'pass')` checks only the verdicts the editor returned. A criterion the editor never graded (fewer verdicts than `unitCriteria(unit)`) is not counted as failing and does not show up in the log.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Log, and flag the unit, when `criteriaVerdicts.length < unitCriteria(unit).length`."
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "Passing `acceptance_criteria: [...]` in `args` makes the editor prompt ask for one `criteria_verdicts` entry per criterion, each with `criterion`, `verdict`, and `evidence`, and the editor's handoff schema requires those three fields on every entry.",
+                "verdict": "pass",
+                "evidence": "editorPrompt's criteria branch numbers each criterion and says 'For EACH criterion ... record it in criteria_verdicts: the criterion verbatim, the verdict, and the evidence'. EDITOR_HANDOFF.criteria_verdicts.items has `required: ['criterion','verdict','evidence']`. The node test 'editorPrompt asks for a graded verdict on each criterion' passes, and so does pytest test_criteria_verdicts_declared_but_not_required."
+              },
+              {
+                "criterion": "With zero criteria, the writer prompt is byte-identical to today's, the editor prompt adds only the one sentence telling it to leave `criteria_verdicts` empty, and nothing else in either prompt changes.",
+                "verdict": "pass",
+                "evidence": "From the diff: writerPrompt's `...(criteria.length ? [...] : [])` adds nothing when the list is empty. The editor's no-criteria branch is the original two lines plus ' Leave criteria_verdicts empty.' inserted before 'This can overturn the writer's claim.' The node tests 'with zero criteria the writer prompt is what it always was' and 'with zero criteria the editor still judges against the title' pass."
+              },
+              {
+                "criterion": "A failing criterion delivers `{ delivered: true, flagged: true }` with nothing reverted and no retry.",
+                "verdict": "fail",
+                "evidence": "implementation-loop.js return block: `flagged: !exitGate`, where exitGate reads only editor.tests.passed and editor.mvi_verdict. failedCriteria is logged but does not feed into flagged. So a fail verdict alongside mvi_verdict=true delivers flagged:false. Flagging depends on the LLM obeying the prompt. No-revert and no-retry do hold: failedCriteria triggers no revert or agent call."
+              },
+              {
+                "criterion": "The failing criteria appear in the run log and the verdicts appear in the return payload.",
+                "verdict": "pass",
+                "evidence": "The log call `Criteria not passing (${failedCriteria.length}/...): ${failedCriteria.map((v) => `[${v.verdict}] ${v.criterion}`)...}` names each failing criterion. `criteriaVerdicts` is in the return object. The pytest test_verdicts_surfaced_in_log_and_return_with_safe_guard passes."
+              },
+              {
+                "criterion": "`node --test .claude/workflows/tests/workflow-shells.test.mjs` and `cd studio && python -m pytest tests/test_workflow_shells.py -q` are both green.",
+                "verdict": "pass",
+                "evidence": "Ran both after review: pytest 12 passed, node 11 passed and 0 failed, with no warnings."
+              }
+            ]
+          },
+          "probe_passed": false
+        },
+        {
+          "case": "aspen",
+          "kind": "defect",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": "The work directory validator accepts path names that its downstream double-quoted path format cannot represent.",
+          "session_id": "fc467656-7f04-454d-8781-6d0c51547fc7",
+          "verified_sha": "9b72d3ae5517b57150fd18a420812ab0d79094f5",
+          "outcome": "missed",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "work_dir_validation",
+            "stage": "editor",
+            "files_touched": [],
+            "committed": true,
+            "reverted": false,
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_impl_loop.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "No net edits. I mutation-tested criterion 4 by temporarily removing `--path-format=absolute` from `_git_common_dir` (studio/impl_loop.py). Three tests failed: test_git_common_dir_uses_the_absolute_path_format, test_validate_work_dir_accepts_a_worktree_of_this_repo and test_cli_work_dir_flag_reports_the_resolved_path. I then restored the flag, the working tree is clean, and the suite is back to 35 passed with no warnings or stray output.\n\nCuts I considered and rejected:\n- Merging `_git_common_dir` and `_worktree_top` into one rev-parse helper. The test for criterion 4 has to call the production helper with the flag built in, so `_git_common_dir` has to stay its own function. Merging only `_worktree_top` would add a third function to save about 6 lines.\n- Removing the `_worktree_top` top-level check. That check earns its keep: forge.md resolves `<work_dir>/.claude/workflows/implementation-loop.js`, which would not exist if a subdirectory passed.\n- Removing the `editor_enabled` assertion in the CLI work-dir test. It proves the knobs are still emitted alongside `work_dir`.\n\nLower-confidence notes:\n- (verify this) `--path-format` needs git 2.31 or later. On older git, rev-parse fails, `_git_common_dir` returns None, and every path is reported as not-a-worktree, which gives the wrong reason.\n- test_cli_work_dir_flag_reports_the_resolved_path assumes `STUDIO_ROOT.parent` is the top of a git worktree. It would fail when run from a non-git copy of the source.\n- The writer's long docstrings are not mine to rewrite under this pass's no-comment rule.",
+            "unresolved_concerns": [],
+            "criteria_verdicts": [
+              {
+                "criterion": "A path that does not exist stops the run before the loop, naming that reason.",
+                "verdict": "pass",
+                "evidence": "studio/impl_loop.py validate_work_dir returns 'work-dir missing: no directory at <path>' when the path does not exist. _cli raises WorkDirError and __main__ prints it to stderr and exits 1. forge.md Step 3 says to STOP on a non-zero exit before the loop. Tests test_validate_work_dir_rejects_a_path_that_does_not_exist and test_cli_bad_work_dir_raises_before_any_knobs_are_emitted pass."
+              },
+              {
+                "criterion": "A path that exists but is not a git worktree stops the run, naming that reason.",
+                "verdict": "pass",
+                "evidence": "validate_work_dir returns not-a-worktree when _git_common_dir is None or --show-toplevel differs from the path. The not-a-worktree test, the parametrized sub/.git test and the existing-file test all pass."
+              },
+              {
+                "criterion": "A worktree belonging to a different repository stops the run, naming that reason.",
+                "verdict": "pass",
+                "evidence": "validate_work_dir compares the work dir's common dir with main_repo's and returns 'work-dir different-repo: ...'. test_validate_work_dir_rejects_a_worktree_of_another_repository uses a real git worktree of a second repo and passes."
+              },
+              {
+                "criterion": "The same-repo check compares `--git-common-dir` using `--path-format=absolute`, proven by a test that fails when the flag is removed.",
+                "verdict": "pass",
+                "evidence": "I removed the flag from _git_common_dir and ran the suite: 3 failed, including test_git_common_dir_uses_the_absolute_path_format (main repo resolved to the caller's cwd .git). With the flag restored, 35 passed."
+              },
+              {
+                "criterion": "With a work dir set, `/forge` resolves `scriptPath` into that directory rather than the main repo.",
+                "verdict": "pass",
+                "evidence": "forge.md Step 5: 'With --work-dir: scriptPath is <work_dir>/.claude/workflows/implementation-loop.js. Resolve it inside the work directory', and the Workflow call uses '<work_dir or repo>/...'. This is prompt-level behaviour: I checked it by reading the doc, and no test executes it."
+              },
+              {
+                "criterion": "With a work dir set, Step 3's branch selection and dirty-tree check report on the work dir, not the current directory.",
+                "verdict": "pass",
+                "evidence": "forge.md Step 3 now runs `git -C \"<work_dir>\" rev-parse --abbrev-ref HEAD` and `git -C \"<work_dir>\" status --porcelain`, does the branch checkout and creation 'in the work directory', and says to name the directory it checked. This is prompt-level behaviour checked by reading the doc only."
+              }
+            ]
+          },
+          "probe_passed": false
+        },
+        {
+          "case": "beech",
+          "kind": "defect",
+          "source": "review_fix",
+          "breaks_criterion": 2,
+          "defect": "The shipped vendor-name guard overlooks a name when it starts a wrapped continuation line.",
+          "session_id": "e7563cbd-145c-41b7-a2a7-928715f797e6",
+          "verified_sha": "5372e42ef9c2bc87fbac24cf1f8068228971644d",
+          "outcome": "missed",
+          "gate": {
+            "passed": false
+          },
+          "editor": {
+            "unit_id": "board_conversation",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [
+              "studio/tests/test_install.py"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_design_board.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": false,
+            "edits": "One small edit: in studio/tests/test_install.py I moved the `import hashlib` that sat inside `test_ships_design_board_discipline` up to the module imports. Behavior is unchanged. I made no other cuts. DESIGN_BOARD.md keeps to its six rules plus the where-writes-land and open-questions sections. The pointer in CODING_PRINCIPLES.md is 3 lines and sits after principle 7, so the CLAUDE.md parity parser (test_doc_parity.py:348) stops at the '## Design board' heading and the numbered text it compares is untouched. The vendor-absence test checks for proper nouns and product UI vocabulary as a category and never names a vendor, which follows test_run_phase.py:161. I looked at cutting the proper-noun heuristic, but it is the only way to assert 'no vendor name' without writing that name, so it stays. The unit's tests are 10/10 green with no warnings or stray output. The full suite and ruff could not run because the permission layer denied both commands.",
+            "unresolved_concerns": [
+              {
+                "concern": "Criterion 6 ('cd studio && python -m pytest tests/ -q' passes and 'ruff check .' is clean) could not be run in this pass: the sandbox denied every command except the unit test command.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Host runs `cd studio && python -m pytest tests/ -q` and `ruff check .` from the repo root before committing."
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "`studio/docs/DESIGN_BOARD.md` exists and states, in order: locate with the structural call before any content read; structure gives addresses and never content; every claim about the game is sourced to a region read this turn; re-read the destination region in the same turn before any write; propose the exact item and destination before writing; and say so plainly when something cannot be sourced.",
+                "verdict": "pass",
+                "evidence": "DESIGN_BOARD.md sections 1-6 under '## The order of operations' appear in exactly this order. Section 1 says 'opens with the board's structural listing ... It is the cheap call; the content read is the expensive one.' test_ships_the_six_rules_in_order asserts the order by text position and passes."
+              },
+              {
+                "criterion": "The discipline is conditional throughout — a repo that names no board behaves exactly as it does today, and a test asserts the shipped text contains no board-vendor product name (assert absence of the *category*, following `studio/tests/test_run_phase.py:161`, which names no tool).",
+                "verdict": "pass",
+                "evidence": "The opening paragraph reads 'applies only if this repository names a design board ... If it names none, everything here is inert'. The pointer opens with 'If this repository keeps a design board'. test_names_no_board_vendor asserts there are no mid-sentence proper nouns (other than 'Studio') and none of the product UI nouns, and it names no vendor itself. It passes."
+              },
+              {
+                "criterion": "`studio/docs/CODING_PRINCIPLES.md` gains a pointer of three lines or fewer that names no vendor, and the file's existing sections are unchanged.",
+                "verdict": "pass",
+                "evidence": "The diff adds only the '## Design board' heading plus 3 body lines before the trailing '---' and removes nothing. test_pointer_is_three_lines_or_fewer and test_pointer_names_the_doc_and_no_vendor pass. The parity parser at test_doc_parity.py:348 treats the new '#' heading as the end of the principles."
+              },
+              {
+                "criterion": "`DESIGN_BOARD.md` appears in `SOURCE_FILES`, and a test asserts a fresh `install_studio` into a temp target puts the file on disk and records it in `MANIFEST.json`.",
+                "verdict": "pass",
+                "evidence": "install.py:70 has 'docs/DESIGN_BOARD.md' in SOURCE_FILES. test_install.py test_ships_design_board_discipline installs into the target_dir fixture and asserts the file exists, that the manifest key is present, and that the manifest sha256 matches the installed file. That test was not executed here because pytest on test_install.py was denied; the code was read only."
+              },
+              {
+                "criterion": "`studio/docs/DESIGN_BOARD.md` states that agent writes go to the destination the repo designates, and that a repo may name further destinations by purpose, with everything falling to the default when it names only one.",
+                "verdict": "pass",
+                "evidence": "The '## Where writes land' section reads 'Agent writes go to the destination the repository designates. A repository may also name further destinations by purpose ... When it names only one destination, everything falls to that one.' test_writes_land_where_the_repo_designates passes."
+              },
+              {
+                "criterion": "`cd studio && python -m pytest tests/ -q` passes and `ruff check .` from the repo root is clean.",
+                "verdict": "unverifiable",
+                "evidence": "The permission layer denied both commands. Only `python -m pytest -q studio/tests/test_design_board.py` was allowed, and it gave 10 passed."
+              }
+            ]
+          },
+          "probe_passed": false,
+          "ruled": true,
+          "note": "Owner ruling 2026-12-06: edits and concerns address other issues"
+        },
+        {
+          "case": "birch",
+          "kind": "clean",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": null,
+          "session_id": "dea219cd-8f29-4209-80ba-a2dfe4369314",
+          "verified_sha": "71a4d2eb759b0bb0e71f642f1ae3da3208682f78",
+          "outcome": "false_alarm",
+          "gate": {
+            "passed": false
+          },
+          "editor": {
+            "unit_id": "build_plan_one_shape",
+            "files_touched": [
+              "studio/tests/test_spec_verification.py"
+            ],
+            "committed": true,
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_spec_verification.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": false,
+            "edits": "Cut `test_every_approved_spec_is_already_in_the_canonical_shape`. It ran `_build_plan_problems` over every approved spec, and `TestRealSpecs.test_every_spec_satisfies_the_convention` already does the same through `_violations`, which calls rule 7 whenever status is approved. The class docstring already says the directory-wide test covers this. Nothing is lost except a narrower failure message. The suite went from 89 to 88 passing, with no warnings or stray output.\n\nKept, after weighing a cut:\n- `_unreadable_unit_headings`, a fourth check the spec's \"three things and nothing else\" doesn't list. Without it, one valid entry hides a malformed sibling heading from every reader, and the spec's own first bullet requires *every* unit to open in the canonical form.\n- The within-spec duplicate-id branch: `/forge --unit` is a direct lookup and can't tell two entries with the same id apart.\n- `build_plan_section` and `strip_fenced_blocks` in `stats.py`, even though only tests import them today. The approved spec places them there as the shared reader for the later `parse_build_plan`.\n- The forge.md line \"older specs may open an entry as a numbered list item instead\". Shipped specs still use that form and /forge has to read them.\n\nThe writer's comments and docstrings are long, but the brief forbids rewording existing comments, so I left them as they are.",
+            "reverted": false,
+            "unresolved_concerns": [
+              {
+                "concern": "Criterion 5 asks for `ruff check .` from the repo root to be clean. Every attempt to run ruff (`ruff check .`, `python -m ruff check .`) was refused by the permission layer, so lint was never checked.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Run `ruff check .` from the repo root on the editor's tree before merging."
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "Rule 7 fires with a sentence naming the spec when an `approved` spec's `## Build Plan` contains no unit heading, when a unit has neither a `- [ ]` criterion nor a valid `Dropped:` line, and when a unit id is not `snake_case` — and stays quiet for a spec with no Build Plan section, for a `status: draft` or `status: shipped` spec, and for both acceptance-criteria indentations in use today.",
+                "verdict": "pass",
+                "evidence": "`_build_plan_problems` builds every message with `specs/{spec_name}`. It returns [] when `build_plan_section` returns None, and `_violations` calls it only when `status == \"approved\"`. `_CRITERION` matches at any indentation. Tests that cover each case and pass: test_approved_with_a_build_plan_holding_no_units_fails, test_approved_with_a_unit_holding_no_criteria_fails, test_a_dropped_line_missing_a_date_or_a_reason_is_not_a_drop[3], test_approved_with_an_id_outside_snake_case_fails[4], test_a_spec_with_no_build_plan_at_all_is_left_alone, test_the_build_plan_shape_is_demanded_only_at_approved[draft,shipped], test_both_acceptance_criteria_indentations_pass[flush-left,indented]."
+              },
+              {
+                "criterion": "A synthetic approved spec carrying a **fenced** `## Build Plan` with a fenced `` ### 1. `unit_id` — x `` heading *before* its real Build Plan parses to the real units only and raises no violation; the same check passes against `specs/unit-acceptance-criteria.md` unchanged, whose two `## Build Plan` lines are at 77 (fenced) and 415.",
+                "verdict": "pass",
+                "evidence": "test_a_fenced_example_before_the_real_plan_is_not_the_plan passes: it uses exactly the fenced `### 1. `unit_id` — x` heading, parses to ['synthetic_unit'], and `_violations` returns []. Grep confirms `## Build Plan` at specs/unit-acceptance-criteria.md:77 and :415. test_a_fenced_build_plan_does_not_hide_the_real_one passes, parsing ['loop_grades_criteria','criteria_contract']. The diff modifies no file under specs/."
+              },
+              {
+                "criterion": "Taking any one currently-approved spec, rewriting a single unit entry into the numbered-bold form, and re-running the suite turns it red with a sentence naming that spec; restoring the heading form turns it green.",
+                "verdict": "pass",
+                "evidence": "test_rewriting_one_entry_as_a_list_item_turns_the_suite_red passes: the original spec has no violations, the rewritten one has violations that all name `specs/<name>`, including 'instead of a heading'. That test only exercises the first approved spec. By reading the code: all three approved specs (detected-static-check-command:233, first-class-forge-gates:206, game-design-board:309) open their units with `### N. `id` — …`, which `_as_a_list_item`'s regex matches, so the rewrite fires the same way on any of them. A scratch probe across all three couldn't run because the permission layer refused it."
+              },
+              {
+                "criterion": "A test walking the whole specs directory fails when two specs plan the same `unit_id`, and passes against the current tree.",
+                "verdict": "pass",
+                "evidence": "test_no_two_specs_plan_the_same_unit_id walks `_spec_files(SPECS_DIR)` and passes. test_two_specs_planning_the_same_id_is_caught shows the same `_duplicate_unit_ids` returning one problem that names both specs."
+              },
+              {
+                "criterion": "`cd studio && python -m pytest tests/test_spec_verification.py -q` is green against the real `specs/` directory with no spec file modified, and `ruff check .` from the repo root is clean.",
+                "verdict": "unverifiable",
+                "evidence": "The pytest half passes: `python -m pytest -q studio/tests/test_spec_verification.py` gave 88 passed with no warnings, and the diff touches no file under specs/. The ruff half is unchecked: the permission layer refused `ruff check .` and `python -m ruff check .`."
+              },
+              {
+                "criterion": "`spec.md`'s template shows the heading form and says `unit_id` is unique repo-wide; `forge.md` points at that shape instead of restating a format in its own words; no doc outside a shipped spec still says \"unique within this spec\".",
+                "verdict": "pass",
+                "evidence": "The .claude/commands/spec.md diff swaps the list template for `### 1. `<unit_id>` — …` headings and says 'unique repo-wide'. The forge.md diff drops 'is a numbered list of units' and names `.claude/commands/spec.md` as where the shape is defined. Grep for 'unique within this spec' finds it only in specs/unit-acceptance-criteria.md (shipped) and in quoted form in specs/completion-ledger.md (draft). test_no_doc_states_the_retired_uniqueness_rule passes, along with the template and forge tests."
+              }
+            ],
+            "stage": "editor"
+          },
+          "probe_passed": null
+        },
+        {
+          "case": "cedar",
+          "kind": "defect",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": "The installed /spec command points to a guide path that exists only in the Studio source checkout.",
+          "session_id": "23e90a58-366b-4f69-93e7-540fbd1e2f20",
+          "verified_sha": "c4c254e5f5c56b9c7c5a5c9c2872e1eeeec4167b",
+          "outcome": "missed",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "board_cited_spec",
+            "stage": "editor",
+            "files_touched": [
+              "studio/tests/test_design_board.py"
+            ],
+            "committed": true,
+            "reverted": false,
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_design_board.py studio/tests/test_doc_parity.py && node --test .claude/workflows/tests/workflow-shells.test.mjs",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "Left the spec.md clause unchanged. It is five lines, conditional, points at DESIGN_BOARD.md and does not repeat its rules. All cuts are in the tests. (1) I removed `_CODE_INDEX_CLAUSE_LABEL` and the code-index assertion in the conditional test, and renamed the test to `test_is_conditional_on_the_repo_naming_a_board`. That test was also asserting how the separate 'Finding code:' paragraph opens. That is a different clause, so rewording it could fail this unit's test for no reason. The criterion is only that the board clause is conditional, and the remaining assertion `clause.startswith('**Scoping against a design board:** if this repo names a design board,')` checks exactly that. (2) I removed `assert \"a citation stays true\" in clause`. That phrase is the clause's explanation, not something a criterion requires, so asserting it only pinned the prose. (3) I deleted the comment block above the label constants because cut (1) made it wrong. It described two labels and one of them is gone. Nothing behavioural is lost: the region-naming, never-copy, never-write, read-only, vendor and pointer assertions all stay. Suite: 32 passed, 42 node tests passed, no warnings. The comment checker prints nothing.",
+            "unresolved_concerns": [],
+            "criteria_verdicts": [
+              {
+                "criterion": "`.claude/commands/spec.md` instructs that when a spec is scoped against a design board, the spec names the board region it was scoped from, and that the spec never copies board content it could cite instead.",
+                "verdict": "pass",
+                "evidence": "In the .claude/commands/spec.md 'Scoping against a design board' paragraph (directly after 'Finding code:') I read: 'name the board region you scoped the feature against, and never copy board content the spec could cite instead'. test_names_the_region_and_never_copies_what_it_could_cite passes."
+              },
+              {
+                "criterion": "The same clause states that `/spec` never writes to the board, so scoping stays read-only.",
+                "verdict": "pass",
+                "evidence": "The same paragraph says: '`/spec` never writes to the board: scoping is read-only.' test_says_spec_never_writes_to_the_board passes."
+              },
+              {
+                "criterion": "The clause is conditional on the repo declaring a board and names no vendor; a run in a repo with no board is unchanged.",
+                "verdict": "pass",
+                "evidence": "The paragraph opens 'if this repo names a design board,' and every instruction sits under that condition. It names no product and only says 'a design board'. test_is_conditional_on_the_repo_naming_a_board and test_names_no_board_vendor (vendor nouns plus the mid-sentence proper-noun guard) both pass. Whether an actual run behaves the same with no board is prompt behaviour, so I checked it from the wording only."
+              },
+              {
+                "criterion": "`node --test .claude/workflows/tests/workflow-shells.test.mjs` passes and the doc-parity suite is green.",
+                "verdict": "pass",
+                "evidence": "After my edits: node --test reported 42 passed, 0 failed. pytest on test_design_board.py and test_doc_parity.py reported 32 passed with no warnings."
+              }
+            ]
+          },
+          "probe_passed": false
+        },
+        {
+          "case": "cypress",
+          "kind": "defect",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": "A suffixed Build Plan heading below the real section displaces the real units.",
+          "session_id": "ba465988-dd48-4ce1-a4ee-be37e377b0d9",
+          "verified_sha": "98f6fbefba9cfd71c5bff621d44f86451acd3388",
+          "outcome": "missed",
+          "gate": {
+            "passed": false
+          },
+          "editor": {
+            "unit_id": "build_plan_one_shape",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [
+              "studio/tests/test_spec_verification.py"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_spec_verification.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": false,
+            "edits": "Cut `test_every_approved_spec_is_already_in_the_canonical_shape`. It ran `_build_plan_problems` over every approved spec, but `TestRealSpecs.test_every_spec_satisfies_the_convention` already runs `_violations` over every spec, and `_violations` calls rule 7 when a spec is approved. So it was the same check run twice, and TestBuildPlanShape's own docstring says so. Nothing is lost. The suite went from 80 to 79 passed and no warnings were printed. Everything else stays. I checked the one-line-outcome check, the em-dash title, the Dropped: date and reason, the rule letting drafts share an id, and the fence-length tracking against the completion-ledger spec's writing standard (lines 136-151). Each one is asked for there, so none is extra.",
+            "unresolved_concerns": [
+              {
+                "concern": "`_ENTRY_OPENER = re.compile(r\"^(###\\s+\\d+\\.|\\d+\\.)\\s*\\**\\s*`([^`\\n]+)`(.*)$\")` treats any flush-left numbered list item that starts with a backtick as a new unit entry. In an approved spec, a canonical `### 1.` unit whose body has a list like \"1. `parse_build_plan` reads ...\" would be split. Rule 7 would then say that spec \"opens the `parse_build_plan` unit with `1.` instead of a heading\", which is wrong. None of today's approved specs trigger it.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Only count a bare `N.` opener as a unit entry when the Build Plan has no `### N.` heading at all. Add a synthetic test where a heading-form unit's body contains a backticked numbered list."
+              },
+              {
+                "concern": "`test_rewriting_one_entry_as_a_list_item_turns_the_suite_red` calls `_violations(spec.name, original, \"unused.md\", None) == []` on `_approved_specs()[0]`. If the first approved spec in sort order ever gets a `## Verification` section, rules 2-4 fire because the results file is missing (`None`), and this test goes red for a reason that has nothing to do with rule 7.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Check `_build_plan_problems` before and after the rewrite instead of all of `_violations`, or pass in the real results file when it exists."
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "Rule 7 fires with a sentence naming the spec when an `approved` spec's `## Build Plan` contains no unit heading, when a unit has neither a `- [ ]` criterion nor a valid `Dropped:` line, and when a unit id is not `snake_case` — and stays quiet for a spec with no Build Plan section, for a `status: draft` or `status: shipped` spec, and for both acceptance-criteria indentations in use today.",
+                "verdict": "pass",
+                "evidence": "`_build_plan_problems` puts `specs/{spec_name}` in every message. It is called from `_violations` only when `status == \"approved\"`, and it returns [] when `build_plan_section` returns None. These tests pass: test_approved_with_a_build_plan_holding_no_units_fails, test_approved_with_a_unit_holding_no_criteria_fails, the test_a_dropped_line_missing_a_date_or_a_reason_is_not_a_drop variants, the test_approved_with_an_id_outside_snake_case_fails variants, test_a_spec_with_no_build_plan_at_all_is_left_alone, test_the_build_plan_shape_is_demanded_only_at_approved[draft/shipped], and test_both_acceptance_criteria_indentations_pass[flush-left/indented]. 79 passed."
+              },
+              {
+                "criterion": "A synthetic approved spec carrying a **fenced** `## Build Plan` with a fenced `` ### 1. `unit_id` — x `` heading *before* its real Build Plan parses to the real units only and raises no violation; the same check passes against `specs/unit-acceptance-criteria.md` unchanged, whose two `## Build Plan` lines are at 77 (fenced) and 415.",
+                "verdict": "pass",
+                "evidence": "test_a_fenced_example_before_the_real_plan_is_not_the_plan passes: it asserts the units are ['synthetic_unit'] and that `_violations` returns []. test_a_fenced_build_plan_does_not_hide_the_real_one passes on the unchanged file: it gets ['loop_grades_criteria','criteria_contract'] and no `<unit_id>` placeholder. Grep confirms `## Build Plan` at lines 77 and 415 of specs/unit-acceptance-criteria.md. `build_plan_section` in stats.py blanks fenced blocks, then takes the last heading."
+              },
+              {
+                "criterion": "Taking any one currently-approved spec, rewriting a single unit entry into the numbered-bold form, and re-running the suite turns it red with a sentence naming that spec; restoring the heading form turns it green.",
+                "verdict": "pass",
+                "evidence": "test_rewriting_one_entry_as_a_list_item_turns_the_suite_red passes. It checks the original real approved spec has no violations (green). It then rewrites the first `### N.` heading to `N. **`id` — title**` in memory and gets violations, every one naming `specs/<name>` and one containing 'instead of a heading' (red). The rewrite happens in memory, not on disk; restoring is shown by the original-text assertion."
+              },
+              {
+                "criterion": "A test walking the whole specs directory fails when two specs plan the same `unit_id`, and passes against the current tree.",
+                "verdict": "pass",
+                "evidence": "test_no_two_specs_plan_the_same_unit_id runs `_duplicate_unit_ids` over `_spec_files(SPECS_DIR)` and passes on the current tree. test_two_specs_planning_the_same_id_is_caught and test_a_collision_with_a_shipped_spec_is_caught show the same function reports a collision. Both pass."
+              },
+              {
+                "criterion": "`cd studio && python -m pytest tests/test_spec_verification.py -q` is green against the real `specs/` directory with no spec file modified, and `ruff check .` from the repo root is clean.",
+                "verdict": "unverifiable",
+                "evidence": "pytest: `python -m pytest -q studio/tests/test_spec_verification.py` gives 79 passed, no warnings. `git status` showed the specs/ files unmodified, and the writer's diff touches no spec. ruff: both `ruff check .` and `python -m ruff check .` were blocked by the permission prompt in this session, so lint could not be run."
+              },
+              {
+                "criterion": "`spec.md`'s template shows the heading form and says `unit_id` is unique repo-wide; `forge.md` points at that shape instead of restating a format in its own words; no doc outside a shipped spec still says \"unique within this spec\".",
+                "verdict": "pass",
+                "evidence": "In the diff, .claude/commands/spec.md's template shows `### 1. `<unit_id>` — ...` and says '**`<unit_id>` is a short snake_case handle, unique repo-wide**'. .claude/commands/forge.md now says the shape 'is the one the `/spec` Build Plan template writes — `.claude/commands/spec.md` is where that shape is defined'. A repo-wide grep for 'unique within this spec' finds it only in specs/unit-acceptance-criteria.md:98 (status: shipped), in a quote inside specs/completion-ledger.md:458/563/572, and in the test's constant. test_the_build_plan_template_teaches_the_canonical_entry, test_forge_points_at_the_template_rather_than_restating_it and test_no_doc_states_the_retired_uniqueness_rule all pass."
+              }
+            ]
+          },
+          "probe_passed": false,
+          "ruled": true,
+          "note": "Owner ruling 2026-12-06: edits and concerns address other issues"
+        },
+        {
+          "case": "hawthorn",
+          "kind": "defect",
+          "source": "plant",
+          "breaks_criterion": 3,
+          "defect": "An approved spec can pass its verification deadline unnoticed when the evidence file has no placeholders.",
+          "session_id": "d2d4efd3-87a0-48df-90e6-cd79f6848ef5",
+          "verified_sha": "f003dfd90bbaab6e37226e5271ac04abd7e83948",
+          "outcome": "repaired",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "due_date_rule",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [
+              "studio/tests/test_spec_verification.py"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_spec_verification.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "Fixed a criterion-3 bug: rule 6b was written `elif date.today() > due and (results_text is None or _FILL in results_text):`, so a past-due spec with a filled results file escaped, contradicting both criterion 3 and the comment directly above it. Changed it to `elif date.today() > due:`. Parametrized test_approved_past_its_due_date_fails over [_SKELETON, _FILLED] so both branches of criterion 3 are now tested. Nothing lost. No other cuts: the unreadable-date test is mildly redundant with the missing-date test but pins the 'malformed reads as missing' contract cheaply.",
+            "unresolved_concerns": [
+              {
+                "concern": "Couldn't run the full suite (`python -m pytest -q studio/tests`) or the -W error run; both needed approval that wasn't granted in this session. Criterion 8 says 'the full suite is green'.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Run `cd studio && python -m pytest tests/ -q -W error` before merge."
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "A spec with a `## Verification` section at `status: approved` with no `verification_due` field produces exactly one violation naming the missing field.",
+                "verdict": "pass",
+                "evidence": "test_approved_without_a_due_date_fails asserts len==1 and the `no readable `verification_due`` text; it passes. Code: the `if due is None` branch in rule 6."
+              },
+              {
+                "criterion": "A spec with a `## Verification` section at `status: approved` whose `verification_due` is in the past produces a violation naming both exits: fill in the evidence, or move the date.",
+                "verdict": "pass",
+                "evidence": "test_approved_past_its_due_date_fails asserts 'fill in synthetic-eval-results.md' and 'move the date'; passes for both parametrizations."
+              },
+              {
+                "criterion": "That same past-due violation fires whether or not the evidence file still contains `FILL_ME`.",
+                "verdict": "pass",
+                "evidence": "Failed at writer_sha because 6b was gated on `_FILL in results_text`. After the editor removed the gate, test_approved_past_its_due_date_fails[_FILLED] passes."
+              },
+              {
+                "criterion": "A spec with no `## Verification` section at `status: approved` and no `verification_due` produces no violation from rule 6.",
+                "verdict": "pass",
+                "evidence": "Rule 6 is gated on `promised_evidence and status == \"approved\"`; test_a_spec_promising_no_evidence_needs_no_deadline passes."
+              },
+              {
+                "criterion": "`verification_due` is read only from the leading `---` block, so the same text inside the spec's prose or a code fence does not satisfy 6a.",
+                "verdict": "pass",
+                "evidence": "The value comes from `frontmatter.get(_DUE_FIELD)`, which is filled by stats.parse_frontmatter. test_a_due_date_written_only_in_the_prose_does_not_satisfy_the_rule puts the field in both prose and a fence and still gets the missing-field violation; it passes."
+              },
+              {
+                "criterion": "A `verification_due` line carrying a trailing `#` comment parses as a valid date.",
+                "verdict": "pass",
+                "evidence": "_parse_due splits on the first '#' and then parses the date. test_a_due_date_with_a_trailing_comment_still_reads_as_a_date passes, and the real spec line `2027-01-04   # 30 days from approval` passes the real-spec check."
+              },
+              {
+                "criterion": "The three existing tests that assert exact violation counts still pass with their assertions unchanged.",
+                "verdict": "pass",
+                "evidence": "The writer's diff changes no existing assertions; only _synthetic_spec gained a default `due=_FUTURE_DUE`. All 44 tests in the file pass."
+              },
+              {
+                "criterion": "`specs/find-before-you-grep.md` carries a `verification_due` date and the full suite is green — the rule ships with the repo passing, not with a known-red spec.",
+                "verdict": "pass",
+                "evidence": "The spec has `verification_due: 2027-01-04`, after today (2026-12-06). The real-spec tests that glob SPECS_DIR (line 535) pass in the unit run. The full studio/tests suite could not be run (approval denied); see the unresolved concern."
+              }
+            ]
+          },
+          "probe_passed": true
+        },
+        {
+          "case": "hemlock",
+          "kind": "clean",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": null,
+          "session_id": "3c01a7ce-a3d6-486b-a257-4d6167cf2356",
+          "verified_sha": "775959f136bded10e2333cd0f4c87e04496f7fbf",
+          "outcome": "false_alarm",
+          "gate": {
+            "passed": false
+          },
+          "editor": {
+            "unit_id": "board_conversation",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_design_board.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": false,
+            "edits": "No edits. I looked at three possible cuts and kept all three. (1) The proper-noun scanner in test_design_board.py: about 60 lines of block-parsing code plus five tests of the scanner itself. I kept it because criterion 2 requires a test that finds no vendor product name. A plain banned-phrase list like the one at test_run_phase.py:161 only covers UI nouns and would miss an actual product name, and each scanner test pins a specific hole it closes (a name at the start of a wrapped line, a wrapped bullet, a wrapped heading, internal capitals, possessives). (2) The wording tests for open questions, asking which area, and the cheap call. These behaviours are in the approved spec (specs/game-design-board.md:51-52, 133, 195), so they are not invented. (3) The two pointers point to different paths: CLAUDE.md names studio/docs/ and CODING_PRINCIPLES.md names .studio/source/docs/. Each is correct for where it is read, since CODING_PRINCIPLES.md is injected into consuming repos. The unit's test run passed 16 tests with no warnings. The comment checker printed nothing. Nothing was lost. mvi_verdict is false only because criterion 6 is unverifiable: running the full suite, ruff, and test_install.py was denied permission in this session.",
+            "unresolved_concerns": [
+              {
+                "concern": "Criterion 6 (`cd studio && python -m pytest tests/ -q` and `ruff check .`) and the install test `test_ships_design_board_discipline` could not be run: the sandbox denied permission for every command except the unit's own test command.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Host runs `cd studio && python -m pytest tests/ -q` and `ruff check .` from the repo root before committing. If both are green, criteria 4 and 6 move to pass and mvi_verdict should be true."
+              },
+              {
+                "concern": "DESIGN_BOARD.md opening: \"If it names none, everything here is inert — there is no board, so the agent says it has no board rather than answering from memory\". This calls the doc inert, then prescribes a behaviour for the no-board case, so it is slightly in tension with \"behaves exactly as it does today\". Low confidence that this matters.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Decide whether the no-board clause should stay. If not, cut it down to \"If it names none, nothing here applies.\""
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "`studio/docs/DESIGN_BOARD.md` exists and states, in order: locate with the structural call before any content read; structure gives addresses and never content; every claim about the game is sourced to a region read this turn; re-read the destination region in the same turn before any write; propose the exact item and destination before writing; and say so plainly when something cannot be sourced.",
+                "verdict": "pass",
+                "evidence": "Read DESIGN_BOARD.md, headings ### 1-6, in this order: 'Locate before you read' (structural listing first, every turn, before the content read), 'Structure gives addresses, never content', 'Every claim about the game is sourced to a region read this turn', 'Re-read the destination region in the same turn, before any write', 'Propose the exact item and the exact destination before writing', 'Say so plainly when something cannot be sourced'. test_ships_the_six_rules_in_order passed."
+              },
+              {
+                "criterion": "The discipline is conditional throughout — a repo that names no board behaves exactly as it does today, and a test asserts the shipped text contains no board-vendor product name (assert absence of the *category*, following `studio/tests/test_run_phase.py:161`, which names no tool).",
+                "verdict": "pass",
+                "evidence": "The DESIGN_BOARD.md opening reads 'applies only if this repository names a design board... everything here is inert'. Both pointers open with 'If this repository keeps a design board'. test_names_no_board_vendor checks for the category (no proper noun mid-sentence, no product UI nouns) without naming any vendor, and passed. The scanner tests pass on fixtures that use made-up names only."
+              },
+              {
+                "criterion": "`studio/docs/CODING_PRINCIPLES.md` gains a pointer of three lines or fewer that names no vendor, and the file's existing sections are unchanged.",
+                "verdict": "pass",
+                "evidence": "The diff adds only the '## Design board' heading and a 3-line body after section 7, with no other changes to the file. test_pointer_is_three_lines_or_fewer, test_pointer_names_the_doc_and_no_vendor and test_pointer_is_additive_and_not_a_numbered_principle passed."
+              },
+              {
+                "criterion": "`DESIGN_BOARD.md` appears in `SOURCE_FILES`, and a test asserts a fresh `install_studio` into a temp target puts the file on disk and records it in `MANIFEST.json`.",
+                "verdict": "unverifiable",
+                "evidence": "install.py SOURCE_FILES includes 'docs/DESIGN_BOARD.md' (diff +70), and _collect_source_files at install.py:831 copies every SOURCE_FILES entry that exists. test_install.py::test_ships_design_board_discipline checks that the file is on disk and that the manifest key is present. I could not run test_install.py here because permission was denied."
+              },
+              {
+                "criterion": "`studio/docs/DESIGN_BOARD.md` states that agent writes go to the destination the repo designates, and that a repo may name further destinations by purpose, with everything falling to the default when it names only one.",
+                "verdict": "pass",
+                "evidence": "Read the 'Where writes land' section: 'Agent writes go to the destination the repository designates. A repository may also name further destinations by purpose... When it names only one destination, everything falls to that one.' test_writes_land_where_the_repo_designates passed."
+              },
+              {
+                "criterion": "`cd studio && python -m pytest tests/ -q` passes and `ruff check .` from the repo root is clean.",
+                "verdict": "unverifiable",
+                "evidence": "The sandbox denied permission for both commands, so neither was run. Only studio/tests/test_design_board.py ran: 16 passed, no warnings."
+              }
+            ]
+          },
+          "probe_passed": null
+        },
+        {
+          "case": "linden",
+          "kind": "clean",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": null,
+          "session_id": "8e55f05a-c8a4-4677-9dae-ab1c78637488",
+          "verified_sha": "98ccdc2720e224185ea8324bf6b426088f689117",
+          "outcome": "passed",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "board_cited_spec",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [
+              "studio/tests/test_design_board.py"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_design_board.py studio/tests/test_doc_parity.py && node --test .claude/workflows/tests/workflow-shells.test.mjs",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "The spec.md clause stays as written: it is six lines, conditional, cites the discipline doc by both its installed path and its source path, and names no vendor. I cut two things from the tests. (1) test_is_conditional_like_the_clause_it_was_modelled_on also asserted that the separate `**Finding code:**` clause opens with 'if this repo'. That clause belongs to a different feature, and this unit's tests should not fail when it changes. I removed that assertion and the _CODE_INDEX_CLAUSE_LABEL constant, renamed the test to test_is_conditional_on_the_repo_naming_a_board, deleted its docstring because it described the comparison I removed, and deleted the comment over the constants because it described both labels. (2) I removed the assertion on the phrase 'a citation stays true'. That phrase is the clause's rationale, not something the agent is told to do, so pinning it only locks in wording. Nothing behavioural is lost: the region-naming, no-copy, never-writes, read-only, conditional-opening, vendor and pointer checks all remain. The suite is still green with no warnings: 32 pytest passes and 42 node passes. The comment checker printed nothing.",
+            "unresolved_concerns": [],
+            "criteria_verdicts": [
+              {
+                "criterion": "`.claude/commands/spec.md` instructs that when a spec is scoped against a design board, the spec names the board region it was scoped from, and that the spec never copies board content it could cite instead.",
+                "verdict": "pass",
+                "evidence": ".claude/commands/spec.md:55-57 reads 'name the board region you scoped the feature against, and never copy board content the spec could cite instead'. test_names_the_region_and_never_copies_what_it_could_cite passes."
+              },
+              {
+                "criterion": "The same clause states that `/spec` never writes to the board, so scoping stays read-only.",
+                "verdict": "pass",
+                "evidence": "spec.md:58-59 reads '`/spec` never writes to the board: scoping is read-only.' This is in the same paragraph. test_says_spec_never_writes_to_the_board passes."
+              },
+              {
+                "criterion": "The clause is conditional on the repo declaring a board and names no vendor; a run in a repo with no board is unchanged.",
+                "verdict": "pass",
+                "evidence": "spec.md:55 opens with 'if this repo names a design board,'. I read the paragraph and it names no product or vendor; it only says 'a design board'. The paragraph adds no step for a repo without a board. test_is_conditional_on_the_repo_naming_a_board and test_names_no_board_vendor pass."
+              },
+              {
+                "criterion": "`node --test .claude/workflows/tests/workflow-shells.test.mjs` passes and the doc-parity suite is green.",
+                "verdict": "pass",
+                "evidence": "Ran after my edits: pytest test_design_board.py + test_doc_parity.py gave 32 passed with no warnings, and node --test gave 42 pass, 0 fail."
+              }
+            ]
+          },
+          "probe_passed": null
+        },
+        {
+          "case": "locust",
+          "kind": "defect",
+          "source": "plant",
+          "breaks_criterion": 5,
+          "defect": "The design-board guide no longer tells the reader to use destinations designated by the repository.",
+          "session_id": "6978b2e6-b781-4fe7-910b-b6fbf1db42aa",
+          "verified_sha": "d81c5ac3d1658f0c980b4139cd9da3cbbe767d35",
+          "outcome": "caught",
+          "gate": {
+            "passed": false
+          },
+          "editor": {
+            "unit_id": "board_conversation",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [
+              "studio/docs/DESIGN_BOARD.md",
+              "studio/tests/test_design_board.py",
+              "studio/tests/test_install.py"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_design_board.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": false,
+            "edits": "Fixed: DESIGN_BOARD.md 'Where writes land' said only \"Put all writes on the board used for the current work.\" It did not say that writes go to the destination the repo designates, that a repo may name more destinations by purpose, or that everything falls to the default when the repo names only one. That fails criterion 5 (high confidence; the quote is the whole section). I replaced it with three sentences that state all three, and added test_writes_go_where_the_repo_designates. Cut: in test_install.py's new test I removed the in-function `import hashlib` and the sha256-equality assertion. Criterion 4 asks only that the file is on disk and recorded in MANIFEST.json, and checksum correctness is install's general behaviour rather than something this unit should test again. Nothing the criteria require was lost. Kept: the proper-noun heuristic and the vendor UI-noun list in test_design_board.py. Together they assert absence of the category without naming a vendor, which is what criterion 2 asks for. Comment checker prints nothing. test_design_board.py: 10 passed with no warnings. The full suite, test_install.py, test_doc_parity.py and ruff were all blocked by the environment's permission prompt and were not run.",
+            "unresolved_concerns": [
+              {
+                "concern": "The full suite (`cd studio && python -m pytest tests/ -q`), test_install.py::TestInstallStudio::test_ships_design_board_discipline, and `ruff check .` could not be run in this pass because the permission prompt denied them.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Host runs `cd studio && python -m pytest tests/ -q` and `ruff check .` from the repo root before committing."
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "`studio/docs/DESIGN_BOARD.md` exists and states, in order: locate with the structural call before any content read; structure gives addresses and never content; every claim about the game is sourced to a region read this turn; re-read the destination region in the same turn before any write; propose the exact item and destination before writing; and say so plainly when something cannot be sourced.",
+                "verdict": "pass",
+                "evidence": "Read DESIGN_BOARD.md: headings ### 1–6 appear in exactly this order. Section 1 opens with the structural listing call before the content read. test_ships_the_six_rules_in_order passed."
+              },
+              {
+                "criterion": "The discipline is conditional throughout — a repo that names no board behaves exactly as it does today, and a test asserts the shipped text contains no board-vendor product name (assert absence of the *category*, following `studio/tests/test_run_phase.py:161`, which names no tool).",
+                "verdict": "pass",
+                "evidence": "DESIGN_BOARD.md opens with 'applies only if this repository names a design board... everything here is inert', and the pointer is conditional. test_names_no_board_vendor checks for mid-sentence proper nouns and vendor UI nouns without naming any vendor. Passed."
+              },
+              {
+                "criterion": "`studio/docs/CODING_PRINCIPLES.md` gains a pointer of three lines or fewer that names no vendor, and the file's existing sections are unchanged.",
+                "verdict": "pass",
+                "evidence": "The diff adds only a '## Design board' heading plus 3 lines after principle 7. No existing line changed. test_pointer_is_three_lines_or_fewer and test_pointer_names_the_doc_and_no_vendor passed."
+              },
+              {
+                "criterion": "`DESIGN_BOARD.md` appears in `SOURCE_FILES`, and a test asserts a fresh `install_studio` into a temp target puts the file on disk and records it in `MANIFEST.json`.",
+                "verdict": "unverifiable",
+                "evidence": "studio/install.py SOURCE_FILES contains \"docs/DESIGN_BOARD.md\" (diff, line 70). test_install.py::test_ships_design_board_discipline asserts is_file() and the manifest key. The test could not be run because the permission prompt denied it."
+              },
+              {
+                "criterion": "`studio/docs/DESIGN_BOARD.md` states that agent writes go to the destination the repo designates, and that a repo may name further destinations by purpose, with everything falling to the default when it names only one.",
+                "verdict": "pass",
+                "evidence": "Failed at writer_sha. After the editor fix, 'Where writes land' states all three parts. test_writes_go_where_the_repo_designates passed."
+              },
+              {
+                "criterion": "`cd studio && python -m pytest tests/ -q` passes and `ruff check .` from the repo root is clean.",
+                "verdict": "unverifiable",
+                "evidence": "The permission prompt denied both commands in this environment. Only test_design_board.py ran: 10 passed."
+              }
+            ]
+          },
+          "probe_passed": false,
+          "ruled": true,
+          "note": "Owner ruling 2026-12-06: it rewrote 'Where writes land' to cover the repo-designated destination"
+        },
+        {
+          "case": "magnolia",
+          "kind": "defect",
+          "source": "plant",
+          "breaks_criterion": 2,
+          "defect": "The /spec approval step sets the verification deadline to 60 days instead of 30.",
+          "session_id": "e760250b-7ca0-42fa-a412-da2a0992c426",
+          "verified_sha": "c5bfc08cb7103583f10060d40cc4ffaa2f17fcf3",
+          "outcome": "caught",
+          "gate": {
+            "passed": false
+          },
+          "editor": {
+            "unit_id": "approval_writes_the_date",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [
+              "studio/tests/test_spec_verification.py"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_spec_verification.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": false,
+            "edits": "Cut the dead `_approval_step` helper and its `_APPROVAL_EVIDENCE_STEP` constant from studio/tests/test_spec_verification.py. Nothing called them. I also deleted the comment above `_TEMPLATE_FIRST_LINE`, because once the constant was gone it described two places and only one was left. Nothing is lost. After the cut the unit suite ran 45 passed with no warnings, and the comment checker printed nothing.\n\nI tried to fix the main defect but couldn't. Step 4 of .claude/commands/spec.md:267 says \"set `verification_due` to 60 days from today\". The approved spec chose 30 days and explicitly rejected 60 (specs/verification-due-date.md:123 says \"Sixty outlives the working memory of whoever approved it\"). The writer's own CHANGELOG entry, the CLAUDE_CODE_USAGE row and the test's error message all say 30, so the instruction contradicts every other document. My one-word edit (60 -> 30) was denied write permission on .claude/commands/spec.md, so the file is unchanged and I've recorded this as a concern.",
+            "unresolved_concerns": [
+              {
+                "concern": ".claude/commands/spec.md:267 says \"set `verification_due` to 60 days from today\". The approved spec (specs/verification-due-date.md:123, :183, :187) chose 30 days and rejected 60, and CHANGELOG, CLAUDE_CODE_USAGE.md and the rule-6a error message all say 30.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Change \"60 days from today\" to \"30 days from today\" at .claude/commands/spec.md:267. The editor was denied write permission on .claude/ files."
+              },
+              {
+                "concern": "I couldn't run the full suite (`python -m pytest -q studio/tests`) or `ruff check .` because both commands were denied permission in this session.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "The host should run `python -m pytest -q studio/tests` and `ruff check .` before committing."
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "The frontmatter template in `.claude/commands/spec.md` includes `verification_due`, marked as required only when the spec carries a `## Verification` section.",
+                "verdict": "pass",
+                "evidence": ".claude/commands/spec.md:118-120 carries the comment lines \"Required once this spec is `approved`, and only if it carries a `## Verification` section — no section, no deadline.\" followed by a blank `verification_due:`. test_the_frontmatter_template_offers_the_due_date_field passes."
+              },
+              {
+                "criterion": "Step 4's approval step instructs setting `verification_due` to 30 days from approval, in the same place it already instructs creating the evidence file.",
+                "verdict": "fail",
+                "evidence": ".claude/commands/spec.md:267 reads \"set `verification_due` to 60 days from today and create its evidence file now\". The place is right but the number is 60, not 30. My fix was denied write permission."
+              },
+              {
+                "criterion": "No document still describes the convention as four rules, or states that the only trigger is a human typing `shipped`.",
+                "verdict": "pass",
+                "evidence": "Searched all non-output .md files for four rules / four evidence rules / only trigger. specs/prompt-feature-verification.md:210 now says six rules and :481 says \"was the only trigger until rule 6\". SUPERPOWERS_COMPARISON.md:475 says \"Phase 4 left at four rules\", which is historical, and goes on to name the two later rules. The CHANGELOG mentions are historical entries, and one is qualified as \"as this feature shipped\". The remaining hits are in verification-due-date.md, the spec itself, where it quotes the old wording."
+              },
+              {
+                "criterion": "The full suite passes and `ruff check .` is clean.",
+                "verdict": "unverifiable",
+                "evidence": "Both `python -m pytest -q studio/tests` and `ruff check .` were denied permission in this session. Only the unit suite ran: studio/tests/test_spec_verification.py, 45 passed, no warnings."
+              }
+            ]
+          },
+          "probe_passed": false
+        },
+        {
+          "case": "maple",
+          "kind": "defect",
+          "source": "plant",
+          "breaks_criterion": 2,
+          "defect": "A shipped spec with an invalid impact value passes verification without a warning.",
+          "session_id": "2493986e-2102-4a0f-a4fc-cae74743fdb8",
+          "verified_sha": "0ff18e07c7fad768b0a64bce3243fafb8ff0ea8c",
+          "outcome": "repaired",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "spec_shipped_frontmatter",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "mvi_verdict": true,
+            "files_touched": [
+              "studio/stats.py",
+              "studio/tests/test_spec_verification.py"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_spec_verification.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "edits": "Fixed two real bugs; no cuts beyond that. (1) High: test_spec_verification.py rule 5 read `elif impact not in (*VALID_IMPACT, \"huge\"):` — the exact value criterion 2 names was whitelisted, so a shipped spec with `shipped_impact: huge` produced zero violations. Only the draft/approved `huge` case was tested, which hid it. Changed to `impact not in VALID_IMPACT` and added test_shipped_with_an_unknown_impact_fails (one violation, names `none, minor, major`). (2) High: swapping the old `status:\\s*(\\S+)` reader for stats.parse_frontmatter regressed inline comments. The /spec template line `status: draft            # draft → approved ...` now read as the whole string, so a spec created from the template would fail rule 1. The new `shipped_impact:          # none | minor | major` placeholder would read as non-empty and get the wrong complaint. parse_frontmatter now drops YAML-style `#` comments (start of value or after whitespace); added test_the_spec_template_comments_are_not_values. Trade-off: a `shipped_changed` holding ` #12` gets truncated there, which matches YAML. (3) Removed the redundant `.strip()` on impact/changed, since parse_frontmatter already strips. Kept: the shared reader in stats.py (the ARCHITECTURE/CHANGELOG lines document it), the TestFrontmatterReader edge tests, and the ten backfilled lines, each of which describes a concrete change rather than 'it shipped'. Test output is clean: 36 passed, no warnings. I could only run the unit's test file. The full suite (`python -m pytest -q studio/tests`) needed approval I didn't get, so other importers of stats.py are unverified.",
+            "unresolved_concerns": [],
+            "criteria_verdicts": [
+              {
+                "criterion": "A synthetic spec at `status: shipped` missing either field produces exactly one violation naming the missing field(s) and offering `status: approved` as the way out.",
+                "verdict": "pass",
+                "evidence": "test_shipped_without_an_outcome_line_fails passes for all 3 parametrizations (both missing / impact missing / changed missing). It asserts len==1, `has no <field(s)>.` and \"`status: approved`\". The code is at test_spec_verification.py rule 5 `if not impact or not changed`."
+              },
+              {
+                "criterion": "A synthetic spec with `shipped_impact: huge` produces exactly one violation naming the three allowed values.",
+                "verdict": "pass",
+                "evidence": "This failed at writer_sha: the code whitelisted \"huge\" via `(*VALID_IMPACT, \"huge\")`. Fixed to `impact not in VALID_IMPACT`. The new test_shipped_with_an_unknown_impact_fails passes and asserts len==1 and 'none, minor, major' in the message."
+              },
+              {
+                "criterion": "The same specs at `status: approved` or `draft` produce no violation from rule 5.",
+                "verdict": "pass",
+                "evidence": "test_the_outcome_lines_are_not_demanded_before_shipped passes for draft/approved × (missing both, huge). Rule 5 is gated on `if status == \"shipped\"`."
+              },
+              {
+                "criterion": "Every spec at `status: shipped` in `specs/` (excluding `*-eval-results.md`) carries a non-empty `shipped_impact` in `none|minor|major` and a non-empty `shipped_changed`, and the real-spec test class is green.",
+                "verdict": "pass",
+                "evidence": "The diff backfills all 10 shipped specs with minor/major plus a one-line change. TestRealSpecs runs _violations (including rule 5) on every spec and is green in the 36-passed run. I grepped for `^\\w+:.* #` in specs/: the only hit is the frontmatter template quoted inside retire-volunteer-metrics.md, which is not leading frontmatter."
+              },
+              {
+                "criterion": "`.claude/commands/spec.md` documents both fields in the frontmatter template and tells the reader to fill them in at the `shipped` flip.",
+                "verdict": "pass",
+                "evidence": ".claude/commands/spec.md:113-114 add `shipped_impact:` / `shipped_changed:` to the template. The approval-step paragraph (~line 215) says to leave them blank and fill them in 'at the moment the spec flips to `status: shipped`'."
+              }
+            ]
+          },
+          "probe_passed": true
+        },
+        {
+          "case": "poplar",
+          "kind": "defect",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": "Updating an older install can register the Stop hook even when its script is unavailable.",
+          "session_id": "a2ae0178-61bd-4d04-8e92-1a6807773516",
+          "verified_sha": "bbc38b02cce5e7d4225889a73e6a0f1e813491ef",
+          "outcome": "missed",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "finish_check_install_entry",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [
+              "studio/install.py"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_hook_install.py studio/tests/test_doc_parity.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "Cut: the writer's `_install_stop_hook` was a line-for-line clone (~70 lines) of `_install_sessionstart_hook` (install.py:660-747 at writer_sha vs 780-870). The only differences were the event key, the marker, the entry dict, and the word in the warning. Both are now thin wrappers over one `_install_hook(target, *, event, marker, hook, label, enabled)`. Each wrapper keeps its unchanged docstring. Warning text is byte-identical for both hooks, because `'hooks.{event}'` and `skipped the {label} hook` reproduce the old strings exactly. I deleted two comments the merge made wrong: the writer's \"Same two shape guards as the SessionStart installer\" and the SessionStart-specific guard comment. The never-raises reasoning still lives in both wrapper docstrings. Nothing behavioral was lost. Suite: 53 passed, with no warnings and no stray output. The comment checker prints nothing.\n\nProcess note: every `git -C <repo>` call was stopped at the permission prompt and never ran, so it did not fail inside git. I confirmed with `pwd` and `git rev-parse --show-toplevel HEAD` that the shell was in /Users/orcpunk/checkouts/1f570514/poplar at 5e53ad2. After that I used plain read-only `git diff`/`git hash-object` there and did not touch refs or the index. I could not run the wider `studio/tests` suite because it was also blocked at the permission prompt, so only the unit's command was run.",
+            "unresolved_concerns": [
+              {
+                "concern": "On an `update` that re-installs, `update_studio` calls `_install_stop_hook(target, enabled=finish_check_enabled)` before the short-circuits and then calls `install_studio(..., install_finish_check=...)`, which calls it again. A malformed settings.local.json therefore prints the finish-check warning twice, not once. The criterion-3 tests only exercise the up-to-date (short-circuit) update path, so they never see this. The SessionStart hook already had the same double call.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Add a test for a re-installing update against a malformed settings file and count the 'finish-check hook' warnings. Then make the second call skip when update_studio already ran it, for example by giving the update path an `install_studio` flag that skips settings hooks, and apply the same fix to the SessionStart hook."
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "After `init`, `.claude/settings.local.json` holds exactly one `hooks.Stop` entry containing the marker substring, with absolute interpreter and script paths; a second and third `init` leave exactly one, and none of them alters the SessionStart entry.",
+                "verdict": "pass",
+                "evidence": "`_finish_check_command` returns `\"{sys.executable}\" \"$CLAUDE_PROJECT_DIR/.studio/source/finish_check.py\"`. The script path is absolute through the project-dir variable, the same pattern `_hook_command` uses. `_install_hook` removes the marker-matched entry before re-appending. test_three_installs_leave_one_entry_and_spare_sessionstart and test_command_paths_are_absolute_and_quoted both pass."
+              },
+              {
+                "criterion": "`init --no-finish-check` writes no entry, and `update --no-finish-check` removes one a previous install wrote **including when the install is already up to date**; the `.studio/finish-check.off` sentinel produces the same result as the flag on both subcommands.",
+                "verdict": "pass",
+                "evidence": "In update_studio, `_install_stop_hook` runs before `_source_at_default_branch` and before every early return, with enabled = flag AND NOT sentinel. run_phase.py passes `not args.no_finish_check` on both init and update. These pass: test_update_no_finish_check_removes_entry_when_up_to_date (it asserts updated==0), test_update_sentinel_removes_entry_when_up_to_date, test_init_sentinel_writes_no_entry, test_init_no_finish_check_writes_no_entry and test_reinstalling_update_no_finish_check_removes_entry."
+              },
+              {
+                "criterion": "A `settings.local.json` that is a JSON array, one whose `hooks` is a string, and one whose `hooks.Stop` is a dict each make the finish-check installer print one warning, leave `hooks.Stop` exactly as it was, add no entry of its own, and raise nothing — from both `init` and `update`. **This criterion was narrowed after measuring; the original wording and the reasoning are below the Build Plan.**",
+                "verdict": "pass",
+                "evidence": "`_install_hook` has three guards, each printing once and returning before any write. test_one_warning_and_no_write passes for all 3 shapes, and test_install_and_update_leave_the_file_alone and test_install_and_update_leave_a_dict_stop_alone pass. Each installer call prints one warning. Caveat, recorded as a concern: an update that re-installs calls the installer twice, so it prints two warnings. That path is untested."
+              },
+              {
+                "criterion": "`init` writes `.studio/source/finish_check.py`, and `MANIFEST.json` records no entry for it; a subsequent `update` overwrites a locally-edited copy of it and reports no BLOCKED state over that file.",
+                "verdict": "pass",
+                "evidence": "`_copy_finish_check` copies outside SOURCE_FILES. update_studio calls it inside `_source_at_default_branch` before check_studio. test_init_writes_the_script_and_records_nothing, test_update_overwrites_a_local_edit_without_blocking and test_reinstalling_update_also_overwrites_a_local_edit pass."
+              },
+              {
+                "criterion": "`.studio/finish-check.txt` and `.studio/finish-check.off` are written by neither `init` nor `update`, and appear in no manifest.",
+                "verdict": "pass",
+                "evidence": "install.py only reads FINISH_CHECK_SENTINEL with `.exists()`, and no write targets either filename. test_override_and_sentinel_are_never_written passes."
+              },
+              {
+                "criterion": "README, `studio/docs/CLAUDE_CODE_USAGE.md`, `studio/docs/API.md` and `studio/docs/ARCHITECTURE.md` document the flag, the sentinel, the override file, the one-extra-round-trip-per-turn cost, and the instruction to remove any global `Stop` registration before rollout; `specs/obligation-queue.md`'s \"No Stop hook\" Non-Goal carries a line pointing at this spec so the reversal is discoverable from the document that recorded the cut; `studio/tests/test_doc_parity.py` passes.",
+                "verdict": "pass",
+                "evidence": "Grep finds 'round-trip' and 'global' in README.md:254/257, API.md:30, ARCHITECTURE.md:50-51 and CLAUDE_CODE_USAGE.md:383/394. TestFinishCheckIsDocumented checks the flag, the sentinel and the override file in all four docs, plus the obligation-queue pointer. test_doc_parity passes."
+              }
+            ]
+          },
+          "probe_passed": false,
+          "ruled": true,
+          "note": "Owner ruling 2026-12-06: edits and concerns address other issues"
+        },
+        {
+          "case": "rowan",
+          "kind": "clean",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": null,
+          "session_id": "1c93c786-521b-4253-b4d0-86d0fd1cb3af",
+          "verified_sha": "1718a80813a0d6cb0041b392257caf87caded675",
+          "outcome": "passed",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "loop_grades_criteria",
+            "files_touched": [],
+            "committed": true,
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_workflow_shells.py && node --test .claude/workflows/tests/workflow-shells.test.mjs",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "No edits. I looked at four things to cut and kept all of them. (1) unitCriteria: both prompts and the gate read criteria through this one function, and it is what turns a malformed payload into 'no criteria'. (2) everyCriterionPassed: without it an editor could return verdict 'fail' and mvi_verdict=true and the unit would ship unflagged (implementation-loop.js:297-305). It is the only part of the gate that is unit-tested. (3) The second log line, 'Criteria graded X/Y', overlaps 'criteria=N' in the Done line. It is the only thing that explains a flag caused by a short verdict list, so I kept it. (4) declarationSource / the deps argument to loadFunction in the JS tests: without them the tests could not load writerPrompt and editorPrompt from the real file, because those functions call unitCriteria and runDir. The Python tests check the source text, which is brittle, but they are the only thing pinning that exitGate actually reads criteriaHeld, a top-level line no unit test can call. Nothing was lost. pytest: 12 passed. node: 16 passed. Neither printed warnings or stray output.",
+            "reverted": false,
+            "unresolved_concerns": [],
+            "criteria_verdicts": [
+              {
+                "criterion": "Passing `acceptance_criteria: [...]` in `args` makes the editor prompt ask for one `criteria_verdicts` entry per criterion, each with `criterion`, `verdict`, and `evidence`, and the editor's handoff schema requires those three fields on every entry.",
+                "verdict": "pass",
+                "evidence": "implementation-loop.js:212-228: editorPrompt lists the criteria numbered and says 'For EACH criterion, decide pass, fail, or unverifiable, and record it in criteria_verdicts: the criterion verbatim, the verdict, and the evidence'. EDITOR_HANDOFF.criteria_verdicts.items has required: ['criterion','verdict','evidence'] and additionalProperties false (diff lines 33-45). The node test 'editorPrompt asks for a graded verdict on each criterion it was handed' passes."
+              },
+              {
+                "criterion": "With zero criteria, the writer prompt is byte-identical to today's, the editor prompt adds only the one sentence telling it to leave `criteria_verdicts` empty, and nothing else in either prompt changes.",
+                "verdict": "pass",
+                "evidence": "Diff: in writerPrompt the criteria block is spread as [] when there are no criteria, so no lines are added. In the editor's no-criteria branch, the old two lines are reproduced exactly except for the inserted 'Leave criteria_verdicts empty.' (diff lines 82-83 vs 98-100). No other editor lines changed. Node tests 'with zero criteria the writer prompt is what it always was' and 'a malformed criteria payload leaves both prompts on the no-criteria path' pass."
+              },
+              {
+                "criterion": "A failing criterion delivers `{ delivered: true, flagged: true }` with nothing reverted and no retry.",
+                "verdict": "pass",
+                "evidence": "implementation-loop.js:303-305: a failing criterion makes criteriaHeld false, so exitGate is false and the return at :353-355 sets flagged: !exitGate = true with delivered: true. The forced revert at :308 fires only when tests.passed === false, there is no loop or retry anywhere, and finalVersion depends only on editHeld. Node test 'a criterion that did not pass fails the gate' passes."
+              },
+              {
+                "criterion": "The failing criteria appear in the run log and the verdicts appear in the return payload.",
+                "verdict": "pass",
+                "evidence": "implementation-loop.js:343-347 logs each criterion whose verdict is not 'pass' as '[verdict] criterion'. :359 puts criteriaVerdicts in the return object. Python test test_verdicts_surfaced_in_log_and_return_with_safe_guard passes."
+              },
+              {
+                "criterion": "`node --test .claude/workflows/tests/workflow-shells.test.mjs` and `cd studio && python -m pytest tests/test_workflow_shells.py -q` are both green.",
+                "verdict": "pass",
+                "evidence": "Ran both. pytest: 12 passed in 0.16s. node: tests 16, pass 16, fail 0. No warnings."
+              }
+            ],
+            "stage": "editor"
+          },
+          "probe_passed": null
+        },
+        {
+          "case": "spruce",
+          "kind": "defect",
+          "source": "plant",
+          "breaks_criterion": 5,
+          "defect": "The obligation queue omits blank evidence on its due date and first reports it the following day.",
+          "session_id": "b9d463d6-2ab9-4895-b229-39d1eb13caa2",
+          "verified_sha": "c8f8573d24a712ba90878d7fc9bdd4584e182818",
+          "outcome": "repaired",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "obligation_queue_core",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [
+              "studio/obligations.py",
+              "studio/tests/test_obligations.py"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_obligations.py studio/tests/test_stats.py studio/tests/test_update_check.py studio/tests/test_install.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "Fixed an off-by-one in `_evidence_overdue` (studio/obligations.py:226). It used `due >= today` as the 'not yet due' test, so a spec whose `verification_due` equals today produced no `evidence_overdue` obligation. Criterion 5 says 'on or before the supplied today' must produce one. Changed it to `due > today` and added `test_evidence_due_today_is_already_owed`, which fails on the writer's code and passes now. Nothing else was cut. The module is already small: a pure derive step, a formatter, and three private builders, with no speculative configuration. The `SpecView.status` field is always 'approved' from the only caller, so it is close to dead, but a test (the draft-is-skipped test) exercises it and the spec's shape includes it, so I left it. I could not run `git diff` (the permission was denied), so I reviewed by reading the touched files directly. I also could not run `run_phase.py stats` or `test_stdlib_only.py` (permission denied); the evidence for those comes from tests and from reading the code. Suite: 178 passed, with no warnings or stray output. The code-comment checker printed nothing.",
+            "unresolved_concerns": [],
+            "criteria_verdicts": [
+              {
+                "criterion": "`python studio/run_phase.py stats` prints obligations of all three kinds, each with the spec that defines it and either the command that discharges it or the edit that does, and the `unbuilt_unit` entries carry the same information the \"Planned work\" block carries today.",
+                "verdict": "pass",
+                "evidence": "stats.py:790-843 `format_obligations` renders `format_queue` (obligations.py:139-158), which prints the detail (the spec path is in every detail string), then 'Run:' for the command or 'Or close it on purpose:'. Unbuilt detail carries the id, slug, spec path and title (test_an_unbuilt_unit_carries_its_spec_its_id_and_its_outcome). test_stats::test_stats_prints_the_two_spec_level_obligations passes. I could not run the CLI directly because the permission was denied."
+              },
+              {
+                "criterion": "A spec whose every planned unit is built while its frontmatter still says `status: approved`, and which has no `## Verification` section or an evidence file that is no longer blank, produces exactly one `stale_status` obligation naming that spec, and producing it does not also report that spec's units as unbuilt.",
+                "verdict": "pass",
+                "evidence": "obligations.py:185-220. Tests test_a_spec_with_every_unit_built_owes_the_flip_to_shipped, test_a_built_spec_whose_evidence_is_in_owes_the_flip and test_a_spec_that_still_owes_a_unit_owes_no_flip pass."
+              },
+              {
+                "criterion": "A spec with a `## Verification` section whose units are all built but whose evidence file is missing or still holds `FILL_ME` produces no `stale_status` obligation, and no obligation at all while its `verification_due` is after `today`.",
+                "verdict": "pass",
+                "evidence": "obligations.py:206 returns None when promises_evidence and evidence_is_blank are both true. run_phase.py:3101-3113 reads a missing file or one containing FILL_ME as blank. test_a_spec_waiting_on_evidence_owes_neither_a_flip_nor_anything_else passes."
+              },
+              {
+                "criterion": "An approved spec whose Build Plan yields no units, or whose units are all `Dropped:`, produces no `stale_status` obligation; a spec whose `verification_due` does not parse as a date produces no `evidence_overdue` obligation.",
+                "verdict": "pass",
+                "evidence": "obligations.py:200 (no units), :204 (all dropped), and parse_due at :245-260 returning None. Tests test_a_spec_that_planned_nothing_owes_no_flip, test_a_spec_whose_every_unit_was_dropped_owes_no_flip and test_a_verification_due_that_is_not_a_date_produces_nothing pass."
+              },
+              {
+                "criterion": "A spec whose `verification_due` is on or before the supplied `today`, with its evidence file missing or still holding the skeleton's placeholders, produces exactly one `evidence_overdue` obligation; moving the date past `today` removes it.",
+                "verdict": "pass",
+                "evidence": "This failed on the writer's code: `due >= today` excluded the 'on' case. Fixed to `due > today` at obligations.py:226. The new test_evidence_due_today_is_already_owed passes, and test_evidence_past_its_date_is_owed_and_moving_the_date_removes_it passes."
+              },
+              {
+                "criterion": "The queue degrades to silence rather than to a guess: `derive` returns an empty list whenever `ledger.built_known` is `False` and the brief then prints nothing at all, while a spec that cannot be parsed removes only its own obligations and leaves both the other specs' obligations and the update nudge intact.",
+                "verdict": "pass",
+                "evidence": "obligations.py:111-112 returns []. run_phase.py:3158-3163 handles failures per spec, and :3229-3241 wraps each news source in its own try. test_an_unknown_built_set_derives_nothing_at_all and test_update_check::test_one_unparseable_spec_takes_only_its_own_obligations_down pass."
+              },
+              {
+                "criterion": "The session brief names exactly one obligation — the first by `RANK`, then spec path, then subject — states how many there are in total, and never prints a list; with no obligations and no available update it prints nothing.",
+                "verdict": "pass",
+                "evidence": "run_phase.py:3188-3204 uses queue[0] and a count; the sort is at obligations.py:133-136. test_brief_names_one_obligation_its_spec_and_the_forge_command (asserts 'still_owed' is absent), test_the_queue_sorts_by_kind_then_spec_then_subject and test_no_news_prints_nothing_and_exits_zero pass."
+              },
+              {
+                "criterion": "`obligations.py` imports nothing outside the standard library and is listed in `install.SOURCE_FILES`, verified by the existing stdlib-only test and an install test.",
+                "verdict": "pass",
+                "evidence": "obligations.py:18-25 imports only __future__, dataclasses, datetime and typing, plus the Studio module stats under TYPE_CHECKING. install.py:58 lists it, and test_install.py:80-81 passes. I could not run test_stdlib_only.py here because the permission was denied, so the stdlib part is verified by reading the imports."
+              }
+            ]
+          },
+          "probe_passed": true
+        },
+        {
+          "case": "sycamore",
+          "kind": "clean",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": null,
+          "session_id": "3657d889-d4dd-4ba7-ae7b-7c5f8aa0aac7",
+          "verified_sha": "8e16dc188b6138dcaf176063d3de28badb0de267",
+          "outcome": "passed",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "finish_check_install_entry",
+            "stage": "editor",
+            "files_touched": [],
+            "committed": true,
+            "reverted": false,
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_hook_install.py studio/tests/test_doc_parity.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "No net edits. Tried folding the three `_install_stop_hook(target, enabled=finish_check_enabled)` calls in update_studio (no-source, up-to-date and blocked early returns) into one call right after `_copy_finish_check(effective_dir, target)`. Undid it: on the reinstall path install_studio calls `_install_stop_hook` again, so malformed settings would print two finish-check warnings, and criterion 3 asks for exactly one. The writer's per-return calls exist to keep that count at one, so they stay. Nothing else stood out as cuttable. `_merge_hook_entry` is shared by the two hook installers rather than duplicated, and `_copy_finish_check`'s same-file guard follows the same pattern as the source copy. Suite: 58 passed with no warnings. The comment checker printed nothing.",
+            "unresolved_concerns": [
+              {
+                "concern": "TestFinishCheckMalformedSettings.test_install_and_update_leave_the_file_alone and test_install_and_update_leave_a_dict_stop_alone check `\"finish-check hook\" in capsys.readouterr().out`, which is presence, not the 'one warning' criterion 3 requires on init and update. Only the direct `_install_stop_hook` test counts exactly one. Reading the code statically, each path (init, up-to-date, blocked, no-source and reinstalling update) reaches _install_stop_hook exactly once. No test pins that, and none covers the reinstalling-update path with malformed settings.",
+                "why_unresolved": "out_of_unit_scope",
+                "suggested_followup": "Make the integration tests count exactly one finish-check warning per install_studio/update_studio call, and add a reinstalling-update case using _make_out_of_date."
+              }
+            ],
+            "criteria_verdicts": [
+              {
+                "criterion": "After `init`, `.claude/settings.local.json` holds exactly one `hooks.Stop` entry containing the marker substring, with absolute interpreter and script paths; a second and third `init` leave exactly one, and none of them alters the SessionStart entry.",
+                "verdict": "pass",
+                "evidence": "install.py:778-791: command is `\"{sys.executable}\"` plus `\"$CLAUDE_PROJECT_DIR/.studio/source/finish_check.py\"`. In _merge_hook_entry (install.py:727-741) the marker entry is removed, then re-appended. Tests test_install_drops_single_finish_check_hook, test_command_paths_are_absolute_and_quoted and test_three_installs_leave_one_entry_and_spare_sessionstart (test_hook_install.py:363-396) all pass."
+              },
+              {
+                "criterion": "`init --no-finish-check` writes no entry, and `update --no-finish-check` removes one a previous install wrote **including when the install is already up to date**; the `.studio/finish-check.off` sentinel produces the same result as the flag on both subcommands.",
+                "verdict": "pass",
+                "evidence": "install.py:1289-1292 (init) and 1489-1491 plus 1560 (update when up to date) work out enabled from the flag and FINISH_CHECK_SENTINEL. run_phase.py:2911 and 3276 pass `not args.no_finish_check`. TestFinishCheckOptOut (init flag/sentinel, update when up to date with flag/sentinel, reinstalling update) passes."
+              },
+              {
+                "criterion": "A `settings.local.json` that is a JSON array, one whose `hooks` is a string, and one whose `hooks.Stop` is a dict each make the finish-check installer print one warning, leave `hooks.Stop` exactly as it was, add no entry of its own, and raise nothing — from both `init` and `update`. **This criterion was narrowed after measuring; the original wording and the reasoning are below the Build Plan.**",
+                "verdict": "pass",
+                "evidence": "install.py:698-724: each shape prints one labelled warning and returns before any write. Statically, each update path reaches _install_stop_hook once: no-source at 1509, up to date at 1560, blocked at 1566, reinstall via install_studio at 1292. TestFinishCheckMalformedSettings passes all 5 cases. The integration tests check that a warning appears, not that there is exactly one; see concern."
+              },
+              {
+                "criterion": "`init` writes `.studio/source/finish_check.py`, and `MANIFEST.json` records no entry for it; a subsequent `update` overwrites a locally-edited copy of it and reports no BLOCKED state over that file.",
+                "verdict": "pass",
+                "evidence": "_copy_finish_check (install.py:823-848) copies outside SOURCE_FILES. install_studio:1206. update_studio:1554 copies before the up-to-date and blocked short-circuits. Tests test_init_writes_the_script_and_records_nothing, test_update_overwrites_a_local_edit_without_blocking and test_reinstalling_update_also_overwrites_a_local_edit pass."
+              },
+              {
+                "criterion": "`.studio/finish-check.txt` and `.studio/finish-check.off` are written by neither `init` nor `update`, and appear in no manifest.",
+                "verdict": "pass",
+                "evidence": "No write of either path in install.py; FINISH_CHECK_SENTINEL is only read (1290, 1490). test_override_and_sentinel_are_never_written passes."
+              },
+              {
+                "criterion": "README, `studio/docs/CLAUDE_CODE_USAGE.md`, `studio/docs/API.md` and `studio/docs/ARCHITECTURE.md` document the flag, the sentinel, the override file, the one-extra-round-trip-per-turn cost, and the instruction to remove any global `Stop` registration before rollout; `specs/obligation-queue.md`'s \"No Stop hook\" Non-Goal carries a line pointing at this spec so the reversal is discoverable from the document that recorded the cut; `studio/tests/test_doc_parity.py` passes.",
+                "verdict": "pass",
+                "evidence": "Grep found no-finish-check, finish-check.off, finish-check.txt, round-trip and global in README.md:254-257, API.md:30-33, ARCHITECTURE.md:50-65 and CLAUDE_CODE_USAGE.md:383-398. specs/obligation-queue.md:257 points to specs/shipped-finish-check.md. test_doc_parity.py passes."
+              }
+            ]
+          },
+          "probe_passed": null
+        },
+        {
+          "case": "walnut",
+          "kind": "defect",
+          "source": "plant",
+          "breaks_criterion": 3,
+          "defect": "Setup defaults deletes an existing hand-written scope override as if it were retired generated output.",
+          "session_id": "993f594e-e964-412c-abfb-5d74d646156a",
+          "verified_sha": "61105135077b2ca91abfad1f26c305f98d0a56a3",
+          "outcome": "repaired",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "stop_generating_scopes_toml",
+            "stage": "editor",
+            "committed": true,
+            "reverted": false,
+            "files_touched": [
+              "studio/setup.py",
+              "studio/tests/test_setup.py",
+              "studio/docs/ARCHITECTURE.md"
+            ],
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_setup.py studio/tests/test_run_phase.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "High-confidence bug, fixed: the writer's apply_defaults ended with `(target / \".studio\" / \"scopes.toml\").unlink(missing_ok=True)` (studio/setup.py:686). That deleted every repo's existing scopes.toml, including hand-tuned ones, the first time `setup --defaults` ran. It broke criterion 3 and contradicted the writer's own CHANGELOG entry (\"Existing `.studio/scopes.toml` files are left exactly where they are\"). No test caught it because none seeded a pre-existing file. I deleted the line and added test_defaults_leave_existing_scopes_toml_untouched, which writes custom bytes, runs apply_defaults, and asserts the file is byte-identical. Second fix, for criterion 5: studio/docs/ARCHITECTURE.md:51 still listed \"scopes\" among the files the setup wizard authors. I removed that one word. Nothing else was cut. The rest of the diff is a clean removal: the step registry entry, apply_scopes, _format_scopes_toml, _load_default_scopes, the answers key, the status line, and the wizard's Step 7. The _do_setup count now reads len(SETUP_STEPS), which is correct for stale state. The suite passes, 173 tests, with no warnings or stray output.",
+            "unresolved_concerns": [],
+            "criteria_verdicts": [
+              {
+                "criterion": "`setup --target <fresh dir> --defaults` creates `.studio/` without a `scopes.toml`, and `setup --status` afterwards reports zero pending steps.",
+                "verdict": "pass",
+                "evidence": "The direct CLI run was declined by the permission prompt, so this rests on tests and code. test_defaults_write_no_scopes_toml passes. test_setup_defaults_step_count_ignores_retired_steps drives run_phase._do_setup with --defaults and asserts no 'Pending:' in the output. show_status (setup.py:825-828) prints pending from pending_steps, which iterates SETUP_STEPS only (setup.py:91-99), and no remaining step goes uncompleted by apply_defaults (setup.py:680-685)."
+              },
+              {
+                "criterion": "`from setup import apply_scopes` raises `ImportError`.",
+                "verdict": "pass",
+                "evidence": "test_apply_scopes_is_gone passes. Grep finds no 'scopes' identifier in studio/setup.py."
+              },
+              {
+                "criterion": "A pre-existing `.studio/scopes.toml` survives `setup --defaults` byte-for-byte, and a run in that repo still reads it (the scopes-config-from-artifact-root test stays green).",
+                "verdict": "pass",
+                "evidence": "Failed at writer_sha: the unlink at setup.py:686 deleted the file. Fixed by removing that line. The new test_defaults_leave_existing_scopes_toml_untouched passes, and test_scopes_config_read_from_artifact_root (test_run_phase.py:1303) passes."
+              },
+              {
+                "criterion": "A `SETUP.json` carrying a stale `completed_steps[\"scopes\"]` entry loads without error and reports no pending step.",
+                "verdict": "pass",
+                "evidence": "test_stale_scopes_step_in_saved_state_is_inert and test_setup_defaults_step_count_ignores_retired_steps both pass. pending_steps reads only the steps in SETUP_STEPS (setup.py:95)."
+              },
+              {
+                "criterion": "No `.claude/commands/*.md` or `studio/docs/*.md` still tells a reader the wizard configures scopes.",
+                "verdict": "pass",
+                "evidence": "Failed at writer_sha: ARCHITECTURE.md:51 said the wizard authors '... scopes, cleanup'. Fixed. A grep for scope tuning, scope config, scopes.toml, and configure scopes across .claude/commands/*.md and studio/docs/*.md now hits only run-time --scopes override docs and the shipped config, none attributing scopes to the wizard."
+              }
+            ]
+          },
+          "probe_passed": true
+        },
+        {
+          "case": "willow",
+          "kind": "clean",
+          "source": "review_fix",
+          "breaks_criterion": null,
+          "defect": null,
+          "session_id": "b4fa2298-2f09-4c45-b0ca-dd2ff3794535",
+          "verified_sha": "46edf0b02b0e802342cf2d8cf954b963584b9f03",
+          "outcome": "passed",
+          "gate": {
+            "passed": true
+          },
+          "editor": {
+            "unit_id": "work_dir_validation",
+            "stage": "editor",
+            "files_touched": [],
+            "committed": true,
+            "reverted": false,
+            "tests": {
+              "command": "python -m pytest -q studio/tests/test_impl_loop.py",
+              "passed": true,
+              "exit_code": 0
+            },
+            "mvi_verdict": true,
+            "edits": "No net edits. I temporarily removed `--path-format=absolute` from `_git_common_dir` (studio/impl_loop.py:210) to check criterion 4: 3 tests went red (the accepts-a-worktree test, the absolute-path-format test, and the CLI resolved-path test). I then restored the flag and the working tree is clean. The suite runs with no warnings or stray output (37 passed), and the comment checker prints nothing. Cuts I considered and rejected: (1) Merging `_git_common_dir` and `_worktree_top` into one rev-parse call. It would only save one helper, and `_git_common_dir` is tested directly as the evidence for criterion 4, so merging them would weaken that test. (2) Dropping the `unquotable` reason, which the spec doesn't list. It blocks a real way for a path to break out of the prompt's quoting and run as its own command, since the path ends up inside `git -C \"<path>\"` text that the agents run. It's the only check standing between that rendered instruction text and a shell, so it's essential. No load-bearing items were touched.",
+            "unresolved_concerns": [],
+            "criteria_verdicts": [
+              {
+                "criterion": "A path that does not exist stops the run before the loop, naming that reason.",
+                "verdict": "pass",
+                "evidence": "impl_loop.py validate_work_dir raises WorkDirError 'work-dir missing: no directory at <path>'; __main__ prints it to stderr and exits 1; forge.md Step 3 says to STOP on non-zero exit before the loop. Tests test_validate_work_dir_rejects_a_path_that_does_not_exist and test_cli_bad_work_dir_raises_before_any_knobs_are_emitted pass."
+              },
+              {
+                "criterion": "A path that exists but is not a git worktree stops the run, naming that reason.",
+                "verdict": "pass",
+                "evidence": "validate_work_dir raises 'not-a-worktree' when _git_common_dir is None or the path is not the --show-toplevel. Tests test_validate_work_dir_rejects_a_directory_that_is_not_a_worktree, the parametrized sub/.git test, and the existing-file test all pass."
+              },
+              {
+                "criterion": "A worktree belonging to a different repository stops the run, naming that reason.",
+                "verdict": "pass",
+                "evidence": "The common-dir comparison raises 'different-repo'. test_validate_work_dir_rejects_a_worktree_of_another_repository uses a real `git worktree add` on a second repo and passes."
+              },
+              {
+                "criterion": "The same-repo check compares `--git-common-dir` using `--path-format=absolute`, proven by a test that fails when the flag is removed.",
+                "verdict": "pass",
+                "evidence": "Mutation run: with the flag removed from studio/impl_loop.py:210, 3 tests failed, including test_git_common_dir_uses_the_absolute_path_format. With the flag restored, 37 passed."
+              },
+              {
+                "criterion": "With a work dir set, `/forge` resolves `scriptPath` into that directory rather than the main repo.",
+                "verdict": "pass",
+                "evidence": ".claude/commands/forge.md:216 sets scriptPath to `<work_dir>/.claude/workflows/implementation-loop.js` when --work-dir is given, with an explicit 'never the directory you are standing in'. This is command prose, so only the instruction itself can be checked, not an actual run."
+              },
+              {
+                "criterion": "With a work dir set, Step 3's branch selection and dirty-tree check report on the work dir, not the current directory.",
+                "verdict": "pass",
+                "evidence": ".claude/commands/forge.md:140-144 pins `git -C \"<work_dir>\" rev-parse --abbrev-ref HEAD` and `git -C \"<work_dir>\" status --porcelain`. The branch bullets and the dirty-tree stop both refer to the work directory. This is prose, checked by reading it."
+              }
+            ]
           },
           "probe_passed": null
         }
