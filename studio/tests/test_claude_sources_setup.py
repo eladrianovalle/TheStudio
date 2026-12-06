@@ -263,3 +263,20 @@ def test_defaults_decline_and_wizard_requests_consent(repo):
     before_apply = step.split('"convert": true', 1)[0].lower()
     assert "candidates" in before_apply and "excluded" in before_apply and "?" in before_apply
     assert '"convert": false' in step
+
+
+def test_a_yes_on_windows_keeps_an_earlier_decline(repo, monkeypatch):
+    put(repo, "commands/build")
+    setup.apply_defaults(repo)
+    class WindowsOs:
+        name = "nt"
+
+        def __getattr__(self, attribute):
+            return getattr(os, attribute)
+
+    monkeypatch.setattr(setup, "os", WindowsOs())
+    with pytest.raises(ValueError, match="unavailable on Windows"):
+        setup._answer_claude_sources(repo, setup.load_setup_state(repo), {"convert": True})
+    state = setup.load_setup_state(repo)
+    assert state["choices"]["claude_sources"] == "declined"
+    assert "claude_sources" in state["completed_steps"]

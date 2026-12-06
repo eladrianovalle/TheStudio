@@ -819,15 +819,16 @@ def _answer_claude_sources(target: Path, state: dict, answer: dict) -> None:
         raise ValueError("claude_sources.convert must be true or false")
 
     convert = answer["convert"]
-    lock = _source_conversion_lock(target) if convert and os.name != "nt" else nullcontext()
+    if convert and os.name == "nt":
+        save_setup_state(target, state)
+        raise ValueError("Claude source conversion is unavailable on Windows")
+    lock = _source_conversion_lock(target) if convert else nullcontext()
     with lock:
         choices = state.setdefault("choices", {})
         if convert:
             state.setdefault("completed_steps", {}).pop("claude_sources", None)
             choices.pop("claude_sources", None)
             save_setup_state(target, state)
-            if os.name == "nt":
-                raise ValueError("Claude source conversion is unavailable on Windows")
             _convert_claude_sources(target)
         choices["claude_sources"] = "converted" if convert else "declined"
         _mark_step(state, "claude_sources")
