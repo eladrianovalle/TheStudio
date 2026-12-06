@@ -1,4 +1,7 @@
-export { addressesIn, compareIds } from './adapter_file.mjs'
+import { decode } from './core.mjs'
+export { compareIds, sameCall } from './core.mjs'
+export { writeLanded } from './comments.mjs'
+export { addressesIn } from './adapter_file.mjs'
 
 export const name = 'miro'
 const search = 'mcp__miro__canvas_search'
@@ -43,14 +46,6 @@ function payload(record) {
   const address = value.miro_url ?? value.board_url
   if (address) requireShape(boardAddress(address) === boardOf(record), 'result names another board')
   return value
-}
-
-function decode(text) {
-  const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-  return text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (_, entity) => {
-    if (entity in entities) return entities[entity]
-    return String.fromCodePoint(entity.startsWith('#x') ? parseInt(entity.slice(2), 16) : Number(entity.slice(1)))
-  })
 }
 
 function svgTree(svg) {
@@ -251,6 +246,33 @@ export function interpret(reads, want, config) {
     if (requests.size) return { state: 'incomplete', requests: [...requests.values()] }
     return { state: 'complete', snapshot }
   }
+  let commentTime
+  function loadComments(boundary) {
+    for (const id of want.comments ?? []) {
+      const url = itemUrl(config.board, id)
+      const messages = []
+      let offset = 0
+      let after = boundary
+      while (true) {
+        const page = lookup(comments, { miro_url: url, offset, limit: 50 },
+          snapshot.regions.get(snapshot.items.get(id)?.regionId)?.title ?? null,
+          'Read comments on ' + id + '.', after)
+        if (!page) break
+        messages.push(...page.data.messages)
+        offset = page.data.next
+        if (offset === page.data.total) {
+          snapshot.comments.set(id, messages)
+          commentTime = page.time
+          break
+        }
+        after = page.time
+      }
+    }
+  }
+  if (want.commentsOnly) {
+    loadComments(want.after)
+    return { ...result(), capturedAt: commentTime }
+  }
   const overview = lookup(search, { result_mode: 'overview' }, null, 'Locate the board regions.')
   if (!overview) return result()
   snapshot.regions = overview.data
@@ -277,6 +299,10 @@ export function interpret(reads, want, config) {
   }
   const regionReads = new Map()
   const regionIds = new Set(want.regions ?? [])
+  if (want.target) {
+    const { itemId, regionId } = want.target
+    hits.set(itemId, snapshot.regions.has(regionId) ? regionId : null)
+  }
   for (const [id, parent] of hits) {
     if (parent && !snapshot.regions.has(parent)) {
       const named = [...snapshot.regions.values()].filter(region => region.title === parent)
@@ -324,25 +350,36 @@ export function interpret(reads, want, config) {
       if (destination && !destination.data.items.has(id)) readItem(destination.time)
     }
   }
-  for (const id of want.comments ?? []) {
-    const url = new URL(config.board)
-    url.searchParams.set('moveToWidget', id)
-    const messages = []
-    let offset = 0
-    let after = boundary
-    while (true) {
-      const page = lookup(comments, { miro_url: url.href, offset, limit: 50 },
-        snapshot.regions.get(snapshot.items.get(id)?.regionId)?.title ?? null,
-        'Read comments on ' + id + '.', after)
-      if (!page) break
-      messages.push(...page.data.messages)
-      offset = page.data.next
-      if (offset === page.data.total) {
-        snapshot.comments.set(id, messages)
-        break
-      }
-      after = page.time
-    }
-  }
+  if (!want.target || snapshot.items.has(want.target.itemId)) loadComments(boundary)
   return result()
+}
+
+function itemUrl(board, itemId) {
+  const url = new URL(board)
+  url.searchParams.set('moveToWidget', itemId)
+  return url.href
+}
+
+export function destinationFor(snapshot, itemId) {
+  const item = snapshot.items.get(itemId)
+  if (!item) return null
+  if (!Number.isFinite(item.position?.x) || !Number.isFinite(item.position?.y)) {
+    throw new Error('missing comment coordinates for ' + itemId)
+  }
+  return { regionId: item.regionId, itemId, address: {
+    miro_url: itemUrl(snapshot.board, itemId), is_repository: true, ...item.position
+  } }
+}
+
+export function commentWrite(destination, content) {
+  return { tool: 'mcp__miro__comment_create', input: { ...destination.address, content } }
+}
+
+export function writeSucceeded(record) {
+  try {
+    const result = payload(record)
+    return typeof result.id === 'string' || result.success === true
+  } catch {
+    return false
+  }
 }

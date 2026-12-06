@@ -3,9 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import * as file from './adapter_file.mjs'
 import { adapterFor, parseConfig } from './config.mjs'
-import { statuses, table } from './core.mjs'
+import { saveCapture } from './capture.mjs'
+import { isCurrent, proposal } from './comments.mjs'
+import { markers, statuses, table } from './core.mjs'
 
 function optionalFile(path) {
   try {
@@ -27,7 +30,7 @@ function checked(command, result) {
   return result.stdout
 }
 
-async function repositoryEvidence(run, unitsPath) {
+async function repositoryEvidence(run, unitsPath, withPlay) {
   checked('git fetch', await run('git', ['fetch', 'origin', 'main']))
   const show = await run('git', ['show', 'origin/main:' + unitsPath])
   const missingPathErrors = [
@@ -43,14 +46,18 @@ async function repositoryEvidence(run, unitsPath) {
     }
   }
   const limit = 1000
-  const result = await run('gh', ['pr', 'list', '--state', 'open', '--limit', String(limit), '--json', 'headRefName,number'])
+  const fields = 'headRefName,number' + (withPlay ? ',state,body,mergedAt' : '')
+  const result = await run('gh', ['pr', 'list', '--state', withPlay ? 'all' : 'open', '--limit', String(limit), '--json', fields])
   const prs = JSON.parse(checked('gh pr list', result))
   if (!Array.isArray(prs)) throw new Error('gh pr list returned an invalid list')
   if (prs.length >= limit) throw new Error('gh pr list reached its limit of ' + limit)
   if (!prs.every(pr => typeof pr?.headRefName === 'string' && Number.isSafeInteger(pr.number) && pr.number > 0)) {
     throw new Error('gh pr list returned an invalid pull request')
   }
-  return { units, prs }
+  if (withPlay && !prs.every(pr => ['OPEN', 'MERGED', 'CLOSED'].includes(pr.state) && typeof pr.body === 'string')) {
+    throw new Error('gh pr list returned incomplete play evidence')
+  }
+  return { units, prs, open: withPlay ? prs.filter(pr => pr.state === 'OPEN') : prs }
 }
 
 function sessionReads(path) {
@@ -77,15 +84,125 @@ function validateReads(reads) {
   }
 }
 
-function saveTable(path, rows) {
+function save(path, name, value) {
   mkdirSync(path, { recursive: true })
   const temporary = join(path, randomUUID() + '.tmp')
   try {
-    writeFileSync(temporary, JSON.stringify(rows.map(row => row.markerId)) + '\n')
-    renameSync(temporary, join(path, 'table.json'))
+    writeFileSync(temporary, JSON.stringify(value) + '\n')
+    renameSync(temporary, join(path, name))
   } finally {
     rmSync(temporary, { force: true })
   }
+}
+
+function load(dir, name) {
+  return JSON.parse(optionalFile(join(dir, name)) ?? 'null')
+}
+
+function reportReads(state, stdout) {
+  if (state.state === 'failed') {
+    throw new Error(state.failures.map(({ call, reason }) => JSON.stringify(call) + ' failed: ' + reason).join(' '))
+  }
+  for (const { call, region, why } of state.requests) {
+    stdout((region ? region + ' — ' : '') + why + ' ' + JSON.stringify(call) + '\n')
+  }
+  return 1
+}
+
+async function withWriteTurn(dir, action) {
+  mkdirSync(dir, { recursive: true })
+  const release = file.claimFile(join(dir, 'approval.json'))
+  if (!release) throw new Error('another write command is running in this session')
+  try {
+    return await action()
+  } finally {
+    release()
+  }
+}
+
+function approve(dir, keys, mark) {
+  const proposals = load(dir, 'proposals.json')
+  if (!proposals || !keys.length || keys.some(key => !proposals.some(entry => entry.key === key))) {
+    throw new Error('choose keys from the displayed proposals')
+  }
+  if (load(dir, 'pending.json')) throw new Error('run next to settle the pending write before approving')
+  save(dir, 'approval.json', { mark, entries: proposals.filter(entry => keys.includes(entry.key)) })
+  return 0
+}
+
+function difference(before, after) {
+  if (!after) return before.key + ' dropped: ' + before.destination.itemId + ' is no longer a marked note'
+  const changes = []
+  function compare(label, previous, current) {
+    if (isDeepStrictEqual(previous, current)) return
+    changes.push(label + ' ' + JSON.stringify(previous) + ' -> ' + JSON.stringify(current))
+  }
+  compare('destination', before.destination, after.destination)
+  compare('content', before.content, after.content)
+  const oldItems = new Map(before.view.items.map(item => [item.id, item]))
+  for (const item of after.view.items) {
+    compare(item.id, oldItems.get(item.id) ?? null, item)
+    oldItems.delete(item.id)
+  }
+  for (const item of oldItems.values()) compare(item.id, item, null)
+  compare('comments', before.view.comments, after.view.comments)
+  return changes.length ? before.key + ' dropped: ' + changes.join('\n') : null
+}
+
+async function next({ dir, adapter, records, interpret, entriesFor, stdout, now, apply }) {
+  const approval = load(dir, 'approval.json')
+  if (!approval) throw new Error('approve the displayed proposals first')
+  let progress = load(dir, 'settled.json')
+  if (progress?.mark !== approval.mark) progress = { mark: approval.mark, count: 0, boundary: approval.mark }
+  let pending = load(dir, 'pending.json')
+  function settle(boundary) {
+    progress = { ...progress, count: progress.count + 1, boundary }
+    save(dir, 'settled.json', progress)
+    rmSync(join(dir, 'pending.json'), { force: true })
+    pending = null
+  }
+  if (pending && pending.key !== approval.entries[progress.count]?.key) {
+    rmSync(join(dir, 'pending.json'), { force: true })
+    pending = null
+  }
+  while (progress.count < approval.entries.length) {
+    const entry = approval.entries[progress.count]
+    const { itemId } = entry.destination
+    let after = progress.boundary
+    if (pending) {
+      const result = records.findLast(record => record.capturedAt > pending.emitted &&
+        adapter.sameCall(record, pending.call))
+      if (result && adapter.writeSucceeded(result)) {
+        settle(result.capturedAt)
+        continue
+      }
+      after = pending.emitted
+      const check = interpret({ after, commentsOnly: true, comments: [itemId] })
+      if (check.state !== 'complete') return reportReads(check, stdout)
+      if (adapter.writeLanded(check.snapshot, entry.destination, entry.content, entry.view.comments)) {
+        settle(check.capturedAt)
+        continue
+      }
+    }
+    const state = interpret({ after, target: entry.destination, comments: [itemId] })
+    if (state.state !== 'complete') return reportReads(state, stdout)
+    const [current] = await entriesFor(state.snapshot, itemId)
+    const diff = difference(entry, current)
+    if (diff) {
+      settle(progress.boundary)
+      stdout(diff + '\n')
+      continue
+    }
+    const call = adapter.commentWrite(current.destination, current.content)
+    save(dir, 'pending.json', { key: entry.key, call, emitted: now() })
+    if (apply) {
+      settle(apply(call))
+      continue
+    }
+    stdout(JSON.stringify(call) + '\n')
+    return 3
+  }
+  return 0
 }
 
 export async function main(argv, {
@@ -99,13 +216,21 @@ export async function main(argv, {
     if (configText === null) throw new Error('this repository has no `.studio/board.json`')
     const config = parseConfig(configText, optionalFile(join(cwd, 'CLAUDE.md')) ?? '')
     const adapter = adapterFor(config.adapter)
-    const [command, option, session] = argv
-    if (!['begin', 'status'].includes(command)) throw new Error('expected begin or status')
-    if (argv.length !== 1 || reads === undefined || command === 'begin') {
-      if (argv.length !== 3 || option !== '--session' || !session || /[\\/]/.test(session) || session === '.' || session === '..') {
-        throw new Error('expected ' + command + ' --session SESSION')
-      }
+    const [command, option, session, ...args] = argv
+    if (!['begin', 'status', 'proposals', 'approve', 'next'].includes(command)) throw new Error('unknown board command')
+    const sessionless = ['status', 'proposals'].includes(command) && reads !== undefined && argv.length === 1
+    if (!sessionless && (option !== '--session' || !session || /[\\/]/.test(session) || session === '.' || session === '..')) {
+      throw new Error('expected ' + command + ' --session SESSION')
     }
+    const dir = session && join(stateRoot, session)
+    const captures = session && join(readsRoot, session)
+    if (command === 'approve') {
+      if (args.length !== 2 || args[0] !== '--writes') throw new Error('expected --writes KEY,...')
+      return await withWriteTurn(dir, () => approve(dir, args[1].split(','), now()))
+    }
+    const applying = command === 'next' && args.length === 1 && args[0] === '--apply'
+    if (applying && adapter !== file) throw new Error('--apply requires a file board')
+    if (args.length && !applying) throw new Error('unexpected arguments for ' + command)
     if (command === 'begin') {
       for (const root of [readsRoot, stateRoot]) {
         const path = join(root, session)
@@ -115,33 +240,57 @@ export async function main(argv, {
       if (adapter !== file) writeFileSync(join(stateRoot, session, 'begin.json'), JSON.stringify(now()))
       return 0
     }
-    const want = { markerSearch: true }
-    let records = reads
-    if (session && adapter !== file) {
-      want.after = JSON.parse(optionalFile(join(stateRoot, session, 'begin.json')) ?? 'null')
-    }
-    if (records === undefined && adapter !== file) records = sessionReads(join(readsRoot, session))
-    if (records === undefined) {
-      const call = file.readCall(config.board)
-      records = [{
-        capturedAt: now(), tool_name: call.tool, tool_input: call.input, tool_use_id: 'file-status',
-        result: JSON.parse(readFileSync(resolve(cwd, config.board), 'utf8'))
-      }]
-    }
+    let records = reads ?? sessionReads(captures)
     validateReads(records)
-    const state = adapter.interpret(records, want, config)
-    if (state.state === 'incomplete') {
-      for (const { call, region, why } of state.requests) {
-        stdout((region ? region + ' — ' : '') + why + ' ' + JSON.stringify(call) + '\n')
+    const boardPath = resolve(cwd, config.board)
+    let expectedFile
+    if (adapter === file && (reads === undefined || applying)) {
+      expectedFile = readFileSync(boardPath, 'utf8')
+      const call = file.readCall(config.board)
+      records = [...records, { capturedAt: now(), tool_name: call.tool, tool_input: call.input,
+        tool_use_id: 'file-read', result: JSON.parse(expectedFile) }]
+      validateReads(records)
+    }
+    const interpret = want => adapter.interpret(records, want, config)
+    async function rowsFor(snapshot) {
+      const { units, open, prs } = await repositoryEvidence(run, config.units_path, command !== 'status' && config.play)
+      return { rows: statuses(snapshot, config, units, open, adapter.compareIds), prs }
+    }
+    async function entriesFor(snapshot, itemId) {
+      const { rows, prs } = await rowsFor(snapshot)
+      return rows.filter(row => !itemId || row.markerId === itemId)
+        .map(row => proposal(snapshot, row, config, prs, adapter))
+    }
+    if (command === 'next') {
+      function apply(call) {
+        const record = { tool_name: call.tool, tool_input: call.input, tool_use_id: randomUUID() }
+        try {
+          if (file.applyWrite(boardPath, call, expectedFile) !== 'written') throw new Error('board file changed, write refused')
+          record.result = { success: true }
+        } catch (error) {
+          record.error = error.message
+          saveCapture(captures, record, now())
+          throw error
+        }
+        return saveCapture(captures, record, now())
       }
-      return 1
+      return await withWriteTurn(dir, () =>
+        next({ dir, adapter, records, interpret, entriesFor, stdout, now, apply: applying && apply }))
     }
-    if (state.state === 'failed') {
-      throw new Error(state.failures.map(({ call, reason }) => JSON.stringify(call) + ' failed: ' + reason).join('\n'))
+    const want = { markerSearch: true, after: dir && load(dir, 'begin.json') }
+    let state = interpret(want)
+    if (state.state !== 'complete') return reportReads(state, stdout)
+    if (command === 'proposals') {
+      const notes = markers(state.snapshot, config.marker_tag, adapter.compareIds)
+      state = interpret({ ...want, comments: notes.map(note => note.id) })
+      if (state.state !== 'complete') return reportReads(state, stdout)
+      const entries = (await entriesFor(state.snapshot)).filter(entry => !isCurrent(entry, config.comment_prefix))
+      if (dir) save(dir, 'proposals.json', entries)
+      stdout(JSON.stringify(entries, null, 2) + '\n')
+      return entries.length ? 3 : 0
     }
-    const { units, prs } = await repositoryEvidence(run, config.units_path)
-    const rows = statuses(state.snapshot, config, units, prs, adapter.compareIds)
-    if (session) saveTable(join(stateRoot, session), rows)
+    const { rows } = await rowsFor(state.snapshot)
+    if (dir) save(dir, 'table.json', rows.map(row => row.markerId))
     stdout(table(rows))
     return 0
   } catch (error) {

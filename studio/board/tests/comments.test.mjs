@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+import { board, config, evidence, invoke, record, repository } from './support.mjs'
+
+test('proposals show the exact saved entries and use the newest decoded status on each note', async t => {
+  const cwd = repository(t)
+  writeFileSync(join(cwd, '.studio/board.json'), JSON.stringify({ ...config, comment_prefix: 'A&B:' }))
+  const initial = await invoke(cwd, ['proposals', '--session', 's'])
+  assert.equal(initial.code, 3, initial.stderr)
+  const entries = JSON.parse(initial.stdout)
+  assert.deepEqual(entries, JSON.parse(readFileSync(join(cwd, 'state/s/proposals.json'))))
+  assert.equal(entries.length, 5)
+  assert.equal(new Set(entries.map(e => e.key)).size, 5)
+  const built = entries.find(e => e.destination.itemId === 'm-built')
+  assert.equal(built.destination.regionId, 'r-workshop')
+  assert.match(built.content, /^A&B: Built/)
+  assert.deepEqual(built.view.items.map(i => i.id), board.items.filter(i => i.regionId === 'r-workshop').map(i => i.id).sort())
+  assert.deepEqual(built.view.comments, [])
+  const data = structuredClone(board)
+  data.comments = Object.fromEntries(entries.map(e => [e.destination.itemId, [
+    { createdAt: '2025-01-03', text: 'Human reply' },
+    { createdAt: '2025-01-02', text: e.content.replaceAll('&', '&#x26;') },
+    { createdAt: '2025-01-01', text: 'A&amp;B: old' }
+  ]]))
+  const replay = () => invoke(cwd, ['proposals'], { reads: [record(1, data)] })
+  assert.equal((await replay()).code, 0)
+  data.comments['m-built'].push({ createdAt: '2025-01-04', text: 'A&amp;B: Ready' })
+  assert.deepEqual(JSON.parse((await replay()).stdout).map(e => e.key), [built.key])
+  assert.equal(existsSync(join(cwd, 'state/s/approval.json')), false)
+})
+
+test('only play-enabled PR, built and edited comments copy the matching PR query', async t => {
+  const cwd = repository(t)
+  const play = { line_prefix: 'Launch:', main: 'https://example.invalid/live', preview: 'https://example.invalid/{branch}/try' }
+  const ids = ['m-pr', 'm-built', 'm-edited']
+  const prs = ids.map((id, i) => ({ headRefName: 'board/' + id, number: 17 + i, state: i ? 'MERGED' : 'OPEN',
+    body: 'Details\nLaunch: ?zone=' + id + '&at=3.000,-2%20x\nDone' }))
+  const run = (cmd, args) => {
+    if (cmd !== 'gh') return evidence(cmd, args)
+    const state = args[args.indexOf('--state') + 1]
+    const fields = args[args.indexOf('--json') + 1].split(',')
+    return { status: 0, stdout: JSON.stringify(prs.filter(pr => state === 'all' || pr.state.toLowerCase() === state)
+      .map(pr => Object.fromEntries(fields.map(field => [field, pr[field]])))) }
+  }
+  for (const enabled of [false, true]) {
+    writeFileSync(join(cwd, '.studio/board.json'), JSON.stringify({ ...config, ...(enabled && { play }) }))
+    const result = await invoke(cwd, ['proposals'], { run, reads: [record(1)] })
+    assert.equal(result.code, 3, result.stderr)
+    for (const { destination, content } of JSON.parse(result.stdout)) {
+      const id = destination.itemId
+      if (enabled && ids.includes(id)) {
+        assert.ok(content.includes(id === 'm-pr' ? '/try?zone=' : '/live?zone='))
+        assert.ok(content.endsWith('?zone=' + id + '&at=3.000%2C-2%20x'))
+      } else assert.doesNotMatch(content, /example\.invalid/)
+    }
+  }
+})

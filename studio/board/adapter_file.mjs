@@ -1,21 +1,17 @@
+import { readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { basename, dirname, join } from 'node:path'
+export { compareIds, sameCall } from './core.mjs'
+export { writeLanded } from './comments.mjs'
+
 export const name = 'file'
 
 export function ownsTool(toolName) {
-  return toolName === 'file_read'
+  return toolName === 'file_read' || toolName === 'file_comment'
 }
 
 export function boardOf(record) {
   return ownsTool(record.tool_name) ? record.tool_input?.board ?? null : null
-}
-
-export function compareIds(a, b) {
-  if (a === b) return 0
-  const decimal = /^(0|[1-9]\d*)$/
-  const numericA = decimal.test(a)
-  const numericB = decimal.test(b)
-  if (numericA !== numericB) return numericA ? -1 : 1
-  if (numericA && a.length !== b.length) return a.length < b.length ? -1 : 1
-  return a < b ? -1 : 1
 }
 
 function id(value) {
@@ -54,7 +50,15 @@ function snapshot(data, board) {
     if (item.regionId !== null && !regions.has(item.regionId)) throw new Error('unknown region ' + item.regionId)
     items.set(item.id, item)
   }
-  const comments = new Map(Object.entries(data.comments ?? {}).map(([key, value]) => [id(key), value]))
+  const comments = new Map()
+  if (data.comments != null && (typeof data.comments !== 'object' || Array.isArray(data.comments))) {
+    throw new Error('expected a map of note comments')
+  }
+  for (const [key, list] of Object.entries(data.comments ?? {})) {
+    if (!Array.isArray(list) || !list.every(message =>
+      typeof message?.createdAt === 'string' && typeof message.text === 'string')) throw new Error('invalid comments on ' + key)
+    comments.set(id(key), list.map(({ createdAt, text }) => ({ createdAt, text })))
+  }
   return { board, regions, items, comments }
 }
 
@@ -64,14 +68,14 @@ export function readCall(board) {
 
 export function interpret(reads, want, config) {
   const call = readCall(config.board)
-  const record = reads.filter(entry => boardOf(entry) === config.board &&
+  const record = reads.filter(entry => entry.tool_name === call.tool && boardOf(entry) === config.board &&
     (want.after == null || entry.capturedAt > want.after)).at(-1)
   if (!record) {
     return { state: 'incomplete', requests: [{ call, region: null, why: 'Read the file board to locate markers.' }] }
   }
   try {
     if (record.error) throw new Error(String(record.error))
-    return { state: 'complete', snapshot: snapshot(record.result, config.board) }
+    return { state: 'complete', snapshot: snapshot(record.result, config.board), capturedAt: record.capturedAt }
   } catch (error) {
     return { state: 'failed', failures: [{ call, reason: error.message }] }
   }
@@ -91,4 +95,67 @@ export function addressesIn(text) {
     }
   }
   return addresses
+}
+
+export function destinationFor(snapshot, itemId) {
+  const item = snapshot.items.get(itemId)
+  return item ? { regionId: item.regionId, itemId, address: { board: snapshot.board, itemId } } : null
+}
+
+export function commentWrite(destination, content) {
+  return { tool: 'file_comment', input: { ...destination.address, content } }
+}
+
+export function writeSucceeded(record) {
+  return !record.error && !record.result?.isError && record.result?.success === true
+}
+
+export function claimFile(path) {
+  const dir = dirname(path)
+  const prefix = '.' + basename(path) + '.lock-'
+  const token = prefix + process.pid + '-' + randomUUID()
+  const release = () => rmSync(join(dir, token), { force: true })
+  writeFileSync(join(dir, token), '', { flag: 'wx' })
+  try {
+    for (const name of readdirSync(dir)) {
+      if (name === token || !name.startsWith(prefix)) continue
+      const owner = /^(\d+)-[a-f0-9-]{36}$/.exec(name.slice(prefix.length))
+      if (!owner) continue
+      try {
+        process.kill(Number(owner[1]), 0)
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error
+        rmSync(join(dir, name), { force: true })
+        continue
+      }
+      release()
+      return null
+    }
+    return release
+  } catch (error) {
+    release()
+    throw error
+  }
+}
+
+export function applyWrite(boardPath, call, expectedFile) {
+  const temporary = boardPath + '.' + randomUUID() + '.tmp'
+  const release = claimFile(boardPath)
+  if (!release) return 'refused'
+  try {
+    const data = JSON.parse(expectedFile)
+    const { itemId, content } = call.input
+    data.comments ??= {}
+    if (!Object.hasOwn(data.comments, itemId)) {
+      Object.defineProperty(data.comments, itemId, { value: [], enumerable: true })
+    }
+    data.comments[itemId].push({ text: content, createdAt: new Date().toISOString() })
+    writeFileSync(temporary, JSON.stringify(data, null, 2) + '\n', { mode: statSync(boardPath).mode })
+    if (readFileSync(boardPath, 'utf8') !== expectedFile) return 'refused'
+    renameSync(temporary, boardPath)
+    return 'written'
+  } finally {
+    rmSync(temporary, { force: true })
+    release()
+  }
 }

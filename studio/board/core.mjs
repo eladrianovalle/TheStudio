@@ -1,8 +1,20 @@
+import { isDeepStrictEqual } from 'node:util'
+
+export function compareIds(a, b) {
+  if (a === b) return 0
+  const decimal = /^(0|[1-9]\d*)$/
+  const numericA = decimal.test(a)
+  const numericB = decimal.test(b)
+  if (numericA !== numericB) return numericA ? -1 : 1
+  if (numericA && a.length !== b.length) return a.length < b.length ? -1 : 1
+  return a < b ? -1 : 1
+}
+
 function isMarker(item, tag) {
   return item?.kind === 'note' && item.tags.some(value => value.trim().toLowerCase() === tag.trim().toLowerCase())
 }
 
-function markers(snapshot, tag, compareIds) {
+export function markers(snapshot, tag, compareIds) {
   return [...snapshot.items.values()].filter(item => isMarker(item, tag)).sort((a, b) => compareIds(a.id, b.id))
 }
 
@@ -74,4 +86,26 @@ export function table(rows) {
   }
   lines.push('Changes to drawings are not detected.')
   return lines.join('\n') + '\n'
+}
+
+export function destinationView(snapshot, destination, order = compareIds) {
+  const { regionId, itemId } = destination
+  const items = [...snapshot.items.values()].filter(item =>
+    regionId === null ? item.id === itemId : item.regionId === regionId)
+  items.sort((a, b) => order(a.id, b.id))
+  return { items, comments: snapshot.comments.get(itemId) ?? [] }
+}
+
+export function sameCall(record, call) {
+  return record.tool_name === call.tool && isDeepStrictEqual(record.tool_input, call.input)
+}
+
+export function decode(text) {
+  const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' }
+  return text.replace(/&(amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-f]+);/gi, (match, entity) => {
+    const key = entity.toLowerCase()
+    if (Object.hasOwn(entities, key)) return entities[key]
+    const code = key.startsWith('#x') ? parseInt(key.slice(2), 16) : Number(key.slice(1))
+    return code <= 0x10ffff ? String.fromCodePoint(code) : match
+  })
 }
