@@ -80,6 +80,7 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
     prompt = prompt.slice(0, prompt.indexOf('- When (and only when) tests pass, COMMIT'))
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
     prompt += '\nUse the full current base SHA for BOTH base_sha and writer_sha: ' + checkpoint
+    prompt += '\nDo not edit files under .claude/. When one is a link, edit the file it points to and list that path.'
   } else {
     prompt = prompt.slice(0, prompt.indexOf('Deliver: if you KEPT'))
       .replace(/- If an edit breaks tests[\s\S]*?Never deliver red code from an edit\./,
@@ -90,7 +91,6 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
   }
   prompt += '\nIn the handoff, return unit_id ' + JSON.stringify(unitId) + ' and stage ' + JSON.stringify(stage) + ' exactly.'
   return prompt + '\nWork directly in the supplied directory. Leave Git refs and the index alone. ' +
-    'Do not edit files under .claude/. When one is a link, edit the file it points to and list that path. ' +
     'Write zero comments in code and tests, including documentation comments and explanatory docstrings. ' +
     'Do not reword an existing comment either: when your change makes one wrong, delete it. ' +
     'Before you return, run ' + commentCheck + ' and fix what it names until it prints nothing. ' +

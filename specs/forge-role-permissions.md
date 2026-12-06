@@ -428,7 +428,7 @@ It edits `forge.py`, `forge_host.mjs` and their tests. Host tests use injected a
 - [ ] A completed writer reply with an Edit refusal on an unconverted `.claude/commands/foo.md` fails the unit: `state.error` starts `protected-path:` and names the writer, the path and `/studio-setup`, carries a stash reference only when files were stashed, and no `writer(stuck)` commit exists.
 - [ ] An adapter that throws on an unusable handoff with the same refusal fails the unit with the same `protected-path:` stage, path and remedy followed by the adapter's cause; nothing is committed and the role's files remain.
 - [ ] A change-manifest path under `.claude/` stops the unit for both a Claude and a Codex role, and a listed link gets the "edit and list the file it points to" remedy naming its target.
-- [ ] `rolePrompt` for both runtimes tells roles not to edit under `.claude/` and to edit and list a link's target instead.
+- [ ] `rolePrompt` for both runtimes tells writers not to edit under `.claude/` and to edit and list a link's target instead; editor prompts do not carry the line. **Amended 2026-12-06 (owner):** with the line, the Codex editor raised out-of-scope concerns about `.claude/` files on two clean measurement cases (3 false alarms against a mark of 1), and the host's protected-path stop already covers an editor's edit there.
 
 **Out of scope:** the retry and resume.
 

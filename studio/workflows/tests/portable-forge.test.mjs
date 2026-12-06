@@ -531,7 +531,8 @@ for (const writerRuntime of ['codex', 'claude']) {
         assert.equal(execution.session_id, null)
         assert.deepEqual(execution.observed_models, [])
         assert.match(prompt, /Works\./)
-        assert.ok(prompt.includes('Do not edit files under .claude/. When one is a link, edit the file it points to and list that path.'))
+        assert.equal(prompt.includes('Do not edit files under .claude/. When one is a link, edit the file it points to and list that path.'),
+          stage === 'writer')
         assert.ok(prompt.includes('unit_id ' + JSON.stringify(unit.unit_id) + ' and stage ' + JSON.stringify(stage)))
         Object.assign(execution, {actual_runtime: runtime, completed: true, session_id: session,
           observed_models: [model]})
