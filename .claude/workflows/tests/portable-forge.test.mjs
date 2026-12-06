@@ -509,6 +509,15 @@ test('a Claude role may run the observe command with the arguments its prompt as
   assert.deepEqual(plain.filter(command => command.endsWith(' *') && !command.startsWith('git ')), [])
 })
 
+test('a Claude editor may pass flags and paths to the diff of the writer\'s commit', () => {
+  const unit = {work_dir: '/repo', test_command: 'pytest -q', static_checks: [], require_mutation_check: false}
+  const commands = claudeCommands(unit, 'editor', {base_sha: 'a', writer_sha: 'b'})
+  assert.ok(commands.includes('git -C "/repo" diff a..b'))
+  assert.ok(commands.includes('git -C "/repo" diff a..b *'))
+  assert.ok(commands.includes('git -C /repo diff a..b *'))
+  assert.ok(!claudeCommands(unit, 'writer').some(command => command.includes(' diff ')))
+})
+
 test('a Claude role may run each part of a compound approved command', () => {
   const unit = {work_dir: '/repo', test_command: 'npm run check && node --test "src/a b.test.mjs"',
     static_checks: ['ruff check . ; mypy src || true', 'node lint.mjs | tee lint.log'],
