@@ -45,9 +45,14 @@ async function repositoryEvidence(run, unitsPath, withPlay) {
       throw new Error('invalid units record in ' + unitsPath)
     }
   }
+  const open = await pullRequests(run, ['--state', 'open'], withPlay)
+  return { units, open }
+}
+
+async function pullRequests(run, selection, withPlay) {
   const limit = 1000
   const fields = 'headRefName,number' + (withPlay ? ',state,body,mergedAt' : '')
-  const result = await run('gh', ['pr', 'list', '--state', withPlay ? 'all' : 'open', '--limit', String(limit), '--json', fields])
+  const result = await run('gh', ['pr', 'list', ...selection, '--limit', String(limit), '--json', fields])
   const prs = JSON.parse(checked('gh pr list', result))
   if (!Array.isArray(prs)) throw new Error('gh pr list returned an invalid list')
   if (prs.length >= limit) throw new Error('gh pr list reached its limit of ' + limit)
@@ -57,7 +62,15 @@ async function repositoryEvidence(run, unitsPath, withPlay) {
   if (withPlay && !prs.every(pr => ['OPEN', 'MERGED', 'CLOSED'].includes(pr.state) && typeof pr.body === 'string')) {
     throw new Error('gh pr list returned incomplete play evidence')
   }
-  return { units, prs, open: withPlay ? prs.filter(pr => pr.state === 'OPEN') : prs }
+  return prs
+}
+
+async function mergedPullRequests(run, rows) {
+  const merged = []
+  for (const row of rows.filter(row => ['Built', 'Edited'].includes(row.status))) {
+    merged.push(...await pullRequests(run, ['--head', 'board/' + row.markerId, '--state', 'merged'], true))
+  }
+  return merged
 }
 
 function sessionReads(path) {
@@ -253,8 +266,10 @@ export async function main(argv, {
     }
     const interpret = want => adapter.interpret(records, want, config)
     async function rowsFor(snapshot) {
-      const { units, open, prs } = await repositoryEvidence(run, config.units_path, command !== 'status' && config.play)
-      return { rows: statuses(snapshot, config, units, open, adapter.compareIds), prs }
+      const withPlay = command !== 'status' && config.play
+      const { units, open } = await repositoryEvidence(run, config.units_path, withPlay)
+      const rows = statuses(snapshot, config, units, open, adapter.compareIds)
+      return { rows, prs: withPlay ? [...open, ...await mergedPullRequests(run, rows)] : open }
     }
     async function entriesFor(snapshot, itemId) {
       const { rows, prs } = await rowsFor(snapshot)

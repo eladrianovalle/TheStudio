@@ -182,8 +182,9 @@ function commentPage(value, offset) {
   for (const thread of value.data) {
     requireShape(Array.isArray(thread?.messages), 'invalid comment thread')
     for (const message of thread.messages) {
-      requireShape(typeof message.content === 'string' && typeof (message.createdAt ?? thread.createdAt) === 'string',
-        'invalid comment message')
+      const createdAt = message.createdAt ?? thread.createdAt
+      requireShape(typeof message.content === 'string' && typeof createdAt === 'string' &&
+        !Number.isNaN(Date.parse(createdAt)), 'invalid comment message')
       messages.push({ text: message.content, createdAt: message.createdAt ?? thread.createdAt })
     }
   }

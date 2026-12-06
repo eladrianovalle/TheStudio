@@ -56,7 +56,8 @@ function snapshot(data, board) {
   }
   for (const [key, list] of Object.entries(data.comments ?? {})) {
     if (!Array.isArray(list) || !list.every(message =>
-      typeof message?.createdAt === 'string' && typeof message.text === 'string')) throw new Error('invalid comments on ' + key)
+      typeof message?.createdAt === 'string' && !Number.isNaN(Date.parse(message.createdAt)) &&
+      typeof message.text === 'string')) throw new Error('invalid comments on ' + key)
     comments.set(id(key), list.map(({ createdAt, text }) => ({ createdAt, text })))
   }
   return { board, regions, items, comments }

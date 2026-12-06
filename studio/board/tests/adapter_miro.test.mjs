@@ -86,7 +86,7 @@ test('unfiltered comment pages must cover every offset', () => {
   const first = run.requests()[0].call
   assert.equal(first.tool, comments)
   assert.equal(new URL(first.input.miro_url).searchParams.get('moveToWidget'), 'm-built')
-  const data = [{ id: 'c-one', messages: [{ id: 'c-message', content: 'Light it', createdAt: 'today' }] }]
+  const data = [{ id: 'c-one', messages: [{ id: 'c-message', content: 'Light it', createdAt: '2025-01-01T00:00:00Z' }] }]
   run.add(first, { data, offset: 0, total: 2 })
   const last = run.requests()[0].call
   assert.equal(last.input.offset, 1)
@@ -95,7 +95,7 @@ test('unfiltered comment pages must cover every offset', () => {
     assert.deepEqual(run.requests()[0].call, last)
   }
   run.add(last, { data, offset: 1, total: 2 })
-  assert.deepEqual(run.state().snapshot.comments.get('m-built'), Array(2).fill({ text: 'Light it', createdAt: 'today' }))
+  assert.deepEqual(run.state().snapshot.comments.get('m-built'), Array(2).fill({ text: 'Light it', createdAt: '2025-01-01T00:00:00Z' }))
 })
 
 test('a failed read takes precedence and only a recognised success for the same arguments clears it', () => {

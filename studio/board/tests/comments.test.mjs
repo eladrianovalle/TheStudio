@@ -31,7 +31,7 @@ test('proposals show the exact saved entries and use the newest decoded status o
   assert.equal(existsSync(join(cwd, 'state/s/approval.json')), false)
 })
 
-test('only play-enabled PR, built and edited comments copy the matching PR query', async t => {
+test('only play-enabled PR, built and edited comments copy the matching PR query, however long the PR history', async t => {
   const cwd = repository(t)
   const play = { line_prefix: 'Launch:', main: 'https://example.invalid/live', preview: 'https://example.invalid/{branch}/try' }
   const ids = ['m-pr', 'm-built', 'm-edited']
@@ -40,8 +40,11 @@ test('only play-enabled PR, built and edited comments copy the matching PR query
   const run = (cmd, args) => {
     if (cmd !== 'gh') return evidence(cmd, args)
     const state = args[args.indexOf('--state') + 1]
+    const head = args.includes('--head') ? args[args.indexOf('--head') + 1] : null
     const fields = args[args.indexOf('--json') + 1].split(',')
-    return { status: 0, stdout: JSON.stringify(prs.filter(pr => state === 'all' || pr.state.toLowerCase() === state)
+    const history = [...prs, ...Array.from({ length: 1000 }, (_, i) =>
+      ({ headRefName: 'feature/' + i, number: 100 + i, state: 'MERGED', body: '' }))]
+    return { status: 0, stdout: JSON.stringify(history.filter(pr => pr.state.toLowerCase() === state && (!head || pr.headRefName === head))
       .map(pr => Object.fromEntries(fields.map(field => [field, pr[field]])))) }
   }
   for (const enabled of [false, true]) {
@@ -56,4 +59,14 @@ test('only play-enabled PR, built and edited comments copy the matching PR query
       } else assert.doesNotMatch(content, /example\.invalid/)
     }
   }
+})
+
+test('a board comment whose date cannot be read stops proposals instead of guessing its order', async t => {
+  const cwd = repository(t)
+  const data = structuredClone(board)
+  data.comments = { 'm-built': [{ createdAt: 'yesterday', text: 'Build: Ready' }, { createdAt: 'today', text: 'Build: Built' }] }
+  const result = await invoke(cwd, ['proposals'], { reads: [record(1, data)] })
+  assert.equal(result.code, 2)
+  assert.match(result.stderr, /invalid comments on m-built/)
+  assert.equal(result.stdout, '')
 })
