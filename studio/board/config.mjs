@@ -1,4 +1,11 @@
 import * as file from './adapter_file.mjs'
+import * as miro from './adapter_miro.mjs'
+
+export function adapterFor(name) {
+  if (name === file.name) return file
+  if (name === miro.name) return miro
+  throw new Error('unsupported board adapter ' + name)
+}
 
 export function parseConfig(text, instructions = '') {
   const config = JSON.parse(text)
@@ -16,11 +23,11 @@ export function parseConfig(text, instructions = '') {
     if (!Object.hasOwn(config, key)) throw new Error('missing board config key ' + key)
     if (typeof config[key] !== 'string' || !config[key].trim()) throw new Error('expected text for ' + key)
   }
-  if (config.adapter !== file.name) throw new Error('unsupported board adapter ' + config.adapter)
+  const adapter = adapterFor(config.adapter)
   if (Object.hasOwn(config, 'units_path') && (typeof config.units_path !== 'string' || !config.units_path.trim())) {
     throw new Error('expected a path for units_path')
   }
-  for (const address of file.addressesIn(instructions)) {
+  for (const address of adapter.addressesIn(instructions)) {
     if (address !== config.board) throw new Error('CLAUDE.md names ' + address + ' but .studio/board.json names ' + config.board)
   }
   return { ...defaults, ...config }

@@ -1,0 +1,348 @@
+export { addressesIn, compareIds } from './adapter_file.mjs'
+
+export const name = 'miro'
+const search = 'mcp__miro__canvas_search'
+const read = 'mcp__miro__canvas_read_as_svg'
+const comments = 'mcp__miro__comment_list_comments'
+const owned = new Set([search, read, comments, 'mcp__miro__comment_create', 'mcp__miro__canvas_update_from_svg'])
+
+export function ownsTool(toolName) {
+  return owned.has(toolName)
+}
+
+function boardAddress(value) {
+  const url = new URL(value)
+  url.search = ''
+  url.hash = ''
+  return url.href.replace(/\/$/, '')
+}
+
+export function boardOf(record) {
+  try {
+    return ownsTool(record.tool_name) ? boardAddress(record.tool_input.miro_url) : null
+  } catch {
+    return null
+  }
+}
+
+function requireShape(condition, message) {
+  if (!condition) throw new Error(message)
+}
+
+function payload(record) {
+  let value = record.result
+  if (record.error || value?.isError) throw new Error(String(record.error || value.content?.[0]?.text || 'tool error'))
+  if (value?.structuredContent != null) value = value.structuredContent
+  else if (Array.isArray(value?.content) || Array.isArray(value)) {
+    const parts = value.content ?? value
+    value = parts.find(part => part.type === 'text')?.text
+  }
+  if (typeof value === 'string') value = JSON.parse(value)
+  requireShape(value && typeof value === 'object', 'unrecognised tool result')
+  if (value.success === false || value.error) throw new Error(String(value.message || value.error || 'call failed'))
+  const address = value.miro_url ?? value.board_url
+  if (address) requireShape(boardAddress(address) === boardOf(record), 'result names another board')
+  return value
+}
+
+function decode(text) {
+  const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+  return text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (_, entity) => {
+    if (entity in entities) return entities[entity]
+    return String.fromCodePoint(entity.startsWith('#x') ? parseInt(entity.slice(2), 16) : Number(entity.slice(1)))
+  })
+}
+
+function svgTree(svg) {
+  requireShape(typeof svg === 'string', 'expected a canvas SVG')
+  const document = { children: [], text: '' }
+  const stack = [document]
+  const tokens = /<!--[\s\S]*?-->|<\?xml\s[^?]*\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<\/(\w[\w:.-]*)\s*>|<(\w[\w:.-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/gy
+  let index = 0
+  while (index < svg.length) {
+    const token = tokens.exec(svg)
+    requireShape(token, 'malformed canvas SVG')
+    index = tokens.lastIndex
+    const [, cdata, end, tag, attributes, empty, text] = token
+    const parent = stack.at(-1)
+    if (end) {
+      requireShape(parent.tag === end, 'mismatched canvas SVG element ' + end)
+      stack.pop()
+      if (!['svg', 'g'].includes(stack.at(-1).tag) && parent.tag !== 'svg') stack.at(-1).text += parent.text
+    } else if (tag) {
+      const attrs = {}
+      for (const match of attributes.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+        attrs[match[1]] = decode(match[2] ?? match[3])
+      }
+      const node = { tag, attrs, children: [], text: '' }
+      parent.children.push(node)
+      if (!empty) stack.push(node)
+    } else if (text || cdata) {
+      parent.text += cdata ?? decode(text)
+    }
+  }
+  requireShape(stack.length === 1 && !document.text.trim() && document.children.length === 1 &&
+    document.children[0].tag === 'svg', 'expected a complete canvas SVG document')
+  return document.children[0]
+}
+
+function centre(attrs, origin) {
+  let bounds = attrs['data-rendered-bounds']?.trim().split(/\s+/).map(Number)
+  if (bounds?.length !== 4 || !bounds.every(Number.isFinite)) {
+    if (attrs.x == null || attrs.y == null) return null
+    bounds = [Number(attrs.x) + origin.x, Number(attrs.y) + origin.y, Number(attrs.width ?? 0), Number(attrs.height ?? 0)]
+  }
+  return { x: Math.round(bounds[0] + bounds[2] / 2), y: Math.round(bounds[1] + bounds[3] / 2) }
+}
+
+function canvas(value) {
+  const regions = new Map()
+  const items = new Map()
+  const localIds = new Map()
+  function visit(node, regionId, origin) {
+    const { attrs, tag } = node
+    const id = attrs['data-miro-id']
+    const title = attrs['data-frame'] ?? attrs['data-diagram']
+    if (tag === 'g') {
+      requireShape(!node.text.trim(), 'unexpected text in canvas group')
+      if (title !== undefined) {
+        requireShape(id, 'missing region id on ' + title)
+        regionId = id
+        regions.set(id, { id, title })
+      } else {
+        requireShape(!id, 'unrecognised canvas group ' + id)
+      }
+      if (attrs.transform) {
+        const translation = /^translate\(\s*([-+.\deE]+)[,\s]+([-+.\deE]+)\s*\)$/.exec(attrs.transform)
+        requireShape(translation, 'unrecognised region transform')
+        origin = { x: origin.x + Number(translation[1]), y: origin.y + Number(translation[2]) }
+      }
+      for (const child of node.children) visit(child, regionId, origin)
+      return
+    }
+    if (attrs['data-type'] === 'frame' && tag === 'rect') return
+    requireShape(id, 'missing item id on ' + tag)
+    requireShape(!items.has(id), 'duplicate canvas item ' + id)
+    const type = attrs['data-type']
+    const card = attrs['data-widget-type'] === 'card'
+    let kind
+    if (type === 'sticky' || card) kind = 'note'
+    else if (attrs['data-start'] || attrs['data-end']) kind = 'link'
+    else if (['text', 'textArea'].includes(tag)) kind = 'text'
+    else if ((!type || type === 'shape') && ['rect', 'circle', 'ellipse', 'polygon'].includes(tag)) kind = 'shape'
+    else if (['path', 'image', 'line'].includes(tag)) kind = 'drawn'
+    else throw new Error('unrecognised canvas item ' + (type ?? tag))
+    let text = attrs['data-content'] ?? (kind === 'text' ? node.text : null)
+    if (card) text = [attrs['data-title'], attrs['data-description']].filter(Boolean).join('\n')
+    const tags = (attrs['data-tags'] ?? '').split(',').map(tag => tag.trim()).filter(Boolean)
+    items.set(id, { id, kind, regionId, tags, text: kind === 'drawn' ? null : text, position: centre(attrs, origin),
+      start: attrs['data-start'] ?? null, end: attrs['data-end'] ?? null })
+    if (attrs.id) localIds.set(attrs.id, id)
+  }
+  const root = svgTree(value.svg)
+  requireShape(!root.text.trim(), 'unexpected text in canvas SVG')
+  requireShape(!value.truncated && !(value.skipped_count > 0 && root.children.length), 'incomplete canvas read')
+  for (const node of root.children) visit(node, null, { x: 0, y: 0 })
+  for (const item of items.values()) {
+    item.start = localIds.get(item.start) ?? item.start
+    item.end = localIds.get(item.end) ?? item.end
+  }
+  return { regions, items }
+}
+
+function listing(value) {
+  requireShape(Array.isArray(value.results) && Number.isInteger(value.overview?.container_count), 'expected structural listing')
+  const regions = new Map()
+  for (const region of value.results) {
+    requireShape(region && typeof region.type === 'string', 'unrecognised overview region')
+    if (region.id != null) {
+      requireShape(typeof region.id === 'string' && (region.title == null || typeof region.title === 'string'), 'unrecognised region')
+      regions.set(region.id, { id: region.id, title: region.title ?? '' })
+    }
+  }
+  return regions
+}
+
+function matches(value, cursor) {
+  requireShape(Array.isArray(value.results) && Number.isSafeInteger(value.total_results) && value.total_results >= 0,
+    'expected marker search page')
+  for (const hit of value.results) {
+    requireShape(typeof hit?.id === 'string' && (hit.parent == null || typeof hit.parent === 'string'), 'invalid search hit')
+  }
+  if (cursor == null && value.next_cursor == null) {
+    requireShape(value.results.length >= value.total_results, 'truncated marker search without a continuation')
+  }
+  if (value.next_cursor != null) {
+    requireShape(Number.isSafeInteger(value.next_cursor) && value.next_cursor > (cursor ?? 0), 'invalid search continuation')
+  } else {
+    requireShape(!value.truncated, 'truncated marker search')
+  }
+  return value
+}
+
+function commentPage(value, offset) {
+  requireShape(Array.isArray(value.data) && value.offset === offset && Number.isSafeInteger(value.total) &&
+    offset + value.data.length <= value.total && (offset === value.total || value.data.length > 0), 'invalid comment page')
+  const messages = []
+  for (const thread of value.data) {
+    requireShape(Array.isArray(thread?.messages), 'invalid comment thread')
+    for (const message of thread.messages) {
+      requireShape(typeof message.content === 'string' && typeof (message.createdAt ?? thread.createdAt) === 'string',
+        'invalid comment message')
+      messages.push({ text: message.content, createdAt: message.createdAt ?? thread.createdAt })
+    }
+  }
+  return { messages, next: offset + value.data.length, total: value.total }
+}
+
+function callKey(tool, input) {
+  return JSON.stringify([tool, Object.keys(input).sort().map(key => [key, input[key]])])
+}
+
+function capturedReads(reads, want, config) {
+  const latest = new Map()
+  const board = boardAddress(config.board)
+  for (const record of reads) {
+    if (boardOf(record) !== board || (want.after != null && record.capturedAt <= want.after)) continue
+    latest.set(callKey(record.tool_name, record.tool_input), record)
+  }
+  const failures = []
+  const results = new Map()
+  for (const [key, record] of latest) {
+    const { tool_name: tool, tool_input: input } = record
+    try {
+      let data
+      if (tool === search && input.result_mode === 'overview') data = listing(payload(record))
+      else if (tool === search && input.result_mode === 'matches') data = matches(payload(record), input.cursor)
+      else if (tool === read) data = canvas(payload(record))
+      else if (tool === comments && input.resolved == null && !input.from_date && !input.to_date) {
+        data = commentPage(payload(record), input.offset ?? 0)
+      } else continue
+      results.set(key, { data, time: record.capturedAt })
+    } catch (error) {
+      failures.push({ call: { tool, input }, reason: error.message })
+    }
+  }
+  return { results, failures }
+}
+
+function tagPattern(tag) {
+  const encoded = tag.trim().replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  const pattern = encoded.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/[a-z]/gi, letter => '[' + letter.toLowerCase() + letter.toUpperCase() + ']')
+  return 're:data-tags="(?:[^",]*,)*\\s*' + pattern + '\\s*(?:,|")'
+}
+
+export function interpret(reads, want, config) {
+  const { results, failures } = capturedReads(reads, want, config)
+  if (failures.length) return { state: 'failed', failures }
+  const requests = new Map()
+  const snapshot = { board: config.board, regions: new Map(), items: new Map(), comments: new Map() }
+  function lookup(tool, input, region, why, after = -1) {
+    const call = { tool, input: { miro_url: config.board, is_repository: true, ...input } }
+    const key = callKey(tool, call.input)
+    const response = results.get(key)
+    if (response && response.time > after) return { ...response, call }
+    requests.set(key, { call, region, why })
+    return null
+  }
+  function result() {
+    if (failures.length) return { state: 'failed', failures }
+    if (requests.size) return { state: 'incomplete', requests: [...requests.values()] }
+    return { state: 'complete', snapshot }
+  }
+  const overview = lookup(search, { result_mode: 'overview' }, null, 'Locate the board regions.')
+  if (!overview) return result()
+  snapshot.regions = overview.data
+  let boundary = overview.time
+  const hits = new Map()
+  if (want.markerSearch) {
+    let cursor
+    let count = 0
+    const pattern = tagPattern(config.marker_tag)
+    do {
+      const input = { result_mode: 'matches', patterns: [pattern] }
+      if (cursor != null) input.cursor = cursor
+      const page = lookup(search, input, null, 'Find notes tagged ' + config.marker_tag + '.', boundary)
+      if (!page) return result()
+      count += page.data.results.length
+      for (const hit of page.data.results) hits.set(hit.id, hit.parent ?? null)
+      cursor = page.data.next_cursor
+      if (cursor == null && count < page.data.total_results) {
+        failures.push({ call: page.call, reason: 'truncated marker search without a continuation' })
+        return result()
+      }
+      boundary = page.time
+    } while (cursor != null)
+  }
+  const regionReads = new Map()
+  const regionIds = new Set(want.regions ?? [])
+  for (const [id, parent] of hits) {
+    if (parent && !snapshot.regions.has(parent)) {
+      const named = [...snapshot.regions.values()].filter(region => region.title === parent)
+      hits.set(id, named.length === 1 ? named[0].id : null)
+    }
+    if (hits.get(id)) regionIds.add(hits.get(id))
+  }
+  if (want.mirrorRegion) {
+    for (const region of snapshot.regions.values()) if (region.title === want.mirrorRegion) regionIds.add(region.id)
+  }
+  function regionRead(id, after = boundary) {
+    const cached = regionReads.get(id)
+    if (cached && cached.time > after) return cached
+    const title = snapshot.regions.get(id)?.title || id
+    const response = lookup(read, { widget_ids: [id] }, title, 'Read the whole region to determine coverage.', after)
+    if (response && !response.data.regions.has(id)) {
+      failures.push({ call: response.call, reason: 'region missing from read: ' + id })
+      return null
+    }
+    if (response) {
+      regionReads.set(id, response)
+      for (const [key, region] of response.data.regions) snapshot.regions.set(key, region)
+      for (const [key, item] of response.data.items) snapshot.items.set(key, item)
+    }
+    return response
+  }
+  for (const id of regionIds) regionRead(id)
+  for (const id of want.items ?? []) if (!hits.has(id)) hits.set(id, null)
+  for (const [id, parent] of hits) {
+    const original = regionReads.get(parent)
+    if (parent && (!original || original.data.items.has(id))) continue
+    const readItem = after => lookup(read, { widget_ids: [id] }, snapshot.regions.get(parent)?.title ?? null,
+      'Read item ' + id + ' to find its current region.', after)
+    const direct = readItem(original?.time ?? boundary)
+    if (!direct) continue
+    const item = direct.data.items.get(id)
+    if (!item) {
+      snapshot.items.delete(id)
+    } else if (item.regionId === null) {
+      snapshot.items.set(id, item)
+    } else {
+      const region = direct.data.regions.get(item.regionId)
+      snapshot.regions.set(region.id, region)
+      const destination = regionRead(region.id, direct.time)
+      if (destination && !destination.data.items.has(id)) readItem(destination.time)
+    }
+  }
+  for (const id of want.comments ?? []) {
+    const url = new URL(config.board)
+    url.searchParams.set('moveToWidget', id)
+    const messages = []
+    let offset = 0
+    let after = boundary
+    while (true) {
+      const page = lookup(comments, { miro_url: url.href, offset, limit: 50 },
+        snapshot.regions.get(snapshot.items.get(id)?.regionId)?.title ?? null,
+        'Read comments on ' + id + '.', after)
+      if (!page) break
+      messages.push(...page.data.messages)
+      offset = page.data.next
+      if (offset === page.data.total) {
+        snapshot.comments.set(id, messages)
+        break
+      }
+      after = page.time
+    }
+  }
+  return result()
+}
