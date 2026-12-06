@@ -9,6 +9,7 @@ import { adapterFor, parseConfig } from './config.mjs'
 import { saveCapture } from './capture.mjs'
 import { isCurrent, proposal } from './comments.mjs'
 import { markers, statuses, table } from './core.mjs'
+import { MirrorUnavailable, mirrorProposal } from './mirror.mjs'
 
 function optionalFile(path) {
   try {
@@ -30,15 +31,22 @@ function checked(command, result) {
   return result.stdout
 }
 
-async function repositoryEvidence(run, unitsPath, withPlay) {
+function pathMissing(show, path) {
+  return show.status === 128 && [
+    "fatal: path '" + path + "' does not exist in 'origin/main'",
+    "fatal: path '" + path + "' exists on disk, but not in 'origin/main'"
+  ].includes(show.stderr?.trim())
+}
+
+async function fetchMain(run) {
   checked('git fetch', await run('git', ['fetch', 'origin', 'main']))
+}
+
+async function repositoryEvidence(run, unitsPath, withPlay) {
+  await fetchMain(run)
   const show = await run('git', ['show', 'origin/main:' + unitsPath])
-  const missingPathErrors = [
-    "fatal: path '" + unitsPath + "' does not exist in 'origin/main'",
-    "fatal: path '" + unitsPath + "' exists on disk, but not in 'origin/main'"
-  ]
   let units = {}
-  if (!(show.status === 128 && missingPathErrors.includes(show.stderr?.trim()))) {
+  if (!pathMissing(show, unitsPath)) {
     units = JSON.parse(checked('git show', show))
     if (!isObject(units) || !Object.values(units).every(members =>
       isObject(members) && Object.values(members).every(text => text === null || typeof text === 'string'))) {
@@ -150,6 +158,7 @@ function difference(before, after) {
     if (isDeepStrictEqual(previous, current)) return
     changes.push(label + ' ' + JSON.stringify(previous) + ' -> ' + JSON.stringify(current))
   }
+  compare('source', before.source, after.source)
   compare('destination', before.destination, after.destination)
   compare('content', before.content, after.content)
   const oldItems = new Map(before.view.items.map(item => [item.id, item]))
@@ -162,7 +171,7 @@ function difference(before, after) {
   return changes.length ? before.key + ' dropped: ' + changes.join('\n') : null
 }
 
-async function next({ dir, adapter, records, interpret, entriesFor, stdout, now, apply }) {
+async function next({ dir, adapter, records, interpret, regenerate, stdout, now, apply }) {
   const approval = load(dir, 'approval.json')
   if (!approval) throw new Error('approve the displayed proposals first')
   let progress = load(dir, 'settled.json')
@@ -181,6 +190,8 @@ async function next({ dir, adapter, records, interpret, entriesFor, stdout, now,
   while (progress.count < approval.entries.length) {
     const entry = approval.entries[progress.count]
     const { itemId } = entry.destination
+    const mirror = entry.key === 'mirror'
+    const want = mirror ? { mirrorRegion: entry.region } : { target: entry.destination, comments: [itemId] }
     let after = progress.boundary
     if (pending) {
       const result = records.findLast(record => record.capturedAt > pending.emitted &&
@@ -190,23 +201,37 @@ async function next({ dir, adapter, records, interpret, entriesFor, stdout, now,
         continue
       }
       after = pending.emitted
-      const check = interpret({ after, commentsOnly: true, comments: [itemId] })
-      if (check.state !== 'complete') return reportReads(check, stdout)
-      if (adapter.writeLanded(check.snapshot, entry.destination, entry.content, entry.view.comments)) {
-        settle(check.capturedAt)
-        continue
+      if (!mirror) {
+        const check = interpret({ after, commentsOnly: true, comments: [itemId] })
+        if (check.state !== 'complete') return reportReads(check, stdout)
+        if (adapter.writeLanded(check.snapshot, entry.destination, entry.content, entry.view.comments)) {
+          settle(check.capturedAt)
+          continue
+        }
       }
     }
-    const state = interpret({ after, target: entry.destination, comments: [itemId] })
+    const state = interpret({ after, ...want })
     if (state.state !== 'complete') return reportReads(state, stdout)
-    const [current] = await entriesFor(state.snapshot, itemId)
-    const diff = difference(entry, current)
-    if (diff) {
-      settle(progress.boundary)
-      stdout(diff + '\n')
+    const item = state.snapshot.items.get(itemId)
+    if (pending && mirror && item?.regionId === entry.destination.regionId && item.text === entry.content) {
+      settle(state.capturedAt)
       continue
     }
-    const call = adapter.commentWrite(current.destination, current.content)
+    let current
+    let diff
+    try {
+      current = await regenerate(state.snapshot, entry)
+      diff = difference(entry, current)
+    } catch (error) {
+      if (!(error instanceof MirrorUnavailable)) throw error
+      diff = 'mirror dropped: ' + error.message
+    }
+    if (diff) {
+      settle(progress.boundary)
+      stdout(diff + (mirror ? '\nRun proposals for a new proposal.' : '') + '\n')
+      continue
+    }
+    const call = mirror ? current.call : adapter.commentWrite(current.destination, current.content)
     save(dir, 'pending.json', { key: entry.key, call, emitted: now() })
     if (apply) {
       settle(apply(call))
@@ -276,7 +301,19 @@ export async function main(argv, {
       return rows.filter(row => !itemId || row.markerId === itemId)
         .map(row => proposal(snapshot, row, config, prs, adapter))
     }
+    async function mirrorFor(snapshot) {
+      const path = config.mirror.document
+      const show = await run('git', ['show', 'origin/main:' + path])
+      if (pathMissing(show, path)) throw new MirrorUnavailable('Missing document on origin/main: ' + path)
+      return mirrorProposal(snapshot, config.mirror, checked('git show origin/main:' + path, show), adapter)
+    }
     if (command === 'next') {
+      async function regenerate(snapshot, entry) {
+        if (entry.key !== 'mirror') return (await entriesFor(snapshot, entry.destination.itemId))[0]
+        if (entry.region !== config.mirror?.region) throw new MirrorUnavailable('Mirror region configuration changed')
+        await fetchMain(run)
+        return mirrorFor(snapshot)
+      }
       function apply(call) {
         const record = { tool_name: call.tool, tool_input: call.input, tool_use_id: randomUUID() }
         try {
@@ -290,9 +327,13 @@ export async function main(argv, {
         return saveCapture(captures, record, now())
       }
       return await withWriteTurn(dir, () =>
-        next({ dir, adapter, records, interpret, entriesFor, stdout, now, apply: applying && apply }))
+        next({ dir, adapter, records, interpret, regenerate, stdout, now, apply: applying && apply }))
     }
     const want = { markerSearch: true, after: dir && load(dir, 'begin.json') }
+    if (command === 'proposals' && config.mirror) {
+      want.mirrorRegion = config.mirror.region
+      if (dir) rmSync(join(dir, 'proposals.json'), { force: true })
+    }
     let state = interpret(want)
     if (state.state !== 'complete') return reportReads(state, stdout)
     if (command === 'proposals') {
@@ -300,6 +341,10 @@ export async function main(argv, {
       state = interpret({ ...want, comments: notes.map(note => note.id) })
       if (state.state !== 'complete') return reportReads(state, stdout)
       const entries = (await entriesFor(state.snapshot)).filter(entry => !isCurrent(entry, config.comment_prefix))
+      if (config.mirror) {
+        const entry = await mirrorFor(state.snapshot)
+        if (entry.call) entries.push(entry)
+      }
       if (dir) save(dir, 'proposals.json', entries)
       stdout(JSON.stringify(entries, null, 2) + '\n')
       return entries.length ? 3 : 0

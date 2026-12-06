@@ -7,7 +7,7 @@ export { writeLanded } from './comments.mjs'
 export const name = 'file'
 
 export function ownsTool(toolName) {
-  return toolName === 'file_read' || toolName === 'file_comment'
+  return toolName === 'file_read' || toolName === 'file_comment' || toolName === 'file_mirror'
 }
 
 export function boardOf(record) {
@@ -34,10 +34,11 @@ function itemFrom(data) {
   }
 }
 
-function snapshot(data, board) {
+function snapshot(data, board, mirrorRegion) {
   if (!Array.isArray(data?.regions) || !Array.isArray(data.items)) throw new Error('expected regions and items arrays')
   const regions = new Map()
   const items = new Map()
+  const mirrorDetails = new Map()
   for (const region of data.regions) {
     const key = id(region.id)
     if (regions.has(key)) throw new Error('duplicate region ' + key)
@@ -49,6 +50,9 @@ function snapshot(data, board) {
     if (items.has(item.id) || regions.has(item.id)) throw new Error('duplicate id ' + item.id)
     if (item.regionId !== null && !regions.has(item.regionId)) throw new Error('unknown region ' + item.regionId)
     items.set(item.id, item)
+    if (mirrorRegion && regions.get(item.regionId)?.title === mirrorRegion) {
+      mirrorDetails.set(item.id, Object.fromEntries(Object.entries(entry).filter(([key]) => !Object.hasOwn(item, key))))
+    }
   }
   const comments = new Map()
   if (data.comments != null && (typeof data.comments !== 'object' || Array.isArray(data.comments))) {
@@ -60,7 +64,7 @@ function snapshot(data, board) {
       typeof message.text === 'string')) throw new Error('invalid comments on ' + key)
     comments.set(id(key), list.map(({ createdAt, text }) => ({ createdAt, text })))
   }
-  return { board, regions, items, comments }
+  return { board, regions, items, comments, mirrorDetails }
 }
 
 export function readCall(board) {
@@ -76,7 +80,7 @@ export function interpret(reads, want, config) {
   }
   try {
     if (record.error) throw new Error(String(record.error))
-    return { state: 'complete', snapshot: snapshot(record.result, config.board), capturedAt: record.capturedAt }
+    return { state: 'complete', snapshot: snapshot(record.result, config.board, want.mirrorRegion), capturedAt: record.capturedAt }
   } catch (error) {
     return { state: 'failed', failures: [{ call, reason: error.message }] }
   }
@@ -105,6 +109,10 @@ export function destinationFor(snapshot, itemId) {
 
 export function commentWrite(destination, content) {
   return { tool: 'file_comment', input: { ...destination.address, content } }
+}
+
+export function mirrorWrite(destination, content) {
+  return { tool: 'file_mirror', input: { ...destination.address, content } }
 }
 
 export function writeSucceeded(record) {
@@ -146,11 +154,17 @@ export function applyWrite(boardPath, call, expectedFile) {
   try {
     const data = JSON.parse(expectedFile)
     const { itemId, content } = call.input
-    data.comments ??= {}
-    if (!Object.hasOwn(data.comments, itemId)) {
-      Object.defineProperty(data.comments, itemId, { value: [], enumerable: true })
-    }
-    data.comments[itemId].push({ text: content, createdAt: new Date().toISOString() })
+    if (call.tool === 'file_mirror') {
+      const item = data.items.find(item => item.id === itemId && item.kind === 'text')
+      if (!item) return 'refused'
+      item.text = content
+    } else if (call.tool === 'file_comment') {
+      data.comments ??= {}
+      if (!Object.hasOwn(data.comments, itemId)) {
+        Object.defineProperty(data.comments, itemId, { value: [], enumerable: true })
+      }
+      data.comments[itemId].push({ text: content, createdAt: new Date().toISOString() })
+    } else return 'refused'
     writeFileSync(temporary, JSON.stringify(data, null, 2) + '\n', { mode: statSync(boardPath).mode })
     if (readFileSync(boardPath, 'utf8') !== expectedFile) return 'refused'
     renameSync(temporary, boardPath)

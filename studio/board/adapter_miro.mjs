@@ -1,4 +1,5 @@
 import { decode } from './core.mjs'
+import { MirrorUnavailable } from './mirror.mjs'
 export { compareIds, sameCall } from './core.mjs'
 export { writeLanded } from './comments.mjs'
 export { addressesIn } from './adapter_file.mjs'
@@ -70,6 +71,7 @@ function svgTree(svg) {
         attrs[match[1]] = decode(match[2] ?? match[3])
       }
       const node = { tag, attrs, children: [], text: '' }
+      if (tag === 'br') parent.text += '\n'
       parent.children.push(node)
       if (!empty) stack.push(node)
     } else if (text || cdata) {
@@ -90,10 +92,11 @@ function centre(attrs, origin) {
   return { x: Math.round(bounds[0] + bounds[2] / 2), y: Math.round(bounds[1] + bounds[3] / 2) }
 }
 
-function canvas(value) {
+function canvas(value, mirrorRegion) {
   const regions = new Map()
   const items = new Map()
   const localIds = new Map()
+  const mirrorDetails = new Map()
   function visit(node, regionId, origin) {
     const { attrs, tag } = node
     const id = attrs['data-miro-id']
@@ -132,6 +135,10 @@ function canvas(value) {
     const tags = (attrs['data-tags'] ?? '').split(',').map(tag => tag.trim()).filter(Boolean)
     items.set(id, { id, kind, regionId, tags, text: kind === 'drawn' ? null : text, position: centre(attrs, origin),
       start: attrs['data-start'] ?? null, end: attrs['data-end'] ?? null })
+    if (mirrorRegion && regions.get(regionId)?.title === mirrorRegion) {
+      const { id: localId, 'data-start': start, 'data-end': end, ...attributes } = attrs
+      mirrorDetails.set(id, { tag, attributes, children: node.children })
+    }
     if (attrs.id) localIds.set(attrs.id, id)
   }
   const root = svgTree(value.svg)
@@ -142,7 +149,7 @@ function canvas(value) {
     item.start = localIds.get(item.start) ?? item.start
     item.end = localIds.get(item.end) ?? item.end
   }
-  return { regions, items }
+  return { regions, items, mirrorDetails }
 }
 
 function listing(value) {
@@ -210,7 +217,7 @@ function capturedReads(reads, want, config) {
       let data
       if (tool === search && input.result_mode === 'overview') data = listing(payload(record))
       else if (tool === search && input.result_mode === 'matches') data = matches(payload(record), input.cursor)
-      else if (tool === read) data = canvas(payload(record))
+      else if (tool === read) data = canvas(payload(record), want.mirrorRegion)
       else if (tool === comments && input.resolved == null && !input.from_date && !input.to_date) {
         data = commentPage(payload(record), input.offset ?? 0)
       } else continue
@@ -233,7 +240,7 @@ export function interpret(reads, want, config) {
   const { results, failures } = capturedReads(reads, want, config)
   if (failures.length) return { state: 'failed', failures }
   const requests = new Map()
-  const snapshot = { board: config.board, regions: new Map(), items: new Map(), comments: new Map() }
+  const snapshot = { board: config.board, regions: new Map(), items: new Map(), comments: new Map(), mirrorDetails: new Map() }
   function lookup(tool, input, region, why, after = -1) {
     const call = { tool, input: { miro_url: config.board, is_repository: true, ...input } }
     const key = callKey(tool, call.input)
@@ -299,6 +306,7 @@ export function interpret(reads, want, config) {
     } while (cursor != null)
   }
   const regionReads = new Map()
+  let capturedAt = boundary
   const regionIds = new Set(want.regions ?? [])
   if (want.target) {
     const { itemId, regionId } = want.target
@@ -312,7 +320,8 @@ export function interpret(reads, want, config) {
     if (hits.get(id)) regionIds.add(hits.get(id))
   }
   if (want.mirrorRegion) {
-    for (const region of snapshot.regions.values()) if (region.title === want.mirrorRegion) regionIds.add(region.id)
+    const matches = [...snapshot.regions.values()].filter(region => region.title === want.mirrorRegion)
+    if (matches.length === 1) regionIds.add(matches[0].id)
   }
   function regionRead(id, after = boundary) {
     const cached = regionReads.get(id)
@@ -325,6 +334,8 @@ export function interpret(reads, want, config) {
     }
     if (response) {
       regionReads.set(id, response)
+      capturedAt = Math.max(capturedAt, response.time)
+      for (const [key, details] of response.data.mirrorDetails) snapshot.mirrorDetails.set(key, details)
       for (const [key, region] of response.data.regions) snapshot.regions.set(key, region)
       for (const [key, item] of response.data.items) snapshot.items.set(key, item)
     }
@@ -352,7 +363,7 @@ export function interpret(reads, want, config) {
     }
   }
   if (!want.target || snapshot.items.has(want.target.itemId)) loadComments(boundary)
-  return result()
+  return { ...result(), capturedAt }
 }
 
 function itemUrl(board, itemId) {
@@ -364,6 +375,9 @@ function itemUrl(board, itemId) {
 export function destinationFor(snapshot, itemId) {
   const item = snapshot.items.get(itemId)
   if (!item) return null
+  if (item.kind === 'text') {
+    return { regionId: item.regionId, itemId, address: { miro_url: itemUrl(snapshot.board, item.regionId), is_repository: true } }
+  }
   if (!Number.isFinite(item.position?.x) || !Number.isFinite(item.position?.y)) {
     throw new Error('missing comment coordinates for ' + itemId)
   }
@@ -376,9 +390,23 @@ export function commentWrite(destination, content) {
   return { tool: 'mcp__miro__comment_create', input: { ...destination.address, content } }
 }
 
+function xml(text) {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+}
+
+export function mirrorWrite(destination, documentText) {
+  if (documentText === '') throw new MirrorUnavailable('Miro cannot clear a text widget with an empty document')
+  const body = xml(documentText).replaceAll('\r', '&#13;').replaceAll('\n', '<br/>')
+  const svg = '<svg><textArea data-miro-id="' + xml(destination.itemId) + '">' + body + '</textArea></svg>'
+  return { tool: 'mcp__miro__canvas_update_from_svg', input: { ...destination.address, svg } }
+}
+
 export function writeSucceeded(record) {
   try {
     const result = payload(record)
+    if (record.tool_name === 'mcp__miro__canvas_update_from_svg') {
+      return result.success === true && !result.failed_items?.length && !result.skipped?.length && result.updated_count !== 0
+    }
     return typeof result.id === 'string' || result.success === true
   } catch {
     return false

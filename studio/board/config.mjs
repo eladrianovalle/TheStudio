@@ -27,6 +27,13 @@ export function parseConfig(text, instructions = '') {
   if (Object.hasOwn(config, 'units_path') && (typeof config.units_path !== 'string' || !config.units_path.trim())) {
     throw new Error('expected a path for units_path')
   }
+  if (Object.hasOwn(config, 'mirror')) {
+    for (const key of ['document', 'region']) {
+      if (typeof config.mirror?.[key] !== 'string' || !config.mirror[key].trim()) {
+        throw new Error('expected text for mirror.' + key)
+      }
+    }
+  }
   for (const address of adapter.addressesIn(instructions)) {
     if (address !== config.board) throw new Error('CLAUDE.md names ' + address + ' but .studio/board.json names ' + config.board)
   }
