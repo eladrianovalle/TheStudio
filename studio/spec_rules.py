@@ -483,3 +483,16 @@ def violations(
         problems += build_plan_problems(spec_file, spec_text)
 
     return problems
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+
+    spec_text = Path(sys.argv[1]).read_text(encoding="utf-8")
+    try:
+        entries = unit_entries(build_plan_section(spec_text) or "")
+        ids = [entry.unit_id for entry in entries] or [None]
+        print(json.dumps([unit_criteria(spec_text, unit_id).unit_id for unit_id in ids]))
+    except UnitRefusal as error:
+        sys.exit(str(error))
