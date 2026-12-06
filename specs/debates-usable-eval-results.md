@@ -9,9 +9,9 @@ Dropping a whole section, or clearing a placeholder and writing nothing under it
 suite once this spec says `status: shipped` — every heading here needs an answer you wrote yourself.
 
 ## Pass criterion (written before the build)
-> - **Pass criterion.** Across the three replays, median tokens and median distinct questions asked
->   both fall versus the originals, and a reviewer can act on all three conclusions; a justified
->   'none' counts.
+> - **Pass criterion.** Across the four replays, median tokens and median distinct questions asked
+>   both fall versus the baseline arm, and a reviewer can act on all four treatment conclusions; a
+>   justified 'none' counts.
 
 ## What happened
 | Condition | What was run | Times | Criterion met | Notes |
