@@ -253,10 +253,11 @@ CLAUDE_ATTACHMENTS = {
     "date": "setup_context",
     "remote_session_change": "setup_context",
     "silent_turn_reminder": "setup_context",
-    "sandbox_instructions": "setup_context",
     "credential_org": "bookkeeping",
     "prompt_snapshot": "bookkeeping",
     "deferred_tools_record": "bookkeeping",
+    "sandbox_instructions": "bookkeeping",
+    "edited_text_file": "bookkeeping",
     "structured_output": "assistant",
 }
 CLAUDE_USER_BLOCKS = {"text", "tool_result"}
