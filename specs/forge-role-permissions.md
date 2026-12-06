@@ -24,7 +24,7 @@ shipped_changed:
 
 `/forge` builds a unit of work with two AI roles: a writer that changes the code and an editor that checks it. When those roles run on Claude, nobody is watching, so every action needs permission in advance. Today that permission is a short list of exact shell commands, and anything not on the list is refused. Units get stuck on refusals that have nothing to do with the work. Issue #379 records those cases.
 
-This spec replaces the list with Claude Code's sandbox. Inside the sandbox a role can run any command, but it can only write inside the project, it has no internet, and it can still open local ports so screenshot and observe tools work. The Codex roles already run inside the same boundary.
+This spec replaces the writer's list with Claude Code's sandbox; the editor keeps its list, because a sandboxed editor was measured letting more faults through. Inside the sandbox a writer can run any command, but it can only write inside the project, it has no internet, and it can still open local ports so screenshot and observe tools work. The Codex roles already run inside the same boundary.
 
 With the list gone, a refused shell command can only come from the repository's own permission rules or hooks. `/forge` treats those as the repository's choice: it records them as policy refusals and carries on. A repository that wants them to fail the unit sets `refusals = "strict"` in its `/forge` config.
 
@@ -390,16 +390,18 @@ Built by hand, not by `/forge`, because it creates links under `.claude/`. A thr
 
 **Out of scope:** consumer conversion, launch flags.
 
-### 2. `sandboxed_claude_roles` — Claude writers and editors run any command inside the sandbox instead of an exact-command allow-list
+### 2. `sandboxed_claude_roles` — Claude writers run any command inside the sandbox instead of an exact-command allow-list
 
 Built only after the launch probe is recorded. It edits `forge_claude.mjs`, `forge_host.mjs`, their tests and the docs, all regular files, and replaces the obsolete allow-list assertions in `studio/tests/test_portable_forge.py`.
 
 **Acceptance criteria:**
-- [ ] For a write role, the value after `--settings` parsed as JSON deep-equals this spec's settings object; the args contain no `--allowedTools` and no `Bash(` entry, and still contain `acceptEdits`, `--setting-sources project,local`, `--strict-mcp-config` and `--disable-slash-commands`. A read-only role's args equal the pre-unit args.
-- [ ] No tracked `.py`, `.mjs` or `.js` file under `studio/` defines or calls `claudeCommands`, `commandParts`, `unquotedSpelling`, `summarizeRefusal` or `claudeApproved`; `roleRequest` returns no `commands` field and `claudeLaunch` takes no `commands` parameter.
+- [ ] For a writer, the value after `--settings` parsed as JSON deep-equals this spec's settings object; the args contain no `--allowedTools` and no `Bash(` entry, and still contain `acceptEdits`, `--setting-sources project,local`, `--strict-mcp-config` and `--disable-slash-commands`. An editor's and a read-only role's args equal the pre-unit args, so the editor's fingerprint is unchanged.
+- [ ] No tracked `.py`, `.mjs` or `.js` file under `studio/` defines or calls `claudeCommands`, `summarizeRefusal` or `claudeApproved`; the editor's allow-list comes from `editorCommands`, and `roleRequest` returns a `commands` field for a Claude editor only.
 - [ ] Each `refused_commands` entry is `{tool, path}` with `path` the lexical repository-relative name for an Edit or Write inside the work dir and `null` otherwise. A test whose denials carry a secret command string, an outside path, and an in-repo link to an outside target finds neither the secret nor the outside target anywhere in the record.
 - [ ] `refused_commands` is populated both when the Claude role completes and when it throws on an unusable handoff.
-- [ ] `IMPLEMENTATION_LOOP_SPEC.md`, `API.md`, `ARCHITECTURE.md` and `CLAUDE_CODE_USAGE.md` describe the sandbox settings and no longer describe a command allow-list.
+- [ ] `IMPLEMENTATION_LOOP_SPEC.md`, `API.md`, `ARCHITECTURE.md` and `CLAUDE_CODE_USAGE.md` describe the writer's sandbox settings and the editor's allow-list.
+
+**Amended 2026-12-05 (owner):** the editor stays on its allow-list. Measured on the 18 editor cases, a sandboxed Claude editor missed 7 planted faults and raised 0 false alarms; the allow-listed editor, same day and Claude Code version, missed 4 and raised 3.
 
 **Out of scope:** the protected-path stop, refusal kinds, the retry, and the WebFetch fallback unless probe step 5 triggers it.
 

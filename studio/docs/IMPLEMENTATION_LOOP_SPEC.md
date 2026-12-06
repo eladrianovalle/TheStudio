@@ -526,11 +526,14 @@ suites, gate_config, gate_config_sha256}` when it builds the plan, the last bein
 config, so an edit to an ignored config is flagged here too. `gate.test_command` is the configured command; `--test`
 fills it in only when the config names none, and otherwise only sets the top-level `test_command` the
 agents run. Without `--test`, that top-level `test_command` is the same `gate_routes.py --config` runner
-that `impl_loop.py --branch` prints. Claude writers and editors can run this runner and other Bash
-commands inside Claude Code's sandbox. The launch uses `acceptEdits` and loads project and local
-settings. Bash requires the sandbox to start and cannot retry outside it. The sandbox permits
-local port binding, blocks internet access and adds no writable paths. The role also denies
-`WebFetch`.
+that `impl_loop.py --branch` prints. Claude writers can run this runner and other Bash commands
+inside Claude Code's sandbox. The launch uses `acceptEdits` and loads project and local settings.
+Bash requires the sandbox to start and cannot retry outside it. The sandbox permits local port
+binding, blocks internet access and adds no writable paths. The writer also denies `WebFetch`. A
+Claude editor runs with an exact allow-list instead: the runner, the observe command, the comment
+check, `git hash-object`, `git status` and the diff of the writer's commit, each also split into its
+parts. A sandboxed editor was measured on the editor cases and missed 7 planted faults against 4 for
+the allow-listed one (run `2b6c8fd2` against control `e92e1621`, 2026-12-05).
 
 `forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,
 and every verdict (the writer's, the editor's and the recovery test after a reverted edit) writes that

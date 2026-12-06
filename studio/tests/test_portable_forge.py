@@ -359,7 +359,7 @@ def test_plan_takes_the_editor_model_from_forge_editor_model_only(project, monke
 
 
 CLAUDE_FORGE_FIXTURE = r'''
-import json, os, pathlib, subprocess, sys
+import json, os, pathlib, re, subprocess, sys
 
 args = sys.argv[1:]
 init, turn = map(json.loads, sys.stdin.readlines())
@@ -383,12 +383,18 @@ def assistant(model, **fields):
     }, **fields)
 
 mode = os.environ.get("CLAUDE_FORGE_FIXTURE_MODE")
-assert json.loads(args[args.index("--settings") + 1]) == {
-    "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
-                "allowUnsandboxedCommands": False, "network": {"allowLocalBinding": True}},
-    "permissions": {"deny": ["WebFetch"]},
-}
-assert "--allowedTools" not in args and not any("Bash(" in arg for arg in args)
+if stage == "writer":
+    assert json.loads(args[args.index("--settings") + 1]) == {
+        "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
+                    "allowUnsandboxedCommands": False, "network": {"allowLocalBinding": True}},
+        "permissions": {"deny": ["WebFetch"]},
+    }
+    assert "--allowedTools" not in args and not any("Bash(" in arg for arg in args)
+else:
+    assert "--settings" not in args
+    assert any(re.fullmatch(r'Bash\("[^"]+" "[^"]+/gate_routes\.py" --config "[^"]+/\.studio/implementation_loop\.toml"'
+                            r' --base [0-9a-f]{40}\)', a) for a in args)
+    assert any(re.fullmatch(r"Bash\(git -C .+ diff [0-9a-f]+\.\.[0-9a-f]+\)", a) for a in args)
 assert args[args.index("--permission-mode") + 1] == "acceptEdits"
 assert args[args.index("--setting-sources") + 1] == "project,local"
 assert "--strict-mcp-config" in args and "--disable-slash-commands" in args

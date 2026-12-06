@@ -160,7 +160,7 @@ for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'c
     const [realEditor, replayEditor] = [realCalls[1], replayCalls[0]]
     assert.equal(replayEditor.runtime, editorRuntime)
     assert.deepEqual(Object.keys(replayEditor).sort(), [...Object.keys(realEditor), 'persistSession'].sort())
-    for (const field of ['prompt', 'schema', 'model', 'cwd']) {
+    for (const field of ['prompt', 'schema', 'commands', 'model', 'cwd']) {
       assert.deepEqual(replayEditor[field], realEditor[field], field)
     }
     assert.equal(replayEditor.persistSession, true)
@@ -241,7 +241,7 @@ test('a replay gates on the case command, not the tree\'s configured test comman
   assert.equal(state.gate_config_changed, false)
   assert.equal(calls.length, 1)
   assert.ok(calls[0].prompt.includes(caseCommand))
-  assert.ok(!Object.hasOwn(calls[0], 'commands'))
+  assert.ok(calls[0].commands.includes(caseCommand))
   assert.equal(state.roles.editor.host_test.runs[0].command, caseCommand)
   assert.equal(state.roles.editor.host_test.passed, true)
   assert.equal(state.result.flagged, false)
@@ -293,7 +293,7 @@ test('persistSession changes only the session-saving switch each CLI receives', 
   Object.assign(process.env, {PATH: bin + delimiter + process.env.PATH,
     STUB_CLAUDE_RECORD: join(folder, 'claude.jsonl'), STUB_CODEX_RECORD: join(folder, 'codex.jsonl'),
     STUB_CLAUDE_REPLY: JSON.stringify({handoff: {}, changes: []}), STUB_CODEX_REPLY: JSON.stringify({ok: true})})
-  const call = {cwd: folder, prompt: 'review', schema: {type: 'object'}, model: 'pin'}
+  const call = {cwd: folder, prompt: 'review', schema: {type: 'object'}, model: 'pin', commands: ['true']}
   try {
     for (const persistSession of [undefined, true]) {
       const options = persistSession ? {persistSession} : {}
@@ -344,7 +344,6 @@ function renderDigest(hostPath, request) {
   const result = spawnSync(process.execPath, [hostPath, 'render-editor'], {input: JSON.stringify([request]), encoding: 'utf8'})
   assert.equal(result.status, 0, result.stderr)
   const [rendered] = JSON.parse(result.stdout)
-  assert.ok(!Object.hasOwn(rendered.request, 'commands'))
   return rendered.request_sha256
 }
 
@@ -355,7 +354,7 @@ const sharedChanges = [
 const runtimeChanges = {
   claude: [
     ['forge_claude.mjs', "'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput'", "'Read,Edit,Write,Grep,Bash,StructuredOutput'"],
-    ['forge_claude.mjs', "allowLocalBinding: true", "allowLocalBinding: false"],
+    ['forge_claude.mjs', "['git hash-object -- *', ...commands]", "['git log *', ...commands]"],
     ['forge_claude.mjs', "'acceptEdits'", "'default'"],
     ['forge_claude.mjs', "'--setting-sources', 'project,local'", "'--setting-sources', 'user,project,local'"],
   ],

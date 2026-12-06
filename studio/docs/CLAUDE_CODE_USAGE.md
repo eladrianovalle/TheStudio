@@ -501,9 +501,12 @@ branch, selections and criteria without starting either role.
 A build requires Node.js and the authenticated CLI for each enabled runtime. The
 host starts a fresh context for each role, runs the configured tests in the worktree
 and reports the last verified checkpoint. Claude writers and editors load the project's shared and local settings.
-Their Bash commands run inside Claude Code's sandbox. They can edit project files and start local
-servers for observation. Install dependencies before the build because the sandbox blocks internet
-access and the role denies WebFetch. If the sandbox cannot start, Bash cannot run.
+A Claude writer's Bash commands run inside Claude Code's sandbox. It can edit project files and start
+local servers for observation. Install dependencies before the build because the sandbox blocks
+internet access and the writer denies WebFetch. If the sandbox cannot start, Bash cannot run. A
+Claude editor keeps an exact list of the commands it may run (the tests, the observe command, the
+comment check, and the git calls that read the writer's change), because sandboxed editors measured
+worse: they let more planted faults through.
 Each attempt records the two role selections,
 observed model identities when available, and stage outcomes under
 `.studio/output/impl_loop/<unit_id>/`.

@@ -41,20 +41,26 @@ function claudeTools(readOnly) {
   return readOnly ? 'Read,Grep,Glob,StructuredOutput' : 'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput';
 }
 
-export function claudeLaunch({ schema, model, readOnly = false }) {
+function permissionArgs(readOnly, commands) {
+  if (readOnly) return ['--allowedTools', ...claudeTools(true).split(',')];
+  if (commands) return ['--allowedTools', ...['git hash-object -- *', ...commands].map(command => `Bash(${command})`)];
+  return ['--settings', JSON.stringify(writeSettings)];
+}
+
+export function claudeLaunch({ schema, model, commands, readOnly = false }) {
   const args = [
     '--print', '--verbose',
     '--input-format', 'stream-json', '--output-format', 'stream-json',
     '--json-schema', JSON.stringify(schema), '--permission-mode', readOnly ? 'dontAsk' : 'acceptEdits',
     '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local',
     '--tools', claudeTools(readOnly),
-    ...(readOnly ? ['--allowedTools', ...claudeTools(true).split(',')] : ['--settings', JSON.stringify(writeSettings)]),
+    ...permissionArgs(readOnly, commands),
   ];
   if (model) args.push('--model', model);
   return args;
 }
 
-export async function runClaude({ cwd, prompt, schema, model, execution, readOnly = false, persistSession = false }) {
+export async function runClaude({ cwd, prompt, schema, model, execution, commands, readOnly = false, persistSession = false }) {
   const sessionId = randomUUID();
   const requestId = randomUUID();
   Object.assign(execution, {
@@ -63,7 +69,7 @@ export async function runClaude({ cwd, prompt, schema, model, execution, readOnl
   });
   const tools = claudeTools(readOnly).split(',');
   const persistence = persistSession ? [] : ['--no-session-persistence'];
-  const args = [...persistence, '--session-id', sessionId, ...claudeLaunch({ schema, model, readOnly })];
+  const args = [...persistence, '--session-id', sessionId, ...claudeLaunch({ schema, model, commands, readOnly })];
   const env = { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
   const child = spawn('claude', args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] });
   let launchError;

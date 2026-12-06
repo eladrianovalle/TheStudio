@@ -5,7 +5,7 @@ import {chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, statSync, sy
 import {tmpdir} from 'node:os'
 import {delimiter, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {forge} from '../../../studio/forge_host.mjs'
+import {forge, editorCommands, commentCheckCommand} from '../../../studio/forge_host.mjs'
 import {runLoop} from '../../../studio/forge_loop.mjs'
 
 const native = readFileSync(new URL('../implementation-loop.js', import.meta.url), 'utf8')
@@ -485,12 +485,93 @@ for (const offender of ['writer', 'editor']) {
       const caught = checks.find(entry => entry.role === offender)
       assert.match(caught.before, /app\.py:1: agent-added code comment/)
       assert.equal(caught.after, '')
+      assert.ok(editorCommands(unit, {base_sha: 'a', writer_sha: 'b'}).includes(commentCheckCommand(unit)))
     } finally {
       if (originalPython === undefined) delete process.env.STUDIO_FORGE_PYTHON
       else process.env.STUDIO_FORGE_PYTHON = originalPython
     }
   })
 }
+
+const reviewed = {base_sha: 'a', writer_sha: 'b'}
+
+test('a Claude editor may run the observe command with the arguments its prompt asks for', () => {
+  const unit = {work_dir: '/repo', test_command: 'pytest -q', observe_command: 'node tools/capture.mjs',
+    static_checks: [], require_mutation_check: false}
+  const commands = editorCommands(unit, reviewed)
+  assert.ok(commands.includes('node tools/capture.mjs'))
+  assert.ok(commands.includes('node tools/capture.mjs *'))
+  assert.ok(commands.includes('pytest -q'))
+  assert.ok(!commands.includes('pytest -q *'))
+  assert.ok(commands.includes('git -C "/repo" diff a..b'))
+  const plain = editorCommands({...unit, observe_command: ''}, reviewed)
+  assert.deepEqual(plain.filter(command => command.endsWith(' *') && !command.startsWith('git ')), [])
+})
+
+test('a Claude editor may run each part of a compound approved command', () => {
+  const unit = {work_dir: '/repo', test_command: 'npm run check && node --test "src/a b.test.mjs" | tee log',
+    static_checks: [], require_mutation_check: false}
+  const commands = editorCommands(unit, reviewed)
+  for (const part of ['npm run check', 'node --test "src/a b.test.mjs"', 'tee log']) {
+    assert.ok(commands.includes(part), part)
+  }
+  assert.ok(commands.includes(unit.test_command))
+  const quoted = editorCommands({...unit, test_command: `sh -c 'a && b' ; echo "x || y"`}, reviewed)
+  assert.ok(quoted.includes(`sh -c 'a && b'`))
+  assert.ok(quoted.includes('echo "x || y"'))
+  assert.ok(!quoted.includes('b'))
+  assert.ok(!quoted.includes('y"'))
+  for (const test_command of ['true # note; printf should-not-run; true',
+    "cat <<'END'\nsample; printf should-not-run; sample\nEND", '(true && printf grouped)',
+    'echo $(true; printf nested)', 'echo `true; printf nested`',
+    'case x in x) printf matched;; esac', "cat <\\\n<'END'\nsample; printf should-not-run; sample\nEND",
+    `printf '%s\\n' "$(printf '%s' "x; printf should-not-run; x")"`, 'echo "`echo "a; printf nested; b"`"',
+    'echo "${x:-"a; printf nested; b"}"', 'echo ${x:-a; printf nested; }', "echo $'a\\'; printf nested; \\\\' \\'"]) {
+    const unsplit = editorCommands({...unit, test_command}, reviewed)
+    assert.ok(unsplit.includes(test_command), test_command)
+    assert.ok(!unsplit.some(command => command !== test_command && command.startsWith('printf')), test_command)
+  }
+  const single = editorCommands({...unit, test_command: 'pytest -q'}, reviewed)
+  assert.equal(single.filter(command => command === 'pytest -q').length, 1)
+})
+
+test('a Claude editor may run an approved command without quotes around plain paths', () => {
+  const gate = '"/usr/bin/python3" "/work/tree/gate_routes.py" --base abc'
+  const unit = {work_dir: '/work/tree', test_command: gate, static_checks: [], require_mutation_check: false}
+  const plain = editorCommands(unit, reviewed)
+  assert.ok(plain.includes('git -C "/work/tree" hash-object -- *'))
+  assert.ok(plain.includes('git -C /work/tree hash-object -- *'))
+  assert.ok(plain.includes('git -C /work/tree diff a..b'))
+  assert.ok(plain.includes(gate))
+  assert.ok(plain.includes('/usr/bin/python3 /work/tree/gate_routes.py --base abc'))
+  const check = editorCommands({...unit, test_command: 'test "$(cat x)" = pass'}, reviewed)
+  assert.ok(check.includes('test "$(cat x)" = pass'))
+  assert.ok(!check.includes('test $(cat x) = pass'))
+  const spaced = editorCommands({...unit, work_dir: '/work/my tree'}, reviewed)
+  assert.ok(spaced.includes('git -C "/work/my tree" status *'))
+  assert.ok(!spaced.some(command => command.startsWith('git -C /work/my tree')))
+})
+
+test('a Claude editor keeps quotes that are part of the approved program text', () => {
+  const unit = {work_dir: '/work/tree', static_checks: [], require_mutation_check: false}
+  const singleQuoted = `python3 -c 'assert not "False"'`
+  const commands = editorCommands({...unit, test_command: singleQuoted}, reviewed)
+  assert.ok(commands.includes(singleQuoted))
+  assert.ok(!commands.includes(`python3 -c 'assert not False'`))
+  const pathInsideSingleQuotes = `sh -c 'cat "/work/tree/out.txt"'`
+  const quotedPath = editorCommands({...unit, test_command: pathInsideSingleQuotes}, reviewed)
+  assert.ok(!quotedPath.includes(`sh -c 'cat /work/tree/out.txt'`))
+  const escaped = 'grep -F \\"/work/tree/a\\" "/work/tree/log"'
+  const withEscapes = editorCommands({...unit, test_command: escaped}, reviewed)
+  assert.ok(withEscapes.includes('grep -F \\"/work/tree/a\\" /work/tree/log'))
+  assert.ok(!withEscapes.includes('grep -F \\/work/tree/a\\ /work/tree/log'))
+  const assignment = '"X=/work/tree" ./gate'
+  assert.ok(!editorCommands({...unit, test_command: assignment}, reviewed).includes('X=/work/tree ./gate'))
+  const heredoc = 'node <<\'JSEND\'\nrequire(\'node:assert\').notEqual("/path/", "/path/")\nJSEND'
+  assert.deepEqual(editorCommands({...unit, test_command: heredoc}, reviewed).filter(c => c.startsWith('node')), [heredoc])
+  const localized = 'test $"a/b" = /b'
+  assert.deepEqual(editorCommands({...unit, test_command: localized}, reviewed).filter(c => c.startsWith('test')), [localized])
+})
 
 test('the writer verdict, the editor verdict and the recovery all run the routed gate', async () => {
   const {cwd, git, unit} = fixture()
