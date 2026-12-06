@@ -26,6 +26,48 @@ def target_dir(tmp_path):
     return project
 
 
+@pytest.fixture
+def board_files(studio_dir):
+    return {path.relative_to(studio_dir).as_posix() for path in studio_dir.glob("board/*.mjs")} | {
+        "docs/BOARD_BUILD.md"
+    }
+
+
+def assert_board_config_missing(repo, cli):
+    result = subprocess.run(
+        ["node", cli, "status", "--session", "s"], cwd=repo, capture_output=True, text=True
+    )
+    assert result.returncode == 2, result.stderr
+    assert "no `.studio/board.json`" in result.stderr
+
+
+def test_board_source_files(board_files):
+    listed = {path for path in install.SOURCE_FILES if path.startswith("board/") or path == "docs/BOARD_BUILD.md"}
+    assert listed == board_files
+
+
+def test_board_cli_in_source_checkout(studio_dir):
+    assert_board_config_missing(studio_dir.parent, "studio/board/cli.mjs")
+
+
+@pytest.mark.parametrize("upgrade", [False, True], ids=["fresh-install", "update"])
+def test_board_delivery(target_dir, studio_dir, board_files, monkeypatch, upgrade):
+    subprocess.run(["git", "init", "-q", str(target_dir)], check=True)
+    if upgrade:
+        with monkeypatch.context() as previous:
+            previous.setattr(install, "SOURCE_FILES", [p for p in install.SOURCE_FILES if p not in board_files])
+            install_studio(target_dir, studio_dir)
+        update_studio(target_dir, studio_dir)
+    else:
+        install_studio(target_dir, studio_dir)
+
+    manifest = json.loads((target_dir / ".studio/MANIFEST.json").read_text())
+    assert board_files <= manifest.keys()
+    for path in board_files:
+        assert (target_dir / ".studio/source" / path).read_bytes() == (studio_dir / path).read_bytes()
+    assert_board_config_missing(target_dir, ".studio/source/board/cli.mjs")
+
+
 class TestInstallStudio:
     def test_creates_studio_source_dir(self, target_dir, studio_dir):
         install_studio(target_dir, studio_dir)
