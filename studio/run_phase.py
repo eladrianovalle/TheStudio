@@ -2743,7 +2743,7 @@ def _do_init(args: argparse.Namespace) -> None:
             install_hook=not args.no_hook,
             install_finish_check=not args.no_finish_check,
         )
-        commands_src = effective_dir.parent / ".claude" / "commands"
+        commands_src = effective_dir / "commands"
         shipped_commands = any((commands_src / name).is_file() for name in SLASH_COMMANDS)
         commands_where = (
             "in its committed default branch"

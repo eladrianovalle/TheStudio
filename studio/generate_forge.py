@@ -1,7 +1,7 @@
 from pathlib import Path
 
 STUDIO = Path(__file__).resolve().parent
-WORKFLOW = STUDIO.parent / '.claude/workflows/implementation-loop.js'
+WORKFLOW = STUDIO / 'workflows' / 'implementation-loop.js'
 
 
 def render():

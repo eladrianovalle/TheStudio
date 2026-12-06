@@ -1581,10 +1581,9 @@ class TestInitInstallsCommittedMain:
         assert "/studio-setup" not in out, "told the user to run a command that is not installed"
         assert "no slash command was installed" in out
 
-        (host / ".claude" / "commands").mkdir(parents=True)
-        (host / ".claude" / "commands" / "run-phase.md").write_text("cmd\n", encoding="utf-8")
         monkeypatch.setattr(install, "_get_studio_root", lambda: host / "studio")
-        (host / "studio").mkdir()
+        (host / "studio" / "commands").mkdir(parents=True)
+        (host / "studio" / "commands" / "run-phase.md").write_text("cmd\n", encoding="utf-8")
         (host / "studio" / "run_phase.py").write_text("# stand-in\n", encoding="utf-8")
         run_phase._do_init(SimpleNamespace(target=str(target), no_hook=True, no_finish_check=True))
         assert "Slash commands:" in capsys.readouterr().out

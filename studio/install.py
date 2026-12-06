@@ -739,13 +739,12 @@ def _collect_source_files(studio_dir: Path) -> List[Path]:
 
 
 def _claude_manifest_keys(studio_dir: Path) -> List[str]:
-    repo_root = studio_dir.parent
     keys: List[str] = []
     for name in SLASH_COMMANDS:
-        if (repo_root / ".claude" / "commands" / name).is_file():
+        if (studio_dir / "commands" / name).is_file():
             keys.append(f".claude/commands/{name}")
     for name in WORKFLOW_FILES:
-        if (repo_root / ".claude" / "workflows" / name).is_file():
+        if (studio_dir / "workflows" / name).is_file():
             keys.append(f".claude/workflows/{name}")
     return keys
 
@@ -766,7 +765,7 @@ def _historical_orphans(target: Path, manifest: dict) -> List[str]:
 
 def _manifest_source_path(studio_dir: Path, key: str) -> Path:
     if key.startswith(".claude/"):
-        return studio_dir.parent / key
+        return studio_dir / key.removeprefix(".claude/")
     return studio_dir / key
 
 
@@ -905,7 +904,7 @@ def install_studio(
 
     _copy_finish_check(studio_dir, target)
 
-    commands_src = studio_dir.parent / ".claude" / "commands"
+    commands_src = studio_dir / "commands"
     for cmd_name in SLASH_COMMANDS:
         src = commands_src / cmd_name
         if not src.exists():
@@ -919,7 +918,7 @@ def install_studio(
     _install_codex_workflow_guide(target)
 
     workflows_dest = target / ".claude" / "workflows"
-    workflows_src = studio_dir.parent / ".claude" / "workflows"
+    workflows_src = studio_dir / "workflows"
     for wf_name in WORKFLOW_FILES:
         src = workflows_src / wf_name
         if not src.exists():
