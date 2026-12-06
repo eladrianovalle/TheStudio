@@ -513,6 +513,20 @@ Each attempt records the two role selections,
 observed model identities when available, and stage outcomes under
 `.studio/output/impl_loop/<unit_id>/`.
 
+A refused Bash action is recorded as repository policy. By default, `[loop] refusals = "allow"`
+lets a completed role deliver its work. Set `refusals = "strict"` in that table to stop on a
+policy refusal. The attempt lists settings files that could contain a relevant rule or hook.
+
+A refused role with an unusable reply, or a writer that reports being stuck, gets one retry from
+the last verified commit. The host keeps the first attempt and identifies any writer stash in the
+retry prompt. A valid negative review stands. Protected paths and unverifiable edits require
+operator attention.
+
+After an unsuccessful run, follow the resume recipe on stderr. Run the check command on its own,
+even if it reports that the unit failed. When the host made commits, the next line saves the
+stopped tip on a branch, checks the current branch and tip, and runs `reset --keep` to the original
+base before relaunching. If the guard or reset fails, the recipe prints `not resumed`.
+
 The Claude Code `/forge` command calls the same portable host.
 
 Brings the advocate/contrarian cadence into **implementation**, the writer/editor analogue of the planning-phase debate. One agent writes a complete unit; a fresh editor agent refines it; then it's delivered.

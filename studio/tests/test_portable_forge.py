@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -385,6 +386,15 @@ def assistant(model, **fields):
     }, **fields)
 
 mode = os.environ.get("CLAUDE_FORGE_FIXTURE_MODE")
+if mode == "retry":
+    log = pathlib.Path(os.environ["CLAUDE_PROMPTS"])
+    second = log.exists()
+    with log.open("a") as handle:
+        print(json.dumps(prompt), file=handle)
+    if not second:
+        send("result", subtype="success", is_error=False,
+             permission_denials=[{"tool_name": "Bash", "tool_input": {"command": secret}}])
+        sys.exit()
 if stage == "writer":
     assert json.loads(args[args.index("--settings") + 1]) == {
         "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
@@ -441,6 +451,10 @@ if stage == "writer":
                    mutation_check={"performed": False, "reason": "not_configured"})
 else:
     assert git("log", "-1", "--format=%s") == "writer: demo_unit"
+    if "EXPECTED_REVIEW_BASE" in os.environ:
+        span = os.environ["EXPECTED_REVIEW_BASE"] + ".." + git("rev-parse", "HEAD")
+        assert any(arg.endswith(" diff " + span + ")") for arg in args)
+        assert "hello.txt" in git("diff", "--name-only", span).splitlines()
     assert "Writer handoff:" in prompt and "Prints **demo**." in prompt
     if mode in {"conflict", "reroute", "breaks"}:
         pathlib.Path("hello.txt").write_text("editor edit")
@@ -563,7 +577,7 @@ def test_installed_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
     assert retry['roles']['editor'] == {
         'requested_runtime': 'codex', 'requested_model': 'gpt-6.2-sol', 'actual_runtime': None,
         'session_id': None, 'observed_models': [], 'confirmed_aliases': [], 'reroutes': [],
-        'completed': False, 'status': 'skipped',
+        'completed': False, 'status': 'skipped', 'policy_files': [],
     }
     assert json.loads(Path(first['record']).read_text()) == first
 
@@ -575,7 +589,7 @@ def test_claude_roles_that_work_around_a_refused_command_still_deliver(project, 
     state = read_attempt(project, run)
     assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
     assert all(record['completed'] for record in state['roles'].values())
-    assert state['roles']['writer']['refused_commands'] == [{'tool': 'Bash', 'path': None}]
+    assert state['roles']['writer']['refused_commands'] == [{'tool': 'Bash', 'path': None, 'kind': 'policy'}]
 
 
 def test_unity_metadata_and_binary_assets_pass_the_writer_comment_gate(project, mixed_clis, monkeypatch):
@@ -735,6 +749,7 @@ def test_a_writer_change_to_the_gate_config_is_flagged_kept_and_fails_the_host(p
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode == 1, run.stdout + run.stderr
     state = read_attempt(project, run)
+    assert '\n'.join(state['resume']) in run.stderr
     assert state['gate_config_changed'] is True
     assert 'error' not in state
     assert state['result']['delivered'] is True
@@ -767,3 +782,83 @@ def test_portable_entry_refuses_an_explicit_protected_branch(project, branch):
     result = cli(project, "Demo", "--branch", branch)
     assert result.returncode and "protected branch" in result.stderr
     assert command(project, "git", "branch", "--show-current").stdout.strip() == "main"
+
+
+@pytest.mark.parametrize('value', ['strict', 'allow', 'other', True])
+def test_plan_validates_refusal_policy_and_quotes_relaunch(project, value):
+    config = project / '.studio/implementation_loop.toml'
+    config.write_text(config.read_text() + f'[loop]\nrefusals = {json.dumps(value)}\n')
+    title = "it's a demo $(false)"
+    run = cli(project, title, '--spec', 'demo', '--allow-draft', '--editor-runtime', 'claude',
+              '--editor-model', 'chosen', '--test', 'true', '--plan')
+    if value not in ('allow', 'strict'):
+        assert run.returncode
+        assert run.stderr.strip() == "Error: loop.refusals must be one of ('allow', 'strict')"
+        return
+    plan = json.loads(run.stdout)
+    assert plan['refusals'] == value
+    args = shlex.split(plan['resume_command'])
+    assert title in args and '--allow-draft' in args and '--plan' not in args
+    for flag, expected in {'--unit': 'demo_unit', '--branch': plan['branch'], '--work-dir': str(project),
+                           '--editor-runtime': 'claude', '--writer-runtime': 'codex', '--test': 'true',
+                           '--editor-model': 'chosen'}.items():
+        assert args[args.index(flag) + 1] == expected
+    assert json.loads(command(project, *args[:3], '--plan', *args[3:], check=True).stdout)['instructions'] == plan['instructions']
+
+
+@pytest.mark.parametrize('role', ['writer', 'editor'])
+def test_an_unusable_refused_claude_reply_gets_one_private_retry(project, mixed_clis, monkeypatch, role):
+    prompts = project / '.git/prompts.jsonl'
+    monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'retry')
+    monkeypatch.setenv('CLAUDE_PROMPTS', str(prompts))
+    run = cli(project, '--spec', 'demo', f'--{role}-runtime', 'claude')
+    assert run.returncode == 0, run.stdout + run.stderr
+    state = read_attempt(project, run)
+    assert 'resume' not in state and '/forge stopped' not in run.stderr
+    first, second = map(json.loads, prompts.read_text().splitlines())
+    note = second.removeprefix(first)
+    assert note != second and 'Bash' in note and 'policy' in note
+    if role == 'editor':
+        assert 'stuck' not in note and 'unverifiable' in note
+    assert state['roles'][role]['first_try']['status'] == 'failed'
+    assert 'PRIVATE-CREDENTIAL-TRANSCRIPT' not in second
+    for handoff in Path(state['record']).parent.glob('impl--*.json'):
+        assert 'PRIVATE-CREDENTIAL-TRANSCRIPT' not in handoff.read_text()
+
+
+@pytest.mark.parametrize('after_stop', ['resume', 'moved', 'dirty'])
+def test_resume_recipe_preserves_the_stop_and_reviews_from_the_original_base(project, mixed_clis, monkeypatch, after_stop):
+    monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'denied')
+    run = cli(project, '--spec', 'demo', '--writer-runtime', 'codex')
+    assert run.returncode == 1
+    stop = read_attempt(project, run)
+    check, guarded = stop['resume'][:2]
+    assert '--check' in check and '&&' not in check
+    assert check in run.stderr and guarded in run.stderr
+    tip = stop['last_verified_sha']
+    base = stop['base_sha']
+    assert tip != base
+    command(project, '/bin/sh', '-c', check, check=True)
+    assert not (project / '.git/studio-forge.json').exists()
+    monkeypatch.delenv('CLAUDE_FORGE_FIXTURE_MODE')
+    monkeypatch.setenv('EXPECTED_REVIEW_BASE', base)
+    if after_stop == 'moved':
+        command(project, 'git', 'commit', '--allow-empty', '-qm', 'later', check=True)
+    elif after_stop == 'dirty':
+        (project / 'hello.txt').write_text('unsaved')
+    before = command(project, 'git', 'rev-parse', 'HEAD', check=True).stdout
+    resumed = command(project, '/bin/sh', '-c', guarded)
+    preserved = stop['branch'] + '-stopped-' + stop['attempt'][:8]
+    assert command(project, 'git', 'rev-parse', preserved, check=True).stdout.strip() == tip
+    if after_stop == 'resume':
+        assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+        state = read_attempt(project, resumed)
+        writer = state['result']['writer']
+        assert state['base_sha'] == writer['base_sha'] == base
+        assert state['roles']['editor']['status'] == 'completed'
+    else:
+        assert 'not resumed' in resumed.stdout + resumed.stderr
+        assert not (project / '.git/studio-forge.json').exists()
+        assert command(project, 'git', 'rev-parse', 'HEAD').stdout == before
+        if after_stop == 'dirty':
+            assert (project / 'hello.txt').read_text() == 'unsaved'

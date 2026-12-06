@@ -15,7 +15,7 @@ Supported commands:
 | Command | Description |
 | --- | --- |
 | `prepare` | Creates a new run directory, instructions.md, and updates the active output index. |
-| `forge` | Build with opposite runtimes. `--runtime` selects the writer. `--writer-runtime` and `--editor-runtime` select individual roles, which must differ. Use `--writer-model` and `--editor-model` for pins. Select an approved unit with `--spec` and `--unit`. Preview with `--plan`. Claude writers use `--permission-mode acceptEdits` and inline `--settings` with `sandbox.enabled`, `failIfUnavailable`, `autoAllowBashIfSandboxed` and `network.allowLocalBinding` set to true, `allowUnsandboxedCommands` set to false, and `WebFetch` in `permissions.deny`. Claude editors use `acceptEdits` with an exact `--allowedTools` list of `Bash(...)` commands. The role record stores each denial in `refused_commands` as `{tool, path}`. It records recognized role tools and lexical worktree-relative Edit or Write paths, using `null` for other values. |
+| `forge` | Build with opposite runtimes. `--runtime` selects the writer. `--writer-runtime` and `--editor-runtime` select individual roles, which must differ. Use `--writer-model` and `--editor-model` for pins. Select an approved unit with `--spec` and `--unit`. Preview with `--plan`. Claude writers use `--permission-mode acceptEdits` and inline `--settings` with `sandbox.enabled`, `failIfUnavailable`, `autoAllowBashIfSandboxed` and `network.allowLocalBinding` set to true, `allowUnsandboxedCommands` set to false, and `WebFetch` in `permissions.deny`. Claude editors use `acceptEdits` with an exact `--allowedTools` list of `Bash(...)` commands. The role record stores each denial in `refused_commands` as `{tool, path, kind}`. It records recognized role tools and lexical worktree-relative Edit or Write paths, using `null` for other values. |
 | `debate-role` | Read a role prompt from stdin. Pass `--run-dir DIR --output FILENAME` from the prepared instructions. The host writes Markdown and records the runtime, session and reviewed proposal digest. Repeat a failed invocation to resume. |
 | `finalize` | Validates artifacts, updates `run.json`, refreshes the active index, and appends to the active run log. |
 | `cleanup` | Manually enforces run retention budgets (age + total size). |
@@ -41,6 +41,17 @@ Supported commands:
 | `notify` | Posts a run digest to enabled Slack/n8n webhooks (config in `.studio/integrations.toml`). Auto-fires on `finalize` when a target is enabled (soft-fail). Supports `--run-dir`, `--dry-run`, `--artifact-root`. |
 
 ---
+
+**Forge refusal and recovery records.** Set `[loop] refusals` to `"allow"` (default) or
+`"strict"`. A strict policy refusal sets a `policy-refusal:` error. Each dispatched role records
+candidate settings files in `policy_files`. The host retries a refused role with an unusable reply,
+or a validated stuck writer, once at the verified checkpoint. The second execution record retains
+`first_try`. A second stuck writer records `stuck_sha`. Editor replay uses a single dispatch.
+
+An unsuccessful run saves the resume recipe in `resume` and prints it to stderr. Run the check
+command separately. If the host made commits, the guarded relaunch command preserves their tip
+on a stopped branch and resets the original branch to the unit base with `reset --keep`.
+Branch movement or a refused reset prints `not resumed` and skips the launch.
 
 ### 1.1 `prepare` arguments
 

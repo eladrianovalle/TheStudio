@@ -367,8 +367,11 @@ class LoopConfig:
     output_budget: int = 400
     claude_model: str = "opus"
     codex_model: str = "gpt-6.2-sol"
+    refusals: str = "allow"
 
     def __post_init__(self):
+        if self.refusals not in ("allow", "strict"):
+            raise ValueError("loop.refusals must be one of ('allow', 'strict')")
         if self.mandate not in VALID_MANDATES:
             raise ValueError(
                 f"editor.mandate must be one of {VALID_MANDATES}, got '{self.mandate}'"
@@ -469,6 +472,7 @@ def load_loop_config(
     if test_command_fallback and isinstance(test_command, str) and not test_command.strip():
         test_command = test_command_fallback
     resolved = LoopConfig(
+        refusals=loop.get("refusals", defaults.refusals),
         deliver_on_gate_fail=loop.get("deliver_on_gate_fail", defaults.deliver_on_gate_fail),
         test_command=test_command,
         static_checks=gate.get("static_checks", list(defaults.static_checks)),
@@ -637,6 +641,7 @@ def validate_branch(directory: str | Path, expected_branch: str) -> str:
 def runtime_knobs(config: LoopConfig) -> dict:
     return {
         "editor_enabled": config.editor_enabled,
+        "refusals": config.refusals,
         "test_command": config.test_command,
         "static_checks": config.static_checks,
         "require_mutation_check": config.require_mutation_check,

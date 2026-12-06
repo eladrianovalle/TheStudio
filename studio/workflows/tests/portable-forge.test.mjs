@@ -61,7 +61,7 @@ function fixture() {
   git(repo, 'worktree', 'add', '-qb', 'feature', cwd)
   const runGit = (...args) => git(cwd, ...args)
   const sha = runGit('rev-parse', 'HEAD')
-  const unit = {unit_id: 'demo', work_dir: cwd, starting_branch: 'feature', branch: 'feature',
+  const unit = {unit_id: 'demo', work_dir: cwd, check_command: 'check-demo', resume_command: 'run-demo', starting_branch: 'feature', branch: 'feature',
     base_sha: sha, launched_at: '2026-11-26T00:00:00+00:00', title: 'Works', instructions: 'Build', acceptance_criteria: ['Works.'],
     test_command: 'test "$(cat hello.txt)" = pass', static_checks: [], require_mutation_check: false,
     gate: {test_command: 'test "$(cat hello.txt)" = pass', suites: {}, gate_config: null},
@@ -819,4 +819,115 @@ test('a launch that stops before dispatch removes its own record and no other', 
     assert.match(state.error, kept ? /^unchecked-loop/ : /^dirty-tree/)
     assert.equal(existsSync(record), kept)
   }
+})
+
+for (const mode of ['allow', 'strict']) {
+  test('classifies refusals using the pre-dispatch settings under ' + mode, async () => {
+    const checkout = fixture()
+    const {unit, cwd, git} = checkout
+    const settings = '.claude/settings.local.json'
+    mkdirSync(join(cwd, '.claude'))
+    writeFileSync(join(cwd, settings), JSON.stringify({permissions: {ask: ['Read(unrelated)']}}))
+    symlinkSync('..', join(cwd, 'outside'))
+    git('add', '-f', settings, 'outside')
+    git('commit', '-qm', 'project rules')
+    unit.base_sha = git('rev-parse', 'HEAD')
+    unit.refusals = mode
+    let writers = 0
+    const state = await forge(unit, {codex: ({execution}) => {
+      writers++
+      assert.deepEqual(execution.policy_files, [settings])
+      Object.assign(execution, {completed: true, actual_runtime: 'codex', refused_commands: [
+        {tool: 'Bash', path: null}, {tool: 'Write', path: 'outside/file'}, {tool: 'Edit', path: null},
+        {tool: 'WebFetch', path: null}, {tool: null, path: null},
+      ]})
+      return writerReply(unit, [writeHello(checkout)])
+    }, claude: ({execution}) => {
+      Object.assign(execution, {completed: true, actual_runtime: 'claude'})
+      return {changes: [], handoff: editor}
+    }})
+    assert.equal(writers, 1)
+    assert.deepEqual(state.roles.writer.refused_commands.map(r => r.kind),
+      ['policy', 'boundary', 'boundary', 'boundary', 'boundary'])
+    if (mode === 'strict') {
+      assert.match(state.error, /^policy-refusal:.*writer.*settings.local.json.*implementation_loop.toml/)
+      assert.equal(state.roles.editor.status, 'skipped')
+    } else {
+      assert.equal(state.error, undefined)
+      assert.equal(state.result.flagged, false)
+      assert.deepEqual(state.roles.editor.policy_files, [settings])
+    }
+  })
+}
+
+for (const outcome of ['rejected', 'stuck twice', 'unverifiable', 'protected']) {
+  test('writer retry at the checkpoint: ' + outcome, async t => {
+    const stderr = t.mock.method(console, 'error', () => {})
+    const checkout = fixture()
+    const {unit, cwd, git} = checkout
+    let calls = 0
+    const state = await forge(unit, {codex: ({execution, prompt}) => {
+      calls++
+      assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+      assert.equal(existsSync(join(cwd, 'hello.txt')), false)
+      const reply = writerReply(unit, [writeHello(checkout)])
+      Object.assign(execution, {completed: true, actual_runtime: 'codex'})
+      if (outcome === 'stuck twice') {
+        if (calls === 2) assert.match(prompt, /It reported stuck: missing schema/)
+        reply.handoff.stuck = 'missing schema'
+      } else if (calls === 1) {
+        execution.refused_commands = outcome === 'protected' ? [{tool: 'Write', path: ownCommand}] : [{tool: 'Bash', path: null}]
+        if (outcome === 'unverifiable') throw Error('invalid handoff')
+        reply.handoff.unit_id = 'incorrect'
+      }
+      return reply
+    }, claude: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'claude', completed: true})
+      return {changes: [], handoff: editor}
+    }})
+    if (outcome === 'protected' || outcome === 'unverifiable') {
+      assert.equal(calls, 1)
+      if (outcome === 'protected') assert.match(state.error, /^protected-path:/)
+      else {
+        assert.match(state.error, /files the host cannot verify/)
+        assert.match(state.resume[0], /Commit or stash.*hello.txt/)
+        assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+      }
+    } else {
+      assert.equal(calls, 2)
+      assert.ok(state.roles.writer.first_try.stashed_as)
+      assert.equal(git('stash', 'list').split('\n').length, 1)
+      assert.equal(state.error, undefined)
+      assert.equal(state.result.flagged, outcome === 'stuck twice')
+      if (outcome === 'stuck twice') {
+        assert.equal(git('log', '--format=%s', unit.base_sha + '..HEAD'), 'writer(stuck): demo')
+        assert.equal(state.stuck_sha, git('rev-parse', 'HEAD'))
+        assert.ok(stderr.mock.calls[0].arguments[0].includes(state.resume.join('\n')))
+        assert.ok(JSON.parse(readFileSync(state.record)).resume.join('\n').includes(state.stuck_sha))
+      } else assert.equal(state.resume, undefined)
+    }
+  })
+}
+
+test('a valid negative editor review stands and a refused replay gets one sample', async () => {
+  const checkout = fixture()
+  const {unit} = checkout
+  let calls = 0
+  const adapters = {codex: ({execution}) => {
+    Object.assign(execution, {actual_runtime: 'codex', completed: true})
+    return writerReply(unit, [writeHello(checkout)])
+  }, claude: ({execution}) => {
+    calls++
+    Object.assign(execution, {actual_runtime: 'claude', completed: true, refused_commands: [{tool: 'Bash', path: null}]})
+    if (calls > 1) throw Error('invalid reply')
+    return {changes: [], handoff: {...editor, mvi_verdict: false}}
+  }}
+  const state = await forge(unit, adapters)
+  assert.equal(calls, 1)
+  assert.equal(state.result.flagged, true)
+  assert.ok(state.resume)
+  const replay = await forge(unit, adapters, {writer: state.result.writer})
+  assert.equal(replay.error, 'invalid reply')
+  assert.equal(calls, 2)
+  assert.equal(replay.resume, undefined)
 })
