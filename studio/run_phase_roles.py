@@ -10,6 +10,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
+from uuid import uuid4
 
 from role_overrides import apply_role_overrides
 
@@ -241,6 +242,19 @@ def _reviewed_proposal(run_dir, name, author):
     return record["body"]
 
 
+def _append_attempt(records, identity, event, **details):
+    with (records / "launch.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        with (records / "attempts.jsonl").open("a", encoding="utf-8") as ledger:
+            ledger.write(json.dumps({**identity, "event": event, **details}) + "\n")
+
+
 def run_debate_role(args):
     run_dir = args.run_dir.resolve()
     name = args.output
@@ -269,10 +283,19 @@ def run_debate_role(args):
         if proposal is not None:
             prompt += "\n\nAdvocate output for this review:\n" + proposal
         host = Path(__file__).with_name("forge_host.mjs")
-        result = subprocess.run(["node", host, "debate-role", runtime], input=prompt, text=True, stdout=subprocess.PIPE)
-        if result.returncode:
-            raise ValueError(f"{runtime} {stance} failed for {name}")
-        record = json.loads(result.stdout)
+        identity = {"artifact": name, "attempt": uuid4().hex}
+        outcome = "failed"
+        usage = None
+        _append_attempt(records, identity, "started")
+        try:
+            result = subprocess.run(["node", host, "debate-role", runtime], input=prompt, text=True, stdout=subprocess.PIPE)
+            record = json.loads(result.stdout) if result.stdout else {}
+            usage = record.get("usage")
+            if result.returncode or not record.get("body"):
+                raise ValueError(f"{runtime} {stance} failed for {name}")
+            outcome = "ok"
+        finally:
+            _append_attempt(records, identity, "ended", outcome=outcome, usage=usage)
         record.update(run_id=meta["run_id"], artifact=name)
         if proposal is not None:
             record["reviewed_sha256"] = _body_digest(proposal)

@@ -109,6 +109,15 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
       if (event.type === 'result') {
         if (terminal) failure = 'Claude returned multiple role results';
         terminal = event;
+        const usage = event.usage;
+        if (readOnly && Number.isSafeInteger(usage?.input_tokens) && Number.isSafeInteger(usage.output_tokens)) {
+          const cached = usage.cache_read_input_tokens ?? 0;
+          execution.usage = {
+            input_tokens: usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + cached,
+            cached_input_tokens: cached,
+            output_tokens: usage.output_tokens,
+          };
+        }
       } else if (!terminal && event.type === 'assistant' && event.parent_tool_use_id === null) {
         if (event.error) {
           assistantError = providerErrors.has(event.error) ? event.error : 'provider error';
