@@ -18,3 +18,7 @@ static_checks = ["ruff check studio"]
 # mutmut reads its scope and runner from studio/setup.cfg, so it has to run from there.
 require_mutation_check = true
 mutation_command = "cd studio && mutmut run"
+
+[gate.suites.board]
+command = "node --test studio/board/tests/*.test.mjs"
+paths = ["studio/board/"]
