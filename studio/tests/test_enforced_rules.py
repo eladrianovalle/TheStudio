@@ -169,13 +169,13 @@ ENFORCED: list[EnforcedRule] = [
     EnforcedRule(
         rule="A spec's `status` is one of draft, approved, shipped.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_unknown_status_fails",
     ),
     EnforcedRule(
         rule="An approved spec with a Verification section has an evidence file.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_approved_with_missing_results_file_fails",
     ),
     EnforcedRule(
@@ -184,31 +184,31 @@ ENFORCED: list[EnforcedRule] = [
             "that has not passed."
         ),
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_approved_past_its_due_date_fails",
     ),
     EnforcedRule(
         rule="A shipped spec's evidence file is filled in.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_shipped_with_placeholders_fails",
     ),
     EnforcedRule(
         rule="A shipped spec has `shipped_impact` and `shipped_changed`.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_violations",
+        enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_shipped_without_an_outcome_line_fails",
     ),
     EnforcedRule(
         rule="An approved spec's Build Plan has the heading shape and at least one criterion per unit.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_build_plan_problems",
+        enforcer="studio/spec_rules.py::build_plan_problems",
         proof="studio/tests/test_spec_verification.py::test_approved_with_a_unit_holding_no_criteria_fails",
     ),
     EnforcedRule(
         rule="A `unit_id` is unique across the repository's specs.",
         stated_in=".claude/commands/spec.md",
-        enforcer="studio/tests/test_spec_verification.py::_duplicate_unit_ids",
+        enforcer="studio/spec_rules.py::duplicate_unit_ids",
         proof="studio/tests/test_spec_verification.py::test_two_specs_planning_the_same_id_is_caught",
     ),
     EnforcedRule(
@@ -236,6 +236,20 @@ ENFORCED: list[EnforcedRule] = [
         enforcer="studio/impl_loop.py::check_loop",
         proof="studio/tests/test_forge_post_loop_check.py::test_a_red_test_command_is_tests_failed_and_tells_the_user_what_to_do",
         retired_prose="final test status (`editor.tests` / `writer.tests`)",
+    ),
+    EnforcedRule(
+        rule="A unit's criteria come from its spec, or the run stops.",
+        stated_in=".claude/commands/forge.md",
+        enforcer="studio/spec_rules.py::unit_criteria",
+        proof="studio/tests/test_forge_resolves_spec_criteria.py::test_each_refusal_exits_1_under_its_own_name_and_lists_the_unit_ids",
+        retired_prose="Copy each criterion **verbatim**",
+    ),
+    EnforcedRule(
+        rule="Criteria with the editor switched off stop the run.",
+        stated_in=".claude/commands/forge.md",
+        enforcer="studio/impl_loop.py::_launch",
+        proof="studio/tests/test_forge_resolves_spec_criteria.py::test_criteria_with_the_editor_off_exit_1_with_no_grader_naming_the_config",
+        retired_prose="`editor_enabled` is `false`, STOP",
     ),
     EnforcedRule(
         rule="No worktree removal deletes run artifacts that exist nowhere else.",
@@ -289,8 +303,6 @@ NOT_YET_ENFORCED: list[str] = [
     "Each debate iteration has one advocate file and one contrarian file.",
     "`integrator.md` carries its three sections.",
     "The criteria the editor graded are the spec's own words.",
-    "A unit's criteria come from its spec, or the run stops.",
-    "Criteria with the editor switched off stop the run.",
     "`/forge` does not build against a spec that is not approved without the user's go-ahead on record.",
     "The static-check commands `/forge` passes have their paths filled in by code, and a command with no paths is dropped.",
     "`/forge` and `/spec` print their plan from code, and `--plan` starts nothing.",
@@ -325,7 +337,7 @@ NOT_YET_ENFORCED: list[str] = [
     "A pull request that changes a command file or a CLI subcommand also changes the usage docs.",
 ]
 
-NOT_YET_ENFORCED_COUNT = 46
+NOT_YET_ENFORCED_COUNT = 44
 
 
 class JudgedRule(NamedTuple):

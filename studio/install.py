@@ -45,6 +45,7 @@ SOURCE_FILES = [
     "config_loading.py",
     "stats.py",
     "obligations.py",
+    "spec_rules.py",
     "session.py",
     "message_lint.py",
     "packs.py",

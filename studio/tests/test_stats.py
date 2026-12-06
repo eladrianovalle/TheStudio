@@ -801,7 +801,7 @@ def test_blank_evidence_only_prompts_at_deadline(tmp_path, blank):
         evidence.write_bytes((SPECS_DIR / "message-draft-eval-results.md").read_bytes())
 
     dashboard, brief = _queue_cli_outputs(target)
-    assert "Nothing owed" in dashboard and brief == ""
+    assert "Nothing owed" in dashboard and "Unfinished work" not in brief
     _verification_spec(target, "measured", "planned_unit", "2000-01-01")
     for output in _queue_cli_outputs(target):
         assert str(evidence.relative_to(target)) + " is still blank" in output

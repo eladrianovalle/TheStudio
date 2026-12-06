@@ -9,9 +9,10 @@ import sys
 
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
-from impl_loop import (check_command, gate_command, load_knobs, load_loop_config, open_loop_record,
-                       pack_check_command, project_config_root, runtime_knobs, validate_work_dir)
-from stats import build_plan_section, parse_build_plan, parse_frontmatter, UNIT_OPENER
+from impl_loop import (check_command, gate_command, load_knobs, load_loop_config, no_grader_message,
+                       open_loop_record, pack_check_command, project_config_root, runtime_knobs, validate_work_dir)
+import spec_rules
+from stats import parse_frontmatter
 
 
 def add_parser(subparsers):
@@ -55,49 +56,17 @@ def resolve_unit(args, cwd):
         path = cwd / (args.spec + ".md")
     if not path.is_file() and "/" not in args.spec:
         path = spec_for_slug(cwd, path.name)
-    units = []
-
-    def refusal(reason):
-        found = ", ".join(u.unit_id for u in units) or "none"
-        return ValueError(f"{reason} at {path}. Units found: {found}. Add criteria or run "
-                          "without --spec and provide a title.")
-
-    if not path.is_file():
-        raise refusal("missing file")
-    spec = path.read_text()
-    section = build_plan_section(spec)
-    if section is None:
-        raise refusal("no Build Plan")
-    units = parse_build_plan(spec, path.stem, str(path))
-    matches = [u for u in units if not args.unit or u.unit_id == args.unit]
-    if len(matches) != 1:
-        raise refusal("ambiguous unit" if matches else "unknown unit")
-    unit = matches[0]
-    entry = next(m for m in UNIT_OPENER.finditer(section) if m[1] == unit.unit_id)
-    following = section[entry.end():]
-    following = re.split(r"(?m)^ {0,3}#{1,3}\s|" + UNIT_OPENER.pattern, following, maxsplit=1)[0]
-    criteria = []
-    current = []
-    for line in following.splitlines():
-        bullet = re.match(r"^( *)[-*][ \t]+\[[ xX]\][ \t]+(\S.*)", line.expandtabs())
-        if bullet:
-            if current:
-                criteria.append(" ".join(current))
-            current = [bullet[2].strip()]
-            continuation_indent = bullet[1] + " "
-        elif current and line.strip() and line.expandtabs().startswith(continuation_indent):
-            current.append(line.strip())
-        elif current:
-            criteria.append(" ".join(current))
-            current = []
-    if current:
-        criteria.append(" ".join(current))
-    if not criteria:
-        raise refusal("empty criteria list")
+    try:
+        if not path.is_file():
+            raise spec_rules.UnitRefusal(spec_rules.MISSING_FILE, f"nothing at {path}.")
+        spec = path.read_text()
+        unit = spec_rules.unit_criteria(spec, args.unit)
+    except spec_rules.UnitRefusal as refusal:
+        raise ValueError(f"{refusal} Spec: {path}. Add criteria or run without --spec and provide a title.") from refusal
     status = parse_frontmatter(spec).get("status", "unknown")
     if status != "approved" and not args.allow_draft:
         raise ValueError(f"{path} has status {status}; acknowledge with --allow-draft")
-    return {"unit_id": unit.unit_id, "title": unit.title, "acceptance_criteria": criteria,
+    return {"unit_id": unit.unit_id, "title": unit.title, "acceptance_criteria": unit.acceptance_criteria,
             "spec": str(path), "instructions": f"Implement only {unit.unit_id} in {path}. {title}".strip()}
 
 
@@ -114,8 +83,10 @@ def run(args):
     if Path(subprocess.check_output(["git", "-C", cwd, "rev-parse", "--show-toplevel"], text=True).strip()) != cwd:
         raise ValueError("--work-dir must name the worktree root")
     unit = resolve_unit(args, cwd)
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_]*", unit["unit_id"]):
-        raise ValueError("Expected an alphanumeric snake_case unit id")
+    try:
+        spec_rules.require_runnable_unit_id(unit["unit_id"])
+    except spec_rules.UnitRefusal as refusal:
+        raise ValueError(str(refusal)) from refusal
     config = project_config_root(cwd) / ".studio/implementation_loop.toml"
     knobs = load_knobs(config, test_command_fallback=args.test)
     gate_config = knobs.pop("gate_config")
@@ -136,7 +107,7 @@ def run(args):
     if editor == writer:
         raise ValueError("Forge requires different writer and editor runtimes.")
     if not knobs["editor_enabled"]:
-        raise ValueError("Forge requires an independent editor. Set [editor] mandate to 'contrarian'.")
+        raise ValueError(no_grader_message(config))
     plan = {**knobs, **unit, "test_command": args.test or gate_command(config.resolve(), base_sha), "gate": gate,
             "branch": target, "starting_branch": branch, "work_dir": str(cwd),
             "base_sha": base_sha,

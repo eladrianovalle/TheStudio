@@ -588,7 +588,8 @@ OWED_SPEC = (
     "---\n\n"
     "# A Feature\n\n"
     "## Build Plan\n\n"
-    "### 1. `still_owed` — the one nobody built\n"
+    "### 1. `still_owed` — the one nobody built\n\n"
+    "- [ ] It gets built.\n"
 )
 
 
