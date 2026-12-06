@@ -286,6 +286,12 @@ test('read-only Claude roles retain their launch arguments', () => {
   ])
 })
 
+test('a Claude write role with an empty command list still runs in the sandbox', () => {
+  const args = claudeLaunch({schema: {type: 'object'}, commands: []})
+  assert.ok(args.includes('--settings'))
+  assert.ok(!args.includes('--allowedTools'))
+})
+
 test('persistSession changes only the session-saving switch each CLI receives', async () => {
   const bin = stubBin()
   const folder = mkdtempSync(join(tmpdir(), 'host-replay-record-'))

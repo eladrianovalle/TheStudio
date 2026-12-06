@@ -257,7 +257,7 @@ CLAUDE_ATTACHMENTS = {
     "prompt_snapshot": "bookkeeping",
     "deferred_tools_record": "bookkeeping",
     "sandbox_instructions": "bookkeeping",
-    "edited_text_file": "bookkeeping",
+    "edited_text_file": "setup_context",
     "structured_output": "assistant",
 }
 CLAUDE_USER_BLOCKS = {"text", "tool_result"}

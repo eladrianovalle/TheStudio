@@ -43,7 +43,7 @@ function claudeTools(readOnly) {
 
 function permissionArgs(readOnly, commands) {
   if (readOnly) return ['--allowedTools', ...claudeTools(true).split(',')];
-  if (commands) return ['--allowedTools', ...['git hash-object -- *', ...commands].map(command => `Bash(${command})`)];
+  if (commands?.length) return ['--allowedTools', ...['git hash-object -- *', ...commands].map(command => `Bash(${command})`)];
   return ['--settings', JSON.stringify(writeSettings)];
 }
 

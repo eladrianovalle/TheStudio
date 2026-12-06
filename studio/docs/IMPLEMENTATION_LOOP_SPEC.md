@@ -531,8 +531,11 @@ inside Claude Code's sandbox. The launch uses `acceptEdits` and loads project an
 Bash requires the sandbox to start and cannot retry outside it. The sandbox permits local port
 binding, blocks internet access and adds no writable paths. The writer also denies `WebFetch`. A
 Claude editor runs with an exact allow-list instead: the runner, the observe command, the comment
-check, `git hash-object`, `git status` and the diff of the writer's commit, each also split into its
-parts. A sandboxed editor was measured on the editor cases and missed 7 planted faults against 4 for
+check, `git hash-object`, `git status` and the diff of the writer's commit. Claude Code approves each
+part of a compound command on its own, so the list also holds each part of a configured command split
+at unquoted `&&`, `||`, `;` and `|`. A command with an unquoted `#`, `<<` or `)`, or with a backtick,
+`$(`, `${`, `$'` or line continuation anywhere, is not split, since a comment, heredoc body, group,
+substitution or expansion is not a standalone command. A sandboxed editor was measured on the editor cases and missed 7 planted faults against 4 for
 the allow-listed one (run `2b6c8fd2` against control `e92e1621`, 2026-12-05).
 
 `forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,

@@ -138,34 +138,6 @@ function commandParts(command) {
   return parts.map(part => part.trim()).filter(Boolean)
 }
 
-function unquotedSpelling(command) {
-  if (command.includes("$'") || command.includes('$"') || command.includes('<<')) return null
-  let spelling = '', changed = false
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]
-    if (c === '\\') {
-      spelling += command.slice(i, i + 2)
-      i++
-    } else if (c === "'") {
-      const end = command.indexOf("'", i + 1)
-      if (end < 0) return null
-      spelling += command.slice(i, end + 1)
-      i = end
-    } else if (c === '"') {
-      let end = i + 1
-      while (end < command.length && command[end] !== '"') end += command[end] === '\\' ? 2 : 1
-      const part = command.slice(i + 1, end)
-      if (end >= command.length || !/^[\w@%+:,./-]+$/.test(part) || !part.includes('/')) return null
-      spelling += part
-      changed = true
-      i = end
-    } else {
-      spelling += c
-    }
-  }
-  return changed ? spelling : null
-}
-
 function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkpoint, writer) {
   const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
     properties: {handoff: transportSchema(loopSchema), changes: changesSchema}}
@@ -197,6 +169,34 @@ function requestDigest(request) {
 function renderEditor({unit, writer, checkpoint, runtime, model}) {
   const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer), EDITOR_HANDOFF, checkpoint, writer)
   return {request, request_sha256: requestDigest(request)}
+}
+
+function unquotedSpelling(command) {
+  if (command.includes("$'") || command.includes('$"') || command.includes('<<')) return null
+  let spelling = '', changed = false
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]
+    if (c === '\\') {
+      spelling += command.slice(i, i + 2)
+      i++
+    } else if (c === "'") {
+      const end = command.indexOf("'", i + 1)
+      if (end < 0) return null
+      spelling += command.slice(i, end + 1)
+      i = end
+    } else if (c === '"') {
+      let end = i + 1
+      while (end < command.length && command[end] !== '"') end += command[end] === '\\' ? 2 : 1
+      const part = command.slice(i + 1, end)
+      if (end >= command.length || !/^[\w@%+:,./-]+$/.test(part) || !part.includes('/')) return null
+      spelling += part
+      changed = true
+      i = end
+    } else {
+      spelling += c
+    }
+  }
+  return changed ? spelling : null
 }
 
 function checkIdentity(record) {
