@@ -250,6 +250,153 @@ function stashedHello({cwd, git, unit}, state) {
   assert.equal(git('show', 'stash@{0}^3:hello.txt'), 'pass')
 }
 
+const ownCommand = '.claude/commands/foo.md'
+const setupRemedy = 'run /studio-setup and accept moving your commands and skills out of .claude/, then run /forge again'
+
+for (const scenario of ['clean reply', 'reply with files', 'unusable handoff']) {
+  test('protected writer refusal: ' + scenario, async () => {
+    const checkout = fixture()
+    const {cwd, git, unit} = checkout
+    unit.roles.writer.runtime = 'claude'
+    unit.roles.editor.runtime = 'codex'
+    const cause = 'Claude returned an unusable structured handoff'
+    const state = await forge(unit, {claude: ({execution}) => {
+      execution.refused_commands = [{tool: 'Edit', path: ownCommand}]
+      const changes = scenario === 'clean reply' ? [] : [writeHello(checkout)]
+      if (scenario === 'unusable handoff') throw Error(cause)
+      Object.assign(execution, {actual_runtime: 'claude', completed: true})
+      const reply = writerReply(unit, changes)
+      reply.handoff.stuck = 'Cannot edit command'
+      return reply
+    }})
+    const message = 'protected-path: the writer was refused an edit to ' + ownCommand + '. ' + setupRemedy
+    assert.equal(state.failed_stage, 'writer')
+    assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+    if (scenario === 'reply with files') {
+      stashedHello(checkout, state)
+      assert.ok(state.error.startsWith(message))
+      assert.ok(state.error.includes(state.roles.writer.stashed_as))
+    } else {
+      assert.equal(git('stash', 'list'), '')
+      assert.equal(state.roles.writer.stashed_as, undefined)
+      if (scenario === 'clean reply') assert.equal(state.error, message)
+      else {
+        assert.ok(state.error.startsWith(message) && state.error.endsWith(cause), state.error)
+        assert.doesNotMatch(state.error, /stash/)
+        assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+      }
+    }
+  })
+}
+
+test('protected refusals name settings, hooks, installed files and other files by their lexical path', async () => {
+  const {cwd, git, unit} = fixture()
+  const outside = join(cwd, '..', 'private-target')
+  writeFileSync(outside, 'outside')
+  mkdirSync(join(cwd, '.claude/commands'), {recursive: true})
+  symlinkSync(outside, join(cwd, '.claude/settings.local.json'))
+  symlinkSync(outside, join(cwd, ownCommand))
+  git('add', '-f', '.claude')
+  git('commit', '-qm', 'link settings')
+  unit.base_sha = git('rev-parse', 'HEAD')
+  unit.studio_owned = ['.claude/commands/forge.md']
+  const settings = '/forge roles may not change settings or hooks; make this change yourself'
+  const remedies = [
+    ['.claude/settings.local.json', settings], ['.claude/settings.json', settings],
+    ['.claude/hooks/check', settings], [unit.studio_owned[0], 'this file is installed by Studio; fix it in Studio, then run studio-update'],
+    [ownCommand, setupRemedy],
+    ['.claude/agents/demo.md', '/forge roles cannot edit files under .claude/; make this change yourself'],
+  ]
+  const state = await forge(unit, {codex: ({execution}) => {
+    execution.refused_commands = remedies.map(([path]) => ({tool: 'Write', path}))
+    return writerReply(unit, [])
+  }})
+  assert.match(state.error, /^protected-path:/)
+  for (const [path, remedy] of remedies) {
+    assert.ok(state.error.includes('the writer was refused an edit to ' + path + '. ' + remedy), state.error)
+  }
+  const record = readFileSync(state.record, 'utf8')
+  assert.doesNotMatch(record, /private-target/)
+  assert.deepEqual(JSON.parse(record).roles.writer.refused_commands.map(entry => entry.path), remedies.map(([path]) => path))
+})
+
+test('protected linked skill refusals on existing and new files allow delivery', async () => {
+  const checkout = fixture()
+  const {cwd, unit, git} = checkout
+  const path = '.claude/skills/demo/SKILL.md'
+  const newFile = '.claude/skills/demo/nested/NEW.md'
+  mkdirSync(join(cwd, 'claude-sources/skills/demo'), {recursive: true})
+  writeFileSync(join(cwd, 'claude-sources/skills/demo/SKILL.md'), 'skill')
+  mkdirSync(join(cwd, '.claude/skills'), {recursive: true})
+  symlinkSync('../../claude-sources/skills/demo', join(cwd, '.claude/skills/demo'))
+  git('add', '.claude', 'claude-sources')
+  git('commit', '-qm', 'link skill directory')
+  unit.base_sha = git('rev-parse', 'HEAD')
+  const state = await forge(unit, {
+    codex: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'codex', completed: true})
+      return writerReply(unit, [writeHello(checkout)])
+    },
+    claude: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'claude', completed: true,
+        refused_commands: [{tool: 'Edit', path}, {tool: 'Write', path: newFile}]})
+      return {changes: [], handoff: editor}
+    },
+  })
+  assert.equal(state.error, undefined)
+  assert.equal(state.result.delivered, true)
+  assert.deepEqual(state.roles.editor.refused_commands, [
+    {tool: 'Edit', path, kind: 'linked'}, {tool: 'Write', path: newFile, kind: 'linked'},
+  ])
+})
+
+test('a protected file in the editor manifest stops review and restores the writer checkpoint', async () => {
+  const checkout = fixture()
+  const {cwd, unit, git} = checkout
+  const state = await forge(unit, {
+    codex: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'codex', completed: true})
+      return writerReply(unit, [writeHello(checkout)])
+    },
+    claude: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'claude', completed: true})
+      mkdirSync(join(cwd, '.claude/commands'), {recursive: true})
+      writeFileSync(join(cwd, ownCommand), 'demo')
+      return {changes: [{path: ownCommand, blob: git('hash-object', '--', ownCommand)}],
+        handoff: {...editor, files_touched: [ownCommand]}}
+    },
+  })
+  assert.equal(state.error, 'protected-path: the editor changed ' + ownCommand + '. ' + setupRemedy)
+  assert.equal(state.failed_stage, 'editor')
+  assert.equal(git('rev-parse', 'HEAD'), state.last_verified_sha)
+  assert.equal(git('log', '-1', '--format=%s'), 'writer: demo')
+  assert.equal(existsSync(join(cwd, ownCommand)), false)
+})
+
+for (const runtime of ['claude', 'codex']) {
+  test('protected change manifest from ' + runtime + ' names the listed link target', async () => {
+    const checkout = fixture()
+    const {cwd, unit, git} = checkout
+    unit.roles.writer.runtime = runtime
+    unit.roles.editor.runtime = runtime === 'claude' ? 'codex' : 'claude'
+    unit.studio_owned = [ownCommand]
+    mkdirSync(join(cwd, '.claude/commands'), {recursive: true})
+    symlinkSync('../../hello.txt', join(cwd, ownCommand))
+    git('add', ownCommand)
+    git('commit', '-qm', 'link command')
+    unit.base_sha = git('rev-parse', 'HEAD')
+    const state = await forge(unit, {[runtime]: ({execution}) => {
+      Object.assign(execution, {actual_runtime: runtime, completed: true})
+      const {blob} = writeHello(checkout)
+      return writerReply(unit, [{path: ownCommand, blob}])
+    }})
+    assert.ok(state.error.startsWith('protected-path: the writer changed ' + ownCommand +
+      '. edit and list the file it points to: `hello.txt`'), state.error)
+    assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+    assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+  })
+}
+
 const writerRefusals = [
   {refusal: 'a change missing from the handoff files_touched', stage: 'writer',
     error: /^Changes absent from handoff\.files_touched; the writer's files are stashed as/,
@@ -384,6 +531,7 @@ for (const writerRuntime of ['codex', 'claude']) {
         assert.equal(execution.session_id, null)
         assert.deepEqual(execution.observed_models, [])
         assert.match(prompt, /Works\./)
+        assert.ok(prompt.includes('Do not edit files under .claude/. When one is a link, edit the file it points to and list that path.'))
         assert.ok(prompt.includes('unit_id ' + JSON.stringify(unit.unit_id) + ' and stage ' + JSON.stringify(stage)))
         Object.assign(execution, {actual_runtime: runtime, completed: true, session_id: session,
           observed_models: [model]})

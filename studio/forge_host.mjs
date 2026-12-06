@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { accessSync, constants, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { delimiter, join, isAbsolute, normalize } from 'node:path'
+import { accessSync, constants, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { delimiter, dirname, join, isAbsolute, normalize, relative, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -90,6 +90,7 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
   }
   prompt += '\nIn the handoff, return unit_id ' + JSON.stringify(unitId) + ' and stage ' + JSON.stringify(stage) + ' exactly.'
   return prompt + '\nWork directly in the supplied directory. Leave Git refs and the index alone. ' +
+    'Do not edit files under .claude/. When one is a link, edit the file it points to and list that path. ' +
     'Write zero comments in code and tests, including documentation comments and explanatory docstrings. ' +
     'Do not reword an existing comment either: when your change makes one wrong, delete it. ' +
     'Before you return, run ' + commentCheck + ' and fix what it names until it prints nothing. ' +
@@ -206,6 +207,53 @@ function checkIdentity(record) {
   const matches = observed => observed === pin || record.confirmed_aliases.some(a => a.alias === pin && a.model === observed)
   if (!record.observed_models.length || !record.observed_models.every(matches) ||
       record.reroutes.some(route => !matches(route.to))) throw Error('Unverified model pin ' + pin)
+}
+
+function linkedTarget(cwd, path) {
+  const file = join(cwd, path)
+  let ancestor = file
+  try {
+    while (!lstatSync(ancestor, {throwIfNoEntry: false})) ancestor = dirname(ancestor)
+    const resolved = join(realpathSync(ancestor), relative(ancestor, file))
+    const target = relative(realpathSync(cwd), resolved).split(sep).join('/')
+    if (target && target !== '..' && !target.startsWith('../') && !isAbsolute(target) &&
+        target !== '.claude' && !target.startsWith('.claude/')) return target
+  } catch {}
+  return null
+}
+
+function protectedPath(unit, path, listed) {
+  if (path === '.claude/settings.json' || path === '.claude/settings.local.json' || path.startsWith('.claude/hooks/')) {
+    return '/forge roles may not change settings or hooks; make this change yourself'
+  }
+  const target = linkedTarget(unit.work_dir, path)
+  if (target) return listed ? 'edit and list the file it points to: `' + target + '`' : null
+  if (unit.studio_owned?.includes(path)) return 'this file is installed by Studio; fix it in Studio, then run studio-update'
+  if (path.startsWith('.claude/commands/') || path.startsWith('.claude/skills/')) {
+    return 'run /studio-setup and accept moving your commands and skills out of .claude/, then run /forge again'
+  }
+  return '/forge roles cannot edit files under .claude/; make this change yourself'
+}
+
+function protectedStop(unit, stage, record, changes) {
+  const clauses = new Map()
+  for (const entry of record.refused_commands ?? []) {
+    if (entry.tool !== 'Edit' && entry.tool !== 'Write') continue
+    const path = entry.path?.split(sep).join('/')
+    if (!path?.startsWith('.claude/')) continue
+    const remedy = protectedPath(unit, path, false)
+    entry.kind = remedy ? 'protected' : 'linked'
+    if (remedy) clauses.set(path, 'the ' + stage + ' was refused an edit to ' + path + '. ' + remedy)
+  }
+  if (Array.isArray(changes)) {
+    for (const change of changes) {
+      if (typeof change?.path !== 'string') continue
+      const path = normalize(change.path).split(sep).join('/')
+      if (!path.startsWith('.claude/')) continue
+      clauses.set(path, 'the ' + stage + ' changed ' + path + '. ' + protectedPath(unit, path, true))
+    }
+  }
+  return clauses.size ? 'protected-path: ' + [...clauses.values()].join('. ') : null
 }
 
 export async function forge(unit, runtimes = adapters, replay = null) {
@@ -442,10 +490,19 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       const request = roleRequest(unit, stage, req.runtime, req.model, prompt, options.schema, checkpoint, writer)
       record.request_sha256 = requestDigest(request)
       dispatched = true
-      const reply = await adapter({cwd, model: req.model, schema: request.schema, execution: record,
-        prompt: request.prompt, commands: request.commands, ...(replay && stage === 'editor' ? {persistSession: true} : {})})
+      let reply
+      try {
+        reply = await adapter({cwd, model: req.model, schema: request.schema, execution: record,
+          prompt: request.prompt, commands: request.commands, ...(replay && stage === 'editor' ? {persistSession: true} : {})})
+      } catch (err) {
+        const stop = protectedStop(unit, stage, record)
+        if (stop) throw Error(stop + '; ' + err.message, {cause: err})
+        throw err
+      }
       let handoff
       try {
+        const stop = protectedStop(unit, stage, record, reply?.changes)
+        if (stop) throw Error(stop)
         handoff = handoffValue(reply?.handoff, options.schema)
         if (handoff.unit_id !== unit.unit_id || handoff.stage !== stage ||
             (stage === 'writer' && (handoff.base_sha !== checkpoint || handoff.writer_sha !== checkpoint))) {

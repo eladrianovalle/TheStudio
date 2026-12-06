@@ -9,6 +9,7 @@ import sys
 
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
+from install import studio_owned_claude_paths
 from impl_loop import (check_command, gate_command, load_knobs, load_loop_config, no_grader_message,
                        open_loop_record, pack_check_command, project_config_root, runtime_knobs, validate_work_dir)
 import spec_rules
@@ -111,6 +112,7 @@ def run(args):
     plan = {**knobs, **unit, "test_command": args.test or gate_command(config.resolve(), base_sha), "gate": gate,
             "branch": target, "starting_branch": branch, "work_dir": str(cwd),
             "base_sha": base_sha,
+            "studio_owned": sorted(studio_owned_claude_paths(cwd)),
             "launched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "check_command": check_command(cwd),
             "roles": {"writer": {"runtime": writer, "model": args.writer_model},

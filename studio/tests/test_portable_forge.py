@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from install import SOURCE_FILES
+from install import SOURCE_FILES, studio_owned_claude_paths
 
 
 STUDIO = Path(__file__).resolve().parents[1]
@@ -49,12 +49,14 @@ def test_plan_uses_target_layout_and_preserves_tree(project, installed):
             dest.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(STUDIO / name, dest)
         entry = source / 'run_phase.py'
+        (project / '.studio/MANIFEST.json').write_text(json.dumps({'.claude/commands/installed.md': 'hash'}))
     else:
         (project / '.studio/specs').rename(project / 'specs')
     before = sorted(project.rglob('*'))
     r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', '--writer-model', 'w', entry=entry)
     assert r.returncode == 0, r.stderr
     plan = json.loads(r.stdout)
+    assert set(plan['studio_owned']) == studio_owned_claude_paths(project)
     assert plan['branch'] == 'impl/demo_unit'
     assert plan['acceptance_criteria'] == ['Prints **demo**.']
     assert plan['roles'] == {'writer': {'runtime': 'codex', 'model': 'w'}, 'editor': {'runtime': 'claude', 'model': 'opus'}}
