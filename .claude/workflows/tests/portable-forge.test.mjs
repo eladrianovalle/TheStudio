@@ -515,6 +515,7 @@ test('a Claude editor may pass flags and paths to the diff of the writer\'s comm
   assert.ok(commands.includes('git -C "/repo" diff a..b'))
   assert.ok(commands.includes('git -C "/repo" diff a..b *'))
   assert.ok(commands.includes('git -C /repo diff a..b *'))
+  assert.ok(commands.includes('git -C "/repo" diff * a..b'))
   assert.ok(!claudeCommands(unit, 'writer').some(command => command.includes(' diff ')))
 })
 
