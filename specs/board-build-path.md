@@ -183,16 +183,23 @@ vendor. `studio/docs/DESIGN_BOARD.md` is edited in place, as described under Key
    section that starts with `play.line_prefix`, copied as written.
 9. **Feature-sized:** the command then runs `/spec --id board-<id>` from a detached `origin/main` and
    stops. Later, once that spec's PR has merged, the person says "resume N". The command runs
-   `select N`, switches to `board/<id>` and merges `origin/main`.
+   `select N`, switches to `board/<id>` and merges `origin/main`. `/spec` merges a spec at
+   `status: draft`, and merging is the approval, so `forge-plan --approve` then commits the
+   approval flip on `board/<id>`: it changes only the `status:` line from `draft` to `approved`,
+   and refuses when the PR named by `spec-pr:` is not merged.
 10. `forge-plan` runs for both sizes. It exits 2 unless the current branch is `board/<id>`, the spec
     at `.studio/specs/board-<id>.md` says `status: approved`, its Build Plan resolves through
     Forge's own unit parser, and the spec was approved for this build:
     - **Small:** the spec is absent from or different on `origin/main`, and it was last changed by a
       commit in `origin/main..HEAD`.
-    - **Feature:** the spec equals the `origin/main` copy, and the draft PR's body carries a
-      `spec-pr: <number>` line naming a `/spec` PR that `gh pr view` reports as merged. The command
-      writes that line into the draft body with `gh pr edit` right after `/spec` opens its PR,
-      keeping the rest of the body. An older approved spec at the same path fails this check.
+    - **Feature:** the draft PR's body carries a `spec-pr: <number>` line naming a `/spec` PR that
+      `gh pr view` reports as merged, and the spec on `board/<id>` is the one that PR merged. The
+      command writes that line into the draft body with `gh pr edit` right after `/spec` opens its
+      PR, keeping the rest of the body. `forge-plan` reads the PR's merge commit and the spec blob
+      at `.studio/specs/board-<id>.md` in it (`git show <merge>:<path>`), and requires the branch's
+      spec to equal that blob except for the `status:` line, which must read `approved`. An older
+      approved spec at the same path, or a later PR that changed the file after this build's spec
+      merged, fails this check, and the message names the merge commit it compared against.
     On a feature resume with `play` configured, if the draft body has no line starting with
     `line_prefix` and the spec has one, `forge-plan` appends it once with `gh pr edit`, keeping the
     rest of the body (decision 12). It then prints one `/forge --spec board-<id> --unit <u>` line
@@ -354,6 +361,10 @@ branch with `gh pr list --head board/<id> --state all`, including `headRefOid`.
 }
 ```
 - Required keys: `adapter`, `board`, `marker_tag` and `comment_prefix`. An unknown key is an error.
+- Optional keys and their defaults: `units_path` `.studio/board-units.json`; `destinations`
+  `{"default": "Agent notes"}`; `decisions_region` and `undecided_marker` `null` (no decision
+  cards are read); `feature_paths` `[]` (only the unit count decides size);
+  `mirror` and `play` absent (both off). The config example above writes every default out.
 - `mirror` and `play` are opt-in. With `play` set, the text after `line_prefix` in a PR body is
   copied as an opaque query string, escaped only at the transport boundary (commas become `%2C`).
   Studio interprets none of the game's coordinates.
@@ -569,7 +580,7 @@ invented fixtures, `node:test` suites, and the CI step that runs them.
 - [ ] `select N` pins the marker shown on row N of the saved table. `unit` then requires fresh reads after the selection mark, exits 2 when the marker is gone or the fresh row N holds a different id, and otherwise saves `build-proposal.json` with both destination views and the status. Checked by `studio/board/tests/select.test.mjs`.
 - [ ] `record` exits 2 when, on reads after `approve --build`, the marker's region view or decisions view differs, the status is no longer Ready or Edited, `build-spec.md` no longer matches its approved hash, or the tree is dirty. Otherwise it backs up an existing local branch, writes the units record changing only that marker's entry in `compareIds` order, and for a small unit writes the approved spec. Checked by `studio/board/tests/record.test.mjs`, using a temporary git repository.
 - [ ] `publish` against a temporary bare remote creates an absent head conditionally and opens the draft. It stops when the head was created by someone else between read and push, when there is an open PR, and on any unknown head. It only opens the PR for a head equal to or behind local `HEAD`, and backs up and replaces a closed or merged PR's head under a lease. A small unit's draft body carries the spec's play line when `play` is set. Checked by `studio/board/tests/publish.test.mjs`, with `gh` stubbed by the runner.
-- [ ] `forge-plan` exits 2 off `board/<id>`, on a missing or unapproved spec, on a small spec not changed in `origin/main..HEAD`, and on a feature spec whose draft body has no `spec-pr:` line or names a `/spec` PR that is not merged (an older approved spec already on main). Otherwise it prints one `/forge` line per unit in order, with `--test` only when a `## Gate` line exists. Checked by `studio/board/tests/forge_plan.test.mjs`.
+- [ ] `forge-plan` exits 2 off `board/<id>`, on a missing or unapproved spec, on a small spec not changed in `origin/main..HEAD`, on a feature spec whose draft body has no `spec-pr:` line or names a `/spec` PR that is not merged, and on a feature spec that differs, other than its `status:` line, from the blob the named PR merged (covering an older approved spec at the path and a later PR replacing it). `forge-plan --approve` changes only the `status:` line from `draft` to `approved` and commits it, and refuses while the named PR is unmerged. Otherwise it prints one `/forge` line per unit in order, with `--test` only when a `## Gate` line exists. Checked by `studio/board/tests/forge_plan.test.mjs`.
 - [ ] On a feature resume with `play` configured, `forge-plan` appends the spec's play line to a draft body that lacks one, exactly once and keeping the rest, and makes no edit when the line is already there. Checked by `forge_plan.test.mjs`.
 
 **Out of scope:** running `/spec` or `/forge` (the command does that); board writes.
@@ -602,7 +613,7 @@ invented fixtures, `node:test` suites, and the CI step that runs them.
 - [ ] `SLASH_COMMANDS` lists `board.md`, and a fresh install then an update into a scratch repository put it at `.claude/commands/board.md` and in the manifest. Checked by `studio/tests/test_install.py`.
 - [ ] The frontmatter hook runs `node "$CLAUDE_PROJECT_DIR/.studio/source/board/capture.mjs"` on `mcp__.*`. The text makes only calls the CLI printed, printing each request's region and reason first. Checked by `studio/board/tests/command.test.mjs`.
 - [ ] The text puts these steps in order: `begin`, the status loop, the table first in the final message, `proposals`, a wait, `approve --writes`, and the `next` loop with one write per call that stops on exit 1 until the requested reads are made. Checked by ordered-substring tests in `command.test.mjs`.
-- [ ] On "build N" the text orders `select`, `unit`, numbered questions or sizing written to `build-spec.md`, a wait, `approve --build`, `record`, the commit, `publish`; for a feature, `/spec`, a `gh pr edit` writing `spec-pr: <number>` into the draft body, and a stop, then on "resume N" `select`, the branch switch and merge, `forge-plan`. Each `/forge` line is followed by a push and a verdict comment, and a non-zero `/forge` exit stops the sequence. Checked by `command.test.mjs`.
+- [ ] On "build N" the text orders `select`, `unit`, numbered questions or sizing written to `build-spec.md`, a wait, `approve --build`, `record`, the commit, `publish`; for a feature, `/spec`, a `gh pr edit` writing `spec-pr: <number>` into the draft body, and a stop, then on "resume N" `select`, the branch switch and merge, `forge-plan --approve`, `forge-plan`. Each `/forge` line is followed by a push and a verdict comment, and a non-zero `/forge` exit stops the sequence. Checked by `command.test.mjs`.
 - [ ] The neutrality guard from `test_design_board.py` passes on `board.md` after removing one exact host-restriction sentence, defined once as a constant in that test, which must appear exactly once. No `mcp__<vendor>` tool name appears. The privacy scan from unit 6 covers `board.md`. Checked by new cases in `test_design_board.py`.
 - [ ] The text states that with no config it reports no board and stops, that the build path makes no board write, and that a person marks the PR ready and merges it. Checked by `command.test.mjs`.
 
