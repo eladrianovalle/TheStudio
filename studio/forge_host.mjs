@@ -109,7 +109,8 @@ export function claudeCommands(unit, stage, writer) {
     if (unit.require_mutation_check !== false) commands.push(unit.mutation_command)
   } else {
     const diff = `${git} diff ${writer.base_sha}..${writer.writer_sha}`
-    commands.push(diff, diff + ' *', `${git} diff * ${writer.base_sha}..${writer.writer_sha}`)
+    const range = `${writer.base_sha}..${writer.writer_sha}`
+    commands.push(diff, diff + ' *', `${git} diff * ${range}`, `${git} diff * ${range} *`)
   }
   const whole = commands.filter(command => command && !command.includes('{paths}'))
   const allowed = [...new Set([...whole, ...whole.flatMap(commandParts)])]

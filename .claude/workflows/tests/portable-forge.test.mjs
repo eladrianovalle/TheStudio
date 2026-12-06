@@ -509,13 +509,17 @@ test('a Claude role may run the observe command with the arguments its prompt as
   assert.deepEqual(plain.filter(command => command.endsWith(' *') && !command.startsWith('git ')), [])
 })
 
-test('a Claude editor may pass flags and paths to the diff of the writer\'s commit', () => {
+test('a Claude editor may pass flags and paths around the range of the writer\'s diff, and no other range', () => {
   const unit = {work_dir: '/repo', test_command: 'pytest -q', static_checks: [], require_mutation_check: false}
-  const commands = claudeCommands(unit, 'editor', {base_sha: 'a', writer_sha: 'b'})
-  assert.ok(commands.includes('git -C "/repo" diff a..b'))
-  assert.ok(commands.includes('git -C "/repo" diff a..b *'))
-  assert.ok(commands.includes('git -C /repo diff a..b *'))
-  assert.ok(commands.includes('git -C "/repo" diff * a..b'))
+  const rules = claudeCommands(unit, 'editor', {base_sha: 'a', writer_sha: 'b'})
+  const pattern = rule => new RegExp('^' + rule.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$')
+  const allowed = command => rules.some(rule => pattern(rule).test(command))
+  for (const args of ['a..b', '--stat a..b', 'a..b --stat', 'a..b -- studio/x.py', '--stat a..b -- studio/x.py']) {
+    assert.ok(allowed('git -C "/repo" diff ' + args), args)
+    assert.ok(allowed('git -C /repo diff ' + args), args)
+  }
+  assert.ok(!allowed('git -C "/repo" diff --stat main..HEAD'))
+  assert.ok(!allowed('git -C "/repo" diff main..HEAD'))
   assert.ok(!claudeCommands(unit, 'writer').some(command => command.includes(' diff ')))
 })
 
