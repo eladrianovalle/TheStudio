@@ -242,7 +242,8 @@ def new_session():
 
 CLAUDE_BOOKKEEPING = {
     "session-owner", "derived-from", "queue-operation", "data-flow-records", "atis-latch",
-    "api-request-shape", "api-request-blob", "api-request", "last-prompt", "tools-used", "cost-state",
+    "api-request-shape", "api-request-blob", "api-request", "api-request-route", "last-prompt", "tools-used",
+    "cost-state",
 }
 CLAUDE_ATTACHMENTS = {
     "instructions": "instructions",
@@ -252,6 +253,7 @@ CLAUDE_ATTACHMENTS = {
     "date": "setup_context",
     "remote_session_change": "setup_context",
     "silent_turn_reminder": "setup_context",
+    "sandbox_instructions": "setup_context",
     "credential_org": "bookkeeping",
     "prompt_snapshot": "bookkeeping",
     "deferred_tools_record": "bookkeeping",
