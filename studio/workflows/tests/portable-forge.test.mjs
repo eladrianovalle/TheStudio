@@ -296,7 +296,9 @@ test('protected refusals name settings, hooks, installed files and other files b
   mkdirSync(join(cwd, '.claude/commands'), {recursive: true})
   symlinkSync(outside, join(cwd, '.claude/settings.local.json'))
   symlinkSync(outside, join(cwd, ownCommand))
-  git('add', '-f', '.claude')
+  writeFileSync(join(cwd, 'inside-settings.json'), '{}')
+  symlinkSync('../inside-settings.json', join(cwd, '.claude/settings.json'))
+  git('add', '-f', '.claude', 'inside-settings.json')
   git('commit', '-qm', 'link settings')
   unit.base_sha = git('rev-parse', 'HEAD')
   unit.studio_owned = ['.claude/commands/forge.md']
