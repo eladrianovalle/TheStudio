@@ -125,9 +125,10 @@ class TestPendingSteps:
             "unstale_config",
             "smoke_config",
             "implementation_loop_config",
+            "claude_sources",
         ]
 
-    def test_v4_state_leaves_exactly_the_new_step_pending(self) -> None:
+    def test_v4_state_leaves_later_steps_pending(self) -> None:
         state = setup._empty_state()
         state["setup_version"] = 4
         for step in setup.SETUP_STEPS:
@@ -136,7 +137,7 @@ class TestPendingSteps:
 
         pend = setup.pending_steps(state)
 
-        assert [s["name"] for s in pend] == ["implementation_loop_config"]
+        assert [s["name"] for s in pend] == ["implementation_loop_config", "claude_sources"]
 
     def test_detects_new_step(self, monkeypatch: pytest.MonkeyPatch) -> None:
         state = setup._empty_state()

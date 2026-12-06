@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -761,6 +762,19 @@ def _historical_orphans(target: Path, manifest: dict) -> List[str]:
         if key not in recorded and (target / key).is_file():
             found.append(key)
     return sorted(found)
+
+
+def studio_owned_claude_paths(target: Path) -> set[str]:
+    manifest_path = Path(target) / ".studio" / "MANIFEST.json"
+    if os.path.lexists(manifest_path):
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError(f"Expected a manifest object in {manifest_path}")
+        return {key for key in manifest if key.startswith(".claude/")} | set(
+            _historical_orphans(Path(target), manifest)
+        )
+    commands = {f".claude/commands/{name}" for name in SLASH_COMMANDS + RETIRED_SLASH_COMMANDS}
+    return commands | {f".claude/workflows/{name}" for name in WORKFLOW_FILES}
 
 
 def _manifest_source_path(studio_dir: Path, key: str) -> Path:

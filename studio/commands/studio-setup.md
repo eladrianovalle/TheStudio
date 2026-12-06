@@ -228,7 +228,31 @@ python ".studio/source/run_phase.py" setup --target . --answers '{"cleanup": {"t
 
 If yes, ask for TTL (days) and size limit (MB), then apply.
 
-### Step 8: Summary
+### Step 8: Project commands and skills
+
+Run the preview and show the user the paths it lists.
+
+```bash
+python ".studio/source/run_phase.py" setup --target . --list-claude-sources
+```
+
+Show the candidates and excluded paths. Explain that project commands and skill directories move to `claude-sources/` and relative links keep them available under `.claude/`. If the preview lists temporary links, explain that conversion also checks them for an interrupted move.
+
+Ask **"Move these project commands and skills to claude-sources/?"** Wait for the user's answer. For yes, run
+
+```bash
+python ".studio/source/run_phase.py" setup --target . --answers '{"claude_sources": {"convert": true}}'
+```
+
+For no or skip, record the default choice with
+
+```bash
+python ".studio/source/run_phase.py" setup --target . --answers '{"claude_sources": {"convert": false}}'
+```
+
+Relay the result. If conversion fails, show the reported paths, explain that the step is pending, and stop there.
+
+### Step 9: Summary
 
 Show the final configuration:
 

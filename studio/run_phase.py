@@ -2115,6 +2115,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show current setup configuration status.",
     )
     setup_parser.add_argument(
+        "--list-claude-sources", action="store_true",
+        help="List the commands and skills eligible for conversion and the excluded paths.",
+    )
+    setup_parser.add_argument(
         "--defaults", action="store_true",
         help="Apply all default configuration non-interactively.",
     )
@@ -3156,6 +3160,8 @@ def _do_setup(args: argparse.Namespace) -> None:
         print(f"Applied default configuration ({len(_setup.SETUP_STEPS)} steps).")
         if pend:
             print(f"  Pending: {', '.join(s['label'] for s in pend)}")
+    elif args.list_claude_sources:
+        print(_setup.list_claude_sources(target))
     elif args.answers:
         raw = args.answers.strip()
         if raw.startswith("{"):

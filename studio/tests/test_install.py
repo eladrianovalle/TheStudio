@@ -1006,6 +1006,13 @@ class TestHistoricalOrphans:
         assert self.ORPHAN_KEY in status["orphaned"]
         assert status["up_to_date"] is False
 
+    def test_setup_ownership_includes_historical_orphan(self, target_dir, studio_dir):
+        install_studio(target_dir, studio_dir)
+        self._leave_an_orphan(target_dir)
+        manifest = json.loads((target_dir / ".studio/MANIFEST.json").read_text())
+        owned = {key for key in manifest if key.startswith(".claude/")}
+        assert install.studio_owned_claude_paths(target_dir) == owned | {self.ORPHAN_KEY}
+
     def test_the_existing_prune_genuinely_cannot_see_it(self, target_dir, studio_dir):
         install_studio(target_dir, studio_dir)
         self._leave_an_orphan(target_dir)
