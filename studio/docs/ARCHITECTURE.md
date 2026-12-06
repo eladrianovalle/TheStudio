@@ -209,6 +209,7 @@ The assistant handles sequencing, decisions and synthesis. Each dispatched provi
       advocate--<role>--<n>.md / contrarian--<role>--<n>.md / integrator.md (studio, flat)
       advocate--<role>--S1-<n>.md / S2-<n>.md / S3-<n>.md (studio, scoped)
       summary.md
+      .roles/attempts.jsonl  (one started and one ended entry per debate-role attempt: outcome, provider-reported token usage or null)
 ```
 
 Indexes:
