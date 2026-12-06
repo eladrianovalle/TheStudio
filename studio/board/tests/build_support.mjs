@@ -23,7 +23,7 @@ export function buildRepo(t, { initialSpec } = {}) {
   }
   const read = name => readFileSync(join(cwd, name), 'utf8')
   const git = (...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
-  write('.gitignore', '/state/\n/reads/\n/remote.git/\n')
+  write('.gitignore', '/remote.git/\n')
   write('.studio/board.json', JSON.stringify({ ...config, decisions_region: 'Garden', play: { line_prefix: 'Play:' } }))
   write('.studio/board-units.json', JSON.stringify(oldUnits))
   if (initialSpec) write(path, initialSpec)
@@ -69,6 +69,7 @@ export function buildRepo(t, { initialSpec } = {}) {
     return result.stdout
   }
   async function approve(spec = small) {
+    await ok('begin')
     await ok('status')
     await ok('select', ['5'])
     await ok('unit')

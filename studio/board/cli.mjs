@@ -555,6 +555,7 @@ export async function main(argv, {
         const path = join(root, session)
         rmSync(path, { recursive: true, force: true })
         mkdirSync(path, { recursive: true })
+        writeFileSync(join(root, '.gitignore'), '*\n')
       }
       if (adapter !== file) writeFileSync(join(stateRoot, session, 'begin.json'), JSON.stringify(now()))
       return 0

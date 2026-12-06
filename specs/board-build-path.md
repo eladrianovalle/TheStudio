@@ -606,7 +606,7 @@ invented fixtures, `node:test` suites, and the CI step that runs them.
 ### 7. `board_ships_via_installer` — a consuming repository gets the board library and guide on install and update, and the installed entry point runs
 
 **Acceptance criteria:**
-- [ ] `SOURCE_FILES` lists the seven runtime `board/*.mjs` files and `docs/BOARD_BUILD.md`, and no test or fixture file. Checked by `studio/tests/test_install.py`.
+- [ ] `SOURCE_FILES` lists every runtime `board/*.mjs` file and `docs/BOARD_BUILD.md`, and no test or fixture file. Checked by `studio/tests/test_install.py`.
 - [ ] A fresh install into a scratch repository, then an update, puts every new file in the manifest, and `node .studio/source/board/cli.mjs status --session s` there exits 2 with "no `.studio/board.json`". Checked by `test_install.py`.
 - [ ] In the Studio source checkout, `node studio/board/cli.mjs status --session s` exits 2 with the same message. Checked by `test_install.py`.
 
