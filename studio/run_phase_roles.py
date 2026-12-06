@@ -243,7 +243,7 @@ def _reviewed_proposal(run_dir, name, author):
 
 
 def _append_attempt(records, identity, event, **details):
-    with (records / "launch.lock").open("a+b") as lock:
+    with (records / "attempts.lock").open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
             lock.seek(0)
