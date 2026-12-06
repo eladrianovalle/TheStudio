@@ -822,6 +822,7 @@ def test_an_unusable_refused_claude_reply_gets_one_private_retry(project, mixed_
         assert 'stuck' not in note and 'unverifiable' in note
     assert state['roles'][role]['first_try']['status'] == 'failed'
     assert 'PRIVATE-CREDENTIAL-TRANSCRIPT' not in second
+    assert 'PRIVATE-CREDENTIAL-TRANSCRIPT' not in Path(state['record']).read_text()
     for handoff in Path(state['record']).parent.glob('impl--*.json'):
         assert 'PRIVATE-CREDENTIAL-TRANSCRIPT' not in handoff.read_text()
 
