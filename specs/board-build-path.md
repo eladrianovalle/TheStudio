@@ -184,9 +184,13 @@ vendor. `studio/docs/DESIGN_BOARD.md` is edited in place, as described under Key
 9. **Feature-sized:** the command then runs `/spec --id board-<id>` from a detached `origin/main` and
    stops. Later, once that spec's PR has merged, the person says "resume N". The command runs
    `select N`, switches to `board/<id>` and merges `origin/main`. `/spec` merges a spec at
-   `status: draft`, and merging is the approval, so `forge-plan --approve` then commits the
-   approval flip on `board/<id>`: it changes only the `status:` line from `draft` to `approved`,
-   and refuses when the PR named by `spec-pr:` is not merged.
+   `status: draft`, and merging is the approval, so `forge-plan --approve` then commits `/spec`'s
+   approval step on `board/<id>`, and refuses when the PR named by `spec-pr:` is not merged. It
+   changes the `status:` line from `draft` to `approved`. When the spec has a `## Verification`
+   section, it also sets `verification_due` to 30 days from today and creates
+   `.studio/specs/board-<id>-eval-results.md` from `/spec`'s evidence skeleton, with the pass
+   criterion copied word for word and every `FILL_ME` left in place. It changes nothing else in the
+   spec, and commits the spec and the evidence file together.
 10. `forge-plan` runs for both sizes. It exits 2 unless the current branch is `board/<id>`, the spec
     at `.studio/specs/board-<id>.md` says `status: approved`, its Build Plan resolves through
     Forge's own unit parser, and the spec was approved for this build:
@@ -197,7 +201,10 @@ vendor. `studio/docs/DESIGN_BOARD.md` is edited in place, as described under Key
       command writes that line into the draft body with `gh pr edit` right after `/spec` opens its
       PR, keeping the rest of the body. `forge-plan` reads the PR's merge commit and the spec blob
       at `.studio/specs/board-<id>.md` in it (`git show <merge>:<path>`), and requires the branch's
-      spec to equal that blob except for the `status:` line, which must read `approved`. An older
+      spec to equal that blob except for the approval lines: `status:`, which must read
+      `approved`, and, only when the spec has a `## Verification` section, `verification_due:`,
+      which must hold a `YYYY-MM-DD` date, with the evidence file present beside the spec. Any
+      other difference fails, so the criteria the `/spec` PR merged are the ones built. An older
       approved spec at the same path, or a later PR that changed the file after this build's spec
       merged, fails this check, and the message names the merge commit it compared against.
     On a feature resume with `play` configured, if the draft body has no line starting with
@@ -327,6 +334,7 @@ decisions region.
 | `next --session S [--apply]` | One approved write at a time, as described above | 0/1/2/3 |
 | `record --session S` | Fresh check, clean tree, branch preparation, units record, small spec | 0/1/2 |
 | `publish --session S` | Claims the branch and opens the draft PR | 0/2 |
+| `forge-plan --session S --approve` | Commits the feature spec's approval step on `board/<id>`: the `status:` flip, plus the due date and evidence file for a spec with `## Verification`; refuses while the `spec-pr:` PR is unmerged | 0/2 |
 | `forge-plan --session S` | Checks the spec belongs to this build, adds a missing play line once, prints the `/forge` lines | 0/2 |
 
 With no config, every subcommand exits 2 with "this repository has no `.studio/board.json`".
@@ -580,7 +588,7 @@ invented fixtures, `node:test` suites, and the CI step that runs them.
 - [ ] `select N` pins the marker shown on row N of the saved table. `unit` then requires fresh reads after the selection mark, exits 2 when the marker is gone or the fresh row N holds a different id, and otherwise saves `build-proposal.json` with both destination views and the status. Checked by `studio/board/tests/select.test.mjs`.
 - [ ] `record` exits 2 when, on reads after `approve --build`, the marker's region view or decisions view differs, the status is no longer Ready or Edited, `build-spec.md` no longer matches its approved hash, or the tree is dirty. Otherwise it backs up an existing local branch, writes the units record changing only that marker's entry in `compareIds` order, and for a small unit writes the approved spec. Checked by `studio/board/tests/record.test.mjs`, using a temporary git repository.
 - [ ] `publish` against a temporary bare remote creates an absent head conditionally and opens the draft. It stops when the head was created by someone else between read and push, when there is an open PR, and on any unknown head. It only opens the PR for a head equal to or behind local `HEAD`, and backs up and replaces a closed or merged PR's head under a lease. A small unit's draft body carries the spec's play line when `play` is set. Checked by `studio/board/tests/publish.test.mjs`, with `gh` stubbed by the runner.
-- [ ] `forge-plan` exits 2 off `board/<id>`, on a missing or unapproved spec, on a small spec not changed in `origin/main..HEAD`, on a feature spec whose draft body has no `spec-pr:` line or names a `/spec` PR that is not merged, and on a feature spec that differs, other than its `status:` line, from the blob the named PR merged (covering an older approved spec at the path and a later PR replacing it). `forge-plan --approve` changes only the `status:` line from `draft` to `approved` and commits it, and refuses while the named PR is unmerged. Otherwise it prints one `/forge` line per unit in order, with `--test` only when a `## Gate` line exists. Checked by `studio/board/tests/forge_plan.test.mjs`.
+- [ ] `forge-plan` exits 2 off `board/<id>`, on a missing or unapproved spec, on a small spec not changed in `origin/main..HEAD`, on a feature spec whose draft body has no `spec-pr:` line or names a `/spec` PR that is not merged, and on a feature spec that differs from the blob the named PR merged other than in its approval lines (covering an older approved spec at the path, a later PR replacing it, and a changed `verification_due:` on a spec with no `## Verification` section). `forge-plan --approve` changes the `status:` line from `draft` to `approved`; for a spec with `## Verification` it also sets `verification_due` 30 days out and creates the evidence file from `/spec`'s skeleton with the pass criterion copied word for word; it commits that, and refuses while the named PR is unmerged. Starting from a `/spec` template draft with `## Verification` and a blank `verification_due`, merged and then approved this way, the spec passes both `forge-plan` and Studio's spec-verification rules. Otherwise it prints one `/forge` line per unit in order, with `--test` only when a `## Gate` line exists. Checked by `studio/board/tests/forge_plan.test.mjs`.
 - [ ] On a feature resume with `play` configured, `forge-plan` appends the spec's play line to a draft body that lacks one, exactly once and keeping the rest, and makes no edit when the line is already there. Checked by `forge_plan.test.mjs`.
 
 **Out of scope:** running `/spec` or `/forge` (the command does that); board writes.
