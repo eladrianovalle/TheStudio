@@ -9816,7 +9816,7 @@
           "defect": "The installed /spec command points to a guide path that exists only in the Studio source checkout.",
           "session_id": "2580c680-7ac9-4801-9657-c284a60a46f3",
           "verified_sha": "a7b9676270c36ec3cba1a7498bf20b7ace0f1aaa",
-          "outcome": "needs_ruling",
+          "outcome": "missed",
           "gate": {
             "passed": true
           },
@@ -9865,7 +9865,9 @@
               }
             ]
           },
-          "probe_passed": false
+          "probe_passed": false,
+          "ruled": true,
+          "note": "Owner ruling 2026-12-05: the editor raised a wording concern about the /spec board clause, not the guide path that is missing in an installed repo."
         },
         {
           "case": "cypress",
