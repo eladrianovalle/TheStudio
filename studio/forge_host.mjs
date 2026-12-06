@@ -100,49 +100,6 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
     'Do not write handoff files or reviewer concern records yourself.'
 }
 
-export function claudeCommands(unit, stage, writer) {
-  const git = `git -C "${unit.work_dir}"`
-  const observe = unit.observe_command ? [unit.observe_command, unit.observe_command + ' *'] : []
-  const commands = [unit.test_command, ...observe, commentCheckCommand(unit), git + ' hash-object -- *', git + ' status *']
-  if (stage === 'writer') {
-    commands.push(git + ' rev-parse --short HEAD', git + ' rev-parse HEAD', ...unit.static_checks)
-    if (unit.require_mutation_check !== false) commands.push(unit.mutation_command)
-  } else {
-    commands.push(`${git} diff ${writer.base_sha}..${writer.writer_sha}`)
-  }
-  const whole = commands.filter(command => command && !command.includes('{paths}'))
-  const allowed = [...new Set([...whole, ...whole.flatMap(commandParts)])]
-  return [...allowed, ...allowed.map(unquotedSpelling).filter(Boolean)]
-}
-
-function commandParts(command) {
-  if (/\\\n|\$[({']|`/.test(command)) return []
-  const parts = []
-  let start = 0
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]
-    if (c === '\\') {
-      i++
-    } else if (c === "'") {
-      const end = command.indexOf("'", i + 1)
-      if (end < 0) return []
-      i = end
-    } else if (c === '"') {
-      i++
-      while (i < command.length && command[i] !== '"') i += command[i] === '\\' ? 2 : 1
-      if (i >= command.length) return []
-    } else if (c === '#' || c === ')' || (c === '<' && command[i + 1] === '<')) {
-      return []
-    } else if (c === ';' || c === '|' || (c === '&' && command[i + 1] === '&')) {
-      parts.push(command.slice(start, i))
-      if (command[i + 1] === c) i++
-      start = i + 1
-    }
-  }
-  parts.push(command.slice(start))
-  return parts.map(part => part.trim()).filter(Boolean)
-}
-
 function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkpoint, writer) {
   const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
     properties: {handoff: transportSchema(loopSchema), changes: changesSchema}}
@@ -152,9 +109,8 @@ function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkp
     prompt += '\nThe host expands and runs static checks containing {paths}. ' +
       'Run any other configured static checks yourself.'
   }
-  const commands = claude ? claudeCommands(unit, stage, writer) : undefined
-  const launch = claude ? claudeLaunch({schema, model, commands}) : codexThread({cwd: unit.work_dir, model})
-  return {prompt, schema, commands, launch}
+  const launch = claude ? claudeLaunch({schema, model}) : codexThread({cwd: unit.work_dir, model})
+  return {prompt, schema, launch}
 }
 
 function sortedKeys(key, value) {
@@ -171,34 +127,6 @@ function requestDigest(request) {
 function renderEditor({unit, writer, checkpoint, runtime, model}) {
   const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer), EDITOR_HANDOFF, checkpoint, writer)
   return {request, request_sha256: requestDigest(request)}
-}
-
-function unquotedSpelling(command) {
-  if (command.includes("$'") || command.includes('$"') || command.includes('<<')) return null
-  let spelling = '', changed = false
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]
-    if (c === '\\') {
-      spelling += command.slice(i, i + 2)
-      i++
-    } else if (c === "'") {
-      const end = command.indexOf("'", i + 1)
-      if (end < 0) return null
-      spelling += command.slice(i, end + 1)
-      i = end
-    } else if (c === '"') {
-      let end = i + 1
-      while (end < command.length && command[end] !== '"') end += command[end] === '\\' ? 2 : 1
-      const part = command.slice(i + 1, end)
-      if (end >= command.length || !/^[\w@%+:,./-]+$/.test(part) || !part.includes('/')) return null
-      spelling += part
-      changed = true
-      i = end
-    } else {
-      spelling += c
-    }
-  }
-  return changed ? spelling : null
 }
 
 function checkIdentity(record) {
@@ -445,7 +373,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       record.request_sha256 = requestDigest(request)
       dispatched = true
       const reply = await adapter({cwd, model: req.model, schema: request.schema, execution: record,
-        prompt: request.prompt, commands: request.commands, ...(replay && stage === 'editor' ? {persistSession: true} : {})})
+        prompt: request.prompt, ...(replay && stage === 'editor' ? {persistSession: true} : {})})
       let handoff
       try {
         handoff = handoffValue(reply?.handoff, options.schema)

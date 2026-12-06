@@ -22,7 +22,7 @@ SHARED_CHANGES = [
 PROVIDER_CHANGES = {
     "claude": [
         ("forge_claude.mjs", "'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput'", "'Read,Edit,Write,Grep,Bash,StructuredOutput'"),
-        ("forge_claude.mjs", "['git hash-object -- *', ...commands]", "['git log *', ...commands]"),
+        ("forge_claude.mjs", "allowLocalBinding: true", "allowLocalBinding: false"),
         ("forge_claude.mjs", "'acceptEdits'", "'default'"),
         ("forge_claude.mjs", "'--setting-sources', 'project,local'", "'--setting-sources', 'user,project,local'"),
     ],

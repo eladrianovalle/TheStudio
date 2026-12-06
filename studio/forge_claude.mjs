@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const providerErrors = new Set([
@@ -12,62 +13,57 @@ function modelId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,255}$/.test(value);
 }
 
-function withoutQuotes(command) {
-  return command.replace(/["']/g, '').replace(/\s+/g, ' ').trim();
-}
+const writeSettings = {
+  sandbox: {
+    enabled: true,
+    failIfUnavailable: true,
+    autoAllowBashIfSandboxed: true,
+    allowUnsandboxedCommands: false,
+    network: { allowLocalBinding: true },
+  },
+  permissions: { deny: ['WebFetch'] },
+};
 
-function summarizeRefusal(denial, tools, approved) {
-  const toolName = denial?.tool_name;
-  const command = denial?.tool_input?.command;
-  const summary = { tool: tools.includes(toolName) ? toolName : null, program: null, near_miss: null };
-  if (typeof command !== 'string') return summary;
-  const typedProgram = command.trim().split(/\s+/)[0];
-  if (approved.some(allowed => allowed.split(' ')[0] === typedProgram)) summary.program = typedProgram;
-  const typed = withoutQuotes(command);
-  for (const allowed of approved) {
-    const wildcard = allowed.endsWith(' *');
-    const fixed = withoutQuotes(wildcard ? allowed.slice(0, -2) : allowed);
-    if (typed === fixed || (wildcard && typed.startsWith(fixed + ' '))) {
-      summary.near_miss = allowed;
-      break;
+function refusalRecord(denial, tools, cwd) {
+  const tool = tools.includes(denial?.tool_name) ? denial.tool_name : null;
+  let path = null;
+  if (tool === 'Edit' || tool === 'Write') {
+    const file = denial.tool_input?.file_path;
+    if (typeof file === 'string' && file && !file.includes('\0')) {
+      const name = relative(cwd, resolve(cwd, file));
+      if (name && name !== '..' && !name.startsWith('..' + sep) && !isAbsolute(name)) path = name;
     }
   }
-  return summary;
+  return { tool, path };
 }
 
 function claudeTools(readOnly) {
   return readOnly ? 'Read,Grep,Glob,StructuredOutput' : 'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput';
 }
 
-function claudeApproved(readOnly, commands) {
-  return readOnly ? [] : ['git hash-object -- *', ...commands];
-}
-
-export function claudeLaunch({ schema, model, commands = [], readOnly = false }) {
+export function claudeLaunch({ schema, model, readOnly = false }) {
   const args = [
     '--print', '--verbose',
     '--input-format', 'stream-json', '--output-format', 'stream-json',
     '--json-schema', JSON.stringify(schema), '--permission-mode', readOnly ? 'dontAsk' : 'acceptEdits',
     '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local',
     '--tools', claudeTools(readOnly),
-    '--allowedTools', ...(readOnly ? ['Read', 'Grep', 'Glob', 'StructuredOutput'] :
-      claudeApproved(readOnly, commands).map(command => `Bash(${command})`)),
+    ...(readOnly ? ['--allowedTools', ...claudeTools(true).split(',')] : ['--settings', JSON.stringify(writeSettings)]),
   ];
   if (model) args.push('--model', model);
   return args;
 }
 
-export async function runClaude({ cwd, prompt, schema, model, execution, commands = [], readOnly = false, persistSession = false }) {
+export async function runClaude({ cwd, prompt, schema, model, execution, readOnly = false, persistSession = false }) {
   const sessionId = randomUUID();
   const requestId = randomUUID();
   Object.assign(execution, {
     actual_runtime: null, session_id: null, completed: false,
     observed_models: [], reroutes: [], confirmed_aliases: [], refused_commands: [],
   });
-  const tools = claudeTools(readOnly);
-  const approved = claudeApproved(readOnly, commands);
+  const tools = claudeTools(readOnly).split(',');
   const persistence = persistSession ? [] : ['--no-session-persistence'];
-  const args = [...persistence, '--session-id', sessionId, ...claudeLaunch({ schema, model, commands, readOnly })];
+  const args = [...persistence, '--session-id', sessionId, ...claudeLaunch({ schema, model, readOnly })];
   const env = { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
   const child = spawn('claude', args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] });
   let launchError;
@@ -129,7 +125,7 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
   const code = await closed;
   if (launchError) throw new Error('Claude executable unavailable');
   if (Array.isArray(terminal?.permission_denials)) {
-    execution.refused_commands = terminal.permission_denials.map(denial => summarizeRefusal(denial, tools.split(','), approved));
+    execution.refused_commands = terminal.permission_denials.map(denial => refusalRecord(denial, tools, cwd));
   }
   if (failure) throw new Error(failure);
   if (assistantError && (code !== 0 || terminal?.is_error)) throw new Error('Claude: ' + assistantError);

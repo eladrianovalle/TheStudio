@@ -359,7 +359,7 @@ def test_plan_takes_the_editor_model_from_forge_editor_model_only(project, monke
 
 
 CLAUDE_FORGE_FIXTURE = r'''
-import json, os, pathlib, re, subprocess, sys
+import json, os, pathlib, subprocess, sys
 
 args = sys.argv[1:]
 init, turn = map(json.loads, sys.stdin.readlines())
@@ -383,8 +383,16 @@ def assistant(model, **fields):
     }, **fields)
 
 mode = os.environ.get("CLAUDE_FORGE_FIXTURE_MODE")
-assert any(re.fullmatch(r'Bash\("[^"]+" "[^"]+/gate_routes\.py" --config "[^"]+/\.studio/implementation_loop\.toml"'
-                        r' --base [0-9a-f]{40}\)', a) for a in args)
+assert json.loads(args[args.index("--settings") + 1]) == {
+    "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
+                "allowUnsandboxedCommands": False, "network": {"allowLocalBinding": True}},
+    "permissions": {"deny": ["WebFetch"]},
+}
+assert "--allowedTools" not in args and not any("Bash(" in arg for arg in args)
+assert args[args.index("--permission-mode") + 1] == "acceptEdits"
+assert args[args.index("--setting-sources") + 1] == "project,local"
+assert "--strict-mcp-config" in args and "--disable-slash-commands" in args
+assert args[args.index("--tools") + 1] == "Read,Edit,Write,Grep,Glob,Bash,StructuredOutput"
 if stage == "editor" and mode == "denied":
     assistant("<synthetic>", error="authentication_failed")
     send("result", subtype="error", is_error=True, result=secret)
@@ -400,9 +408,6 @@ changes = []
 handoff = {"stage": stage, "unit_id": "demo_unit", "files_touched": [],
            "tests": {"command": "true", "passed": True, "exit_code": 0}}
 if stage == "writer":
-    assert "Bash(git -C " in " ".join(args) and "rev-parse --short HEAD)" in " ".join(args)
-    assert any(re.fullmatch(r"Bash\(git -C .+ rev-parse HEAD\)", a) for a in args)
-    assert any(re.fullmatch(r"Bash\(git -C .+ hash-object -- \*\)", a) for a in args)
     if not pathlib.Path("hello.txt").exists():
         pathlib.Path("hello.txt").write_text("demo")
         changes = [{"path": "hello.txt", "blob": git("hash-object", "--", "hello.txt")}]
@@ -429,7 +434,6 @@ if stage == "writer":
 else:
     assert git("log", "-1", "--format=%s") == "writer: demo_unit"
     assert "Writer handoff:" in prompt and "Prints **demo**." in prompt
-    assert any(re.fullmatch(r"Bash\(git -C .+ diff [0-9a-f]+\.\.[0-9a-f]+\)", a) for a in args)
     if mode in {"conflict", "reroute", "breaks"}:
         pathlib.Path("hello.txt").write_text("editor edit")
         changes = [{"path": "hello.txt", "blob": git("hash-object", "--", "hello.txt")}]
@@ -563,7 +567,7 @@ def test_claude_roles_that_work_around_a_refused_command_still_deliver(project, 
     state = read_attempt(project, run)
     assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
     assert all(record['completed'] for record in state['roles'].values())
-    assert state['roles']['writer']['refused_commands'] == [{'tool': 'Bash', 'program': None, 'near_miss': None}]
+    assert state['roles']['writer']['refused_commands'] == [{'tool': 'Bash', 'path': None}]
 
 
 def test_unity_metadata_and_binary_assets_pass_the_writer_comment_gate(project, mixed_clis, monkeypatch):

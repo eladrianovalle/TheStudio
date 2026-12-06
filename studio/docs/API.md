@@ -15,7 +15,7 @@ Supported commands:
 | Command | Description |
 | --- | --- |
 | `prepare` | Creates a new run directory, instructions.md, and updates the active output index. |
-| `forge` | Build with opposite runtimes. `--runtime` selects the writer. `--writer-runtime` and `--editor-runtime` select individual roles, which must differ. Use `--writer-model` and `--editor-model` for pins. Select an approved unit with `--spec` and `--unit`. Preview with `--plan`. |
+| `forge` | Build with opposite runtimes. `--runtime` selects the writer. `--writer-runtime` and `--editor-runtime` select individual roles, which must differ. Use `--writer-model` and `--editor-model` for pins. Select an approved unit with `--spec` and `--unit`. Preview with `--plan`. Claude write roles use `--permission-mode acceptEdits` and inline `--settings` with `sandbox.enabled`, `failIfUnavailable`, `autoAllowBashIfSandboxed` and `network.allowLocalBinding` set to true, `allowUnsandboxedCommands` set to false, and `WebFetch` in `permissions.deny`. The role record stores each denial in `refused_commands` as `{tool, path}`. It records recognized role tools and lexical worktree-relative Edit or Write paths, using `null` for other values. |
 | `debate-role` | Read a role prompt from stdin. Pass `--run-dir DIR --output FILENAME` from the prepared instructions. The host writes Markdown and records the runtime, session and reviewed proposal digest. Repeat a failed invocation to resume. |
 | `finalize` | Validates artifacts, updates `run.json`, refreshes the active index, and appends to the active run log. |
 | `cleanup` | Manually enforces run retention budgets (age + total size). |
