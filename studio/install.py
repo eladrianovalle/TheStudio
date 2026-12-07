@@ -103,6 +103,7 @@ SLASH_COMMANDS = [
     "sprint-review.md",
     "create-verification-skill.md",
     "maintain-verification-skill.md",
+    "board.md",
 ]
 
 WORKFLOW_FILES = [

@@ -56,6 +56,7 @@ def test_board_delivery(target_dir, studio_dir, board_files, monkeypatch, upgrad
     if upgrade:
         with monkeypatch.context() as previous:
             previous.setattr(install, "SOURCE_FILES", [p for p in install.SOURCE_FILES if p not in board_files])
+            previous.setattr(install, "SLASH_COMMANDS", [n for n in install.SLASH_COMMANDS if n != "board.md"])
             install_studio(target_dir, studio_dir)
         update_studio(target_dir, studio_dir)
     else:
@@ -66,6 +67,9 @@ def test_board_delivery(target_dir, studio_dir, board_files, monkeypatch, upgrad
     for path in board_files:
         assert (target_dir / ".studio/source" / path).read_bytes() == (studio_dir / path).read_bytes()
     assert_board_config_missing(target_dir, ".studio/source/board/cli.mjs")
+    command = ".claude/commands/board.md"
+    assert command in manifest
+    assert (target_dir / command).read_bytes() == (studio_dir.parent / command).read_bytes()
 
 
 class TestInstallStudio:

@@ -18,6 +18,10 @@ _CODING_PRINCIPLES = _DOCS / "CODING_PRINCIPLES.md"
 _DOCS_INDEX = _DOCS / "INDEX.md"
 
 _SPEC_COMMAND = Path(__file__).resolve().parents[2] / ".claude" / "commands" / "spec.md"
+_BOARD_COMMAND = Path(__file__).resolve().parents[2] / ".claude" / "commands" / "board.md"
+_BOARD_COMMAND_HOST_SENTENCE = (
+    "This command runs only in Claude Code, whose hook above saves each board tool result for the board tool to check."
+)
 
 _BOARD_CLAUSE_LABEL = "**Scoping against a design board:**"
 
@@ -300,6 +304,16 @@ class TestDesignBoardDiscipline:
             f"product name gets in: {_mid_sentence_capitalized_words(text)}"
         )
 
+    def test_the_board_command_names_no_vendor_beyond_its_one_host_sentence(self):
+        text = _BOARD_COMMAND.read_text(encoding="utf-8")
+        assert text.count(_BOARD_COMMAND_HOST_SENTENCE) == 1
+        body = text.split("\n---\n", 1)[1].replace(_BOARD_COMMAND_HOST_SENTENCE, "")
+        lowered = body.lower()
+        for noun in _VENDOR_UI_NOUNS:
+            assert not re.search(rf"\b{noun}\b", lowered), f"board.md uses {noun!r}"
+        assert not _mid_sentence_capitalized_words(body), _mid_sentence_capitalized_words(body)
+        assert not re.search(r"mcp__[a-z0-9]", text), "board.md names one board product's tools"
+
     def test_is_listed_in_the_docs_index(self):
         assert "DESIGN_BOARD.md" in _DOCS_INDEX.read_text(encoding="utf-8")
 
@@ -365,7 +379,7 @@ def _fixture_ids(value):
 class TestPublicBoardFiles:
     def test_public_text(self):
         names = _private_names(_ROOT)
-        paths = [*_BOARD.rglob("*"), _BOARD_BUILD, *(_ROOT / "specs").glob("board-build-path*.md")]
+        paths = [*_BOARD.rglob("*"), _BOARD_BUILD, _BOARD_COMMAND, *(_ROOT / "specs").glob("board-build-path*.md")]
         for path in paths:
             if not path.is_dir():
                 issues = list(_privacy_violations(path.read_text(encoding="utf-8"), names))
