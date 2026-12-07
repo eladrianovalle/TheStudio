@@ -20,7 +20,7 @@ _DOCS_INDEX = _DOCS / "INDEX.md"
 _SPEC_COMMAND = Path(__file__).resolve().parents[2] / ".claude" / "commands" / "spec.md"
 _BOARD_COMMAND = Path(__file__).resolve().parents[2] / ".claude" / "commands" / "board.md"
 _BOARD_COMMAND_HOST_SENTENCE = (
-    "This command runs only in Claude Code, whose hook above saves each board tool result for the board tool to check."
+    "This command runs only in Claude Code, where the capture hook Studio installs saves each board tool result for the board tool to check."
 )
 
 _BOARD_CLAUSE_LABEL = "**Scoping against a design board:**"
