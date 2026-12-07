@@ -772,8 +772,8 @@ def _check_moved_links(source: Path, destination: Path, pairs: list[tuple[Path, 
             expected = before
             for moved, moved_to in pairs:
                 if before == moved or moved in before.parents:
-                    expected = moved_to / before.relative_to(moved)
-            after = destination / link.relative_to(source)
+                    expected = moved_to.resolve() / before.relative_to(moved)
+            after = destination.resolve() / link.relative_to(source)
             if Path(os.path.normpath(after.parent / os.readlink(link))) != expected:
                 raise ValueError(f"{link}: its relative link to {os.readlink(link)} would break once {source} "
                                  f"moves to {destination}; make it absolute or point it inside {source.name}")

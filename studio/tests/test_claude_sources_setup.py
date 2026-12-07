@@ -154,6 +154,21 @@ def test_skill_links_that_survive_the_move_are_converted(repo):
     assert (skill / "readme").read_text() == "readme"
 
 
+def test_preflight_rejects_a_skill_link_a_linked_destination_would_break(repo):
+    put(repo, "skills/demo/SKILL.md")
+    (repo / "README.md").write_text("readme")
+    readme = repo / ".claude/skills/demo/readme"
+    readme.symlink_to("../../../README.md")
+    (repo / "other/deep/skills").mkdir(parents=True)
+    (repo / "claude-sources").mkdir()
+    (repo / "claude-sources/skills").symlink_to("../other/deep/skills")
+    with pytest.raises(ValueError, match="readme"):
+        convert(repo)
+    assert readme.read_text() == "readme"
+    assert not (repo / ".claude/skills/demo").is_symlink()
+    assert "claude_sources" not in setup.load_setup_state(repo)["completed_steps"]
+
+
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_recovers_second_pair_and_completes_remaining_work(repo, monkeypatch, interrupted):
     first, second, last = [put(repo, f"commands/{name}") for name in "abc"]
