@@ -316,15 +316,21 @@ function resumeRecipe(unit, state, tip, commits, leftover) {
   const lines = []
   if (leftover.length) lines.push('Commit or stash the files the role left before resuming: ' + leftover.map(shellQuote).join(', '))
   lines.push(unit.check_command)
-  if (!state.base_sha || tip === state.base_sha) return [...lines, unit.resume_command]
+  if (!state.base_sha) return [...lines, unit.resume_command]
   if (!tip) return [...lines, 'not resumed: could not verify the stopped branch ' + shellQuote(state.branch)]
-  const preserved = state.branch + '-stopped-' + state.attempt.slice(0, 8)
   const git = 'git -C ' + shellQuote(unit.work_dir)
+  const onBranch = `[ "$(${git} symbolic-ref --short HEAD)" = ${shellQuote(state.branch)} ]`
+  if (tip === state.base_sha) {
+    const moved = `not resumed: ${state.branch} is no longer checked out at ${state.base_sha}, the base this unit is reviewed from; return it there by hand`
+    lines.push(`if ${onBranch} && [ "$(${git} rev-parse HEAD)" = '${state.base_sha}' ]; then ${unit.resume_command}; else echo ${shellQuote(moved)}; fi`)
+    return lines
+  }
+  const preserved = state.branch + '-stopped-' + state.attempt.slice(0, 8)
   const failure = `not resumed: ${state.branch} was not preserved and reset (it moved since the stop, or the reset was refused); compare it with ${preserved} by hand`
   const labels = commits.map(({sha, label}) => shellQuote(`Preserved commit ${sha} (${label})`)).join(' ')
   const describe = labels ? `printf '%s\\n' ${labels} >&2; ` : ''
   lines.push(`if ${git} branch ${shellQuote(preserved)} ${tip} && ` +
-    `[ "$(${git} symbolic-ref --short HEAD)" = ${shellQuote(state.branch)} ] && [ "$(${git} rev-parse HEAD)" = '${tip}' ] && ` +
+    `${onBranch} && [ "$(${git} rev-parse HEAD)" = '${tip}' ] && ` +
     `${git} reset --keep ${state.base_sha}; then ${describe}${unit.resume_command}; else echo ${shellQuote(failure)}; fi`)
   return lines
 }

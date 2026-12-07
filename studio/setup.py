@@ -760,6 +760,25 @@ def _move_claude_source(source: Path, destination: Path) -> None:
         raise
 
 
+def _check_moved_links(source: Path, destination: Path, pairs: list[tuple[Path, Path]]) -> None:
+    if not source.is_dir():
+        return
+    for root, dirs, files in os.walk(source):
+        for name in dirs + files:
+            link = Path(root) / name
+            if not link.is_symlink() or os.path.isabs(os.readlink(link)):
+                continue
+            before = Path(os.path.normpath(link.parent / os.readlink(link)))
+            expected = before
+            for moved, moved_to in pairs:
+                if before == moved or moved in before.parents:
+                    expected = moved_to / before.relative_to(moved)
+            after = destination / link.relative_to(source)
+            if Path(os.path.normpath(after.parent / os.readlink(link))) != expected:
+                raise ValueError(f"{link}: its relative link to {os.readlink(link)} would break once {source} "
+                                 f"moves to {destination}; make it absolute or point it inside {source.name}")
+
+
 def _convert_claude_sources(target: Path) -> None:
     if not (target / ".git").exists():
         raise ValueError(f"Run Claude source conversion at the repository root: {target}")
@@ -781,6 +800,8 @@ def _convert_claude_sources(target: Path) -> None:
             raise ValueError(f"{source}: destination also used by {destinations[resolved]}: {destination}")
         destinations[resolved] = source
         pairs.append((source, destination))
+    for source, destination in pairs:
+        _check_moved_links(source, destination, pairs)
 
     done = []
     try:

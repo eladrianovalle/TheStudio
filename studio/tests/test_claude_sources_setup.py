@@ -128,6 +128,32 @@ def test_preflight_rejects_whole_batch(repo, obstacle):
     assert "claude_sources" not in setup.load_setup_state(repo)["completed_steps"]
 
 
+def test_preflight_rejects_a_skill_link_the_move_would_break(repo):
+    put(repo, "commands/forge.md")
+    put(repo, "skills/demo/SKILL.md")
+    rules = repo / ".claude/skills/demo/rules.md"
+    rules.symlink_to("../../commands/forge.md")
+    with pytest.raises(ValueError, match="rules.md"):
+        convert(repo)
+    assert rules.read_bytes() == b"commands/forge.md"
+    assert not (repo / ".claude/skills/demo").is_symlink()
+    assert "claude_sources" not in setup.load_setup_state(repo)["completed_steps"]
+
+
+def test_skill_links_that_survive_the_move_are_converted(repo):
+    put(repo, "commands/build")
+    put(repo, "skills/demo/SKILL.md")
+    (repo / "README.md").write_text("readme")
+    links = {"own.md": "SKILL.md", "build": "../../commands/build", "readme": "../../../README.md"}
+    for name, target in links.items():
+        (repo / ".claude/skills/demo" / name).symlink_to(target)
+    convert(repo)
+    skill = repo / "claude-sources/skills/demo"
+    assert (skill / "own.md").read_bytes() == b"skills/demo/SKILL.md"
+    assert (skill / "build").read_bytes() == b"commands/build"
+    assert (skill / "readme").read_text() == "readme"
+
+
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_recovers_second_pair_and_completes_remaining_work(repo, monkeypatch, interrupted):
     first, second, last = [put(repo, f"commands/{name}") for name in "abc"]

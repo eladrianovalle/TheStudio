@@ -865,6 +865,7 @@ for (const outcome of ['rejected', 'stuck twice', 'unverifiable', 'protected']) 
     const stderr = t.mock.method(console, 'error', () => {})
     const checkout = fixture()
     const {unit, cwd, git} = checkout
+    unit.resume_command = 'echo resumed'
     let calls = 0
     const state = await forge(unit, {codex: ({execution, prompt}) => {
       calls++
@@ -892,6 +893,12 @@ for (const outcome of ['rejected', 'stuck twice', 'unverifiable', 'protected']) 
         assert.match(state.error, /files the host cannot verify/)
         assert.match(state.resume[0], /Commit or stash.*hello.txt/)
         assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+        const relaunch = () => execFileSync('/bin/sh', ['-c', state.resume.at(-1)], {encoding: 'utf8'}).trim()
+        git('add', 'hello.txt')
+        git('commit', '-qm', 'saved leftover')
+        assert.match(relaunch(), /^not resumed: feature is no longer checked out at /)
+        git('reset', '-q', '--hard', unit.base_sha)
+        assert.equal(relaunch(), 'resumed')
       }
     } else {
       assert.equal(calls, 2)
