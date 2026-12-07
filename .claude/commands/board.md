@@ -13,8 +13,9 @@ hooks:
 
 This command runs only in Claude Code, whose hook above saves each board tool result for the board tool to check.
 
-Every step below runs the board tool as `node .studio/source/board/cli.mjs <step> --session ${CLAUDE_SESSION_ID}`,
-written here as `board <step>`. The session id is the one the hook files the results under, so never
+Every step below runs the board tool. `board <step> [arguments]` here means
+`node .studio/source/board/cli.mjs <step> --session ${CLAUDE_SESSION_ID} [arguments]`: the session always comes
+right after the step, and any arguments after the session. The session id is the one the hook files the results under, so never
 change it within a run. The board tool decides every board call. You make only the calls it prints,
 exactly as printed, and nothing else on the board.
 
@@ -22,6 +23,9 @@ exactly as printed, and nothing else on the board.
 a dash, the reason, then the call as JSON with a `tool` and an `input`. Print each request's region
 and reason to the person first, then make each call exactly as printed, then run the same step again.
 A file board needs no calls: its reads are made by the board tool itself.
+
+**When the same reads come back.** If a step asks again for a read you already made since its last
+request, the hook did not save it. Tell the person to run `/board` again, write nothing, and stop.
 
 **On exit 2,** report the one line it printed and stop. If that line says the repository has no
 `.studio/board.json`, tell the person this repository declares no board and stop.
@@ -39,8 +43,9 @@ A file board needs no calls: its reads are made by the board tool itself.
 4. Run `board proposals`. On exit 1, make the requested reads and run it again. Exit 0 means the
    board is current. On exit 3 it printed each pending write as JSON: show the person each
    destination, the exact content and its key.
-5. Wait. Nothing is written without a yes, and a yes covers only the keys the person names.
-6. On a yes, run `board approve --writes <keys>` with those keys, comma-separated.
+5. Wait. Nothing is written without a yes. One yes covers every entry shown; if the person names
+   keys, it covers only those.
+6. On a yes, run `board approve --writes <keys>` with the approved keys, comma-separated.
 7. Run `board next`, one write per call:
    - Exit 3: it printed exactly one write call. Make that one call exactly as printed, then run
      `board next` again.
@@ -54,6 +59,9 @@ A file board needs no calls: its reads are made by the board tool itself.
 ## Build N
 
 The build path makes no board write. Status comments come from a later `/board` run.
+
+If `board status` has not run in this conversation, first run `board begin` and the status loop and
+show the table, so N refers to the table the person sees.
 
 1. Run `board select N` with the row number the person gave.
 2. Run `board unit`, making any requested reads. On exit 2 the note or row moved: show the table
@@ -78,16 +86,23 @@ The build path makes no board write. Status comments come from a later `/board` 
 
 **Small unit:** run `board forge-plan` and run the units as described below.
 
-**Feature:** run `/spec --id board-<id>` from a detached `origin/main`. Right after `/spec` opens its
-PR, run `gh pr edit` on the draft to add a line `spec-pr: <number>` naming that PR, keeping the rest
-of the body as it is. Then stop and tell the person to say "resume N" once the spec PR has merged.
+**Feature:** run `/spec --id board-<id>` from a detached `origin/main`, describing the feature with the
+approved list of units from `build-spec.md`. Right after `/spec` opens its PR, read the draft's body
+with `gh pr view board/<id> --json body` and run `gh pr edit board/<id>` with that body plus a line
+`spec-pr: <number>` naming the spec PR. Name the draft by its branch: the checkout is now on the
+spec's branch, and a bare `gh pr edit` would change the spec PR. Then stop and tell the person to say "resume N" once the spec PR has merged.
 
 ## Resume N
 
-1. Run `board select N`.
-2. Switch to `board/<id>` and merge `origin/main` into it.
-3. Run `board forge-plan --approve`. It refuses while the spec PR is unmerged.
-4. Run `board forge-plan` and run the units as described below.
+A resume usually starts a new conversation. N is a row number of the table shown now, or the note's
+marker id, which the draft PR's branch `board/<id>` carries; prefer the id.
+
+1. Run `board begin` and the status loop, and show the table.
+2. Run `board select N`. The marker id is in `.studio/board-state/${CLAUDE_SESSION_ID}/selection.json`
+   as `markerId`.
+3. Run `git fetch origin main`, switch to `board/<id>` and merge `origin/main` into it.
+4. Run `board forge-plan --approve`. It refuses while the spec PR is unmerged.
+5. Run `board forge-plan` and run the units as described below.
 
 ## Run the units
 
@@ -95,7 +110,7 @@ of the body as it is. Then stop and tell the person to say "resume N" once the s
 as printed:
 
 1. Run the `/forge` line.
-2. Push the new commits to the draft as a fast-forward `git push`.
+2. Push the new commits to the draft as a fast-forward `git push origin HEAD:board/<id>`.
 3. Post that unit's verdict as a PR comment with `gh pr comment`.
 4. If `/forge` exited non-zero (flagged, not delivered, an error, or a changed gate config), push what
    it committed, post the verdict or the interruption, and stop. A later unit may depend on the
