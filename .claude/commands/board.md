@@ -1,17 +1,11 @@
 ---
 description: "Use to see where every design-board note marked ready to build stands, to approve status comments and the document mirror back to the board, and to take a ready note to a draft PR built by /forge. Triggers include 'show the board', 'what is ready to build', 'build 3', 'resume 3' and 'post the statuses'. It reads the board only through calls the board tool prints, and writes nothing without a yes."
 argument-hint: '[build N | resume N]'
-hooks:
-  PostToolUse:
-    - matcher: "mcp__.*"
-      hooks:
-        - type: command
-          command: 'node "$CLAUDE_PROJECT_DIR/.studio/source/board/capture.mjs"'
 ---
 
 # Board: see where the ready notes stand, update the board, build a note
 
-This command runs only in Claude Code, whose hook above saves each board tool result for the board tool to check.
+This command runs only in Claude Code, where the capture hook Studio installs saves each board tool result for the board tool to check.
 
 Every step below runs the board tool. `board <step> [arguments]` here means
 `node .studio/source/board/cli.mjs <step> --session ${CLAUDE_SESSION_ID} [arguments]`: the session always comes
@@ -25,7 +19,9 @@ and reason to the person first, then make each call exactly as printed, then run
 A file board needs no calls: its reads are made by the board tool itself.
 
 **When the same reads come back.** If a step asks again for a read you already made since its last
-request, the hook did not save it. Tell the person to run `/board` again, write nothing, and stop.
+request, the hook did not save it. Write nothing and stop. Tell the person to run `/board` again, and
+first `/studio-update` if the board was declared since Studio was last installed or updated: the
+capture hook is installed only in a repository that declares a board.
 
 **On exit 2,** report the one line it printed and stop. If that line says the repository has no
 `.studio/board.json`, tell the person this repository declares no board and stop.

@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 import pytest
@@ -70,6 +71,86 @@ def test_board_delivery(target_dir, studio_dir, board_files, monkeypatch, upgrad
     command = ".claude/commands/board.md"
     assert command in manifest
     assert (target_dir / command).read_bytes() == (studio_dir.parent / command).read_bytes()
+    assert board_capture_groups(target_dir) == []
+    declare_board(target_dir)
+    update_studio(target_dir, studio_dir)
+    update_studio(target_dir, studio_dir)
+    assert board_capture_groups(target_dir) == [{
+        "matcher": "mcp__.*", "hooks": [{"type": "command", "command": install._board_capture_command()}]
+    }]
+    (target_dir / ".studio/board.json").unlink()
+    update_studio(target_dir, studio_dir)
+    assert board_capture_groups(target_dir) == []
+
+
+def declare_board(target):
+    (target / ".studio/board.json").write_text(json.dumps(
+        {"adapter": "file", "board": "lantern.json", "marker_tag": "build-ready", "comment_prefix": "Build:"}))
+
+
+def board_capture_groups(target):
+    path = target / ".claude/settings.local.json"
+    settings = json.loads(path.read_text()) if path.exists() else {}
+    return [group for group in settings.get("hooks", {}).get("PostToolUse", [])
+            if any("board/capture.mjs" in hook["command"] for hook in group["hooks"])]
+
+
+def test_an_update_restores_a_missing_board_capture_hook(target_dir, studio_dir):
+    subprocess.run(["git", "init", "-q", str(target_dir)], check=True)
+    (target_dir / ".studio").mkdir()
+    declare_board(target_dir)
+    install_studio(target_dir, studio_dir)
+    settings = target_dir / ".claude/settings.local.json"
+    data = json.loads(settings.read_text())
+    data["hooks"].pop("PostToolUse")
+    settings.write_text(json.dumps(data))
+    update_studio(target_dir, studio_dir)
+    assert len(board_capture_groups(target_dir)) == 1
+
+
+def test_board_capture_hook_keeps_the_repository_own_post_tool_use_hooks(target_dir, studio_dir):
+    settings = target_dir / ".claude/settings.local.json"
+    settings.parent.mkdir()
+    own = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo mine"}]}
+    settings.write_text(json.dumps({"hooks": {"PostToolUse": [own]}}))
+    (target_dir / ".studio").mkdir()
+    declare_board(target_dir)
+    install_studio(target_dir, studio_dir)
+    groups = json.loads(settings.read_text())["hooks"]["PostToolUse"]
+    assert groups[0] == own
+    assert len(board_capture_groups(target_dir)) == 1
+
+
+def run_board_capture_hook(target, path=None):
+    event = {"session_id": "s", "tool_use_id": "t1", "tool_name": "file_read",
+             "tool_input": {"board": "lantern.json"}, "tool_response": {"ok": True}}
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(target), **({"PATH": path} if path else {})}
+    return subprocess.run(["sh", "-c", install._board_capture_command()], input=json.dumps(event), text=True,
+                          capture_output=True, env=env)
+
+
+def test_board_capture_hook_starts_nothing_in_a_repository_without_a_board(target_dir, studio_dir, tmp_path):
+    install_studio(target_dir, studio_dir)
+    stand_in = tmp_path / "bin"
+    stand_in.mkdir()
+    started = tmp_path / "node-started"
+    (stand_in / "node").write_text(f"#!/bin/sh\ntouch {started}\n")
+    (stand_in / "node").chmod(0o755)
+    result = run_board_capture_hook(target_dir, path=f"{stand_in}:{os.environ['PATH']}")
+    assert result.returncode == 0
+    assert not started.exists()
+
+
+def test_board_capture_hook_saves_a_read_only_where_a_board_is_declared(target_dir, studio_dir):
+    install_studio(target_dir, studio_dir)
+    reads = target_dir / ".studio/board-reads/s"
+    result = run_board_capture_hook(target_dir)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert not reads.exists()
+    declare_board(target_dir)
+    result = run_board_capture_hook(target_dir)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert len(list(reads.glob("*.json"))) == 1
 
 
 class TestInstallStudio:

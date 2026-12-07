@@ -22,8 +22,8 @@ function section(heading) {
   return body.slice(start, end < 0 ? undefined : end)
 }
 
-test('the hook saves every board tool result through the installed capture script', () => {
-  assert.match(frontmatter, /PostToolUse:\n\s+- matcher: "mcp__\.\*"\n\s+hooks:\n\s+- type: command\n\s+command: 'node "\$CLAUDE_PROJECT_DIR\/\.studio\/source\/board\/capture\.mjs"'\n/)
+test('the command declares no hook of its own, so the installed capture hook saves each result once', () => {
+  assert.doesNotMatch(frontmatter, /hooks:/)
 })
 
 test('the command makes only the board calls the board tool printed, region and reason first', () => {
@@ -75,5 +75,5 @@ test('every board step the command names parses as the board tool expects', asyn
 })
 
 test('a read the hook did not save stops the run instead of looping', () => {
-  assertInOrder(body, ['asks again for a read you already made', 'run `/board` again, write nothing, and stop'])
+  assertInOrder(body, ['asks again for a read you already made', 'Write nothing and stop', 'run `/board` again', '`/studio-update`'])
 })
