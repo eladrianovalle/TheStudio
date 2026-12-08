@@ -104,8 +104,10 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
 export function editorCommands(unit, writer) {
   const git = `git -C "${unit.work_dir}"`
   const observe = unit.observe_command ? [unit.observe_command, unit.observe_command + ' *'] : []
+  const diff = `${git} diff ${writer.base_sha}..${writer.writer_sha}`
+  const range = `${writer.base_sha}..${writer.writer_sha}`
   const commands = [unit.test_command, ...observe, commentCheckCommand(unit), git + ' hash-object -- *', git + ' status *',
-    `${git} diff ${writer.base_sha}..${writer.writer_sha}`]
+    diff, diff + ' *', `${git} diff * ${range}`, `${git} diff * ${range} *`]
   const whole = commands.filter(command => command && !command.includes('{paths}'))
   const allowed = [...new Set([...whole, ...whole.flatMap(commandParts)])]
   return [...allowed, ...allowed.map(unquotedSpelling).filter(Boolean)]
