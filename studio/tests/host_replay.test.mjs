@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os'
 import {delimiter, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {forge} from '../forge_host.mjs'
-import {runClaude} from '../forge_claude.mjs'
+import {claudeLaunch, runClaude} from '../forge_claude.mjs'
 import {runCodex} from '../forge_codex.mjs'
 import * as loop from '../forge_loop.mjs'
 
@@ -273,6 +273,23 @@ test('main with no subcommand never asks either CLI to save its session', () => 
   const threads = records(join(folder, 'codex.jsonl')).filter(message => message.method === 'thread/start')
   assert.equal(threads.length, 1)
   assert.equal(threads[0].params.ephemeral, true)
+})
+
+test('read-only Claude roles retain their launch arguments', () => {
+  const schema = {type: 'object'}
+  assert.deepEqual(claudeLaunch({schema, model: 'pin', readOnly: true}), [
+    '--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
+    '--json-schema', JSON.stringify(schema), '--permission-mode', 'dontAsk',
+    '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local',
+    '--tools', 'Read,Grep,Glob,StructuredOutput', '--allowedTools', 'Read', 'Grep', 'Glob',
+    'StructuredOutput', '--model', 'pin',
+  ])
+})
+
+test('a Claude write role with an empty command list still runs in the sandbox', () => {
+  const args = claudeLaunch({schema: {type: 'object'}, commands: []})
+  assert.ok(args.includes('--settings'))
+  assert.ok(!args.includes('--allowedTools'))
 })
 
 test('persistSession changes only the session-saving switch each CLI receives', async () => {

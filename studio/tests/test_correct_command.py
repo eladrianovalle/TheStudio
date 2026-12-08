@@ -143,12 +143,11 @@ def test_an_update_that_changes_the_command_keeps_its_full_notice(tmp_path):
         source_root / "studio",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache", "output", "knowledge"),
     )
-    shutil.copytree(REPO_ROOT / ".claude" / "commands", source_root / ".claude" / "commands")
     target = tmp_path / "game"
     target.mkdir()
     install_studio(target, source_root / "studio", install_hook=False, install_finish_check=False)
 
-    source_command = source_root / ".claude" / "commands" / "correct.md"
+    source_command = source_root / "studio" / "commands" / "correct.md"
     changed_text = source_command.read_text(encoding="utf-8").replace(
         "**With no argument, sweep first.**", "**With no argument, sweep history first.**"
     )

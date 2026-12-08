@@ -5,7 +5,7 @@ import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {claudeCommands} from '../../../studio/forge_host.mjs'
+import {editorCommands} from '../../../studio/forge_host.mjs'
 import {runLoop} from '../../../studio/forge_loop.mjs'
 
 const python = process.env.PYTHON || 'python3'
@@ -69,8 +69,7 @@ test('the portable plan gives the writer the same routed gate runner when there 
     {cwd: repo, encoding: 'utf8'}))
 
   assert.equal(plan.test_command, runnerFor(config, head))
-  assert.ok(claudeCommands(plan, 'writer').includes(plan.test_command))
-  assert.ok(claudeCommands(plan, 'editor', {base_sha: head, writer_sha: head}).includes(plan.test_command))
+  assert.ok(editorCommands(plan, {base_sha: head, writer_sha: head}).includes(plan.test_command))
   const prompt = await firstPrompt((unit, agent) => runLoop(unit, {agent, phase: () => {}, log: () => {}}), plan)
   assert.ok(prompt.includes('Run the unit tests: `' + plan.test_command + '`'))
 })
