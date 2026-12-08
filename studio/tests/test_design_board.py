@@ -1,13 +1,27 @@
+import json
 import re
+import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
+
+import pytest
 
 _DOCS = Path(__file__).resolve().parent.parent / "docs"
 _DESIGN_BOARD = _DOCS / "DESIGN_BOARD.md"
+_BOARD_BUILD = _DOCS / "BOARD_BUILD.md"
+_ROOT = _DOCS.parents[1]
+_BOARD = _DOCS.parent / "board"
+_FIXTURES = _BOARD / "tests" / "fixtures"
 _DESIGN_LEDGER = _DOCS / "DESIGN_LEDGER.md"
 _CODING_PRINCIPLES = _DOCS / "CODING_PRINCIPLES.md"
 _DOCS_INDEX = _DOCS / "INDEX.md"
 
 _SPEC_COMMAND = Path(__file__).resolve().parents[2] / ".claude" / "commands" / "spec.md"
+_BOARD_COMMAND = Path(__file__).resolve().parents[2] / ".claude" / "commands" / "board.md"
+_BOARD_COMMAND_HOST_SENTENCE = (
+    "This command runs only in Claude Code, where the capture hook Studio installs saves each board tool result for the board tool to check."
+)
 
 _BOARD_CLAUSE_LABEL = "**Scoping against a design board:**"
 
@@ -166,8 +180,17 @@ class TestDesignBoardDiscipline:
 
     def test_is_conditional_on_the_repo_naming_a_board(self):
         opening = _flat(_DESIGN_BOARD.read_text(encoding="utf-8").split("\n\n")[1])
-        assert "applies only if this repository names a design board" in opening
+        assert "applies only if this repository declares a design board in `.studio/board.json`" in opening
         assert "inert" in opening
+
+    def test_batch_approval_requires_a_fresh_read_for_each_write(self):
+        text = _DESIGN_BOARD.read_text(encoding="utf-8")
+        rule = _flat(text.split("\n### 4. ")[1].split("\n### 5. ")[0])
+        assert (
+            "When one yes approves several writes, re-read each destination after the yes and "
+            "after the previous write is confirmed, just before its own write; drop any whose "
+            "destination changed and propose it again."
+        ) in rule
 
     def test_the_guard_sees_a_vendor_name_at_the_start_of_a_wrapped_line(self):
         wrapped = (
@@ -268,24 +291,36 @@ class TestDesignBoardDiscipline:
         )
         assert _mid_sentence_capitalized_words(heading) == ["Vendorname"]
 
-    def test_names_no_board_vendor(self):
-        text = _DESIGN_BOARD.read_text(encoding="utf-8")
+    @pytest.mark.parametrize("doc", [_DESIGN_BOARD, _BOARD_BUILD], ids=lambda path: path.name)
+    def test_names_no_board_vendor(self, doc):
+        text = doc.read_text(encoding="utf-8")
         lowered = text.lower()
         for noun in _VENDOR_UI_NOUNS:
             assert not re.search(rf"\b{noun}\b", lowered), (
-                f"DESIGN_BOARD.md uses {noun!r}, a noun from one board product's model"
+                f"{doc.name} uses {noun!r}, a noun from one board product's model"
             )
         assert not _mid_sentence_capitalized_words(text), (
-            "DESIGN_BOARD.md carries a proper noun mid-sentence, which is how a "
+            f"{doc.name} carries a proper noun mid-sentence, which is how a "
             f"product name gets in: {_mid_sentence_capitalized_words(text)}"
         )
+
+    def test_the_board_command_names_no_vendor_beyond_its_one_host_sentence(self):
+        text = _BOARD_COMMAND.read_text(encoding="utf-8")
+        assert text.count(_BOARD_COMMAND_HOST_SENTENCE) == 1
+        body = text.split("\n---\n", 1)[1].replace(_BOARD_COMMAND_HOST_SENTENCE, "")
+        lowered = body.lower()
+        for noun in _VENDOR_UI_NOUNS:
+            assert not re.search(rf"\b{noun}\b", lowered), f"board.md uses {noun!r}"
+        assert not _mid_sentence_capitalized_words(body), _mid_sentence_capitalized_words(body)
+        assert not re.search(r"mcp__[a-z0-9]", text), "board.md names one board product's tools"
 
     def test_is_listed_in_the_docs_index(self):
         assert "DESIGN_BOARD.md" in _DOCS_INDEX.read_text(encoding="utf-8")
 
     def test_writes_land_where_the_repo_designates(self):
-        text = _flat(_DESIGN_BOARD.read_text(encoding="utf-8"))
-        assert "Agent writes go to the destination the repository designates" in text
+        body = _DESIGN_BOARD.read_text(encoding="utf-8").split("## Where writes land\n")[1]
+        text = _flat(body.split("\n## ")[0])
+        assert "`destinations` in `.studio/board.json`" in text
         assert "further destinations by purpose" in text
         assert "names only one destination, everything falls to that one" in text
 
@@ -298,6 +333,95 @@ class TestDesignBoardDiscipline:
     def test_asks_which_area_when_there_are_too_many_regions(self):
         text = _flat(_DESIGN_BOARD.read_text(encoding="utf-8"))
         assert "ask the designer which area" in text
+
+    @pytest.mark.parametrize("doc", [_DOCS_INDEX, _DESIGN_BOARD], ids=lambda path: path.name)
+    def test_links_to_the_build_guide(self, doc):
+        assert re.search(r"\[[^\]]+\]\((?:\./)?BOARD_BUILD\.md\)", doc.read_text(encoding="utf-8"))
+
+
+def _private_names(root):
+    path = root / ".private" / "public-scan-names.txt"
+    if not path.exists():
+        return []
+    return [line.strip().casefold() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _privacy_violations(text, names):
+    urls = re.findall(r"""(?:\b[a-z][a-z0-9+.-]*:|(?<![\\/\w]))//[^\s/?#<>"'`)]+""", text, re.I)
+    if any(urlsplit(url).hostname != "example.invalid" for url in urls):
+        yield "external URL"
+    if re.search(r"\d{10,}", text):
+        yield "long digit run"
+    folded = text.casefold()
+    if any(name in folded for name in names):
+        yield "listed private name"
+
+
+def _fixture_ids(value):
+    if isinstance(value, list):
+        for entry in value:
+            yield from _fixture_ids(entry)
+    elif isinstance(value, dict):
+        for key, entry in value.items():
+            if key in {"id", "start", "end"} or (key in {"regionId", "parent"} and entry is not None):
+                yield entry
+            elif key == "svg":
+                for element in ElementTree.fromstring(entry).iter():
+                    for attr, identifier in element.attrib.items():
+                        if attr == "data-miro-id":
+                            yield identifier
+                        elif attr in {"id", "data-start", "data-end"}:
+                            yield identifier.removeprefix("local-")
+            else:
+                yield from _fixture_ids(entry)
+
+
+class TestPublicBoardFiles:
+    def test_public_text(self):
+        names = _private_names(_ROOT)
+        paths = [*_BOARD.rglob("*"), _BOARD_BUILD, _BOARD_COMMAND, *(_ROOT / "specs").glob("board-build-path*.md")]
+        for path in paths:
+            if not path.is_dir():
+                issues = list(_privacy_violations(path.read_text(encoding="utf-8"), names))
+                assert not issues, f"{path.relative_to(_ROOT)}: {', '.join(issues)}"
+
+    def test_private_list_is_optional_and_case_insensitive(self, tmp_path):
+        assert _private_names(tmp_path) == []
+        private = tmp_path / ".private"
+        private.mkdir()
+        (private / "public-scan-names.txt").write_text(" Invented Name \n\n", encoding="utf-8")
+        assert list(_privacy_violations("An INVENTED NAME.", _private_names(tmp_path))) == ["listed private name"]
+
+    @pytest.mark.parametrize(("text", "expected"), [
+        ("<https://example.invalid/board>", []),
+        ("[board](https://example.invalid.other/)", ["external URL"]),
+        ("https://example.invalid@other.invalid/board", ["external URL"]),
+        ("//other.invalid/board", ["external URL"]),
+        ("m-1234567890-x", ["long digit run"]),
+    ])
+    def test_public_text_boundaries(self, text, expected):
+        assert list(_privacy_violations(text, [])) == expected
+
+    @pytest.mark.parametrize("path", sorted(_FIXTURES.rglob("*.json")), ids=lambda path: path.name)
+    def test_file_fixture_ids_are_invented(self, path):
+        self.check_ids(_fixture_ids(json.loads(path.read_text(encoding="utf-8"))))
+
+    @pytest.mark.parametrize("path", sorted(_FIXTURES.rglob("*.mjs")), ids=lambda path: path.name)
+    def test_capture_fixture_ids_are_invented(self, path):
+        script = """
+            const fixture = await import(process.argv[1])
+            const hits = fixture.response({tool: fixture.search, input: {result_mode: 'matches'}})
+            console.log(JSON.stringify([Object.keys(fixture.captures), fixture, hits]))
+        """
+        keys, fixture, hits = json.loads(subprocess.check_output(
+            ["node", "--input-type=module", "-e", script, path.as_uri()], text=True,
+        ))
+        self.check_ids([*keys, *_fixture_ids(fixture), *_fixture_ids(hits)])
+
+    @staticmethod
+    def check_ids(identifiers):
+        for identifier in identifiers:
+            assert isinstance(identifier, str) and re.fullmatch(r"[rimlc]-[a-z]+(?:-[a-z]+)*", identifier)
 
 
 class TestDesignLedgerDoc:

@@ -1,0 +1,1 @@
+../../studio/commands/board.md

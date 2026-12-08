@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 import pytest
@@ -24,6 +25,132 @@ def target_dir(tmp_path):
     project = tmp_path / "my_game"
     project.mkdir()
     return project
+
+
+@pytest.fixture
+def board_files(studio_dir):
+    return {path.relative_to(studio_dir).as_posix() for path in studio_dir.glob("board/*.mjs")} | {
+        "docs/BOARD_BUILD.md"
+    }
+
+
+def assert_board_config_missing(repo, cli):
+    result = subprocess.run(
+        ["node", cli, "status", "--session", "s"], cwd=repo, capture_output=True, text=True
+    )
+    assert result.returncode == 2, result.stderr
+    assert "no `.studio/board.json`" in result.stderr
+
+
+def test_board_source_files(board_files):
+    listed = {path for path in install.SOURCE_FILES if path.startswith("board/") or path == "docs/BOARD_BUILD.md"}
+    assert listed == board_files
+
+
+def test_board_cli_in_source_checkout(studio_dir):
+    assert_board_config_missing(studio_dir.parent, "studio/board/cli.mjs")
+
+
+@pytest.mark.parametrize("upgrade", [False, True], ids=["fresh-install", "update"])
+def test_board_delivery(target_dir, studio_dir, board_files, monkeypatch, upgrade):
+    subprocess.run(["git", "init", "-q", str(target_dir)], check=True)
+    if upgrade:
+        with monkeypatch.context() as previous:
+            previous.setattr(install, "SOURCE_FILES", [p for p in install.SOURCE_FILES if p not in board_files])
+            previous.setattr(install, "SLASH_COMMANDS", [n for n in install.SLASH_COMMANDS if n != "board.md"])
+            install_studio(target_dir, studio_dir)
+        update_studio(target_dir, studio_dir)
+    else:
+        install_studio(target_dir, studio_dir)
+
+    manifest = json.loads((target_dir / ".studio/MANIFEST.json").read_text())
+    assert board_files <= manifest.keys()
+    for path in board_files:
+        assert (target_dir / ".studio/source" / path).read_bytes() == (studio_dir / path).read_bytes()
+    assert_board_config_missing(target_dir, ".studio/source/board/cli.mjs")
+    command = ".claude/commands/board.md"
+    assert command in manifest
+    assert (target_dir / command).read_bytes() == (studio_dir.parent / command).read_bytes()
+    assert board_capture_groups(target_dir) == []
+    declare_board(target_dir)
+    update_studio(target_dir, studio_dir)
+    update_studio(target_dir, studio_dir)
+    assert board_capture_groups(target_dir) == [{
+        "matcher": "mcp__.*", "hooks": [{"type": "command", "command": install._board_capture_command()}]
+    }]
+    (target_dir / ".studio/board.json").unlink()
+    update_studio(target_dir, studio_dir)
+    assert board_capture_groups(target_dir) == []
+
+
+def declare_board(target):
+    (target / ".studio/board.json").write_text(json.dumps(
+        {"adapter": "file", "board": "lantern.json", "marker_tag": "build-ready", "comment_prefix": "Build:"}))
+
+
+def board_capture_groups(target):
+    path = target / ".claude/settings.local.json"
+    settings = json.loads(path.read_text()) if path.exists() else {}
+    return [group for group in settings.get("hooks", {}).get("PostToolUse", [])
+            if any("board/capture.mjs" in hook["command"] for hook in group["hooks"])]
+
+
+def test_an_update_restores_a_missing_board_capture_hook(target_dir, studio_dir):
+    subprocess.run(["git", "init", "-q", str(target_dir)], check=True)
+    (target_dir / ".studio").mkdir()
+    declare_board(target_dir)
+    install_studio(target_dir, studio_dir)
+    settings = target_dir / ".claude/settings.local.json"
+    data = json.loads(settings.read_text())
+    data["hooks"].pop("PostToolUse")
+    settings.write_text(json.dumps(data))
+    update_studio(target_dir, studio_dir)
+    assert len(board_capture_groups(target_dir)) == 1
+
+
+def test_board_capture_hook_keeps_the_repository_own_post_tool_use_hooks(target_dir, studio_dir):
+    settings = target_dir / ".claude/settings.local.json"
+    settings.parent.mkdir()
+    own = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo mine"}]}
+    settings.write_text(json.dumps({"hooks": {"PostToolUse": [own]}}))
+    (target_dir / ".studio").mkdir()
+    declare_board(target_dir)
+    install_studio(target_dir, studio_dir)
+    groups = json.loads(settings.read_text())["hooks"]["PostToolUse"]
+    assert groups[0] == own
+    assert len(board_capture_groups(target_dir)) == 1
+
+
+def run_board_capture_hook(target, path=None):
+    event = {"session_id": "s", "tool_use_id": "t1", "tool_name": "file_read",
+             "tool_input": {"board": "lantern.json"}, "tool_response": {"ok": True}}
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(target), **({"PATH": path} if path else {})}
+    return subprocess.run(["sh", "-c", install._board_capture_command()], input=json.dumps(event), text=True,
+                          capture_output=True, env=env)
+
+
+def test_board_capture_hook_starts_nothing_in_a_repository_without_a_board(target_dir, studio_dir, tmp_path):
+    install_studio(target_dir, studio_dir)
+    stand_in = tmp_path / "bin"
+    stand_in.mkdir()
+    started = tmp_path / "node-started"
+    (stand_in / "node").write_text(f"#!/bin/sh\ntouch {started}\n")
+    (stand_in / "node").chmod(0o755)
+    result = run_board_capture_hook(target_dir, path=f"{stand_in}:{os.environ['PATH']}")
+    assert result.returncode == 0
+    assert not started.exists()
+
+
+def test_board_capture_hook_saves_a_read_only_where_a_board_is_declared(target_dir, studio_dir):
+    install_studio(target_dir, studio_dir)
+    reads = target_dir / ".studio/board-reads/s"
+    result = run_board_capture_hook(target_dir)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert not reads.exists()
+    declare_board(target_dir)
+    result = run_board_capture_hook(target_dir)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert len(list(reads.glob("*.json"))) == 1
 
 
 class TestInstallStudio:

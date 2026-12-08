@@ -1,0 +1,24 @@
+{
+  "regions": [
+    {"id":"r-workshop","title":"Workshop"},
+    {"id":"r-garden","title":"Garden"}
+  ],
+  "items": [
+    {"id":"m-edited","regionId":"r-garden","kind":"note","tags":["build-ready"],"text":"Tune the bell"},
+    {"id":"m-built","regionId":"r-workshop","kind":"note","tags":["build-ready"],"text":"Light a lamp"},
+    {"id":"m-loose","regionId":null,"kind":"note","tags":["build-ready"],"text":"Find a home"},
+    {"id":"m-pr","regionId":"r-workshop","kind":"note","tags":["build-ready"],"text":"Fit the shade"},
+    {"id":"m-ready","regionId":"r-workshop","kind":"note","tags":[" BUILD-Ready "],"text":"Polish the lens"},
+    {"id":"i-lamp","regionId":"r-workshop","kind":"text","text":"Glows amber"},
+    {"id":"i-shade","regionId":"r-workshop","kind":"drawn"},
+    {"id":"i-lens","regionId":"r-workshop","kind":"shape","tags":["build-ready"],"text":"Clear glass"},
+    {"id":"i-bell","regionId":"r-garden","kind":"text","text":"Ring twice"},
+    {"id":"i-chime","regionId":"r-garden","kind":"drawn"},
+    {"id":"l-a","regionId":"r-workshop","kind":"link","start":"m-built","end":"i-lamp"},
+    {"id":"l-b","regionId":"r-workshop","kind":"link","start":"i-shade","end":"m-built"},
+    {"id":"l-c","regionId":"r-workshop","kind":"link","start":"m-pr","end":"m-built"},
+    {"id":"l-d","regionId":"r-workshop","kind":"link","start":"m-ready","end":"l-b"},
+    {"id":"l-e","regionId":"r-workshop","kind":"link","start":"i-lens","end":"i-lamp"},
+    {"id":"l-f","regionId":"r-workshop","kind":"link","start":"m-ready","end":"i-bell"}
+  ]
+}

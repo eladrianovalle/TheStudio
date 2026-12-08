@@ -3,11 +3,11 @@ feature: Design board build path — from a note marked ready to a draft pull re
 slug: board-build-path
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: draft
+status: approved
 studio_run: studio/output/tech/run_tech_20261205_171550
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
-verification_due:
+verification_due: 2027-01-04
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
 # `shipped_changed` has no vocabulary check to catch it — so a spec could otherwise
@@ -606,7 +606,7 @@ invented fixtures, `node:test` suites, and the CI step that runs them.
 ### 7. `board_ships_via_installer` — a consuming repository gets the board library and guide on install and update, and the installed entry point runs
 
 **Acceptance criteria:**
-- [ ] `SOURCE_FILES` lists the seven runtime `board/*.mjs` files and `docs/BOARD_BUILD.md`, and no test or fixture file. Checked by `studio/tests/test_install.py`.
+- [ ] `SOURCE_FILES` lists every runtime `board/*.mjs` file and `docs/BOARD_BUILD.md`, and no test or fixture file. Checked by `studio/tests/test_install.py`.
 - [ ] A fresh install into a scratch repository, then an update, puts every new file in the manifest, and `node .studio/source/board/cli.mjs status --session s` there exits 2 with "no `.studio/board.json`". Checked by `test_install.py`.
 - [ ] In the Studio source checkout, `node studio/board/cli.mjs status --session s` exits 2 with the same message. Checked by `test_install.py`.
 
@@ -619,7 +619,7 @@ invented fixtures, `node:test` suites, and the CI step that runs them.
 
 **Acceptance criteria:**
 - [ ] `SLASH_COMMANDS` lists `board.md`, and a fresh install then an update into a scratch repository put it at `.claude/commands/board.md` and in the manifest. Checked by `studio/tests/test_install.py`.
-- [ ] The frontmatter hook runs `node "$CLAUDE_PROJECT_DIR/.studio/source/board/capture.mjs"` on `mcp__.*`. The text makes only calls the CLI printed, printing each request's region and reason first. Checked by `studio/board/tests/command.test.mjs`.
+- [ ] Install and update register a `PostToolUse` hook on `mcp__.*` in `.claude/settings.local.json` only while `.studio/board.json` exists (an update adds or removes it), running `.studio/source/board/capture.mjs`, keep the repository's own hooks, and restore the hook on an already-current install; `board.md` declares no hook of its own. Checked by `studio/tests/test_install.py`. **Amended 2026-12-07 (owner):** a hook in a command's frontmatter fires only in the turn that invoked the command (checked on Claude Code 2.1.337), and the owner approves and builds in ordinary messages, so the hook is installed instead. The text makes only calls the CLI printed, printing each request's region and reason first. Checked by `studio/board/tests/command.test.mjs`.
 - [ ] The text puts these steps in order: `begin`, the status loop, the table first in the final message, `proposals`, a wait, `approve --writes`, and the `next` loop with one write per call that stops on exit 1 until the requested reads are made. Checked by ordered-substring tests in `command.test.mjs`.
 - [ ] On "build N" the text orders `select`, `unit`, numbered questions or sizing written to `build-spec.md`, a wait, `approve --build`, `record`, the commit, `publish`; for a feature, `/spec`, a `gh pr edit` writing `spec-pr: <number>` into the draft body, and a stop, then on "resume N" `select`, the branch switch and merge, `forge-plan --approve`, `forge-plan`. Each `/forge` line is followed by a push and a verdict comment, and a non-zero `/forge` exit stops the sequence. Checked by `command.test.mjs`.
 - [ ] The neutrality guard from `test_design_board.py` passes on `board.md` after removing one exact host-restriction sentence, defined once as a constant in that test, which must appear exactly once. No `mcp__<vendor>` tool name appears. The privacy scan from unit 6 covers `board.md`. Checked by new cases in `test_design_board.py`.
