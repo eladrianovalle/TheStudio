@@ -331,6 +331,13 @@ LONGER_SESSION_ROWS = {
     "a codex function call and its output": ("codex", codex_function_call("wait", '{"cell_id":"14","yield_time_ms":1000}')),
     "a codex search for the text mcp__": ("codex", appended(codex_tool_call(
         lambda places: "await tools.exec_command({cmd: `rg -n 'mcp__.*index|zoekt' CLAUDE.md`})"))),
+    "a claude sandbox instructions attachment naming the transcripts folder": ("claude", appended(lambda places: claude_row(places, {
+        "type": "attachment", "attachment": {"type": "sandbox_instructions",
+                                             "content": f'"denyWithinAllow":["{places["home"]}/.claude/projects"]'}}))),
+    "a claude note that a file changed on disk": ("claude", appended(lambda places: claude_row(places, {
+        "type": "attachment", "attachment": {"type": "edited_text_file", "filename": "studio/run_phase.py", "snippet": ""}}))),
+    "a claude api request route": ("claude", appended(lambda places: claude_row(places, {
+        "type": "api-request-route", "provider": "anthropic", "credential": "login"}))),
     "a codex reasoning response": ("codex", appended(lambda places: {
         "timestamp": "2026-12-01T13:42:00Z", "type": "response_item", "payload": {
             "type": "reasoning", "id": "rs_0", "summary": [], "encrypted_content": "gAAAA"}})),

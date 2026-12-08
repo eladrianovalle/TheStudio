@@ -500,10 +500,32 @@ branch, selections and criteria without starting either role.
 
 A build requires Node.js and the authenticated CLI for each enabled runtime. The
 host starts a fresh context for each role, runs the configured tests in the worktree
-and reports the last verified checkpoint. A Claude role loads the project's settings and
-ignores your personal ones, so a personal hook cannot write files into the build. Each attempt records the two role selections,
+and reports the last verified checkpoint. Claude writers and editors load the project's shared and local settings.
+A Claude writer's Bash commands run inside Claude Code's sandbox. It can edit project files and start
+local servers for observation. Install dependencies before the build because the sandbox blocks
+internet access and the writer denies WebFetch. The sandbox needs operating-system support (Seatbelt
+on macOS; bubblewrap and socat on Linux); if it cannot start, the Claude writer fails rather than
+running unsandboxed. A
+Claude editor keeps an exact list of the commands it may run (the tests, the observe command, the
+comment check, and the git calls that read the writer's change), because sandboxed editors measured
+worse: they let more planted faults through.
+Each attempt records the two role selections,
 observed model identities when available, and stage outcomes under
 `.studio/output/impl_loop/<unit_id>/`.
+
+A refused Bash action is recorded as repository policy. By default, `[loop] refusals = "allow"`
+lets a completed role deliver its work. Set `refusals = "strict"` in that table to stop on a
+policy refusal. The attempt lists settings files that could contain a relevant rule or hook.
+
+A refused role with an unusable reply, or a writer that reports being stuck, gets one retry from
+the last verified commit. The host keeps the first attempt and identifies any writer stash in the
+retry prompt. A valid negative review stands. Protected paths and unverifiable edits require
+operator attention.
+
+After an unsuccessful run, follow the resume recipe on stderr. Run the check command on its own,
+even if it reports that the unit failed. When the host made commits, the next line saves the
+stopped tip on a branch, checks the current branch and tip, and runs `reset --keep` to the original
+base before relaunching. If the guard or reset fails, the recipe prints `not resumed`.
 
 The Claude Code `/forge` command calls the same portable host.
 

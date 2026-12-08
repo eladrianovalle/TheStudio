@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { accessSync, constants, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { delimiter, join, isAbsolute, normalize } from 'node:path'
+import { accessSync, constants, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { delimiter, dirname, join, isAbsolute, normalize, relative, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -31,7 +31,7 @@ function saveJson(path, value) {
 
 function execution({runtime, model}) {
   return {requested_runtime: runtime, requested_model: model, actual_runtime: null, session_id: null,
-    observed_models: [], confirmed_aliases: [], reroutes: [], completed: false, status: 'skipped'}
+    observed_models: [], confirmed_aliases: [], reroutes: [], completed: false, status: 'skipped', policy_files: []}
 }
 
 function transportSchema(schema) {
@@ -80,6 +80,7 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
     prompt = prompt.slice(0, prompt.indexOf('- When (and only when) tests pass, COMMIT'))
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
     prompt += '\nUse the full current base SHA for BOTH base_sha and writer_sha: ' + checkpoint
+    prompt += '\nDo not edit files under .claude/. When one is a link, edit the file it points to and list that path.'
   } else {
     prompt = prompt.slice(0, prompt.indexOf('Deliver: if you KEPT'))
       .replace(/- If an edit breaks tests[\s\S]*?Never deliver red code from an edit\./,
@@ -100,16 +101,13 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
     'Do not write handoff files or reviewer concern records yourself.'
 }
 
-export function claudeCommands(unit, stage, writer) {
+export function editorCommands(unit, writer) {
   const git = `git -C "${unit.work_dir}"`
   const observe = unit.observe_command ? [unit.observe_command, unit.observe_command + ' *'] : []
-  const commands = [unit.test_command, ...observe, commentCheckCommand(unit), git + ' hash-object -- *', git + ' status *']
-  if (stage === 'writer') {
-    commands.push(git + ' rev-parse --short HEAD', git + ' rev-parse HEAD', ...unit.static_checks)
-    if (unit.require_mutation_check !== false) commands.push(unit.mutation_command)
-  } else {
-    commands.push(`${git} diff ${writer.base_sha}..${writer.writer_sha}`)
-  }
+  const diff = `${git} diff ${writer.base_sha}..${writer.writer_sha}`
+  const range = `${writer.base_sha}..${writer.writer_sha}`
+  const commands = [unit.test_command, ...observe, commentCheckCommand(unit), git + ' hash-object -- *', git + ' status *',
+    diff, diff + ' *', `${git} diff * ${range}`, `${git} diff * ${range} *`]
   const whole = commands.filter(command => command && !command.includes('{paths}'))
   const allowed = [...new Set([...whole, ...whole.flatMap(commandParts)])]
   return [...allowed, ...allowed.map(unquotedSpelling).filter(Boolean)]
@@ -152,9 +150,12 @@ function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkp
     prompt += '\nThe host expands and runs static checks containing {paths}. ' +
       'Run any other configured static checks yourself.'
   }
-  const commands = claude ? claudeCommands(unit, stage, writer) : undefined
-  const launch = claude ? claudeLaunch({schema, model, commands}) : codexThread({cwd: unit.work_dir, model})
-  return {prompt, schema, commands, launch}
+  if (claude && stage === 'editor') {
+    const commands = editorCommands(unit, writer)
+    return {prompt, schema, commands, launch: claudeLaunch({schema, model, commands})}
+  }
+  const launch = claude ? claudeLaunch({schema, model}) : codexThread({cwd: unit.work_dir, model})
+  return {prompt, schema, launch}
 }
 
 function sortedKeys(key, value) {
@@ -210,6 +211,132 @@ function checkIdentity(record) {
       record.reroutes.some(route => !matches(route.to))) throw Error('Unverified model pin ' + pin)
 }
 
+function resolvedTarget(cwd, path) {
+  const file = join(cwd, path)
+  let ancestor = file
+  try {
+    while (!lstatSync(ancestor, {throwIfNoEntry: false})) ancestor = dirname(ancestor)
+    const resolved = join(realpathSync(ancestor), relative(ancestor, file))
+    return relative(realpathSync(cwd), resolved).split(sep).join('/')
+  } catch {}
+  return null
+}
+
+function insideRepo(target) {
+  return target !== null && target !== '..' && !target.startsWith('../') && !isAbsolute(target)
+}
+
+function policyFiles(cwd) {
+  return ['.claude/settings.json', '.claude/settings.local.json'].filter(path => {
+    const file = join(cwd, path)
+    try {
+      if (!statSync(file).isFile()) return false
+      const settings = JSON.parse(readFileSync(file, 'utf8'))
+      return [settings.permissions?.deny, settings.permissions?.ask, settings.hooks?.PreToolUse]
+        .some(rules => Array.isArray(rules) && rules.length)
+    } catch { return false }
+  })
+}
+
+function protectedPath(unit, path, listed) {
+  if (path === '.claude/settings.json' || path === '.claude/settings.local.json' || path.startsWith('.claude/hooks/')) {
+    return '/forge roles may not change settings or hooks; make this change yourself'
+  }
+  const target = resolvedTarget(unit.work_dir, path)
+  if (target && insideRepo(target) && target !== '.claude' && !target.startsWith('.claude/')) {
+    return listed ? 'edit and list the file it points to: `' + target + '`' : null
+  }
+  if (unit.studio_owned?.includes(path)) return 'this file is installed by Studio; fix it in Studio, then run studio-update'
+  if (path.startsWith('.claude/commands/') || path.startsWith('.claude/skills/')) {
+    return 'run /studio-setup and accept moving your commands and skills out of .claude/, then run /forge again'
+  }
+  return '/forge roles cannot edit files under .claude/; make this change yourself'
+}
+
+function refusalStop(unit, stage, record, changes) {
+  const clauses = new Map()
+  let policyCount = 0
+  for (const entry of record.refused_commands ?? []) {
+    const path = entry.path?.split(sep).join('/')
+    if (entry.tool === 'Edit' || entry.tool === 'Write') {
+      if (path?.startsWith('.claude/')) {
+        const remedy = protectedPath(unit, path, false)
+        entry.kind = remedy ? 'protected' : 'linked'
+        if (remedy) clauses.set(path, 'the ' + stage + ' was refused an edit to ' + path + '. ' + remedy)
+        continue
+      }
+      entry.kind = path && insideRepo(resolvedTarget(unit.work_dir, path)) ? 'policy' : 'boundary'
+    } else {
+      entry.kind = [null, 'WebFetch', 'WebSearch'].includes(entry.tool) ? 'boundary' : 'policy'
+    }
+    if (entry.kind === 'policy') policyCount++
+  }
+  if (Array.isArray(changes)) {
+    for (const change of changes) {
+      if (typeof change?.path !== 'string') continue
+      const path = normalize(change.path).split(sep).join('/')
+      if (!path.startsWith('.claude/')) continue
+      clauses.set(path, 'the ' + stage + ' changed ' + path + '. ' + protectedPath(unit, path, true))
+    }
+  }
+  if (clauses.size) return 'protected-path: ' + [...clauses.values()].join('. ')
+  if (unit.refusals === 'strict' && policyCount) {
+    const files = record.policy_files.join(', ') || 'none found'
+    const config = unit.gate.gate_config || '.studio/implementation_loop.toml'
+    return `policy-refusal: the ${stage} was refused ${policyCount} action(s) by this repository's own rules; ` +
+      `candidate rule files: ${files}. refusals = "strict" in ${config} makes that fail the unit`
+  }
+  return null
+}
+
+function retryNote(stage, first, checkpoint) {
+  const lines = ['Your previous attempt at this stage did not finish.']
+  if (stage === 'writer' && first.handoff?.stuck) lines.push('It reported stuck: ' + first.handoff.stuck)
+  for (const {tool, path, kind} of first.refused_commands ?? []) {
+    lines.push([tool || 'an action', path, '—', kind].filter(Boolean).join(' '))
+    if (kind === 'policy') lines.push(first.policy_files.length
+      ? "this repository's settings can refuse actions: " + first.policy_files.join(', ')
+      : "the rule is outside the repository's settings files")
+    if (kind === 'boundary') lines.push('outside the work directory or the network, which /forge roles cannot reach')
+  }
+  if (first.stashed_as) lines.push(`Your files from that attempt are stashed as "${first.stashed_as}"; the tree is back at ${checkpoint}.`)
+  lines.push('Do not repeat a refused action. ' + (stage === 'writer'
+    ? 'Find another way, or set stuck and name what a person has to change.'
+    : 'If it keeps you from grading a criterion, grade that criterion unverifiable and name what was refused.'))
+  return lines.join('\n')
+}
+
+function unsuccessful(state) {
+  return Boolean(state.error || !state.result?.delivered || state.result.flagged || state.gate_config_changed)
+}
+
+function shellQuote(value) {
+  return "'" + value.replaceAll("'", "'\\''") + "'"
+}
+
+function resumeRecipe(unit, state, tip, commits, leftover) {
+  const lines = []
+  if (leftover.length) lines.push('Commit or stash the files the role left before resuming: ' + leftover.map(shellQuote).join(', '))
+  lines.push(unit.check_command)
+  if (!state.base_sha) return [...lines, unit.resume_command]
+  if (!tip) return [...lines, 'not resumed: could not verify the stopped branch ' + shellQuote(state.branch)]
+  const git = 'git -C ' + shellQuote(unit.work_dir)
+  const onBranch = `[ "$(${git} symbolic-ref --short HEAD)" = ${shellQuote(state.branch)} ]`
+  if (tip === state.base_sha) {
+    const moved = `not resumed: ${state.branch} is no longer checked out at ${state.base_sha}, the base this unit is reviewed from; return it there by hand`
+    lines.push(`if ${onBranch} && [ "$(${git} rev-parse HEAD)" = '${state.base_sha}' ]; then ${unit.resume_command}; else echo ${shellQuote(moved)}; fi`)
+    return lines
+  }
+  const preserved = state.branch + '-stopped-' + state.attempt.slice(0, 8)
+  const failure = `not resumed: ${state.branch} was not preserved and reset (it moved since the stop, or the reset was refused); compare it with ${preserved} by hand`
+  const labels = commits.map(({sha, label}) => shellQuote(`Preserved commit ${sha} (${label})`)).join(' ')
+  const describe = labels ? `printf '%s\\n' ${labels} >&2; ` : ''
+  lines.push(`if ${git} branch ${shellQuote(preserved)} ${tip} && ` +
+    `${onBranch} && [ "$(${git} rev-parse HEAD)" = '${tip}' ] && ` +
+    `${git} reset --keep ${state.base_sha}; then ${describe}${unit.resume_command}; else echo ${shellQuote(failure)}; fi`)
+  return lines
+}
+
 export async function forge(unit, runtimes = adapters, replay = null) {
   if (unit.roles.writer.runtime === unit.roles.editor.runtime || unit.editor_enabled === false) {
     throw Error('Forge requires an editor on the opposite runtime')
@@ -233,6 +360,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     if (err.code === 'EEXIST') throw Error('A Forge run owns this worktree (' + lock + ')')
     throw err
   }
+  const commits = []
+  let leftover = []
   let stage = 'preflight', recordPath, writer, dispatched = false
   const output = '.studio/output/impl_loop/' + unit.unit_id + '/'
   const dir = join(cwd, output)
@@ -350,6 +479,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     const next = git('commit-tree', tree, '-p', checkpoint, '-m', message).trim()
     ensureLocation()
     git('update-ref', '-m', message, 'refs/heads/' + unit.branch, next, checkpoint)
+    commits.push({sha: next, label})
+    if (label === 'writer(stuck)') state.stuck_sha = next
     if (branch() !== unit.branch || git('rev-parse', next + '^').trim() !== checkpoint) throw Error('Unexpected commit')
     checkpoint = next
     validateChanges([])
@@ -420,35 +551,41 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         if (!runtimes[runtime]) throw Error('Unsupported runtime ' + runtime)
       }
     }
-    async function agent(prompt, options) {
-      stage = options.label.split(':')[0]
-      if (replay && stage === 'writer') {
-        const handoff = handoffValue(replay.writer, options.schema)
-        const parent = git('rev-parse', 'HEAD^').trim()
-        if (handoff.unit_id !== unit.unit_id || handoff.stage !== 'writer' ||
-            handoff.base_sha !== unit.base_sha || unit.base_sha !== parent ||
-            handoff.writer_sha !== checkpoint || checkpoint !== head()) {
-          throw Error('Replayed writer handoff does not match this tree')
-        }
-        writer = handoff
-        saveJson(handoffPath('writer'), handoff)
-        return handoff
-      }
-      const req = unit.roles[stage]
-      const record = state.roles[stage]
-      record.status = 'running'
-      save()
+    async function dispatch(prompt, schema, record) {
       validateChanges([])
-      const adapter = runtimes[req.runtime]
-      if (!adapter) throw Error('Unsupported runtime ' + req.runtime)
-      const request = roleRequest(unit, stage, req.runtime, req.model, prompt, options.schema, checkpoint, writer)
+      const {runtime, model} = unit.roles[stage]
+      const adapter = runtimes[runtime]
+      if (!adapter) throw Error('Unsupported runtime ' + runtime)
+      const request = roleRequest(unit, stage, runtime, model, prompt, schema, checkpoint, writer)
+      if (record.first_try) request.prompt += '\n\n' + retryNote(stage, record.first_try, checkpoint)
       record.request_sha256 = requestDigest(request)
+      record.status = 'running'
+      record.policy_files = policyFiles(cwd)
+      save()
       dispatched = true
-      const reply = await adapter({cwd, model: req.model, schema: request.schema, execution: record,
-        prompt: request.prompt, commands: request.commands, ...(replay && stage === 'editor' ? {persistSession: true} : {})})
+      const canRetry = !replay && !record.first_try
+      function rejected(err, stop) {
+        if (stop || !canRetry || !record.refused_commands?.length) throw err
+        record.status = 'failed'
+        record.error = err.message
+        return null
+      }
+      let reply
+      try {
+        reply = await adapter({cwd, model, schema: request.schema, execution: record,
+          prompt: request.prompt, commands: request.commands, ...(replay && stage === 'editor' ? {persistSession: true} : {})})
+      } catch (err) {
+        const stop = refusalStop(unit, stage, record)
+        leftover = status().map(line => line.slice(3))
+        if (stop) throw Error(stop + '; ' + err.message, {cause: err})
+        if (leftover.length) throw Error(err.message + '; the role left files the host cannot verify; nothing was retried', {cause: err})
+        return rejected(err, false)
+      }
+      const stop = refusalStop(unit, stage, record, reply?.changes)
       let handoff
       try {
-        handoff = handoffValue(reply?.handoff, options.schema)
+        if (stop) throw Error(stop)
+        handoff = handoffValue(reply?.handoff, schema)
         if (handoff.unit_id !== unit.unit_id || handoff.stage !== stage ||
             (stage === 'writer' && (handoff.base_sha !== checkpoint || handoff.writer_sha !== checkpoint))) {
           throw Error('Wrong handoff identity')
@@ -468,12 +605,45 @@ export async function forge(unit, runtimes = adapters, replay = null) {
           }
         } catch (cleanup) {
           if (cleanup.message !== err.message) err.message += '; ' + cleanup.message
+          leftover = status().map(line => line.slice(3))
+          throw err
         }
-        throw err
+        return rejected(err, stop)
       }
-      const paths = reply.changes.map(c => c.path)
+      if (canRetry && stage === 'writer' && handoff.stuck) {
+        setAside(reply.changes)
+        record.status = 'completed'
+        record.handoff = handoff
+        return null
+      }
+      return {handoff, changes: reply.changes}
+    }
+    async function agent(prompt, options) {
+      stage = options.label.split(':')[0]
+      if (replay && stage === 'writer') {
+        const handoff = handoffValue(replay.writer, options.schema)
+        const parent = git('rev-parse', 'HEAD^').trim()
+        if (handoff.unit_id !== unit.unit_id || handoff.stage !== 'writer' ||
+            handoff.base_sha !== unit.base_sha || unit.base_sha !== parent ||
+            handoff.writer_sha !== checkpoint || checkpoint !== head()) {
+          throw Error('Replayed writer handoff does not match this tree')
+        }
+        writer = handoff
+        saveJson(handoffPath('writer'), handoff)
+        return handoff
+      }
+      let record = state.roles[stage]
+      let accepted = await dispatch(prompt, options.schema, record)
+      if (!accepted) {
+        validateChanges([])
+        if (checkpoint !== state.last_verified_sha) throw Error('Retry checkpoint differs from the last verified SHA')
+        record = state.roles[stage] = {...execution(unit.roles[stage]), first_try: record}
+        accepted = await dispatch(prompt, options.schema, record)
+      }
+      const {handoff, changes} = accepted
+      const paths = changes.map(c => c.path)
       const verified = verdict()
-      validateChanges(reply.changes)
+      validateChanges(changes)
       const reportedPass = handoff.tests.passed && handoff.tests.exit_code === 0
       handoff.tests = {...summary(verified), passed: verified.passed && reportedPass}
       record.host_test = verified
@@ -484,20 +654,20 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         for (const cmd of checks) {
           if (!test(cmd.replaceAll('{paths}', quoted)).passed) handoff.static_ok = false
         }
-        const checkedTree = checkComments(reply.changes)
+        const checkedTree = checkComments(changes)
         if (handoff.stuck || (handoff.tests.passed && handoff.mvi_claimed && (!checks.length || handoff.static_ok !== false))) {
-          commit(reply.changes, handoff.stuck ? 'writer(stuck)' : 'writer', checkedTree)
+          commit(changes, handoff.stuck ? 'writer(stuck)' : 'writer', checkedTree)
           if (!handoff.stuck) state.last_verified_sha = checkpoint
         }
         handoff.writer_sha = checkpoint
         writer = handoff
       } else if (!handoff.tests.passed || handoff.reverted) {
         handoff.reverted_edit_tests = handoff.tests
-        handoff.tests = recover(reply.changes)
+        handoff.tests = recover(changes)
         handoff.reverted = true
         handoff.committed = false
       } else {
-        if (paths.length) commit(reply.changes, 'editor', checkComments(reply.changes))
+        if (paths.length) commit(changes, 'editor', checkComments(changes))
         handoff.committed = true
         state.last_verified_sha = checkpoint
       }
@@ -525,7 +695,13 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     state.error = err.message
   } finally {
     try {
+      if (!replay && unsuccessful(state)) {
+        let tip
+        try { tip = git('rev-parse', '--verify', 'refs/heads/' + state.branch).trim() } catch {}
+        state.resume = resumeRecipe(unit, state, tip, commits, leftover)
+      }
       if (recordPath) saveJson(recordPath, state)
+      if (state.resume) console.error('/forge stopped. Fix the cause above, then start the unit again:\n' + state.resume.join('\n'))
     } finally {
       try {
         if (!dispatched) dropUndispatchedRecord()
@@ -565,7 +741,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else {
       const state = await forge(JSON.parse(input))
       console.log(JSON.stringify(state, null, 2))
-      if (state.error || !state.result?.delivered || state.result.flagged || state.gate_config_changed) process.exitCode = 1
+      if (unsuccessful(state)) process.exitCode = 1
     }
   } catch (err) {
     console.error(err.message)

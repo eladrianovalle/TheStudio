@@ -3,12 +3,14 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
+from install import studio_owned_claude_paths
 from impl_loop import (check_command, gate_command, load_knobs, load_loop_config, no_grader_message,
                        open_loop_record, pack_check_command, project_config_root, runtime_knobs, validate_work_dir)
 import spec_rules
@@ -108,11 +110,22 @@ def run(args):
         raise ValueError("Forge requires different writer and editor runtimes.")
     if not knobs["editor_enabled"]:
         raise ValueError(no_grader_message(config))
+    relaunch = [sys.executable, str(Path(__file__).with_name("run_phase.py")), "forge",
+                "--work-dir", str(cwd), "--unit", unit["unit_id"], "--branch", target,
+                "--writer-runtime", writer, "--editor-runtime", editor]
+    for flag, value in (("--spec", args.spec), ("--writer-model", args.writer_model),
+                        ("--editor-model", args.editor_model), ("--test", args.test)):
+        if value is not None:
+            relaunch.extend([flag, value])
+    if args.allow_draft:
+        relaunch.append("--allow-draft")
+    relaunch.extend(["--", *args.title])
     plan = {**knobs, **unit, "test_command": args.test or gate_command(config.resolve(), base_sha), "gate": gate,
             "branch": target, "starting_branch": branch, "work_dir": str(cwd),
             "base_sha": base_sha,
+            "studio_owned": sorted(studio_owned_claude_paths(cwd)),
             "launched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "check_command": check_command(cwd),
+            "check_command": check_command(cwd), "resume_command": shlex.join(relaunch),
             "roles": {"writer": {"runtime": writer, "model": args.writer_model},
                       "editor": {"runtime": editor,
                                  "model": editor_model(editor, args.editor_model, config, args.test)}}}

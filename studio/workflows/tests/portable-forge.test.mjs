@@ -5,7 +5,7 @@ import {chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, statSync, sy
 import {tmpdir} from 'node:os'
 import {delimiter, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {forge, claudeCommands, commentCheckCommand} from '../../../studio/forge_host.mjs'
+import {forge, editorCommands, commentCheckCommand} from '../../../studio/forge_host.mjs'
 import {runLoop} from '../../../studio/forge_loop.mjs'
 
 const native = readFileSync(new URL('../implementation-loop.js', import.meta.url), 'utf8')
@@ -61,7 +61,7 @@ function fixture() {
   git(repo, 'worktree', 'add', '-qb', 'feature', cwd)
   const runGit = (...args) => git(cwd, ...args)
   const sha = runGit('rev-parse', 'HEAD')
-  const unit = {unit_id: 'demo', work_dir: cwd, starting_branch: 'feature', branch: 'feature',
+  const unit = {unit_id: 'demo', work_dir: cwd, check_command: 'check-demo', resume_command: 'run-demo', starting_branch: 'feature', branch: 'feature',
     base_sha: sha, launched_at: '2026-11-26T00:00:00+00:00', title: 'Works', instructions: 'Build', acceptance_criteria: ['Works.'],
     test_command: 'test "$(cat hello.txt)" = pass', static_checks: [], require_mutation_check: false,
     gate: {test_command: 'test "$(cat hello.txt)" = pass', suites: {}, gate_config: null},
@@ -250,6 +250,155 @@ function stashedHello({cwd, git, unit}, state) {
   assert.equal(git('show', 'stash@{0}^3:hello.txt'), 'pass')
 }
 
+const ownCommand = '.claude/commands/foo.md'
+const setupRemedy = 'run /studio-setup and accept moving your commands and skills out of .claude/, then run /forge again'
+
+for (const scenario of ['clean reply', 'reply with files', 'unusable handoff']) {
+  test('protected writer refusal: ' + scenario, async () => {
+    const checkout = fixture()
+    const {cwd, git, unit} = checkout
+    unit.roles.writer.runtime = 'claude'
+    unit.roles.editor.runtime = 'codex'
+    const cause = 'Claude returned an unusable structured handoff'
+    const state = await forge(unit, {claude: ({execution}) => {
+      execution.refused_commands = [{tool: 'Edit', path: ownCommand}]
+      const changes = scenario === 'clean reply' ? [] : [writeHello(checkout)]
+      if (scenario === 'unusable handoff') throw Error(cause)
+      Object.assign(execution, {actual_runtime: 'claude', completed: true})
+      const reply = writerReply(unit, changes)
+      reply.handoff.stuck = 'Cannot edit command'
+      return reply
+    }})
+    const message = 'protected-path: the writer was refused an edit to ' + ownCommand + '. ' + setupRemedy
+    assert.equal(state.failed_stage, 'writer')
+    assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+    if (scenario === 'reply with files') {
+      stashedHello(checkout, state)
+      assert.ok(state.error.startsWith(message))
+      assert.ok(state.error.includes(state.roles.writer.stashed_as))
+    } else {
+      assert.equal(git('stash', 'list'), '')
+      assert.equal(state.roles.writer.stashed_as, undefined)
+      if (scenario === 'clean reply') assert.equal(state.error, message)
+      else {
+        assert.ok(state.error.startsWith(message) && state.error.endsWith(cause), state.error)
+        assert.doesNotMatch(state.error, /stash/)
+        assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+      }
+    }
+  })
+}
+
+test('protected refusals name settings, hooks, installed files and other files by their lexical path', async () => {
+  const {cwd, git, unit} = fixture()
+  const outside = join(cwd, '..', 'private-target')
+  writeFileSync(outside, 'outside')
+  mkdirSync(join(cwd, '.claude/commands'), {recursive: true})
+  symlinkSync(outside, join(cwd, '.claude/settings.local.json'))
+  symlinkSync(outside, join(cwd, ownCommand))
+  writeFileSync(join(cwd, 'inside-settings.json'), '{}')
+  symlinkSync('../inside-settings.json', join(cwd, '.claude/settings.json'))
+  git('add', '-f', '.claude', 'inside-settings.json')
+  git('commit', '-qm', 'link settings')
+  unit.base_sha = git('rev-parse', 'HEAD')
+  unit.studio_owned = ['.claude/commands/forge.md']
+  const settings = '/forge roles may not change settings or hooks; make this change yourself'
+  const remedies = [
+    ['.claude/settings.local.json', settings], ['.claude/settings.json', settings],
+    ['.claude/hooks/check', settings], [unit.studio_owned[0], 'this file is installed by Studio; fix it in Studio, then run studio-update'],
+    [ownCommand, setupRemedy],
+    ['.claude/agents/demo.md', '/forge roles cannot edit files under .claude/; make this change yourself'],
+  ]
+  const state = await forge(unit, {codex: ({execution}) => {
+    execution.refused_commands = remedies.map(([path]) => ({tool: 'Write', path}))
+    return writerReply(unit, [])
+  }})
+  assert.match(state.error, /^protected-path:/)
+  for (const [path, remedy] of remedies) {
+    assert.ok(state.error.includes('the writer was refused an edit to ' + path + '. ' + remedy), state.error)
+  }
+  const record = readFileSync(state.record, 'utf8')
+  assert.doesNotMatch(record, /private-target/)
+  assert.deepEqual(JSON.parse(record).roles.writer.refused_commands.map(entry => entry.path), remedies.map(([path]) => path))
+})
+
+test('protected linked skill refusals on existing and new files allow delivery', async () => {
+  const checkout = fixture()
+  const {cwd, unit, git} = checkout
+  const path = '.claude/skills/demo/SKILL.md'
+  const newFile = '.claude/skills/demo/nested/NEW.md'
+  mkdirSync(join(cwd, 'claude-sources/skills/demo'), {recursive: true})
+  writeFileSync(join(cwd, 'claude-sources/skills/demo/SKILL.md'), 'skill')
+  mkdirSync(join(cwd, '.claude/skills'), {recursive: true})
+  symlinkSync('../../claude-sources/skills/demo', join(cwd, '.claude/skills/demo'))
+  git('add', '.claude', 'claude-sources')
+  git('commit', '-qm', 'link skill directory')
+  unit.base_sha = git('rev-parse', 'HEAD')
+  const state = await forge(unit, {
+    codex: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'codex', completed: true})
+      return writerReply(unit, [writeHello(checkout)])
+    },
+    claude: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'claude', completed: true,
+        refused_commands: [{tool: 'Edit', path}, {tool: 'Write', path: newFile}]})
+      return {changes: [], handoff: editor}
+    },
+  })
+  assert.equal(state.error, undefined)
+  assert.equal(state.result.delivered, true)
+  assert.deepEqual(state.roles.editor.refused_commands, [
+    {tool: 'Edit', path, kind: 'linked'}, {tool: 'Write', path: newFile, kind: 'linked'},
+  ])
+})
+
+test('a protected file in the editor manifest stops review and restores the writer checkpoint', async () => {
+  const checkout = fixture()
+  const {cwd, unit, git} = checkout
+  const state = await forge(unit, {
+    codex: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'codex', completed: true})
+      return writerReply(unit, [writeHello(checkout)])
+    },
+    claude: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'claude', completed: true})
+      mkdirSync(join(cwd, '.claude/commands'), {recursive: true})
+      writeFileSync(join(cwd, ownCommand), 'demo')
+      return {changes: [{path: ownCommand, blob: git('hash-object', '--', ownCommand)}],
+        handoff: {...editor, files_touched: [ownCommand]}}
+    },
+  })
+  assert.equal(state.error, 'protected-path: the editor changed ' + ownCommand + '. ' + setupRemedy)
+  assert.equal(state.failed_stage, 'editor')
+  assert.equal(git('rev-parse', 'HEAD'), state.last_verified_sha)
+  assert.equal(git('log', '-1', '--format=%s'), 'writer: demo')
+  assert.equal(existsSync(join(cwd, ownCommand)), false)
+})
+
+for (const runtime of ['claude', 'codex']) {
+  test('protected change manifest from ' + runtime + ' names the listed link target', async () => {
+    const checkout = fixture()
+    const {cwd, unit, git} = checkout
+    unit.roles.writer.runtime = runtime
+    unit.roles.editor.runtime = runtime === 'claude' ? 'codex' : 'claude'
+    unit.studio_owned = [ownCommand]
+    mkdirSync(join(cwd, '.claude/commands'), {recursive: true})
+    symlinkSync('../../hello.txt', join(cwd, ownCommand))
+    git('add', ownCommand)
+    git('commit', '-qm', 'link command')
+    unit.base_sha = git('rev-parse', 'HEAD')
+    const state = await forge(unit, {[runtime]: ({execution}) => {
+      Object.assign(execution, {actual_runtime: runtime, completed: true})
+      const {blob} = writeHello(checkout)
+      return writerReply(unit, [{path: ownCommand, blob}])
+    }})
+    assert.ok(state.error.startsWith('protected-path: the writer changed ' + ownCommand +
+      '. edit and list the file it points to: `hello.txt`'), state.error)
+    assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+    assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+  })
+}
+
 const writerRefusals = [
   {refusal: 'a change missing from the handoff files_touched', stage: 'writer',
     error: /^Changes absent from handoff\.files_touched; the writer's files are stashed as/,
@@ -384,6 +533,8 @@ for (const writerRuntime of ['codex', 'claude']) {
         assert.equal(execution.session_id, null)
         assert.deepEqual(execution.observed_models, [])
         assert.match(prompt, /Works\./)
+        assert.equal(prompt.includes('Do not edit files under .claude/. When one is a link, edit the file it points to and list that path.'),
+          stage === 'writer')
         assert.ok(prompt.includes('unit_id ' + JSON.stringify(unit.unit_id) + ' and stage ' + JSON.stringify(stage)))
         Object.assign(execution, {actual_runtime: runtime, completed: true, session_id: session,
           observed_models: [model]})
@@ -485,9 +636,7 @@ for (const offender of ['writer', 'editor']) {
       const caught = checks.find(entry => entry.role === offender)
       assert.match(caught.before, /app\.py:1: agent-added code comment/)
       assert.equal(caught.after, '')
-      for (const stage of ['writer', 'editor']) {
-        assert.ok(claudeCommands(unit, stage, {base_sha: 'a', writer_sha: 'b'}).includes(commentCheckCommand(unit)))
-      }
+      assert.ok(editorCommands(unit, {base_sha: 'a', writer_sha: 'b'}).includes(commentCheckCommand(unit)))
     } finally {
       if (originalPython === undefined) delete process.env.STUDIO_FORGE_PYTHON
       else process.env.STUDIO_FORGE_PYTHON = originalPython
@@ -495,31 +644,43 @@ for (const offender of ['writer', 'editor']) {
   })
 }
 
-test('a Claude role may run the observe command with the arguments its prompt asks for', () => {
+const reviewed = {base_sha: 'a', writer_sha: 'b'}
+
+test('a Claude editor may run the observe command with the arguments its prompt asks for', () => {
   const unit = {work_dir: '/repo', test_command: 'pytest -q', observe_command: 'node tools/capture.mjs',
     static_checks: [], require_mutation_check: false}
-  for (const stage of ['writer', 'editor']) {
-    const commands = claudeCommands(unit, stage, {base_sha: 'a', writer_sha: 'b'})
-    assert.ok(commands.includes('node tools/capture.mjs'))
-    assert.ok(commands.includes('node tools/capture.mjs *'))
-    assert.ok(commands.includes('pytest -q'))
-    assert.ok(!commands.includes('pytest -q *'))
-  }
-  const plain = claudeCommands({...unit, observe_command: ''}, 'editor', {base_sha: 'a', writer_sha: 'b'})
+  const commands = editorCommands(unit, reviewed)
+  assert.ok(commands.includes('node tools/capture.mjs'))
+  assert.ok(commands.includes('node tools/capture.mjs *'))
+  assert.ok(commands.includes('pytest -q'))
+  assert.ok(!commands.includes('pytest -q *'))
+  assert.ok(commands.includes('git -C "/repo" diff a..b'))
+  const plain = editorCommands({...unit, observe_command: ''}, reviewed)
   assert.deepEqual(plain.filter(command => command.endsWith(' *') && !command.startsWith('git ')), [])
 })
 
-test('a Claude role may run each part of a compound approved command', () => {
-  const unit = {work_dir: '/repo', test_command: 'npm run check && node --test "src/a b.test.mjs"',
-    static_checks: ['ruff check . ; mypy src || true', 'node lint.mjs | tee lint.log'],
-    require_mutation_check: false}
-  const commands = claudeCommands(unit, 'writer')
-  for (const part of ['npm run check', 'node --test "src/a b.test.mjs"', 'ruff check .', 'mypy src', 'true',
-    'node lint.mjs', 'tee lint.log']) {
+test('a Claude editor may pass flags and paths around the range of the writer\'s diff, and no other range', () => {
+  const unit = {work_dir: '/repo', test_command: 'pytest -q', static_checks: [], require_mutation_check: false}
+  const rules = editorCommands(unit, {base_sha: 'a', writer_sha: 'b'})
+  const pattern = rule => new RegExp('^' + rule.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$')
+  const allowed = command => rules.some(rule => pattern(rule).test(command))
+  for (const args of ['a..b', '--stat a..b', 'a..b --stat', 'a..b -- studio/x.py', '--stat a..b -- studio/x.py']) {
+    assert.ok(allowed('git -C "/repo" diff ' + args), args)
+    assert.ok(allowed('git -C /repo diff ' + args), args)
+  }
+  assert.ok(!allowed('git -C "/repo" diff --stat main..HEAD'))
+  assert.ok(!allowed('git -C "/repo" diff main..HEAD'))
+})
+
+test('a Claude editor may run each part of a compound approved command', () => {
+  const unit = {work_dir: '/repo', test_command: 'npm run check && node --test "src/a b.test.mjs" | tee log',
+    static_checks: [], require_mutation_check: false}
+  const commands = editorCommands(unit, reviewed)
+  for (const part of ['npm run check', 'node --test "src/a b.test.mjs"', 'tee log']) {
     assert.ok(commands.includes(part), part)
   }
   assert.ok(commands.includes(unit.test_command))
-  const quoted = claudeCommands({...unit, test_command: `sh -c 'a && b' ; echo "x || y"`, static_checks: []}, 'writer')
+  const quoted = editorCommands({...unit, test_command: `sh -c 'a && b' ; echo "x || y"`}, reviewed)
   assert.ok(quoted.includes(`sh -c 'a && b'`))
   assert.ok(quoted.includes('echo "x || y"'))
   assert.ok(!quoted.includes('b'))
@@ -530,50 +691,50 @@ test('a Claude role may run each part of a compound approved command', () => {
     'case x in x) printf matched;; esac', "cat <\\\n<'END'\nsample; printf should-not-run; sample\nEND",
     `printf '%s\\n' "$(printf '%s' "x; printf should-not-run; x")"`, 'echo "`echo "a; printf nested; b"`"',
     'echo "${x:-"a; printf nested; b"}"', 'echo ${x:-a; printf nested; }', "echo $'a\\'; printf nested; \\\\' \\'"]) {
-    const unsplit = claudeCommands({...unit, test_command, static_checks: []}, 'writer')
+    const unsplit = editorCommands({...unit, test_command}, reviewed)
     assert.ok(unsplit.includes(test_command), test_command)
     assert.ok(!unsplit.some(command => command !== test_command && command.startsWith('printf')), test_command)
   }
-  const single = claudeCommands({...unit, test_command: 'pytest -q', static_checks: []}, 'writer')
+  const single = editorCommands({...unit, test_command: 'pytest -q'}, reviewed)
   assert.equal(single.filter(command => command === 'pytest -q').length, 1)
 })
 
-test('a Claude role may run an approved command without quotes around plain paths', () => {
+test('a Claude editor may run an approved command without quotes around plain paths', () => {
   const gate = '"/usr/bin/python3" "/work/tree/gate_routes.py" --base abc'
-  const unit = {work_dir: '/work/tree', test_command: gate, static_checks: ['test "$(cat x)" = pass'],
-    require_mutation_check: false}
-  const plain = claudeCommands(unit, 'writer')
-  assert.ok(plain.includes('git -C "/work/tree" rev-parse HEAD'))
-  assert.ok(plain.includes('git -C /work/tree rev-parse HEAD'))
+  const unit = {work_dir: '/work/tree', test_command: gate, static_checks: [], require_mutation_check: false}
+  const plain = editorCommands(unit, reviewed)
+  assert.ok(plain.includes('git -C "/work/tree" hash-object -- *'))
   assert.ok(plain.includes('git -C /work/tree hash-object -- *'))
+  assert.ok(plain.includes('git -C /work/tree diff a..b'))
   assert.ok(plain.includes(gate))
   assert.ok(plain.includes('/usr/bin/python3 /work/tree/gate_routes.py --base abc'))
-  assert.ok(plain.includes('test "$(cat x)" = pass'))
-  assert.ok(!plain.includes('test $(cat x) = pass'))
-  const spaced = claudeCommands({...unit, work_dir: '/work/my tree'}, 'writer')
-  assert.ok(spaced.includes('git -C "/work/my tree" rev-parse HEAD'))
+  const check = editorCommands({...unit, test_command: 'test "$(cat x)" = pass'}, reviewed)
+  assert.ok(check.includes('test "$(cat x)" = pass'))
+  assert.ok(!check.includes('test $(cat x) = pass'))
+  const spaced = editorCommands({...unit, work_dir: '/work/my tree'}, reviewed)
+  assert.ok(spaced.includes('git -C "/work/my tree" status *'))
   assert.ok(!spaced.some(command => command.startsWith('git -C /work/my tree')))
 })
 
-test('a Claude role keeps quotes that are part of the approved program text', () => {
+test('a Claude editor keeps quotes that are part of the approved program text', () => {
   const unit = {work_dir: '/work/tree', static_checks: [], require_mutation_check: false}
   const singleQuoted = `python3 -c 'assert not "False"'`
-  const commands = claudeCommands({...unit, test_command: singleQuoted}, 'writer')
+  const commands = editorCommands({...unit, test_command: singleQuoted}, reviewed)
   assert.ok(commands.includes(singleQuoted))
   assert.ok(!commands.includes(`python3 -c 'assert not False'`))
   const pathInsideSingleQuotes = `sh -c 'cat "/work/tree/out.txt"'`
-  const quotedPath = claudeCommands({...unit, test_command: pathInsideSingleQuotes}, 'writer')
+  const quotedPath = editorCommands({...unit, test_command: pathInsideSingleQuotes}, reviewed)
   assert.ok(!quotedPath.includes(`sh -c 'cat /work/tree/out.txt'`))
   const escaped = 'grep -F \\"/work/tree/a\\" "/work/tree/log"'
-  const withEscapes = claudeCommands({...unit, test_command: escaped}, 'writer')
+  const withEscapes = editorCommands({...unit, test_command: escaped}, reviewed)
   assert.ok(withEscapes.includes('grep -F \\"/work/tree/a\\" /work/tree/log'))
   assert.ok(!withEscapes.includes('grep -F \\/work/tree/a\\ /work/tree/log'))
   const assignment = '"X=/work/tree" ./gate'
-  assert.ok(!claudeCommands({...unit, test_command: assignment}, 'writer').includes('X=/work/tree ./gate'))
+  assert.ok(!editorCommands({...unit, test_command: assignment}, reviewed).includes('X=/work/tree ./gate'))
   const heredoc = 'node <<\'JSEND\'\nrequire(\'node:assert\').notEqual("/path/", "/path/")\nJSEND'
-  assert.deepEqual(claudeCommands({...unit, test_command: heredoc}, 'writer').filter(c => c.startsWith('node')), [heredoc])
+  assert.deepEqual(editorCommands({...unit, test_command: heredoc}, reviewed).filter(c => c.startsWith('node')), [heredoc])
   const localized = 'test $"a/b" = /b'
-  assert.deepEqual(claudeCommands({...unit, test_command: localized}, 'writer').filter(c => c.startsWith('test')), [localized])
+  assert.deepEqual(editorCommands({...unit, test_command: localized}, reviewed).filter(c => c.startsWith('test')), [localized])
 })
 
 test('the writer verdict, the editor verdict and the recovery all run the routed gate', async () => {
@@ -671,4 +832,122 @@ test('a launch that stops before dispatch removes its own record and no other', 
     assert.match(state.error, kept ? /^unchecked-loop/ : /^dirty-tree/)
     assert.equal(existsSync(record), kept)
   }
+})
+
+for (const mode of ['allow', 'strict']) {
+  test('classifies refusals using the pre-dispatch settings under ' + mode, async () => {
+    const checkout = fixture()
+    const {unit, cwd, git} = checkout
+    const settings = '.claude/settings.local.json'
+    mkdirSync(join(cwd, '.claude'))
+    writeFileSync(join(cwd, settings), JSON.stringify({permissions: {ask: ['Read(unrelated)']}}))
+    symlinkSync('..', join(cwd, 'outside'))
+    git('add', '-f', settings, 'outside')
+    git('commit', '-qm', 'project rules')
+    unit.base_sha = git('rev-parse', 'HEAD')
+    unit.refusals = mode
+    let writers = 0
+    const state = await forge(unit, {codex: ({execution}) => {
+      writers++
+      assert.deepEqual(execution.policy_files, [settings])
+      Object.assign(execution, {completed: true, actual_runtime: 'codex', refused_commands: [
+        {tool: 'Bash', path: null}, {tool: 'Write', path: 'outside/file'}, {tool: 'Edit', path: null},
+        {tool: 'WebFetch', path: null}, {tool: null, path: null},
+      ]})
+      return writerReply(unit, [writeHello(checkout)])
+    }, claude: ({execution}) => {
+      Object.assign(execution, {completed: true, actual_runtime: 'claude'})
+      return {changes: [], handoff: editor}
+    }})
+    assert.equal(writers, 1)
+    assert.deepEqual(state.roles.writer.refused_commands.map(r => r.kind),
+      ['policy', 'boundary', 'boundary', 'boundary', 'boundary'])
+    if (mode === 'strict') {
+      assert.match(state.error, /^policy-refusal:.*writer.*settings.local.json.*implementation_loop.toml/)
+      assert.equal(state.roles.editor.status, 'skipped')
+    } else {
+      assert.equal(state.error, undefined)
+      assert.equal(state.result.flagged, false)
+      assert.deepEqual(state.roles.editor.policy_files, [settings])
+    }
+  })
+}
+
+for (const outcome of ['rejected', 'stuck twice', 'unverifiable', 'protected']) {
+  test('writer retry at the checkpoint: ' + outcome, async t => {
+    const stderr = t.mock.method(console, 'error', () => {})
+    const checkout = fixture()
+    const {unit, cwd, git} = checkout
+    unit.resume_command = 'echo resumed'
+    let calls = 0
+    const state = await forge(unit, {codex: ({execution, prompt}) => {
+      calls++
+      assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+      assert.equal(existsSync(join(cwd, 'hello.txt')), false)
+      const reply = writerReply(unit, [writeHello(checkout)])
+      Object.assign(execution, {completed: true, actual_runtime: 'codex'})
+      if (outcome === 'stuck twice') {
+        if (calls === 2) assert.match(prompt, /It reported stuck: missing schema/)
+        reply.handoff.stuck = 'missing schema'
+      } else if (calls === 1) {
+        execution.refused_commands = outcome === 'protected' ? [{tool: 'Write', path: ownCommand}] : [{tool: 'Bash', path: null}]
+        if (outcome === 'unverifiable') throw Error('invalid handoff')
+        reply.handoff.unit_id = 'incorrect'
+      }
+      return reply
+    }, claude: ({execution}) => {
+      Object.assign(execution, {actual_runtime: 'claude', completed: true})
+      return {changes: [], handoff: editor}
+    }})
+    if (outcome === 'protected' || outcome === 'unverifiable') {
+      assert.equal(calls, 1)
+      if (outcome === 'protected') assert.match(state.error, /^protected-path:/)
+      else {
+        assert.match(state.error, /files the host cannot verify/)
+        assert.match(state.resume[0], /Commit or stash.*hello.txt/)
+        assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+        const relaunch = () => execFileSync('/bin/sh', ['-c', state.resume.at(-1)], {encoding: 'utf8'}).trim()
+        git('add', 'hello.txt')
+        git('commit', '-qm', 'saved leftover')
+        assert.match(relaunch(), /^not resumed: feature is no longer checked out at /)
+        git('reset', '-q', '--hard', unit.base_sha)
+        assert.equal(relaunch(), 'resumed')
+      }
+    } else {
+      assert.equal(calls, 2)
+      assert.ok(state.roles.writer.first_try.stashed_as)
+      assert.equal(git('stash', 'list').split('\n').length, 1)
+      assert.equal(state.error, undefined)
+      assert.equal(state.result.flagged, outcome === 'stuck twice')
+      if (outcome === 'stuck twice') {
+        assert.equal(git('log', '--format=%s', unit.base_sha + '..HEAD'), 'writer(stuck): demo')
+        assert.equal(state.stuck_sha, git('rev-parse', 'HEAD'))
+        assert.ok(stderr.mock.calls[0].arguments[0].includes(state.resume.join('\n')))
+        assert.ok(JSON.parse(readFileSync(state.record)).resume.join('\n').includes(state.stuck_sha))
+      } else assert.equal(state.resume, undefined)
+    }
+  })
+}
+
+test('a valid negative editor review stands and a refused replay gets one sample', async () => {
+  const checkout = fixture()
+  const {unit} = checkout
+  let calls = 0
+  const adapters = {codex: ({execution}) => {
+    Object.assign(execution, {actual_runtime: 'codex', completed: true})
+    return writerReply(unit, [writeHello(checkout)])
+  }, claude: ({execution}) => {
+    calls++
+    Object.assign(execution, {actual_runtime: 'claude', completed: true, refused_commands: [{tool: 'Bash', path: null}]})
+    if (calls > 1) throw Error('invalid reply')
+    return {changes: [], handoff: {...editor, mvi_verdict: false}}
+  }}
+  const state = await forge(unit, adapters)
+  assert.equal(calls, 1)
+  assert.equal(state.result.flagged, true)
+  assert.ok(state.resume)
+  const replay = await forge(unit, adapters, {writer: state.result.writer})
+  assert.equal(replay.error, 'invalid reply')
+  assert.equal(calls, 2)
+  assert.equal(replay.resume, undefined)
 })
