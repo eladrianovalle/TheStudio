@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -42,6 +43,15 @@ SOURCE_FILES = [
     "forge_host.mjs",
     "forge_codex.mjs",
     "forge_claude.mjs",
+    "board/adapter_file.mjs",
+    "board/adapter_miro.mjs",
+    "board/build_spec.mjs",
+    "board/capture.mjs",
+    "board/cli.mjs",
+    "board/comments.mjs",
+    "board/config.mjs",
+    "board/core.mjs",
+    "board/mirror.mjs",
     "config_loading.py",
     "stats.py",
     "obligations.py",
@@ -62,6 +72,7 @@ SOURCE_FILES = [
     "config/implementation_loop.toml",
     "docs/STUDIO_BRIDGE_TEMPLATE.md",
     "docs/CODING_PRINCIPLES.md",
+    "docs/BOARD_BUILD.md",
     "docs/DESIGN_BOARD.md",
     "docs/DESIGN_LEDGER.md",
     "docs/SCOPES_GUIDE.md",
@@ -93,6 +104,7 @@ SLASH_COMMANDS = [
     "sprint-review.md",
     "create-verification-skill.md",
     "maintain-verification-skill.md",
+    "board.md",
 ]
 
 WORKFLOW_FILES = [
@@ -583,6 +595,28 @@ def _install_stop_hook(target: Path, *, enabled: bool) -> None:
     )
 
 
+_BOARD_CAPTURE_MARKER = "board/capture.mjs"
+
+
+def _board_capture_command() -> str:
+    config = '"$CLAUDE_PROJECT_DIR/.studio/board.json"'
+    script = '"$CLAUDE_PROJECT_DIR/.studio/source/board/capture.mjs"'
+    return f"[ ! -f {config} ] || [ ! -f {script} ] || node {script}"
+
+
+def _install_board_capture_hook(target: Path) -> None:
+    _merge_hook_entry(
+        target,
+        event="PostToolUse",
+        marker=_BOARD_CAPTURE_MARKER,
+        label="board capture hook",
+        handlers=[{"type": "command", "command": _board_capture_command()}],
+        enabled=(target / ".studio" / "board.json").is_file()
+        and (target / ".studio" / "source" / "board" / "capture.mjs").is_file(),
+        matcher="mcp__.*",
+    )
+
+
 def _copy_finish_check(studio_dir: Path, target: Path) -> None:
     _copy_unmanifested_script(studio_dir, target, "finish_check.py")
 
@@ -739,13 +773,12 @@ def _collect_source_files(studio_dir: Path) -> List[Path]:
 
 
 def _claude_manifest_keys(studio_dir: Path) -> List[str]:
-    repo_root = studio_dir.parent
     keys: List[str] = []
     for name in SLASH_COMMANDS:
-        if (repo_root / ".claude" / "commands" / name).is_file():
+        if (studio_dir / "commands" / name).is_file():
             keys.append(f".claude/commands/{name}")
     for name in WORKFLOW_FILES:
-        if (repo_root / ".claude" / "workflows" / name).is_file():
+        if (studio_dir / "workflows" / name).is_file():
             keys.append(f".claude/workflows/{name}")
     return keys
 
@@ -764,9 +797,22 @@ def _historical_orphans(target: Path, manifest: dict) -> List[str]:
     return sorted(found)
 
 
+def studio_owned_claude_paths(target: Path) -> set[str]:
+    manifest_path = Path(target) / ".studio" / "MANIFEST.json"
+    if os.path.lexists(manifest_path):
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError(f"Expected a manifest object in {manifest_path}")
+        return {key for key in manifest if key.startswith(".claude/")} | set(
+            _historical_orphans(Path(target), manifest)
+        )
+    commands = {f".claude/commands/{name}" for name in SLASH_COMMANDS + RETIRED_SLASH_COMMANDS}
+    return commands | {f".claude/workflows/{name}" for name in WORKFLOW_FILES}
+
+
 def _manifest_source_path(studio_dir: Path, key: str) -> Path:
     if key.startswith(".claude/"):
-        return studio_dir.parent / key
+        return studio_dir / key.removeprefix(".claude/")
     return studio_dir / key
 
 
@@ -905,7 +951,7 @@ def install_studio(
 
     _copy_finish_check(studio_dir, target)
 
-    commands_src = studio_dir.parent / ".claude" / "commands"
+    commands_src = studio_dir / "commands"
     for cmd_name in SLASH_COMMANDS:
         src = commands_src / cmd_name
         if not src.exists():
@@ -919,7 +965,7 @@ def install_studio(
     _install_codex_workflow_guide(target)
 
     workflows_dest = target / ".claude" / "workflows"
-    workflows_src = studio_dir.parent / ".claude" / "workflows"
+    workflows_src = studio_dir / "workflows"
     for wf_name in WORKFLOW_FILES:
         src = workflows_src / wf_name
         if not src.exists():
@@ -970,6 +1016,7 @@ def install_studio(
         install_finish_check and not (dot_studio / FINISH_CHECK_SENTINEL).exists()
     )
     _install_stop_hook(target, enabled=finish_check_enabled)
+    _install_board_capture_hook(target)
     guard = _copy_command_guard(studio_dir, target)
     if guard is not None:
         _install_command_guard_hook(target, guard)
@@ -1076,6 +1123,7 @@ def update_studio(
         install_finish_check and not (dot_studio / FINISH_CHECK_SENTINEL).exists()
     )
     _install_stop_hook(target, enabled=finish_check_enabled)
+    _install_board_capture_hook(target)
 
     auto_resolved = studio_dir is None
     source_dir, warning = _resolve_source_dir(target, studio_dir)

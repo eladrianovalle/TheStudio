@@ -346,6 +346,7 @@ def test_runtime_knobs_default_config():
     knobs = runtime_knobs(LoopConfig(test_command="make test"))
     assert knobs == {
         "editor_enabled": True,
+        "refusals": "allow",
         "test_command": "make test",
         "static_checks": [],
         "require_mutation_check": False,
@@ -375,6 +376,7 @@ def test_runtime_knobs_reflects_loaded_override():
         config = load_loop_config(studio_root=root)
         knobs = runtime_knobs(config)
         assert knobs == {
+            "refusals": "allow",
             "editor_enabled": False,
             "test_command": "python -m pytest tests/ -q",
             "static_checks": ["ruff check {paths}", "mypy {paths}"],
@@ -1319,6 +1321,7 @@ def test_declaring_a_pack_adds_no_loop_config_field():
         "output_budget",
         "claude_model",
         "codex_model",
+        "refusals",
     ]
 
 

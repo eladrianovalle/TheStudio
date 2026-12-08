@@ -500,10 +500,32 @@ branch, selections and criteria without starting either role.
 
 A build requires Node.js and the authenticated CLI for each enabled runtime. The
 host starts a fresh context for each role, runs the configured tests in the worktree
-and reports the last verified checkpoint. A Claude role loads the project's settings and
-ignores your personal ones, so a personal hook cannot write files into the build. Each attempt records the two role selections,
+and reports the last verified checkpoint. Claude writers and editors load the project's shared and local settings.
+A Claude writer's Bash commands run inside Claude Code's sandbox. It can edit project files and start
+local servers for observation. Install dependencies before the build because the sandbox blocks
+internet access and the writer denies WebFetch. The sandbox needs operating-system support (Seatbelt
+on macOS; bubblewrap and socat on Linux); if it cannot start, the Claude writer fails rather than
+running unsandboxed. A
+Claude editor keeps an exact list of the commands it may run (the tests, the observe command, the
+comment check, and the git calls that read the writer's change), because sandboxed editors measured
+worse: they let more planted faults through.
+Each attempt records the two role selections,
 observed model identities when available, and stage outcomes under
 `.studio/output/impl_loop/<unit_id>/`.
+
+A refused Bash action is recorded as repository policy. By default, `[loop] refusals = "allow"`
+lets a completed role deliver its work. Set `refusals = "strict"` in that table to stop on a
+policy refusal. The attempt lists settings files that could contain a relevant rule or hook.
+
+A refused role with an unusable reply, or a writer that reports being stuck, gets one retry from
+the last verified commit. The host keeps the first attempt and identifies any writer stash in the
+retry prompt. A valid negative review stands. Protected paths and unverifiable edits require
+operator attention.
+
+After an unsuccessful run, follow the resume recipe on stderr. Run the check command on its own,
+even if it reports that the unit failed. When the host made commits, the next line saves the
+stopped tip on a branch, checks the current branch and tip, and runs `reset --keep` to the original
+base before relaunching. If the guard or reset fails, the recipe prints `not resumed`.
 
 The Claude Code `/forge` command calls the same portable host.
 
@@ -549,6 +571,7 @@ In addition to phase runners, these slash commands are available:
 | `/message-draft` | Drafts a message you will paste and send yourself: a chat reply, a channel update, a PR comment, an email. Bottom line up front: two header lines, `Point:` (one sentence) and `Ask:` (one action, or `none`), then a lead carrying both, at most three bullets of evidence and a link, in 150 words or fewer. `--to slack\|discord\|github\|plain` sets the paste-safe formatting; every platform is held under 2,000 characters, the most one Discord message holds on a standard account. The draft is saved to `~/.studio/drafts/`, outside every repository, and checked by `message_lint.py`, which flags a missing header, length, formatting the paste would break, filler phrases and em-dash habits. It hands over the file's path, so copying never picks up the terminal's line breaks. It never sends anything. |
 | `/correct` | Run `/correct` right after you correct an agent, with the correction in your words, or with no argument to sweep recent commits, reverts and REJECTED review comments for mistakes that happened twice. It names each mistake as one rule, looks it up in the rule table your instruction file names (Studio's is `studio/tests/test_enforced_rules.py`; a repo that names none gets a table kept in its instruction file), fixes it at the strongest level that works (a design that rules it out, a refusal in code ending with `Fix:` and `See <file>`, a test, prose last), shows the new check red on the real past mistake and green on the fix, and moves the rule in the table in the same commit, on a branch. It never adds an exception itself: it lists the lines a person should mark with the tool's own marker followed by `until=YYYY-MM-DD <reason>`. It does not push or open a pull request unless you ask. Agents cannot invoke it (`disable-model-invocation`). Adapted from pstack's `correct` skill (MIT); the notice ships inside the command. |
 | `/sprint-review` | The end-of-sprint meeting for finished specs. It reads `stats --json` and shows one row per spec whose units are all built but which still says `status: approved`: whether its work has merged to the default branch, its PRs, its verification verdict, anything still open, and a drafted `shipped_impact` and `shipped_changed`. Only a row fully merged and identical to the default branch takes an answer: **yes** (flip it with the drafts), **edit** (flip it with your own words) or **hold** (say what would make it a yes; that becomes the spec's `## Verification` criterion with a `verification_due` 30 days out and a fresh results file). Every answer is written in a temporary worktree branched from `origin/<default>`, so your checkout is never touched, and lands in one commit on one pull request, opened ready for review. It needs `gh` signed in and refuses while an earlier `sprint-review/*` pull request is still open. |
+| `/board` | Works a design board declared in `.studio/board.json`, through the board tool in `.studio/source/board/`. It prints the numbered table of notes marked ready to build (`Covers nothing`, `In PR`, `Ready`, `Built`, `Edited`), proposes status comments and the document mirror and writes only the keys you approve, one write per call, each after a fresh read of its destination. `build N` turns a ready note into a claimed `board/<id>` branch and a draft pull request: a small unit gets its spec and runs `/forge`; a feature goes through `/spec` first and `resume N` builds it after that spec merges. Each unit's verdict lands as a PR comment, a failed unit stops the build, and you mark the PR ready and merge it. Claude Code only: a `PostToolUse` hook Studio installs in `.claude/settings.local.json` saves each board tool result, in every turn, for the board tool to check. The build path is described for people in [BOARD_BUILD.md](BOARD_BUILD.md). |
 | `/studio-update` | One-step update of installed Studio source and slash commands. |
 | `/studio-setup` | Configure project's Studio installation: role packs, role/phase-persona customization (`.studio/personas.toml`), unstale audit config (`.studio/unstale.toml`), smoke test config (`.studio/smoke.toml`), the `/forge` gate commands (`.studio/implementation_loop.toml`), cleanup settings. |
 

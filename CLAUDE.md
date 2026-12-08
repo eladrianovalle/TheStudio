@@ -187,7 +187,10 @@ cd studio && python -m pytest tests/test_run_phase.py::TestClassName::test_name 
 
 ## Architecture
 
-All source lives under `studio/`. **Before adding, moving or changing a module or config file**,
+All source lives under `studio/`, slash commands and workflow scripts included: edit them under
+`studio/commands/` and `studio/workflows/`. The files under `.claude/commands/` and
+`.claude/workflows/` are links to them, because headless roles cannot edit `.claude/`; the installer
+copies the real files into consuming repos. **Before adding, moving or changing a module or config file**,
 read `studio/docs/ARCHITECTURE.md` for the per-module reference, how per-repo overrides combine
 with shipped defaults (it differs by file), and the run-directory layout. A wrong guess about
 override behavior breaks consuming repos.

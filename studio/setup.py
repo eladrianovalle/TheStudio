@@ -4,13 +4,15 @@ import json
 import os
 import re
 import textwrap
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from config_loading import tomllib
+from install import studio_owned_claude_paths
 
-CURRENT_SETUP_VERSION = 5
+CURRENT_SETUP_VERSION = 6
 
 SETUP_STEPS: List[Dict[str, Any]] = [
     {"name": "role_pack", "introduced_at": 1, "label": "Role Pack Selection"},
@@ -20,6 +22,7 @@ SETUP_STEPS: List[Dict[str, Any]] = [
     {"name": "unstale_config", "introduced_at": 3, "label": "Unstale Audit Configuration"},
     {"name": "smoke_config", "introduced_at": 4, "label": "Smoke Test Configuration"},
     {"name": "implementation_loop_config", "introduced_at": 5, "label": "Forge Gate Commands"},
+    {"name": "claude_sources", "introduced_at": 6, "label": "Claude Commands and Skills"},
 ]
 
 _STEPS_BY_NAME: Dict[str, Dict[str, Any]] = {s["name"]: s for s in SETUP_STEPS}
@@ -657,6 +660,202 @@ def apply_cleanup(
         save_setup_state(target, state)
 
 
+def _claude_source_paths(target: Path, owned: set[Path]) -> tuple[list[Path], list[Path], list[Path]]:
+    claude = target / ".claude"
+    commands = claude / "commands"
+    skills = claude / "skills"
+    candidates = []
+    excluded = []
+    markers = []
+
+    def visit(path: Path) -> None:
+        in_commands = commands in path.parents
+        skill = path.parent == skills
+        if (in_commands or skill) and path.match(".*.studio-link"):
+            markers.append(path)
+        elif path.is_symlink() or path in owned:
+            excluded.append(path)
+        elif skill and path.is_dir():
+            if any(path in entry.parents for entry in owned):
+                excluded.append(path)
+            else:
+                candidates.append(path)
+        elif in_commands and path.is_file():
+            candidates.append(path)
+        elif path.is_dir():
+            for child in sorted(path.iterdir()):
+                visit(child)
+            if not (in_commands or path in (claude, commands, skills)):
+                excluded.append(path)
+        else:
+            excluded.append(path)
+
+    if os.path.lexists(claude):
+        visit(claude)
+    return candidates, excluded, markers
+
+
+def list_claude_sources(target: Path) -> str:
+    owned = {target / key for key in studio_owned_claude_paths(target)}
+    candidates, excluded, markers = _claude_source_paths(target, owned)
+    lines = []
+    for label, paths in (("Candidates", candidates), ("Excluded", excluded), ("Temporary links", markers)):
+        lines.append(label)
+        lines.extend(f"  {path.relative_to(target)}" for path in paths)
+        if not paths:
+            lines.append("  (none)")
+    return "\n".join(lines)
+
+
+def _source_destination(target: Path, source: Path) -> Path:
+    destination = target / "claude-sources" / source.relative_to(target / ".claude")
+    for ancestor in destination.parents:
+        if ancestor == target:
+            break
+        resolved = ancestor.resolve()
+        if not resolved.is_relative_to(target):
+            raise ValueError(f"{destination}: {ancestor} resolves outside the repository")
+        if resolved.is_relative_to(target / ".claude") or resolved.is_relative_to(target / ".git"):
+            raise ValueError(f"{destination}: {ancestor} redirects into {resolved}")
+        if os.path.lexists(ancestor) and not ancestor.is_dir():
+            raise ValueError(f"{destination}: {ancestor} is not a directory")
+    return destination
+
+
+def _inspect_source_link(marker: Path, target: Path, owned: set[Path]) -> tuple[Path, bool]:
+    name = marker.name[1:-len(".studio-link")]
+    if name in ("", ".", ".."):
+        raise ValueError(f"ambiguous temporary link {marker}")
+    source = marker.with_name(name)
+    destination = _source_destination(target, source)
+    ambiguous = f"ambiguous temporary link {marker} for {source} and {destination}"
+    if (
+        not marker.is_symlink() or os.readlink(marker) != os.path.relpath(destination, source.parent)
+        or source in owned or any(source in path.parents for path in owned)
+    ):
+        raise ValueError(ambiguous)
+
+    moved = not os.path.lexists(source)
+    present = destination if moved else source
+    valid_type = present.is_dir() if source.parent == target / ".claude/skills" else present.is_file()
+    if present.is_symlink() or not valid_type or (not moved and os.path.lexists(destination)):
+        raise ValueError(ambiguous)
+    return source, moved
+
+
+def _move_claude_source(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    marker = source.with_name(f".{source.name}.studio-link")
+    marker.symlink_to(os.path.relpath(destination, source.parent), target_is_directory=source.is_dir())
+    try:
+        source.rename(destination)
+    except OSError:
+        marker.unlink()
+        raise
+    try:
+        marker.rename(source)
+    except OSError:
+        destination.rename(source)
+        marker.unlink()
+        raise
+
+
+def _check_moved_links(source: Path, destination: Path, pairs: list[tuple[Path, Path]]) -> None:
+    if not source.is_dir():
+        return
+    for root, dirs, files in os.walk(source):
+        for name in dirs + files:
+            link = Path(root) / name
+            if not link.is_symlink() or os.path.isabs(os.readlink(link)):
+                continue
+            before = Path(os.path.normpath(link.parent / os.readlink(link)))
+            expected = before
+            for moved, moved_to in pairs:
+                if before == moved or moved in before.parents:
+                    expected = moved_to.resolve() / before.relative_to(moved)
+            after = destination.resolve() / link.relative_to(source)
+            if Path(os.path.normpath(after.parent / os.readlink(link))) != expected:
+                raise ValueError(f"{link}: its relative link to {os.readlink(link)} would break once {source} "
+                                 f"moves to {destination}; make it absolute or point it inside {source.name}")
+
+
+def _convert_claude_sources(target: Path) -> None:
+    if not (target / ".git").exists():
+        raise ValueError(f"Run Claude source conversion at the repository root: {target}")
+
+    owned = {target / key for key in studio_owned_claude_paths(target)}
+    candidates, _, markers = _claude_source_paths(target, owned)
+    recovery = []
+    for marker in markers:
+        source, moved = _inspect_source_link(marker, target, owned)
+        recovery.append((marker, source, moved))
+    pairs = []
+    destinations = {}
+    for source in candidates:
+        destination = _source_destination(target, source)
+        if os.path.lexists(destination):
+            raise ValueError(f"{source}: destination already exists: {destination}")
+        resolved = destination.resolve()
+        if resolved in destinations:
+            raise ValueError(f"{source}: destination also used by {destinations[resolved]}: {destination}")
+        destinations[resolved] = source
+        pairs.append((source, destination))
+    for source, destination in pairs:
+        _check_moved_links(source, destination, pairs)
+
+    done = []
+    try:
+        for marker, source, moved in recovery:
+            if moved:
+                marker.rename(source)
+                done.append(source.relative_to(target))
+            else:
+                marker.unlink()
+        for source, destination in pairs:
+            _move_claude_source(source, destination)
+            done.append(source.relative_to(target))
+    except OSError as error:
+        completed = ", ".join(map(str, done)) or "none"
+        raise ValueError(f"Completed pairs: {completed}. Conversion failed at {source}: {error}") from error
+    if done:
+        print("Converted " + ", ".join(map(str, done)))
+    else:
+        print("Nothing to convert.")
+
+
+@contextmanager
+def _source_conversion_lock(target: Path) -> Iterator[None]:
+    import fcntl
+
+    directory = os.open(target, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(directory)
+
+
+def _answer_claude_sources(target: Path, state: dict, answer: dict) -> None:
+    if not isinstance(answer, dict) or not isinstance(answer.get("convert"), bool):
+        raise ValueError("claude_sources.convert must be true or false")
+
+    convert = answer["convert"]
+    if convert and os.name == "nt":
+        save_setup_state(target, state)
+        raise ValueError("Claude source conversion is unavailable on Windows")
+    lock = _source_conversion_lock(target) if convert else nullcontext()
+    with lock:
+        choices = state.setdefault("choices", {})
+        if convert:
+            state.setdefault("completed_steps", {}).pop("claude_sources", None)
+            choices.pop("claude_sources", None)
+            save_setup_state(target, state)
+            _convert_claude_sources(target)
+        choices["claude_sources"] = "converted" if convert else "declined"
+        _mark_step(state, "claude_sources")
+        save_setup_state(target, state)
+
+
 def apply_defaults(target: Path) -> Dict[str, Any]:
     target = Path(target).resolve()
     state = load_setup_state(target)
@@ -679,7 +878,10 @@ def apply_defaults(target: Path) -> Dict[str, Any]:
     if "implementation_loop_config" in pending:
         apply_implementation_loop_config(target, state=state, _save=False)
 
-    save_setup_state(target, state)
+    if "claude_sources" in pending:
+        _answer_claude_sources(target, state, {"convert": False})
+    else:
+        save_setup_state(target, state)
     return state
 
 
@@ -729,7 +931,10 @@ def apply_from_answers(target: Path, answers: Dict[str, Any]) -> Dict[str, Any]:
             _save=False,
         )
 
-    save_setup_state(target, state)
+    if "claude_sources" in answers:
+        _answer_claude_sources(target, state, answers["claude_sources"])
+    else:
+        save_setup_state(target, state)
     return state
 
 
@@ -807,6 +1012,9 @@ def show_status(target: Path) -> str:
         )
     else:
         lines.append("  Forge gates: not configured")
+
+    if "claude_sources" in choices:
+        lines.append(f"  Claude commands and skills: {choices['claude_sources']}")
 
     cleanup = choices.get("cleanup")
     if cleanup:

@@ -1,8 +1,8 @@
 # Working against a design board
 
-**This document applies only if this repository names a design board in its own `CLAUDE.md`.** If it
-names none, everything here is inert — there is no board, so the agent says it has no board rather
-than answering from memory, and nothing below changes how the repository already works.
+**This document applies only if this repository declares a design board in `.studio/board.json`.**
+Without that declaration, the board rules are inert. If asked about the board, say the repository
+has no board.
 
 A design board is the living version of a game design document: mechanics, feel, art direction, what
 is decided and what is still up in the air, kept on a shared visual surface instead of in a file
@@ -13,9 +13,10 @@ Two rules hold the rest up. **The board is the only place that says what the gam
 keeps a copy, a cache, a mirror or an index, because a copy starts lying the moment someone moves an
 item. And **the agent never claims anything about the game that it did not just read.**
 
-The repository names the actual tool, the board itself, and the destinations for writes in that same
-`CLAUDE.md`. Nothing parses that declaration; it is prose the agent reads. What a build keeps as its
-record of having read the board is the design ledger; `DESIGN_LEDGER.md` says what that is.
+The config names the adapter and the board it reads. The design ledger records the design calls a
+build drew from the board. See `DESIGN_LEDGER.md` for the entry format.
+
+[Building](./BOARD_BUILD.md) starts with a note the designer has marked ready.
 
 ## The order of operations
 
@@ -54,7 +55,9 @@ in place of a question.
 Nothing tells the agent when a board changed, so the only way to know a destination still looks the
 way it did is to look again, in the same turn as the write. If it moved — an item edited, removed, or
 added since the read — stop, say what changed, and write nothing. Never overwrite work someone typed
-a minute ago.
+a minute ago. When one yes approves several writes, re-read each destination after the yes and
+after the previous write is confirmed, just before its own write; drop any whose destination
+changed and propose it again.
 
 ### 5. Propose the exact item and the exact destination before writing
 
@@ -71,7 +74,8 @@ because it is indistinguishable from a read.
 
 ## Where writes land
 
-Agent writes go to the destination the repository designates. A repository may also name further
+Look up the destination for an agent write under `destinations` in `.studio/board.json`.
+The `default` entry gives the usual region. A repository may also name further
 destinations by purpose — research output to one place, art references to another. When it names
 only one destination, everything falls to that one.
 

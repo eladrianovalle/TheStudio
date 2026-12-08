@@ -45,6 +45,6 @@ jobs:
       # runner and these use only node:test/node:assert, so there is nothing to
       # install. Named explicitly rather than passing the directory: `node --test`
       # on tests/ tries to run the fixtures/ subdir and fails.
-      - name: Workflow shell tests
+      - name: Workflow shell and board tests
         working-directory: .
-        run: node --test .claude/workflows/tests/*.test.mjs
+        run: node --test .claude/workflows/tests/*.test.mjs studio/board/tests/*.test.mjs

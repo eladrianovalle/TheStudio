@@ -126,7 +126,7 @@ not remove a `load_bearing` item without escalating (below).
 purpose: the specific blocker, quoting the file, test, or interface it is about. Without it a
 genuinely blocked writer had two ways out and both were bad — invent a `writer_sha` and pretend it
 finished, or return no valid handoff at all, which aborts the run with `writer_failed` and explains
-nothing. An escalating writer instead commits whatever partial work it has as
+nothing. After a second validated escalation the host commits the writer’s partial work as
 `writer(stuck): <unit_id>` (with `--allow-empty`, because "read and read, changed nothing" is the
 likeliest blocker and leaves a clean tree), reports that SHA, reports `tests` honestly, and sets
 `mvi_claimed: false`. So no field leaves `required`, the dead end is a commit someone can read, and
@@ -300,6 +300,7 @@ which is the only reason that shadowing is harmless; `test_impl_loop.py` holds t
 
 ```toml
 [loop]
+refusals = "allow"
 deliver_on_gate_fail = true   # if the writer can't reach green, deliver flagged (uncommitted) rather than spin
 
 [gate]                             # this file only; a key left out is empty, never a default
@@ -366,7 +367,7 @@ Notes on what was cut vs the first draft:
   cadence-lab token numbers meaningful.
 - **`deliver_on_gate_fail`** must leave red code **uncommitted** and tag the failure in the unit's
   `impl--unit_NN--*.json` record, so a delivered-but-failing unit is never mistaken for a passing
-  one. One exception: a deliberate escalation commits its partial work as `writer(stuck): <unit_id>`,
+  one. A writer that still reports stuck on its second try gets a commit for its partial work as `writer(stuck): <unit_id>`,
   because `writer_sha` is required and there is nothing honest to put in it otherwise. The rule's
   intent survives — that label, plus `mvi_claimed: false` and the blocker in `stuck`, means nobody
   mistakes it for a passing unit — and committing keeps the tree clean between units. Note `tests` is
@@ -526,11 +527,19 @@ suites, gate_config, gate_config_sha256}` when it builds the plan, the last bein
 config, so an edit to an ignored config is flagged here too. `gate.test_command` is the configured command; `--test`
 fills it in only when the config names none, and otherwise only sets the top-level `test_command` the
 agents run. Without `--test`, that top-level `test_command` is the same `gate_routes.py --config` runner
-that `impl_loop.py --branch` prints, and the Claude role's allowed commands include it. Claude Code approves each part of a
-compound command on its own, so the allowed commands also list each part of a configured command split at unquoted
-`&&`, `||`, `;` and `|`. A command with an unquoted `#`, `<<` or `)`, or with a backtick, `$(`, `${`, `$'` or line
-continuation anywhere, is not split, since a comment, heredoc body, group, substitution or expansion is not a standalone
-command. `forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,
+that `impl_loop.py --branch` prints. Claude writers can run this runner and other Bash commands
+inside Claude Code's sandbox. The launch uses `acceptEdits` and loads project and local settings.
+Bash requires the sandbox to start and cannot retry outside it. The sandbox permits local port
+binding, blocks internet access and adds no writable paths. The writer also denies `WebFetch`. A
+Claude editor runs with an exact allow-list instead: the runner, the observe command, the comment
+check, `git hash-object`, `git status` and the diff of the writer's commit. Claude Code approves each
+part of a compound command on its own, so the list also holds each part of a configured command split
+at unquoted `&&`, `||`, `;` and `|`. A command with an unquoted `#`, `<<` or `)`, or with a backtick,
+`$(`, `${`, `$'` or line continuation anywhere, is not split, since a comment, heredoc body, group,
+substitution or expansion is not a standalone command. A sandboxed editor was measured on the editor cases and missed 7 planted faults against 4 for
+the allow-listed one (run `2b6c8fd2` against control `e92e1621`, 2026-12-05).
+
+`forge_host.mjs` reads `gate_routes.py` into memory when it loads, before any agent starts,
 and every verdict (the writer's, the editor's and the recovery test after a reverted edit) writes that
 copy to a temporary directory and runs `gate_routes.py --gate - --base <base_sha>` with `plan.gate` on
 stdin, so a writer that edits `gate_routes.py` or the config cannot change what judges it. The runner
@@ -540,6 +549,29 @@ when every run passes, 1 when any fails and 2 on bad input or a failed git call.
 routed commands joined by `; `. An exit 2 or output that is not JSON stops the run with `Gate routing
 failed; preserving checkout`. When the unit changed the gate config, the attempt record carries
 `gate_config_changed: true`, the commits stay, and the host exits 1 so the report leads with it.
+
+### Refusals, retry and resume
+
+`[loop] refusals = "allow"` records repository policy refusals, including Bash denials, and accepts
+a usable reply. With `"strict"`, a policy refusal stops the run. Protected paths always stop it.
+A refusal through an in-repository link out of `.claude/` is recorded as `linked`. Outside paths
+and network denials are `boundary`. Before dispatch, the host snapshots the names of project and
+local settings files containing deny, ask or PreToolUse rules. These files are candidates for
+investigation. The record and retry prompt omit denial command text.
+
+A role with a refusal and an unusable reply, or a writer with a validated `stuck` handoff, gets
+one retry. The host stashes verified writer edits or restores verified editor edits, then confirms
+a clean tree at the last verified commit. Unverifiable files stay in place and stop the run.
+The new role record retains the original under `first_try`. A second stuck writer produces one
+`writer(stuck)` commit and its SHA in `stuck_sha`. A usable negative editor review stands, and
+`replay-editor` always takes a single sample.
+
+An error, a flagged or undelivered unit, or a changed gate config causes the host to save the
+resume recipe in the attempt and print it to stderr. Run the check command on its own. If the host
+committed work, the next command preserves the stopped tip on a branch, verifies the branch and
+HEAD, then uses `reset --keep` to return to the original base. A successful reset relaunches the
+whole unit so the editor reviews its full diff. A moved branch or refused reset prints
+`not resumed` and leaves the work in place.
 
 ## Success / kill metric
 

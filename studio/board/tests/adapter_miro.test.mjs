@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { interpret } from '../adapter_miro.mjs'
+import { board, captures, comments, config, frame, hit, overview, page, read, record, search, sticky, svg } from './fixtures/lantern-miro.mjs'
+
+function replay(want = { markerSearch: true, after: 1 }) {
+  const reads = []
+  const state = () => interpret(reads, want, config)
+  function requests() {
+    const next = state()
+    assert.equal(next.state, 'incomplete', JSON.stringify(next))
+    for (const request of next.requests) assert.ok(request.why.trim())
+    return next.requests
+  }
+  function add(call, result) {
+    reads.push(record(call, reads.length + 2, result))
+  }
+  function answer(result) {
+    const [{ call }] = requests()
+    add(call, result)
+    return call
+  }
+  return { reads, state, requests, add, answer }
+}
+
+test('structural listing after the mark precedes contiguous search pages and named whole-region reads', () => {
+  const run = replay()
+  const [{ call }] = run.requests()
+  assert.equal(call.tool, search)
+  assert.equal(call.input.result_mode, 'overview')
+  run.reads.push(record(call, 1, overview))
+  run.add({ ...call, input: { ...call.input, miro_url: board + '-other' } }, overview)
+  assert.deepEqual(run.requests()[0].call, call)
+  run.add(call, overview)
+  const first = run.answer(page([hit('m-built', 'r-workshop')], 7, 2))
+  assert.equal(first.input.result_mode, 'matches')
+  assert.ok(first.input.patterns.join(' ').includes('build-ready') || first.input.patterns.join(' ').includes('data-tags'))
+  const last = run.requests()[0].call
+  assert.deepEqual(last.input, { ...first.input, cursor: 7 })
+  run.add({ ...last, input: { ...first.input, cursor: 8 } }, page([]))
+  assert.deepEqual(run.requests()[0].call, last)
+  run.add(last, page([hit('m-edited', 'r-garden')], null, 2))
+  assert.deepEqual(run.requests().map(r => r.region).sort(), ['Garden', 'Workshop'])
+  for (const { call } of run.requests()) {
+    assert.equal(call.tool, read)
+    run.add(call, captures[call.input.widget_ids[0]])
+  }
+  const { state, snapshot } = run.state()
+  assert.equal(state, 'complete')
+  assert.equal(snapshot.items.get('m-built').text, 'Light a lamp')
+  assert.deepEqual(snapshot.items.get('m-built').position, { x: 119, y: 33 })
+})
+
+test('empty frame, loose, moved and deleted search hits resolve from direct and whole-frame reads', () => {
+  const run = replay()
+  run.answer(overview)
+  run.answer(page([hit('m-moved', 'r-workshop'), hit('m-gone', 'r-workshop'), hit('m-loose', null)]))
+  const empty = svg(frame('r-workshop', 'Workshop', ''))
+  for (const { call } of run.requests()) {
+    run.add(call, call.input.widget_ids[0] === 'r-workshop' ? empty : captures['m-loose'])
+  }
+  const direct = run.requests()
+  assert.ok(direct.some(r => r.call.input.widget_ids[0] === 'm-moved'))
+  assert.ok(direct.some(r => r.call.input.widget_ids[0] === 'm-gone'))
+  const moved = frame('r-garden', 'Garden', sticky('m-moved', 'Water &amp; light'))
+  for (const { call } of direct) {
+    const id = call.input.widget_ids[0]
+    run.add(call, id === 'm-moved' ? svg(moved) : id === 'm-gone' ? svg('') : captures['m-loose'])
+  }
+  const [garden] = run.requests()
+  assert.equal(garden.region, 'Garden')
+  assert.deepEqual(garden.call.input.widget_ids, ['r-garden'])
+  run.add(garden.call, svg(moved))
+  const { state, snapshot } = run.state()
+  assert.equal(state, 'complete')
+  assert.equal(snapshot.items.get('m-loose').regionId, null)
+  assert.equal(snapshot.items.get('m-moved').regionId, 'r-garden')
+  assert.equal(snapshot.items.get('m-moved').text, 'Water & light')
+  assert.equal(snapshot.items.has('m-gone'), false)
+  assert.equal(snapshot.regions.get('r-workshop').title, 'Workshop')
+})
+
+test('unfiltered comment pages must cover every offset', () => {
+  const run = replay({ comments: ['m-built'] })
+  run.answer(overview)
+  const first = run.requests()[0].call
+  assert.equal(first.tool, comments)
+  assert.equal(new URL(first.input.miro_url).searchParams.get('moveToWidget'), 'm-built')
+  const data = [{ id: 'c-one', messages: [{ id: 'c-message', content: 'Light it', createdAt: '2025-01-01T00:00:00Z' }] }]
+  run.add(first, { data, offset: 0, total: 2 })
+  const last = run.requests()[0].call
+  assert.equal(last.input.offset, 1)
+  for (const extra of [{ resolved: true }, { offset: 2 }]) {
+    run.add({ ...last, input: { ...last.input, ...extra } }, { data: [], offset: 2, total: 2 })
+    assert.deepEqual(run.requests()[0].call, last)
+  }
+  run.add(last, { data, offset: 1, total: 2 })
+  assert.deepEqual(run.state().snapshot.comments.get('m-built'), Array(2).fill({ text: 'Light it', createdAt: '2025-01-01T00:00:00Z' }))
+})
+
+test('a failed read takes precedence and only a recognised success for the same arguments clears it', () => {
+  const run = replay({ regions: ['r-workshop', 'r-garden'] })
+  run.answer(overview)
+  const call = run.requests().find(r => r.region === 'Workshop').call
+  for (const result of [{ isError: true, content: [{ type: 'text', text: 'access denied' }] },
+    { success: false, message: 'offline' }, { surprise: [] }, { svg: '<svg><rect></svg>' }]) {
+    run.add(call, result)
+    const failed = run.state()
+    assert.equal(failed.state, 'failed')
+    assert.deepEqual(failed.failures[0].call, call)
+    assert.ok(failed.failures[0].reason)
+  }
+  run.add({ ...call, input: { ...call.input, miro_url: board + '-other' } }, captures['r-workshop'])
+  assert.equal(run.state().state, 'failed')
+  run.add(call, { content: [{ type: 'text', text: JSON.stringify(captures['r-workshop']) }] })
+  assert.equal(run.requests()[0].region, 'Garden')
+})
+
+test('a truncated search without a continuation cannot report a complete board', () => {
+  const run = replay()
+  run.answer(overview)
+  run.answer(page([], null, 3))
+  assert.equal(run.state().state, 'failed')
+})
+
+test('a changed query and a refresh of search results cannot clear a failed region read', () => {
+  const run = replay()
+  run.answer(overview)
+  const query = run.answer(page([hit('m-built', 'r-workshop')]))
+  const call = run.answer({ success: false, message: 'try later' })
+  run.add({ ...call, input: { ...call.input, scope_width: 10 } }, captures['r-workshop'])
+  run.add(query, page([]))
+  assert.equal(run.state().state, 'failed')
+  assert.deepEqual(run.state().failures[0].call, call)
+  run.add(call, captures['r-workshop'])
+  assert.equal(run.state().state, 'complete')
+})
+
+test('a second move after a direct read requires another direct read', () => {
+  const run = replay()
+  run.answer(overview)
+  run.answer(page([hit('m-loose', null)]))
+  const item = run.answer(svg(frame('r-garden', 'Garden', sticky('m-loose', 'Here'))))
+  run.answer(svg(frame('r-garden', 'Garden', '')))
+  assert.deepEqual(run.requests()[0].call, item)
+  run.add(item, captures['m-loose'])
+  assert.equal(run.state().snapshot.items.get('m-loose').regionId, null)
+})
+
+test('the marker search pattern selects the configured tag as one complete tag', () => {
+  const run = replay()
+  run.answer(overview)
+  const [pattern] = run.requests()[0].call.input.patterns
+  assert.ok(pattern.startsWith('re:'))
+  const regex = new RegExp(pattern.slice(3))
+  assert.ok(regex.test('<rect data-tags=" Ideas, BUILD-READY ,Archive"/>'))
+  assert.equal(regex.test('<rect data-tags="build-ready-later,Archive"/>'), false)
+})
+
+test('incomplete SVG and unexpected item forms cannot stand in for an empty region', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  const [{ call }] = run.requests()
+  const empty = svg(frame('r-garden', 'Garden', ''))
+  for (const result of [{ ...empty, skipped_count: 1 }, svg(frame('r-garden', 'Garden', '<rect data-type="unknown" data-miro-id="i-odd"/>'))]) {
+    run.add(call, result)
+    assert.equal(run.state().state, 'failed')
+  }
+  run.add(call, empty)
+  assert.equal(run.state().state, 'complete')
+})
+
+test('unexpected SVG text cannot confirm deletion', () => {
+  const run = replay({ items: ['m-gone'] })
+  run.answer(overview)
+  const direct = run.answer(svg('Error reading board'))
+  assert.equal(run.state().state, 'failed')
+  run.add(direct, svg(''))
+  assert.equal(run.state().state, 'complete')
+})
+
+test('a truncated comment response fails until an unfiltered repeat succeeds', () => {
+  const run = replay({ comments: ['m-built'] })
+  run.answer(overview)
+  const first = run.answer({ data: [], offset: 0, total: 1 })
+  assert.equal(run.state().state, 'failed')
+  run.add({ ...first, input: { ...first.input, resolved: false } }, { data: [], offset: 0, total: 0 })
+  assert.equal(run.state().state, 'failed')
+  run.add(first, { data: [], offset: 0, total: 0 })
+  assert.deepEqual(run.state().snapshot.comments.get('m-built'), [])
+})
