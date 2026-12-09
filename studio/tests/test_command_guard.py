@@ -621,6 +621,23 @@ def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_art
     assert "reviewer-concerns/unit.md" in reason
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git --git-dir={main}/.git worktree remove feature",
+        "git --git-dir {main}/.git worktree remove feature",
+        "GIT_DIR={main}/.git git worktree remove feature",
+    ],
+)
+def test_the_refusal_follows_the_repository_git_would_use(worktree_with_artifact, command):
+    text = command.format(main=worktree_with_artifact["main"])
+
+    reason = denial_reason(text, worktree_with_artifact["elsewhere"])
+
+    assert reason.startswith(RULE_PREFIX)
+    assert "reviewer-concerns/unit.md" in reason
+
+
 def test_a_removal_through_a_variable_is_allowed_when_no_worktree_holds_artifacts(repository):
     main, worktree = repository["main"], repository["worktree"]
 
@@ -824,6 +841,90 @@ def test_the_branch_lock_follows_git_dash_c_and_cd(forge_tree, tmp_path):
     assert denial_reason(f"cd {tree} && git checkout other", tmp_path).startswith(
         "Studio guard (forge-branch-lock): "
     )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git --git-dir={git_dir} --work-tree={tree} switch other",
+        "git --git-dir {git_dir} --work-tree {tree} switch other",
+        "git --git-dir={git_dir} switch other",
+        "git --git-dir {git_dir} checkout other",
+        "git --work-tree={tree} switch other",
+        "git --work-tree {tree} checkout other",
+        "git -C {parent} --git-dir={relative_git_dir} switch other",
+        "git --git-dir={relative_git_dir} -C {parent} switch other",
+        "git -C / -C {parent} --work-tree forge switch other",
+        "GIT_DIR={git_dir} git switch other",
+        "env GIT_DIR={git_dir} git switch other",
+        "GIT_WORK_TREE={tree} git switch other",
+        "GIT_DIR={relative_git_dir} git -C {parent} switch other",
+    ],
+)
+def test_the_branch_lock_follows_the_repository_and_work_tree_git_would_use(forge_tree, command):
+    tree = forge_tree["tree"]
+    git_dir = forge_tree["record"].parent
+    text = command.format(
+        tree=tree,
+        git_dir=git_dir,
+        parent=tree.parent,
+        relative_git_dir=os.path.relpath(git_dir, tree.parent),
+    )
+
+    reason = denial_reason(text, tree.parent / "main")
+
+    assert reason.startswith("Studio guard (forge-branch-lock): ")
+
+
+def test_a_git_dir_alone_checks_out_into_the_directory_it_runs_in(forge_tree):
+    tree = forge_tree["tree"]
+    main = tree.parent / "main"
+
+    assert denial_reason(f"git --git-dir={main}/.git switch other", tree).startswith(
+        "Studio guard (forge-branch-lock): "
+    )
+
+
+def test_a_work_tree_elsewhere_still_switches_the_branch_of_the_repository_it_runs_in(forge_tree):
+    tree = forge_tree["tree"]
+    main = tree.parent / "main"
+
+    for command in [f"git --work-tree={main} switch other", f"git --work-tree {main} checkout other"]:
+        assert denial_reason(command, tree).startswith("Studio guard (forge-branch-lock): ")
+
+
+def test_a_switch_of_another_repository_and_work_tree_is_allowed_from_the_forge_tree(forge_tree):
+    tree = forge_tree["tree"]
+    main = tree.parent / "main"
+
+    assert_silent(f"git --git-dir={main}/.git --work-tree={main} switch other", tree)
+    assert_silent(f"git --git-dir {main}/.git --work-tree {main} switch other", tree)
+
+
+def test_git_options_win_over_git_variables_set_before_the_command(forge_tree):
+    tree = forge_tree["tree"]
+    main = tree.parent / "main"
+    git_dir = forge_tree["record"].parent
+
+    assert_silent(f"GIT_DIR={git_dir} git --git-dir={main}/.git switch other", main)
+    assert_silent(f"GIT_WORK_TREE={tree} git --work-tree={main} switch other", main)
+
+
+def test_the_commit_rule_follows_the_repository_git_would_use(forge_tree):
+    tree = forge_tree["tree"]
+    git(tree, "switch", "-q", "other")
+
+    reason = denial_reason(f"git --git-dir={forge_tree['record'].parent} commit -m 'work'", tree.parent / "main")
+
+    assert reason.startswith("Studio guard (forge-commit-branch): ")
+
+
+def test_the_push_rule_follows_the_repository_git_would_use(forge_tree):
+    tree = forge_tree["tree"]
+
+    reason = denial_reason(f"GIT_DIR={forge_tree['record'].parent} git push", tree.parent / "main")
+
+    assert reason.startswith("Studio guard (forge-check-before-push): ")
 
 
 def test_a_straight_cd_chain_out_of_the_forge_tree_is_judged_where_it_lands(forge_tree, tmp_path):
