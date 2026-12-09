@@ -59,8 +59,11 @@ from decision_points import (
     filter_unsettled,
     format_decisions_log,
     format_settled_decisions,
+    held_decisions,
     load_decisions_json,
     merge_decisions,
+    optional_decisions,
+    TOO_BROAD_THRESHOLD,
     parse_decision_points,
     save_decisions_json,
 )
@@ -231,7 +234,7 @@ ARTIFACT_ROOT_ENV = "STUDIO_ARTIFACT_ROOT"
 SUBCOMMANDS = {
     "prepare", "finalize", "cleanup", "validate",
     "record-decisions", "check-decisions",
-    "extract-decisions", "inject-context",
+    "extract-decisions", "held-decisions", "inject-context",
     "init", "check-install", "check-updates", "update",
     "show-clarity", "set-clarity", "recompute-clarity",
     "offload", "setup",
@@ -1883,6 +1886,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit machine-readable JSON {count, decisions:[...]} instead of markdown (gate on count, not empty stdout).",
     )
 
+    held_parser = subparsers.add_parser(
+        "held-decisions",
+        help="List the run's P0/P1 questions that have no owner answer; exit 1 while any is held.",
+    )
+    held_parser.add_argument(
+        "--run-dir",
+        type=Path,
+        required=True,
+        help="Path to the run directory.",
+    )
+
     inject_parser = subparsers.add_parser(
         "inject-context", help="Generate context block for the next agent in a scoped run."
     )
@@ -2364,6 +2378,31 @@ def extract_decisions(args: argparse.Namespace) -> None:
         return
 
     print(format_decisions_log(all_decisions))
+
+
+def report_held_decisions(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir)
+    if not run_dir.is_dir():
+        raise FileNotFoundError(f"Run directory not found: {run_dir}")
+
+    held = [entry.to_dict() for entry in held_decisions(run_dir)]
+    optional = [entry.to_dict() for entry in optional_decisions(run_dir)]
+    report = {
+        "too_broad": len(held) >= TOO_BROAD_THRESHOLD,
+        "running": [],
+        "held": held,
+        "optional": optional,
+    }
+    print(json.dumps(report, indent=2))
+    if not held:
+        return 0
+    print(
+        f"This run has {len(held)} unanswered owner question(s) (P0/P1). "
+        "Ask the owner, fill in each answer and record them with: "
+        f'python "{get_studio_root()}/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file <answers.json>',
+        file=sys.stderr,
+    )
+    return 1
 
 
 def _load_session(run_dir: Path) -> Optional[Dict]:
@@ -3287,6 +3326,8 @@ def _dispatch(args: argparse.Namespace) -> None:
         check_decisions(args)
     elif args.command == "extract-decisions":
         extract_decisions(args)
+    elif args.command == "held-decisions":
+        sys.exit(report_held_decisions(args))
     elif args.command == "inject-context":
         inject_context(args)
     elif args.command == "init":

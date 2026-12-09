@@ -23,6 +23,7 @@ Supported commands:
 | `record-decisions` | Records answered decisions into a run's `decisions.json`. |
 | `check-decisions` | Parses decision points from a single agent output file. |
 | `extract-decisions` | Extracts decision points from all agent files in a run directory. |
+| `held-decisions` | Lists a run's P0/P1 questions that the owner has not answered, merged by identical question text, as JSON (`too_broad`, `running`, `held`, `optional`). Only a `decisions.json` row with the same question, a non-blank answer and `answered_by: user` releases one; an assumption does not. Reads role files outside code fences (not the assembled `integrator.md`) and `decisions.json`. Exits 1 while any is held. The `held` list, answers filled in, records as is with `record-decisions --decisions-file`. |
 | `inject-context` | Generates the context block for the next agent in a scoped run. |
 | `show-clarity` | Displays current project clarity scores. |
 | `set-clarity` | Overrides a topic's clarity score. |
