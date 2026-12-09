@@ -565,8 +565,25 @@ def test_an_edited_rule_sentence_sends_its_findings_back_to_the_judge(checkout, 
     write_table(checkout, SMALL_TABLE.replace('"Rule A."', '"Rule A, reworded."'))
     judge = FakeJudge()
     run_report(checkout, FakeGitHub([pull_request(1, reviews=[source("PRR_1", body)])]), judge, state_root)
-    assigned = next(row for row in ledger_lines(state_root) if row["text"] == "breaks Rule A.")
-    assert len(judge.asked) == 1 and judge.asked[0] == [assigned["finding_id"]]
+    finding_ids = {row["text"]: row["finding_id"] for row in ledger_lines(state_root)}
+    assert len(judge.asked) == 1
+    assert sorted(judge.asked[0]) == sorted([finding_ids["breaks Rule A."], finding_ids["a style nit"]])
+
+
+@pytest.mark.parametrize("first_table", ["none", "without Rule B"])
+def test_a_finding_no_rule_matched_is_judged_again_once_the_rules_change(checkout, state_root, first_table):
+    if first_table == "none":
+        (checkout / repeats.RULE_TABLE).unlink()
+    else:
+        write_table(checkout, SMALL_TABLE.replace('    "Rule B.",\n', ""))
+    github = FakeGitHub([pull_request(1, reviews=[source("PRR_1", review_body(must_fix=["breaks Rule B."]))])])
+    run_report(checkout, github, FakeJudge(), state_root)
+    write_table(checkout)
+    judge = FakeJudge()
+    report_path, unjudged = run_report(checkout, github, judge, state_root)
+    assert unjudged == 0
+    assert len(judge.asked) == 1
+    assert "| 1 | Rule B. | 1 | 1 | 1 | 0 |" in report_path.read_text()
 
 
 def two_findings_github() -> FakeGitHub:

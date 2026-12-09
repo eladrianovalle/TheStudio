@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import shlex
@@ -13,6 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from pathlib import Path
+from types import ModuleType
 from typing import Dict, Iterator, List, Optional, Tuple
 
 from config_loading import tomllib
@@ -754,17 +756,35 @@ def _source_at_default_branch(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _source_installer(studio_dir: Path) -> ModuleType:
+    installer = studio_dir / "install.py"
+    if installer.resolve() == Path(__file__).resolve():
+        return sys.modules[__name__]
+    spec = importlib.util.spec_from_file_location("studio_source_install", installer)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def _collect_source_files(studio_dir: Path) -> List[Path]:
+    source_installer = _source_installer(studio_dir)
     files: List[Path] = []
 
-    for f in SOURCE_FILES:
+    for f in source_installer.SOURCE_FILES:
         path = studio_dir / f
         if path.exists():
             files.append(Path(f))
         else:
             print(f"  WARNING: {f} is listed in SOURCE_FILES but missing from the Studio source tree; left it out.")
 
-    for pattern in [ROLE_PACK_GLOB, PROMPT_DOC_GLOB, PACK_JSON_GLOB, PACK_DOC_GLOB]:
+    patterns = [
+        source_installer.ROLE_PACK_GLOB,
+        source_installer.PROMPT_DOC_GLOB,
+        source_installer.PACK_JSON_GLOB,
+        source_installer.PACK_DOC_GLOB,
+    ]
+    for pattern in patterns:
         for path in sorted(studio_dir.glob(pattern)):
             files.append(path.relative_to(studio_dir))
 
@@ -773,11 +793,12 @@ def _collect_source_files(studio_dir: Path) -> List[Path]:
 
 
 def _claude_manifest_keys(studio_dir: Path) -> List[str]:
+    source_installer = _source_installer(studio_dir)
     keys: List[str] = []
-    for name in SLASH_COMMANDS:
+    for name in source_installer.SLASH_COMMANDS:
         if (studio_dir / "commands" / name).is_file():
             keys.append(f".claude/commands/{name}")
-    for name in WORKFLOW_FILES:
+    for name in source_installer.WORKFLOW_FILES:
         if (studio_dir / "workflows" / name).is_file():
             keys.append(f".claude/workflows/{name}")
     return keys
@@ -939,6 +960,7 @@ def install_studio(
     source_dest = dot_studio / "source"
     commands_dest = target / ".claude" / "commands"
 
+    source_installer = _source_installer(studio_dir)
     source_files = _collect_source_files(studio_dir)
 
     for rel in source_files:
@@ -952,7 +974,7 @@ def install_studio(
     _copy_finish_check(studio_dir, target)
 
     commands_src = studio_dir / "commands"
-    for cmd_name in SLASH_COMMANDS:
+    for cmd_name in source_installer.SLASH_COMMANDS:
         src = commands_src / cmd_name
         if not src.exists():
             continue
@@ -966,7 +988,7 @@ def install_studio(
 
     workflows_dest = target / ".claude" / "workflows"
     workflows_src = studio_dir / "workflows"
-    for wf_name in WORKFLOW_FILES:
+    for wf_name in source_installer.WORKFLOW_FILES:
         src = workflows_src / wf_name
         if not src.exists():
             continue

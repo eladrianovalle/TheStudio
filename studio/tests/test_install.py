@@ -1,7 +1,9 @@
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import pytest
 from pathlib import Path
 
@@ -1115,6 +1117,114 @@ class TestCommandRegistration:
         assert not absent, f"WORKFLOW_FILES names files that don't exist: {absent}"
 
 
+_SCRIPTS_THAT_TAKE_A_PAYLOAD = {"command_guard.py", "spec_rules.py"}
+
+
+def _copy_of_source(tmp_path: Path, studio_dir: Path) -> Path:
+    source = tmp_path / "source" / "studio"
+    shutil.copytree(
+        studio_dir, source,
+        ignore=shutil.ignore_patterns("tests", "evals", "__pycache__", "*.pyc", ".pytest_cache"),
+    )
+    return source
+
+
+def _run_python(*args: str, cwd: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True
+    )
+
+
+def _relative_link_targets(markdown: str) -> list:
+    targets = []
+    in_fence = False
+    for line in markdown.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        prose = re.sub(r"`[^`]*`", "", line)
+        for target in re.findall(r"\]\(([^)\s]+)\)", prose):
+            if target.startswith("#") or re.match(r"[a-z][a-z0-9+.-]*:", target):
+                continue
+            targets.append(target)
+    return targets
+
+
+def _install_problems(target_dir: Path) -> list:
+    source = target_dir / ".studio" / "source"
+    problems = []
+
+    for module in sorted(source.rglob("*.py")):
+        name = ".".join(module.relative_to(source).with_suffix("").parts).removesuffix(".__init__")
+        imported = _run_python("-c", f"import {name}", cwd=source)
+        if imported.returncode != 0:
+            problems.append(f"import {name}: {imported.stderr.strip().splitlines()[-1]}")
+        is_script = 'if __name__ == "__main__"' in module.read_text(encoding="utf-8")
+        if is_script and module.name not in _SCRIPTS_THAT_TAKE_A_PAYLOAD:
+            helped = _run_python(str(module), "--help", cwd=target_dir)
+            if helped.returncode != 0:
+                problems.append(f"{module.name} --help exited {helped.returncode}")
+
+    for script in sorted(source.rglob("*.mjs")):
+        for specifier in re.findall(r"from ['\"](\.{1,2}/[^'\"]+)['\"]", script.read_text(encoding="utf-8")):
+            if not (script.parent / specifier).exists():
+                problems.append(f"{script.relative_to(source)} imports missing {specifier}")
+
+    installed_docs = sorted([*source.rglob("*.md"), *(target_dir / ".claude").rglob("*.md")])
+    for doc in installed_docs:
+        for target in _relative_link_targets(doc.read_text(encoding="utf-8")):
+            if not (doc.parent / target.split("#")[0]).exists():
+                problems.append(f"{doc.relative_to(target_dir)} links missing {target}")
+
+    return problems
+
+
+def test_a_fresh_install_runs_and_its_doc_links_resolve(target_dir, studio_dir, tmp_path):
+    source = _copy_of_source(tmp_path, studio_dir)
+
+    initialized = _run_python(str(source / "run_phase.py"), "init", "--target", str(target_dir), cwd=target_dir)
+
+    assert initialized.returncode == 0, initialized.stdout + initialized.stderr
+    assert (target_dir / ".studio" / "source" / "run_phase.py").is_file()
+    assert _install_problems(target_dir) == []
+
+
+def test_an_update_run_by_an_older_install_ships_what_the_newer_source_needs(target_dir, studio_dir, tmp_path):
+    source = _copy_of_source(tmp_path, studio_dir)
+    initialized = _run_python(str(source / "run_phase.py"), "init", "--target", str(target_dir), cwd=target_dir)
+    assert initialized.returncode == 0, initialized.stdout + initialized.stderr
+
+    (source / "newer_helper.py").write_text("READY = True\n", encoding="utf-8")
+    (source / "docs" / "NEWER_GUIDE.md").write_text("# Newer guide\n", encoding="utf-8")
+    (source / "commands" / "newer.md").write_text("# Newer command\n", encoding="utf-8")
+    run_phase = source / "run_phase.py"
+    run_phase_text = run_phase.read_text(encoding="utf-8")
+    assert run_phase_text.count("\nimport spec_rules\n") == 1
+    run_phase.write_text(
+        run_phase_text.replace("\nimport spec_rules\n", "\nimport spec_rules\nimport newer_helper\n"),
+        encoding="utf-8",
+    )
+    with (source / "install.py").open("a", encoding="utf-8") as installer:
+        installer.write(
+            '\nSOURCE_FILES = SOURCE_FILES + ["newer_helper.py", "docs/NEWER_GUIDE.md"]\n'
+            'SLASH_COMMANDS = SLASH_COMMANDS + ["newer.md"]\n'
+        )
+
+    installed_run_phase = target_dir / ".studio" / "source" / "run_phase.py"
+    updated = _run_python(str(installed_run_phase), "update", "--target", str(target_dir), "--no-fetch", cwd=target_dir)
+
+    assert updated.returncode == 0, updated.stdout + updated.stderr
+    assert _install_problems(target_dir) == []
+    installed = target_dir / ".studio" / "source"
+    assert (installed / "newer_helper.py").read_text(encoding="utf-8") == "READY = True\n"
+    assert (installed / "docs" / "NEWER_GUIDE.md").read_text(encoding="utf-8") == "# Newer guide\n"
+    assert (target_dir / ".claude" / "commands" / "newer.md").read_text(encoding="utf-8") == "# Newer command\n"
+    manifest = json.loads((target_dir / ".studio" / "MANIFEST.json").read_text())
+    assert {"newer_helper.py", "docs/NEWER_GUIDE.md", ".claude/commands/newer.md"} <= manifest.keys()
+
+
 class TestHistoricalOrphans:
     ORPHAN = "studio-implement.md"
     ORPHAN_KEY = ".claude/commands/studio-implement.md"
@@ -1288,7 +1398,10 @@ class TestMissingListedSourceFile:
                 continue
             path = studio / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("# stand-in\n", encoding="utf-8")
+            if rel == "install.py":
+                shutil.copy(install.__file__, path)
+            else:
+                path.write_text("# stand-in\n", encoding="utf-8")
         return studio
 
     def test_collect_warns_naming_each_listed_file_that_is_absent(self, tmp_path, capsys):

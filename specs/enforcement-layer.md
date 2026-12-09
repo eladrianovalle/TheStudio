@@ -177,24 +177,41 @@ and each earlier `cd <dir>` in the same command text adds its destination withou
 directories before it, because a `cd` inside a subshell, a pipeline or a background job does not carry
 over. `worktree-artifacts` refuses when the removal from any of them would lose artifacts, and refuses
 a removal outright after more than 32 such directories, since it can't tell which worktree is meant.
+From each directory the `-C` options reach, the guard reads `--git-dir` and `--work-tree`, spaced or
+with `=`, and `GIT_DIR` and `GIT_WORK_TREE` among the leading `VAR=value` words, relative to that
+directory wherever they stand, and the last one given wins, an option over a variable. Every git call
+the guard makes about the command's repository carries that directory and those two options, so it
+sees the repository the command would, and the loop record is that repository's. A switch also
+writes into a work tree, which the guard does not work out itself. It asks git, running
+`git rev-parse --show-toplevel --show-prefix` the same way. That is the `--work-tree` if one is
+given; otherwise a `core.worktree` from the repository's own configuration, which a linked worktree
+reads from its `config.worktree`; otherwise, under `--git-dir`, the directory the command runs in,
+and without it, the checkout git finds from there. `forge-branch-lock` refuses when that tree has a
+live record too.
 For `gh`: the last `cd`, else `cwd`.
 
 **Rules.**
 
 | Rule | On | Matches | When | Decision |
 |---|---|---|---|---|
-| `forge-branch-lock` | everywhere | `git switch`; `git checkout` when git itself would switch | the tree has a live record | deny |
+| `forge-branch-lock` | everywhere | `git switch`; `git checkout` when git itself would switch | the tree, or the work tree it checks out into, has a live record | deny |
 | `forge-commit-branch` | everywhere | `git commit` | the tree has a live record and is on a different branch | deny |
 | `forge-check-before-push` | everywhere | `git push`, `gh pr create` | the tree has a record, and is on the record's branch or the command names it | live: deny, without the check command. Expired and never checked: deny. Checked with problems, or unreadable: ask |
-| `worktree-artifacts` | everywhere | `git worktree remove <path>`, forced or not | a file git does not track under `<path>/.studio/output/`, `<path>/studio/output/` or `<path>/reviewer-concerns/` has no file at the same relative path in the main checkout | deny |
+| `worktree-artifacts` | everywhere | `git worktree remove <path>`, forced or not | a file git does not track under `<path>/.studio/output/`, `<path>/studio/output/` or `<path>/reviewer-concerns/` has no file with the same contents at the same relative path in the main checkout | deny |
 | `ask-before-merge` | opt-in | `gh pr merge` | `ask_before_merge = true`, and the command's tree belongs to the guard's repository | ask |
 | `pr-base` | opt-in | `gh pr create` or `gh pr edit` with `--base X`, `--base=X` or `-B X` | `pr_base` is set, `X` differs, and the command's tree belongs to the guard's repository | deny |
 | `no-pr-references` | everywhere | `gh pr create` or `gh pr edit` with `--title`, `--body` or `--body-file <path>` | the text names a pull request: `PR #N`, `PRs #N`, `pull request #N` or a `/pull/N` link; an issue mention such as `Closes #N` passes | ask |
 
 - **"Live"** means the record exists, has never been checked, and started less than four hours ago.
 - **`git checkout` is a switch** when it carries `-b`, `-B`, `--detach` or `--orphan`, or when it has
-  exactly one positional argument before any `--` and that argument is `-` or resolves to a commit
-  (`git rev-parse --verify --quiet "<arg>^{commit}"`). Anything else restores files and passes.
+  exactly one positional argument before any `--` and that argument is `-`, resolves to a commit
+  (`git rev-parse --verify --quiet "<arg>^{commit}"`), or names a branch git would create from a
+  remote-tracking branch of that name. `--no-guess`, or `checkout.guess = false` without `--guess`,
+  turns that guess off, and with several remotes holding the name only `checkout.defaultRemote`'s
+  counts. Git refuses the name as ambiguous when a file of that name exists where it looks: in the
+  directory the command runs in when that is inside the work tree, else at the work tree's top. The
+  guard looks in the same place.
+  Anything else restores files and passes.
 - **Untracked files** for `worktree-artifacts` come from
   `git -C <path> ls-files --others -- <the three directories>`, which lists ignored files too.
 - **"Belongs to the guard's repository"** means the tree's `--git-common-dir` equals the `.git` of
@@ -241,6 +258,11 @@ boundary.
 - Commands reached through a wrapper: `bash -c "git push"`, `xargs git`, an alias, a script.
 - Other ways to move a branch or merge: `git reset --hard <branch>`, `git rebase`, `gh api`, the web UI.
 - A guarded command on a line that cannot be tokenized, past that line's first quote character.
+- A repository or work tree the shell or an earlier command sets up: a `-C`, `--git-dir`,
+  `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE` value holding `$` or a backtick is read as written and
+  names no repository, a `GIT_DIR` or `GIT_WORK_TREE` exported by an earlier command is not seen, and
+  neither is a `core.worktree` that an earlier command in the same text sets, because the guard asks
+  git before any of the text runs.
 - A push of the loop's branch from a different tree, or after the worktree and its record are gone.
 - `rm -rf` on a worktree.
 - A run artifact whose path also exists in the main checkout with different content. The rule
