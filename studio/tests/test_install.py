@@ -170,6 +170,11 @@ class TestInstallStudio:
         assert installed == (studio_dir.parent / "LICENSE").read_text()
         assert installed.lstrip().startswith("GNU AFFERO GENERAL PUBLIC LICENSE")
 
+    def test_agpl_license_ships_as_a_regular_file(self, studio_dir):
+        license_file = studio_dir / "LICENSE"
+        assert not license_file.is_symlink()
+        assert license_file.read_text() == (studio_dir.parent / "LICENSE").read_text()
+
     def test_installed_snapshot_imports(self, target_dir, studio_dir):
         import subprocess
         import sys
