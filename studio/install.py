@@ -20,6 +20,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 from config_loading import tomllib
 
 SOURCE_FILES = [
+    "LICENSE",
     "run_phase.py",
     "run_phase_roles.py",
     "role_overrides.py",
