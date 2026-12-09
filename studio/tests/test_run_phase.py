@@ -1,5 +1,6 @@
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -1523,6 +1524,7 @@ class TestInitInstallsCommittedMain:
         run("git", "-C", str(host), "commit", "-qm", "init")
         (studio / "marker.txt").write_text("live version\n", encoding="utf-8")
         (studio / "run_phase.py").write_text("# stand-in entrypoint\n", encoding="utf-8")
+        shutil.copy(install.__file__, studio / "install.py")
 
         captured = {}
 
@@ -1540,7 +1542,7 @@ class TestInitInstallsCommittedMain:
         run_phase._do_init(SimpleNamespace(target=str(target), no_hook=True, no_finish_check=True))
 
         assert captured["marker"] == "live version\n"
-        assert captured["files"] == ["run_phase.py"], (
+        assert captured["files"] == ["install.py", "run_phase.py"], (
             "the install was handed a path the default branch does not have, so it "
             "would have copied nothing and still written VERSION"
         )
