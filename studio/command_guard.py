@@ -33,6 +33,7 @@ GIT_OPTIONS_TAKING_A_VALUE = {
     "--namespace",
     "--super-prefix",
     "--config-env",
+    "--attr-source",
 }
 GIT_PATH_OPTIONS = ("--git-dir", "--work-tree")
 GIT_PATH_VARIABLES = {"GIT_DIR": "--git-dir", "GIT_WORK_TREE": "--work-tree"}

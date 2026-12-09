@@ -761,6 +761,9 @@ SWITCHING_COMMANDS = [
     "git checkout -Bbrand-new",
     "git checkout --detach",
     "git checkout -",
+    "git --attr-source HEAD switch other",
+    "git --namespace other switch other",
+    "git --config-env core.editor=HOME switch other",
 ]
 RESTORING_COMMANDS = [
     "git checkout tracked.txt",
