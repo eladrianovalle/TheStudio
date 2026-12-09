@@ -263,7 +263,7 @@ Write `{run_dir}/summary.md` covering:
 End it with a `## Hand-off` section naming the run's next step, as exactly one of these kinds:
 
 - **`spec`**: the debate found something worth building whose architecture still needs settling. The section's first line is the objective to pass to `/spec`.
-- **`note`**: the next step belongs to a person, such as a proposal for the design board or a decision to share. The section is that note, written for them. Studio posts nothing; the person decides where it goes.
+- **`note`**: the next step belongs to a person, such as a proposal for the design board or a decision to share. The section is that note, written for them. Studio does not post the note; the person decides where it goes.
 - **`none`**: nothing here is worth building, or the run ended early. The section is the reason.
 
 ### Step 6: Finalize

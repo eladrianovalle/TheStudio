@@ -410,7 +410,7 @@ python ".studio/source/run_phase.py" finalize --phase tech --run-id {run_id} \
 ```
 
 `finalize` records the verdict the last contrarian file ends with, and prints the hand-off note once
-for the owner. Studio posts nothing.
+for the owner. Studio does not post the note.
 
 **If the run is cancelled** before a spec is written (the owner drops the feature, or narrows it at
 the breadth question), write `summary.md` with the reason under `## Hand-off` and finalize with
