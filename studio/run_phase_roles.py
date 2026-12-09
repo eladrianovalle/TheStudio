@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from uuid import uuid4
 
 from decision_points import TOO_BROAD_THRESHOLD, open_questions
+from design_mandate import GROUNDING_FILENAME, GROUNDING_HEADING
 from question_mode import is_question_mode
 from role_overrides import apply_role_overrides
 
@@ -366,6 +367,19 @@ def refusal_message(report, run_dir):
     return "\n".join(lines)
 
 
+def design_grounding(run_dir, meta):
+    if meta.get("phase") != "design" or is_question_mode(meta.get("output_type")):
+        return None
+    path = run_dir / GROUNDING_FILENAME
+    grounding = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    if not grounding:
+        raise ValueError(
+            f"Write {path} before launching a design role: the board region or game files you read "
+            "and the excerpt, or what evidence is missing and why."
+        )
+    return grounding
+
+
 def run_debate_role(args):
     run_dir = args.run_dir.resolve()
     name = args.output
@@ -385,12 +399,15 @@ def run_debate_role(args):
             raise ValueError("Prepare a new run to add roles after finalization.")
         if path.exists():
             raise ValueError(f"Unrecorded artifact already exists: {path}")
+        grounding = design_grounding(run_dir, meta)
         prompt = sys.stdin.read().strip()
         if not prompt:
             raise ValueError("Supply the role prompt, context and deliverables on stdin.")
         prompt = (f"You are the {stance}. Objective: {meta['input']}\nRun directory: {run_dir}\n"
                   f"{prompt}\nReturn the complete Markdown artifact in the structured response. "
                   "The host writes it to disk.")
+        if grounding is not None:
+            prompt += f"\n\n## {GROUNDING_HEADING}\n\n{grounding}"
         if proposal is not None:
             prompt += "\n\nAdvocate output for this review:\n" + proposal
         host = Path(__file__).with_name("forge_host.mjs")

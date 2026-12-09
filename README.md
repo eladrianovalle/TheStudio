@@ -382,7 +382,7 @@ studio/
   role_overrides.py         # Project-local role customization (.studio/roles/*.json)
   persona_overrides.py      # Project-local phase persona overrides (.studio/personas.toml)
   scopes.py                 # Three-tier scope allocation + CONTRARIAN_MANDATE (contrarian editor/evidence-gate)
-  design_mandate.py         # Design-phase critique guide: AI-slop blacklist + Goodwill Reservoir (design phase only)
+  design_mandate.py         # Design-phase critique guide: AI-slop blacklist + Goodwill Reservoir, grounding and novelty text (design phase only)
   decision_points.py        # Inline decision point parsing, formatting, persistence
   findings.py               # Contrarian FINDING-block parsing → findings.json (sibling of decision_points)
   verifier.py               # Independent finding verifier: re-check Medium findings from only the quote, write back

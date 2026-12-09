@@ -194,6 +194,7 @@ def test_an_assumption_is_not_an_answer(project, kind):
 
 def test_unscoped_run_does_not_start_its_next_agent_while_a_p1_is_unanswered(project):
     directory = prepare("claude", "design", "--no-scopes")
+    (directory / "grounding.md").write_text("The game has a lobby and no tutorial.\n")
     role(directory, "advocate_1.md", "RAISE P1 Who is the player?")
 
     refusal = assert_refused_without_trace(project, directory, "contrarian_1.md")

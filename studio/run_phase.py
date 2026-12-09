@@ -49,7 +49,7 @@ from run_phase_roles import (
     parse_iteration_from_filename,
     resolve_role_list,
 )
-from design_mandate import DESIGN_CRITIQUE_GUIDE
+from design_mandate import DESIGN_CRITIQUE_GUIDE, DESIGN_GROUNDING, DESIGN_NOVELTY
 from scopes import (
     CONTRARIAN_MANDATE,
     ScopesConfig,
@@ -879,6 +879,10 @@ def build_instruction_doc(
         roles_section.append("")
         if phase == "design":
             roles_section.extend(DESIGN_CRITIQUE_GUIDE)
+            roles_section.append("")
+            roles_section.extend(DESIGN_GROUNDING)
+            roles_section.append("")
+            roles_section.extend(DESIGN_NOVELTY)
             roles_section.append("")
     if phase != "studio":
         if is_qmode:

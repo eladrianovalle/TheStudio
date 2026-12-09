@@ -40,7 +40,7 @@ The **Contrarian is an editor by default**: alongside flaws and edge cases it ca
 
 ## How It Works
 
-Claude and Codex take opposite sides in every pair. `prepare` records the starting host for all iterations. Pass an assembled prompt to `debate-role --run-dir <dir> --output <role-filename>` on stdin. Each reviewer receives the proposal saved by its matching advocate. A provider failure leaves the role pending. Repeat the same command after access returns. Completed roles can be replayed from their saved response without another provider call.
+Claude and Codex take opposite sides in every pair. `prepare` records the starting host for all iterations. Pass an assembled prompt to `debate-role --run-dir <dir> --output <role-filename>` on stdin. Each reviewer receives the proposal saved by its matching advocate. A provider failure leaves the role pending. Repeat the same command after access returns. Completed roles can be replayed from their saved response without another provider call. In a design deliverable run, write `grounding.md` in the run directory before the first launch: the board region or game files you read and the excerpt, or what evidence is missing and why. `debate-role` refuses a design role without it and adds it to every design role's prompt.
 
 Run `STUDIO_LIVE_DEBATE=1 python -m pytest studio/tests/test_debate.py -k test_live_debate` from the Studio source checkout to exercise both directions using the signed-in CLIs in temporary projects.
 
