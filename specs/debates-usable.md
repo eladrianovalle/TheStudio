@@ -332,7 +332,8 @@ No migration. A run in flight on update day is gated like any other; finalizing 
 3. **Offer debates narrowly**: only for "should we build this" and "what makes this fun".
 4. **Evidence is four past design questions, each run on both sides of the build**, with live runs as
    extra evidence; public files never name the repositories they came from. The original runs left no
-   role transcripts, so a fresh baseline arm stands in for them (owner, 2026-12-05).
+   role transcripts, so a fresh baseline arm stands in for them (owner, 2026-12-05). A scripted
+   owner stand-in answers both arms' questions, so the replays run unattended (owner, 2026-12-09).
 5. **The replay passes iff** median tokens and median distinct questions both fall and a reviewer can
    act on all four conclusions; a justified "none" counts.
 6. **Lite shrinks scopes, not roles.** A lite studio run keeps its role pack.
@@ -404,19 +405,27 @@ Partly prompt-shaped: routing, triggers and creative quality have no test that f
   justified 'none' counts.
 - **Baseline.** Each question re-run on this build's branch as it stands after unit 1, which adds the
   token ledger and changes no debate behavior. The original runs cannot serve: Claude Code kept no role
-  transcripts that old, so their token use is unrecoverable. For each arm, a reader examines its
-  `summary.md` and records the hand-off it supports as `spec`, `note`, `none` or `unknown`.
+  transcripts that old, so their token use is unrecoverable. For each arm, an independent Claude
+  reviewer, told neither which arm it reads nor what the build changes, examines its `summary.md` and
+  records the hand-off it supports as `spec`, `note`, `none` or `unknown`.
 - **Frozen inputs.** After unit 1 is built and before unit 2 starts, the owner freezes Q1–Q4 in
   `.private/debates-usable-replay/` (gitignored): the anonymized prompt, the game evidence the
   original had (each arm's `grounding.md`), the owner answers the original gave to blocking
-  questions, the baseline and treatment Studio revisions, models and effort settings. A question
-  either arm asks is answered live by the owner, the same way in both arms when the original already
-  answered it. The baseline arms run before unit 2 starts, and they demonstrate one complete
-  measurement on each provider route.
+  questions, the baseline and treatment Studio revisions, models and effort settings. Each arm runs
+  headless: a fresh Claude Code orchestrator per question, in a copy of the game's repository as it
+  stood just before the original run (no remote, no later history) with that arm's Studio installed,
+  reaching the owner only through a scripted stand-in kept in the pack. A run whose transcript shows a
+  read outside that copy is inconclusive. The stand-in
+  gives the original's answer where an owner row there settles the question (rows the original only
+  assumed do not count), gives a saved answer where an earlier ask in either arm settled it, looks a
+  fact about the game up read-only in that copy, and otherwise answers once as the owner
+  would from the prompt and those answers. It saves every answer it did not copy. Both arms
+  therefore get the same answer to the same question. The baseline arms run before unit 2 starts, and
+  they demonstrate one complete measurement on each provider route.
 - **Measures.** Tokens: input (cached included, counted once) plus output, per provider attempt,
   orchestrator session excluded. In each arm, the sum over every `ended` entry in that run's
   `.roles/attempts.jsonl`, failed and concurrent attempts included. Distinct questions: distinct
-  question texts actually presented to the owner, counted from the orchestrator exchange in each arm.
+  question texts the stand-in received in each arm, counted from its log.
 - **Inconclusive.** A `started` entry with no matching `ended`, a `null` usage, or an unrecoverable
   question count in either arm makes that pair, and the replay, inconclusive. No question is replaced
   after results are seen.
