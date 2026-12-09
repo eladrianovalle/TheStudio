@@ -103,6 +103,6 @@ You can adjust the default config or create project-specific ones. The key lever
 
 ## See Also
 
-- [CLAUDE_CODE_USAGE.md](./CLAUDE_CODE_USAGE.md): slash commands and agent workflow
-- [ARCHITECTURE.md](./ARCHITECTURE.md): system design
-- [README.md](../../README.md): project overview
+- [CLAUDE_CODE_USAGE.md](https://github.com/eladrianovalle/TheStudio/blob/main/studio/docs/CLAUDE_CODE_USAGE.md): slash commands and agent workflow
+- [ARCHITECTURE.md](https://github.com/eladrianovalle/TheStudio/blob/main/studio/docs/ARCHITECTURE.md): system design
+- [README.md](https://github.com/eladrianovalle/TheStudio/blob/main/README.md): project overview
