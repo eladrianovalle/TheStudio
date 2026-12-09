@@ -177,13 +177,19 @@ and each earlier `cd <dir>` in the same command text adds its destination withou
 directories before it, because a `cd` inside a subshell, a pipeline or a background job does not carry
 over. `worktree-artifacts` refuses when the removal from any of them would lose artifacts, and refuses
 a removal outright after more than 32 such directories, since it can't tell which worktree is meant.
+From each directory the `-C` options reach, the guard takes the repository and work tree the way git
+does: `--git-dir` and `--work-tree`, spaced or with `=`, and `GIT_DIR` and `GIT_WORK_TREE` among the
+leading `VAR=value` words, are read relative to that directory wherever they stand, and the last one
+given wins, an option over a variable. The loop record is that repository's. A switch also checks out
+into a work tree, which is the `--work-tree`, or the directory itself when only `--git-dir` is given,
+so `forge-branch-lock` refuses when that tree has a live record too.
 For `gh`: the last `cd`, else `cwd`.
 
 **Rules.**
 
 | Rule | On | Matches | When | Decision |
 |---|---|---|---|---|
-| `forge-branch-lock` | everywhere | `git switch`; `git checkout` when git itself would switch | the tree has a live record | deny |
+| `forge-branch-lock` | everywhere | `git switch`; `git checkout` when git itself would switch | the tree, or the work tree it checks out into, has a live record | deny |
 | `forge-commit-branch` | everywhere | `git commit` | the tree has a live record and is on a different branch | deny |
 | `forge-check-before-push` | everywhere | `git push`, `gh pr create` | the tree has a record, and is on the record's branch or the command names it | live: deny, without the check command. Expired and never checked: deny. Checked with problems, or unreadable: ask |
 | `worktree-artifacts` | everywhere | `git worktree remove <path>`, forced or not | a file git does not track under `<path>/.studio/output/`, `<path>/studio/output/` or `<path>/reviewer-concerns/` has no file with the same contents at the same relative path in the main checkout | deny |
@@ -241,6 +247,9 @@ boundary.
 - Commands reached through a wrapper: `bash -c "git push"`, `xargs git`, an alias, a script.
 - Other ways to move a branch or merge: `git reset --hard <branch>`, `git rebase`, `gh api`, the web UI.
 - A guarded command on a line that cannot be tokenized, past that line's first quote character.
+- A repository or work tree the shell has to work out: a `-C`, `--git-dir`, `--work-tree`, `GIT_DIR`
+  or `GIT_WORK_TREE` value holding `$` or a backtick is read as written and names no repository, and
+  a `GIT_DIR` or `GIT_WORK_TREE` exported by an earlier command is not seen.
 - A push of the loop's branch from a different tree, or after the worktree and its record are gone.
 - `rm -rf` on a worktree.
 - A run artifact whose path also exists in the main checkout with different content. The rule

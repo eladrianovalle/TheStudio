@@ -34,6 +34,8 @@ GIT_OPTIONS_TAKING_A_VALUE = {
     "--super-prefix",
     "--config-env",
 }
+GIT_PATH_OPTIONS = ("--git-dir", "--work-tree")
+GIT_PATH_VARIABLES = {"GIT_DIR": "--git-dir", "GIT_WORK_TREE": "--work-tree"}
 SWITCHING_CHECKOUT_OPTIONS = {"-b", "-B", "--detach", "--orphan"}
 RESTORING_CHECKOUT_OPTIONS = {"-p", "--patch", "--pathspec-from-file"}
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "-o", "--push-option"}
@@ -156,23 +158,41 @@ def shell_tokens(text: str) -> list[tuple[str, bool]]:
     return tokens
 
 
-def commands_in(tokens: list[tuple[str, bool]]) -> list[list[str]]:
-    commands: list[list[str]] = [[]]
+class ShellCommand(NamedTuple):
+    assignments: list[str]
+    words: list[str]
+
+
+def commands_in(tokens: list[tuple[str, bool]]) -> list[ShellCommand]:
+    commands = [ShellCommand([], [])]
     skip_redirect_target = False
     for token, is_operator in tokens:
         if is_operator:
             if any(character in REDIRECT_CHARACTERS for character in token):
                 skip_redirect_target = True
             elif any(character in SEPARATOR_CHARACTERS for character in token):
-                commands.append([])
+                commands.append(ShellCommand([], []))
             continue
         if skip_redirect_target:
             skip_redirect_target = False
             continue
-        if not commands[-1] and (ASSIGNMENT.match(token) or token in COMMAND_PREFIX_WORDS):
+        command = commands[-1]
+        if not command.words and ASSIGNMENT.match(token):
+            command.assignments.append(token)
             continue
-        commands[-1].append(token)
-    return [words for words in commands if words]
+        if not command.words and token in COMMAND_PREFIX_WORDS:
+            continue
+        command.words.append(token)
+    return [command for command in commands if command.words]
+
+
+def git_options_from_variables(assignments: list[str]) -> list[str]:
+    options = []
+    for assignment in assignments:
+        name, _, value = assignment.partition("=")
+        if name in GIT_PATH_VARIABLES:
+            options.append(f"{GIT_PATH_VARIABLES[name]}={value}")
+    return options
 
 
 def joined_directory(base: str, relative: str) -> str:
@@ -194,7 +214,8 @@ def guarded_commands(text: str, cwd: str) -> list[FoundCommand]:
     found = []
     directories = [cwd]
     last_directory = cwd
-    for words in commands_in(tokens):
+    for command in commands_in(tokens):
+        words = command.words
         if words[0] == "cd":
             destinations = [word for word in words[1:] if not word.startswith("-")]
             if destinations:
@@ -209,7 +230,8 @@ def guarded_commands(text: str, cwd: str) -> list[FoundCommand]:
             continue
         candidates = [last_directory] if straight_chain and last_directory is not None else directories
         if words[0] == "git":
-            found.append(FoundCommand("git", candidates, words[1:]))
+            arguments = [*git_options_from_variables(command.assignments), *words[1:]]
+            found.append(FoundCommand("git", candidates, arguments))
         if words[0] == "gh":
             verb_and_arguments = gh_pr_verb_and_arguments(words[1:])
             if verb_and_arguments is not None:
@@ -236,20 +258,42 @@ def gh_pr_verb_and_arguments(arguments: list[str]) -> list[str] | None:
     return [subcommands[1], *options_before_verb, *remaining]
 
 
-def without_git_options(directory: str, arguments: list[str]) -> tuple[str, list[str]]:
+class GitLocation(NamedTuple):
+    directory: str
+    git_directory: str | None = None
+    work_tree: str | None = None
+
+
+def without_git_options(directory: str, arguments: list[str]) -> tuple[GitLocation, list[str]]:
+    path_options = {}
     index = 0
     while index < len(arguments):
         word = arguments[index]
+        option, equals, attached_value = word.partition("=")
+        if equals and option in GIT_PATH_OPTIONS:
+            path_options[option] = attached_value
+            index += 1
+            continue
         if word in GIT_OPTIONS_TAKING_A_VALUE and index + 1 < len(arguments):
             if word == "-C":
                 directory = joined_directory(directory, arguments[index + 1])
+            if word in GIT_PATH_OPTIONS:
+                path_options[word] = arguments[index + 1]
             index += 2
             continue
         if word.startswith("-"):
             index += 1
             continue
-        return directory, arguments[index:]
-    return directory, []
+        break
+    git_directory = path_options.get("--git-dir")
+    work_tree = path_options.get("--work-tree")
+    if work_tree is not None:
+        work_tree = joined_directory(directory, work_tree)
+    if git_directory is not None:
+        git_directory = joined_directory(directory, git_directory)
+        if work_tree is None:
+            work_tree = directory
+    return GitLocation(directory, git_directory, work_tree), arguments[index:]
 
 
 def removal_target(removal_arguments: list[str]) -> str | None:
@@ -264,25 +308,32 @@ def removal_target(removal_arguments: list[str]) -> str | None:
     return None
 
 
-def registered_worktrees(directory: str) -> list[str]:
+def registered_worktrees(location: GitLocation) -> list[str]:
     try:
-        listing = git_output(directory, "worktree", "list", "--porcelain", "-z")
+        listing = git_output(location, "worktree", "list", "--porcelain", "-z")
     except subprocess.CalledProcessError:
         return []
     return [field.removeprefix("worktree ") for field in listing.split("\0") if field.startswith("worktree ")]
 
 
-def git_output(directory: str, *arguments: str) -> str:
-    output = subprocess.check_output(["git", "-C", directory, *arguments], stderr=subprocess.PIPE)
+def git_command(location: GitLocation, *arguments: str) -> list[str]:
+    command = ["git", "-C", location.directory]
+    if location.git_directory is not None:
+        command.append("--git-dir=" + location.git_directory)
+    return [*command, *arguments]
+
+
+def git_output(location: GitLocation, *arguments: str) -> str:
+    output = subprocess.check_output(git_command(location, *arguments), stderr=subprocess.PIPE)
     return os.fsdecode(output)
 
 
-def registered_worktree(directory: str, argument: str) -> str:
-    paths = registered_worktrees(directory)
+def registered_worktree(location: GitLocation, argument: str) -> str:
+    paths = registered_worktrees(location)
     matches = [path for path in paths if path == argument or path.endswith("/" + argument)]
     if len(matches) == 1:
         return matches[0]
-    return joined_directory(directory, argument)
+    return joined_directory(location.directory, argument)
 
 
 def kept_beside(main_copy: Path, worktree: Path) -> Path:
@@ -310,18 +361,19 @@ def copy_command(worktree: Path, main_checkout: Path, missing: list[str], differ
 
 
 def worktree_artifacts_message(worktree_path: str) -> str | None:
+    location = GitLocation(worktree_path)
     try:
-        top_level = git_output(worktree_path, "rev-parse", "--show-toplevel")
+        top_level = git_output(location, "rev-parse", "--show-toplevel")
     except subprocess.CalledProcessError:
         return None
     worktree = Path(worktree_path).resolve()
     if Path(top_level.removesuffix("\n")).resolve() != worktree:
         return None
-    listing = git_output(worktree_path, "ls-files", "--others", "-z", "--", *ARTIFACT_DIRECTORIES)
+    listing = git_output(location, "ls-files", "--others", "-z", "--", *ARTIFACT_DIRECTORIES)
     untracked = [path for path in listing.split("\0") if path]
     if not untracked:
         return None
-    worktrees = git_output(worktree_path, "worktree", "list", "--porcelain", "-z")
+    worktrees = git_output(location, "worktree", "list", "--porcelain", "-z")
     first = worktrees.split("\0", 1)[0]
     if not first.startswith("worktree "):
         raise ValueError("git returned no main checkout")
@@ -390,9 +442,9 @@ def checked_record_fields(path: Path) -> dict:
     return record
 
 
-def loop_record(directory: str) -> LoopRecord | None:
+def loop_record(location: GitLocation) -> LoopRecord | None:
     try:
-        git_directory = git_output(directory, "rev-parse", "--absolute-git-dir")
+        git_directory = git_output(location, "rev-parse", "--absolute-git-dir")
     except subprocess.CalledProcessError:
         return None
     path = Path(git_directory.removesuffix("\n")) / LOOP_RECORD_NAME
@@ -412,50 +464,50 @@ def is_live(fields: dict) -> bool:
     return fields["checked_at"] is None and datetime.now(timezone.utc) < lock_lifts_at(fields)
 
 
-def live_record_fields(directory: str) -> dict | None:
-    record = loop_record(directory)
+def live_record_fields(location: GitLocation) -> dict | None:
+    record = loop_record(location)
     if record is None or record.fields is None or not is_live(record.fields):
         return None
     return record.fields
 
 
-def current_branch(directory: str) -> str:
+def current_branch(location: GitLocation) -> str:
     try:
-        return git_output(directory, "branch", "--show-current").strip()
+        return git_output(location, "branch", "--show-current").strip()
     except subprocess.CalledProcessError:
         return ""
 
 
-def resolves_to_commit(directory: str, argument: str) -> bool:
+def resolves_to_commit(location: GitLocation, argument: str) -> bool:
     completed = subprocess.run(
-        ["git", "-C", directory, "rev-parse", "--verify", "--quiet", "--end-of-options", argument + "^{commit}"],
+        git_command(location, "rev-parse", "--verify", "--quiet", "--end-of-options", argument + "^{commit}"),
         capture_output=True,
     )
     return completed.returncode == 0
 
 
-def guesses_tracking_branch(directory: str, branch: str, arguments: list[str]) -> bool:
+def guesses_tracking_branch(location: GitLocation, branch: str, arguments: list[str]) -> bool:
     guess = next((word for word in reversed(arguments) if word in ("--guess", "--no-guess")), None)
-    if guess == "--no-guess" or os.path.lexists(os.path.join(directory, branch)):
+    if guess == "--no-guess" or os.path.lexists(os.path.join(location.directory, branch)):
         return False
     try:
         if guess is None and git_output(
-            directory, "config", "--type=bool", "--default", "true", "--get", "checkout.guess"
+            location, "config", "--type=bool", "--default", "true", "--get", "checkout.guess"
         ).strip() == "false":
             return False
         refs = git_output(
-            directory, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{branch}"
+            location, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{branch}"
         ).splitlines()
         refs = [ref for ref in refs if ref.endswith("/" + branch)]
         if len(refs) <= 1:
             return bool(refs)
-        remote = git_output(directory, "config", "--get", "checkout.defaultRemote").strip()
+        remote = git_output(location, "config", "--get", "checkout.defaultRemote").strip()
         return f"refs/remotes/{remote}/{branch}" in refs
     except subprocess.CalledProcessError:
         return False
 
 
-def switches_branch(directory: str, verb_and_arguments: list[str]) -> bool:
+def switches_branch(location: GitLocation, verb_and_arguments: list[str]) -> bool:
     if verb_and_arguments[0] == "switch":
         return True
     arguments = verb_and_arguments[1:]
@@ -483,8 +535,8 @@ def switches_branch(directory: str, verb_and_arguments: list[str]) -> bool:
     target = positional[0]
     return (
         target == "-"
-        or resolves_to_commit(directory, target)
-        or guesses_tracking_branch(directory, target, arguments)
+        or resolves_to_commit(location, target)
+        or guesses_tracking_branch(location, target, arguments)
     )
 
 
@@ -493,9 +545,11 @@ def check_command(tree: str) -> str:
     return shlex.join([sys.executable, str(impl_loop_script), "--check", "--work-dir", tree])
 
 
-def branch_lock_decision(directory: str, verb_and_arguments: list[str]) -> Decision | None:
-    fields = live_record_fields(directory)
-    if fields is None or not switches_branch(directory, verb_and_arguments):
+def branch_lock_decision(location: GitLocation, verb_and_arguments: list[str]) -> Decision | None:
+    fields = live_record_fields(location)
+    if fields is None and location.work_tree is not None:
+        fields = live_record_fields(GitLocation(location.work_tree))
+    if fields is None or not switches_branch(location, verb_and_arguments):
         return None
     return Decision(
         "deny",
@@ -507,11 +561,11 @@ def branch_lock_decision(directory: str, verb_and_arguments: list[str]) -> Decis
     )
 
 
-def commit_branch_decision(directory: str) -> Decision | None:
-    fields = live_record_fields(directory)
+def commit_branch_decision(location: GitLocation) -> Decision | None:
+    fields = live_record_fields(location)
     if fields is None:
         return None
-    branch_now = current_branch(directory)
+    branch_now = current_branch(location)
     if branch_now == fields["branch"]:
         return None
     return Decision(
@@ -581,7 +635,7 @@ def policy_path() -> Path:
 
 def common_git_directory(directory: str) -> Path | None:
     try:
-        output = git_output(directory, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        output = git_output(GitLocation(directory), "rev-parse", "--path-format=absolute", "--git-common-dir")
     except (subprocess.CalledProcessError, OSError):
         return None
     return Path(output.removesuffix("\n")).resolve()
@@ -704,14 +758,14 @@ def gh_decisions(directory: str, verb_and_arguments: list[str], permission_mode:
         decisions.append(pr_reference_decision(directory, verb_and_arguments[1:], permission_mode))
     if verb_and_arguments[0] == "create":
         branches = pr_branches(verb_and_arguments[1:])
-        decisions.append(check_before_push_decision(directory, branches, permission_mode))
+        decisions.append(check_before_push_decision(GitLocation(directory), branches, permission_mode))
     return decisions
 
 
 def check_before_push_decision(
-    directory: str, branches: set[str], permission_mode: str | None
+    location: GitLocation, branches: set[str], permission_mode: str | None
 ) -> Decision | None:
-    record = loop_record(directory)
+    record = loop_record(location)
     if record is None:
         return None
     if record.fields is None:
@@ -722,7 +776,7 @@ def check_before_push_decision(
             "was checked. Push anyway?",
         )
     fields = record.fields
-    if fields["branch"] not in branches and current_branch(directory) != fields["branch"]:
+    if fields["branch"] not in branches and current_branch(location) != fields["branch"]:
         return None
     if fields["checked_at"] is not None:
         problems = "; ".join(str(problem) for problem in fields["problems"])
@@ -748,7 +802,7 @@ def check_before_push_decision(
 
 
 def worktree_removal_decision(
-    directory: str, arguments: list[str], candidate_count: int
+    location: GitLocation, arguments: list[str], candidate_count: int
 ) -> Decision | None:
     if candidate_count > MAXIMUM_DIRECTORIES:
         return Decision("deny", UNFOLLOWABLE_REMOVAL)
@@ -756,9 +810,9 @@ def worktree_removal_decision(
     if target is None:
         return None
     if any(character in target for character in "$`"):
-        possible_paths = registered_worktrees(directory)
+        possible_paths = registered_worktrees(location)
     else:
-        possible_paths = [registered_worktree(directory, target)]
+        possible_paths = [registered_worktree(location, target)]
     for removal_path in possible_paths:
         message = worktree_artifacts_message(removal_path)
         if message is not None:
@@ -767,18 +821,18 @@ def worktree_removal_decision(
 
 
 def git_decision(found: FoundCommand, directory: str, permission_mode: str | None) -> Decision | None:
-    git_directory, verb_and_arguments = without_git_options(directory, found.arguments)
+    location, verb_and_arguments = without_git_options(directory, found.arguments)
     if not verb_and_arguments:
         return None
     verb = verb_and_arguments[0]
     if verb_and_arguments[:2] == ["worktree", "remove"]:
-        return worktree_removal_decision(git_directory, verb_and_arguments[2:], len(found.directories))
+        return worktree_removal_decision(location, verb_and_arguments[2:], len(found.directories))
     if verb == "commit":
-        return commit_branch_decision(git_directory)
+        return commit_branch_decision(location)
     if verb == "push":
-        return check_before_push_decision(git_directory, push_branches(verb_and_arguments[1:]), permission_mode)
+        return check_before_push_decision(location, push_branches(verb_and_arguments[1:]), permission_mode)
     if verb in ("switch", "checkout"):
-        return branch_lock_decision(git_directory, verb_and_arguments)
+        return branch_lock_decision(location, verb_and_arguments)
     return None
 
 
