@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 from uuid import uuid4
 
@@ -9,7 +10,7 @@ import pytest
 from conftest import _seed_studio_root, record_fixture_roles
 from test_finalize_verdict import prepare, run_cli, snapshot
 
-HELD_QUESTION = "> **DECISION [P1]:** Which platform ships first?\n> **Unblocks:** Scope\n\nVERDICT: APPROVED\n"
+HELD_QUESTION = "> **DECISION [{priority}]:** Which platform ships first?\n> **Unblocks:** Scope\n\nVERDICT: APPROVED\n"
 
 
 @pytest.fixture
@@ -66,9 +67,10 @@ def test_finalize_without_handoff_is_refused_for_any_status_and_writes_nothing(r
     [
         "# Summary\nDone\n",
         "# Summary\nDone\n\n## Hand-off\n\n   \n",
-        "# Summary\nDone\n\n## Hand-off\n\n## Appendix\nNotes.\n",
+        "# Summary\nDone\n\n## Hand-off\n\n  ## Appendix\nNotes.\n",
+        "# Summary\n\n```markdown\n## Hand-off\nExample only.\n```\n",
     ],
-    ids=["missing", "blank-at-end", "blank-before-next-heading"],
+    ids=["missing", "blank-at-end", "blank-before-next-heading", "fenced-example"],
 )
 @pytest.mark.parametrize(("status", "kind"), [("completed", "note"), ("stopped", "none"), ("completed", "spec")])
 def test_a_missing_or_blank_handoff_section_is_refused_and_writes_nothing(root, summary, status, kind):
@@ -84,14 +86,14 @@ def test_a_missing_or_blank_handoff_section_is_refused_and_writes_nothing(root, 
 
 
 def held_run(root: Path, hold: str) -> Path:
-    if hold == "question":
-        return debated_run(root, "tech", HELD_QUESTION)
+    if hold != "running":
+        return debated_run(root, "tech", HELD_QUESTION.format(priority=hold))
     run_dir = debated_run(root, "tech")
     mark_running(run_dir, "advocate_2.md")
     return run_dir
 
 
-@pytest.mark.parametrize("hold", ["question", "running"])
+@pytest.mark.parametrize("hold", ["P0", "P1", "running"])
 @pytest.mark.parametrize(
     "flags",
     [
@@ -114,7 +116,7 @@ def test_a_held_run_refuses_everything_but_stopping_with_no_handoff(root, hold, 
     assert snapshot(root, run_dir) == before
 
 
-@pytest.mark.parametrize("hold", ["question", "running"])
+@pytest.mark.parametrize("hold", ["P0", "P1", "running"])
 def test_a_held_run_can_stop_with_no_handoff(root, hold):
     run_dir = held_run(root, hold)
     (run_dir / "summary.md").write_text(summary_with_handoff("Stopped: the objective was too broad."))
@@ -145,7 +147,7 @@ def test_a_stopped_run_records_the_iterations_its_artifacts_show(root, advocate_
         (run_dir / f"advocate_{number}.md").write_text(f"# Advocate {number}\nProposal")
     (run_dir / "summary.md").write_text(summary_with_handoff("Stopped mid-run."))
 
-    result = finalize(root, run_dir, "--status", "stopped", "--handoff", "none")
+    result = finalize(root, run_dir, "--status", "stopped", "--handoff", "none", "--iterations-run", "99")
 
     assert result.returncode == 0, result.stderr
     assert recorded(run_dir)["iterations_run"] == advocate_count
@@ -155,7 +157,7 @@ def test_a_stopped_studio_run_records_its_highest_iteration(root):
     run_dir = prepare(root, "studio", "--role-pack", "studio_core", "--no-scopes")
     (run_dir / "advocate--marketing--01.md").write_text("# Advocate\nPlan")
     (run_dir / "contrarian--marketing--01.md").write_text("VERDICT: REJECTED\n")
-    (run_dir / "advocate--marketing--02.md").write_text("# Advocate\nRevised plan")
+    (run_dir / "contrarian--marketing--02.md").write_text("VERDICT: REJECTED\n")
     (run_dir / "summary.md").write_text(summary_with_handoff("Stopped after the revision."))
 
     result = finalize(root, run_dir, "--status", "stopped", "--handoff", "none")
@@ -179,19 +181,6 @@ def test_a_design_run_handed_to_spec_prints_one_spec_invocation_and_the_summary_
     assert recorded(run_dir)["handoff"] == {"kind": "spec", "text": section}
 
 
-def test_a_spec_run_handed_off_as_a_note_prints_it_once_and_no_spec_invocation(root):
-    run_dir = debated_run(root, "tech")
-    pull_request = "https://github.com/example/game/pull/42"
-    (run_dir / "summary.md").write_text(summary_with_handoff(f"{pull_request}\nReview this draft PR."))
-
-    result = finalize(root, run_dir, "--status", "completed", "--handoff", "note")
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.count(pull_request) == 1
-    assert result.stdout.count("Review this draft PR.") == 1
-    assert "/spec" not in result.stdout
-
-
 @pytest.mark.parametrize("phase", ["tech", "studio"])
 def test_the_generated_instructions_ask_for_a_handoff_section_and_flag(root, phase):
     run_dir = prepare(root, phase)
@@ -199,8 +188,8 @@ def test_the_generated_instructions_ask_for_a_handoff_section_and_flag(root, pha
     summary_step = instructions.split("## Summary & Packaging", 1)[1]
 
     assert "## Hand-off" in summary_step
-    assert "finalize --phase" in summary_step
-    assert "--handoff" in summary_step
+    command = shlex.split(summary_step.split("```", 2)[1].strip())
+    assert command[2:] == ["finalize", "--phase", phase, "--run-id", run_dir.name, "--status", "completed", "--handoff", "note"]
     assert "--status stopped --handoff none" in summary_step
 
 

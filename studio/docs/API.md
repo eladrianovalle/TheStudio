@@ -95,9 +95,9 @@ Inside each run directory:
 | `--phase {market,design,tech,studio}` | ❌ | derived from `--run-id` | Phase associated with the run. Redundant with `--run-id`, which already encodes it, so it's optional. |
 | `--run-id run_<phase>_<timestamp>` | ✅ | - | Identifier printed by `prepare`. |
 | `--status STATUS` | ❌ | `COMPLETED` | Free-form label (“completed”, “abandoned”, etc.). `stopped` is special: it marks a run that ended early, and `finalize` then requires only `summary.md` and records the iterations its role files show (0 with none). |
-| `--handoff {spec,note,none}` | ✅ | - | The run's next step, for every status. Its text is the non-blank `## Hand-off` section of `summary.md`; a missing or blank section is refused. `spec` prints `Next: /spec "<first line of the section>"` and the summary's absolute path; `note` prints the section, for the person who acts next (Studio posts nothing); `none` means the run ends here and the section says why. While `held-decisions` would refuse (an unanswered P0/P1 or a running role), only `--status stopped --handoff none` is accepted. |
+| `--handoff {spec,note,none}` | ✅ | - | The run's next step for every status. A non-blank `## Hand-off` section in `summary.md` supplies the text. `spec` prints `Next: /spec "<first line of the section>"` and the summary's absolute path. `note` prints the section for the person who acts next. `none` means the run ends here and the section says why. While `held-decisions` would refuse for an unanswered P0/P1 or a running role, only `--status stopped --handoff none` is accepted. |
 | `--verdict VERDICT` | ❌ | the debate's | Omit it on a completed run: `finalize` records the verdict the last contrarian file ends with (`integrator.md` for `studio`) and refuses a different one. Used as given when the run is `stopped` or its debate has no verdict line. |
-| `--iterations-run N` | ❌ | auto-count | Override if the assistant ran extra loops or skipped iterations. |
+| `--iterations-run N` | ❌ | auto-count | Override the iteration count for statuses other than `stopped`. |
 | `--summary PATH` | ❌ | auto-detected | Provide a custom summary path if you store it elsewhere. |
 | `--artifact-root` | ❌ | None | Override where artifacts are written. Defaults to cwd (external repo) or Studio root. |
 

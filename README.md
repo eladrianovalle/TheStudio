@@ -185,7 +185,7 @@ python studio/run_phase.py prepare --phase studio --text "..." \
 
 # Finalize a completed run
 python studio/run_phase.py finalize --phase <phase> --run-id <run_id> \
-  --status completed --handoff <spec|note|none>
+  --status completed --handoff note
 
 # Validate document quality and code
 python studio/run_phase.py validate --phase <phase> --run-id <run_id>

@@ -126,7 +126,7 @@ class TestCLIFinalize:
 
     def test_a_run_stopped_at_its_pre_flight_finalizes_on_its_summary_alone(self, cli_studio_root):
         run_dir = self._prepare_tech_run(cli_studio_root)
-        (run_dir / "summary.md").write_text("# Summary\nStopped: the baseline never failed.\n\n## Hand-off\nReview the plan.\n")
+        (run_dir / "summary.md").write_text("# Summary\n\n## Hand-off\nStopped because the baseline never failed.\n")
 
         fin = _run_cli(
             "finalize", "--run-id", run_dir.name, "--status", "stopped", "--verdict", "N/A", "--handoff", "none",

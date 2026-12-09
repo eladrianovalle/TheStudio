@@ -5,6 +5,7 @@ import argparse
 import dataclasses
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -528,18 +529,32 @@ def _iterations_shown(phase: str, run_dir: Path) -> int:
 
 
 def _handoff_section(summary_path: Path) -> str:
-    lines = summary_path.read_text(encoding="utf-8").splitlines()
     section: List[str] = []
-    inside = False
-    for line in lines:
-        if line.strip().lower() == HANDOFF_HEADING.lower():
-            inside = True
+    in_handoff = False
+    fence = ""
+    for line in summary_path.read_text(encoding="utf-8").splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            delimiter, rest = marker.groups()
+            if not fence:
+                fence = delimiter
+            elif delimiter.startswith(fence) and not rest.strip():
+                fence = ""
+        elif not fence and re.match(r"^ {0,3}#{1,2}(?:[ \t]|$)", line):
+            if in_handoff:
+                break
+            heading = re.sub(r"[ \t]+#+$", "", line.strip())
+            in_handoff = " ".join(heading.split()).lower() == HANDOFF_HEADING.lower()
             continue
-        if inside and (line.startswith("# ") or line.startswith("## ")):
-            break
-        if inside:
+        if in_handoff:
             section.append(line)
-    return "\n".join(section).strip()
+    text = "\n".join(section).strip()
+    if not text:
+        raise ValueError(
+            f"{summary_path} has no {HANDOFF_HEADING} section, or it is blank. Nothing was written.\n"
+            f"  Fix: add {HANDOFF_HEADING} with the next step (for --handoff none, the reason the run ends here)."
+        )
+    return text
 
 
 def _ensure_summary_path(meta: Dict, run_dir: Path) -> Path:
@@ -553,14 +568,11 @@ def _ensure_summary_path(meta: Dict, run_dir: Path) -> Path:
 
 def _validate_artifacts(
     phase: str, run_dir: Path, summary_path: Path, meta: Dict | None = None
-) -> Tuple[int, List[str], List[str], List[str]]:
+) -> Tuple[int, List[str], List[str], str]:
     errors: List[str] = []
     completed_roles: List[str] = []
     missing_roles: List[str] = []
-    stopped_before_debate = (meta or {}).get("status") == STOPPED_STATUS
-
-    if stopped_before_debate:
-        advocate_files: List[Path] = []
+    if (meta or {}).get("status") == STOPPED_STATUS:
         iterations_value = _iterations_shown(phase, run_dir)
     elif phase == "studio":
         studio_meta = (meta or {}).get("studio_roles") or {}
@@ -613,9 +625,7 @@ def _validate_artifacts(
             "Finalize aborted due to missing artifacts:\n- " + "\n- ".join(errors)
         )
 
-    advocate_names = []
-    if phase != "studio":
-        advocate_names = [file.name for file in advocate_files]  # type: ignore[name-defined]
+    handoff_text = _handoff_section(summary_path)
 
     quality_warnings: List[str] = []
     quality_errors: List[str] = []
@@ -689,7 +699,7 @@ def _validate_artifacts(
             stats["avg_words"] = round(stats["total_words"] / max(stats["files"], 1))
         meta["scope_stats"] = scope_stats
 
-    return iterations_value, advocate_names, completed_roles, missing_roles
+    return iterations_value, completed_roles, missing_roles, handoff_text
 
 
 def _append_run_log(meta: Dict) -> None:
@@ -1070,7 +1080,7 @@ def build_instruction_doc(
     finalize_snippet = textwrap.dedent(
         f"""
         ```
-        python "{get_studio_root()}/run_phase.py" finalize --phase {phase} --run-id {meta['run_id']} --status completed --handoff <spec|note|none>
+        python "{get_studio_root()}/run_phase.py" finalize --phase {phase} --run-id {meta['run_id']} --status completed --handoff note
         ```
         """
     ).strip()
@@ -1081,7 +1091,7 @@ def build_instruction_doc(
         "",
         "- Summarize the entire run (inputs, iterations, verdict, key recommendations, next actions) in `summary.md`.",
         "- End `summary.md` with a `## Hand-off` section stating the run's next step: for `spec`, its first line is the `/spec` objective; for `note`, the note for the person who acts next; for `none`, the reason the run ends here.",
-        "- When finished, finalize the index entry with the matching `--handoff`. While a question is held or a role is running, only `--status stopped --handoff none` is accepted:",
+        "- Finalize with the matching `--handoff`. The example uses `note`. While a question is held or a role is running, use `--status stopped --handoff none` to close the run.",
         finalize_snippet,
         "- `finalize` will update `output/index.md` so other projects can discover this run.",
     ]
@@ -1481,11 +1491,12 @@ def finalize_run(args: argparse.Namespace) -> None:
 
     meta = load_json(meta_path)
     meta["status"] = args.status.upper()
+    stopped = meta["status"] == STOPPED_STATUS
     records = run_dir / ".roles"
     records.mkdir(exist_ok=True)
     with _exclusive_lock(records / "launch.lock"):
         refusal = launch_refusal(run_dir, None)
-        held_run_may_stop = meta["status"] == STOPPED_STATUS and handoff_kind == "none"
+        held_run_may_stop = stopped and handoff_kind == "none"
         if refusal is not None and not held_run_may_stop:
             raise ValueError(
                 refusal_message(refusal, run_dir)
@@ -1499,25 +1510,20 @@ def finalize_run(args: argparse.Namespace) -> None:
 
         (
             iterations_count,
-            advocate_files,
             completed_roles,
             missing_roles,
+            handoff_text,
         ) = _validate_artifacts(phase, run_dir, summary_path, meta)
 
-        handoff_text = _handoff_section(summary_path)
-        if not handoff_text:
-            raise ValueError(
-                f"{summary_path} has no {HANDOFF_HEADING} section, or it is blank. Nothing was written.\n"
-                f"  Fix: add {HANDOFF_HEADING} with the next step (for --handoff none, the reason the run ends here)."
-            )
-
-        if meta.get("advocate_runtime") and meta["status"] != STOPPED_STATUS:
+        if meta.get("advocate_runtime") and not stopped:
             verify_roles(run_dir, meta)
 
         meta["handoff"] = {"kind": handoff_kind, "text": handoff_text}
         if final_verdict:
             meta["verdict"] = final_verdict
-        meta["iterations_run"] = args.iterations_run if args.iterations_run is not None else iterations_count
+        if not stopped and args.iterations_run is not None:
+            iterations_count = args.iterations_run
+        meta["iterations_run"] = iterations_count
         if phase == "studio":
             studio_meta = meta.setdefault("studio_roles", {})
             studio_meta["completed"] = completed_roles
@@ -1594,9 +1600,9 @@ def finalize_run(args: argparse.Namespace) -> None:
 
 def _print_handoff(handoff: Dict, summary_path: Path) -> None:
     if handoff["kind"] == "spec":
-        first_line = next(line.strip() for line in handoff["text"].splitlines() if line.strip())
-        escaped = first_line.replace('"', '\\"')
-        print(f'\nNext: /spec "{escaped}"')
+        first_line = handoff["text"].split("\n", 1)[0].rstrip()
+        objective = json.dumps(first_line, ensure_ascii=False)
+        print(f"\nNext: /spec {objective}")
         print(f"   Full hand-off: {summary_path.resolve()}")
     elif handoff["kind"] == "note":
         print("\nHand-off note:")
@@ -1822,7 +1828,7 @@ def build_parser() -> argparse.ArgumentParser:
     finalize_parser.add_argument(
         "--iterations-run",
         type=int,
-        help="Number of iterations executed.",
+        help="Override the iteration count. Stopped runs always count their role artifacts.",
     )
     _add_artifact_root_arg(finalize_parser)
 

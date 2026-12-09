@@ -173,9 +173,16 @@ def test_installed_spec_debate_rejection_revision_and_finalize(project, author, 
     calls = [json.loads(line) for line in (project / "calls.jsonl").read_text().splitlines()]
     assert [name for name, _ in calls] == [author, reviewer, author, reviewer]
     assert (directory / "advocate_2.md").read_text() in calls[-1][1]
-    (directory / "summary.md").write_text("Revised proposal accepted.\n\n## Hand-off\nReview the plan.\n")
-    cli("finalize", "--run-id", directory.name, "--handoff", "note", "--verdict", "APPROVED")
-    assert json.loads((directory / "run.json").read_text())["iterations_run"] == 2
+    pull_request = "https://github.com/example/game/pull/42"
+    handoff = f"{pull_request}\nReview this draft PR."
+    (directory / "summary.md").write_text(f"Revised proposal accepted.\n\n## Hand-off\n{handoff}\n")
+    result = cli("finalize", "--run-id", directory.name, "--handoff", "note", "--verdict", "APPROVED")
+    meta = json.loads((directory / "run.json").read_text())
+    assert meta["iterations_run"] == 2
+    assert meta["handoff"] == {"kind": "note", "text": handoff}
+    assert result.stdout.count(pull_request) == 1
+    assert result.stdout.count("Review this draft PR.") == 1
+    assert "/spec" not in result.stdout
 
 
 def test_limited_reviewer_can_resume_and_a_changed_artifact_cannot_finalize(project, monkeypatch):
