@@ -1,34 +1,37 @@
 ---
-description: "Use for a question that cuts across the whole studio rather than one specialty: runs a multi-role advocate/contrarian debate through three scoped tiers, alignment then depth then polish, and ends with an integrator duel. Triggers include 'get the whole team on this' and 'debate this across roles'. Heavier than /run-phase, so reach for that one when a single discipline owns the question."
-argument-hint: '--text "<idea>" [--roles +role -role] [--role-pack <name>] [--max-iterations N] [--no-scopes] [--runtime <claude|codex>]'
+description: "Use to decide whether something is worth building, or what would make it fun, when the question cuts across the whole studio rather than one specialty: runs a multi-role advocate/contrarian debate, by default one alignment round across every role followed by an integrator duel. Triggers include 'should we build this' and 'what makes this fun'. Heavier than /run-phase, so reach for that one when a single discipline owns the question."
+argument-hint: '--text "<idea>" [--depth <lite|full>] [--roles +role -role] [--role-pack <name>] [--max-iterations N] [--no-scopes] [--runtime <claude|codex>]'
 ---
 
 # Studio Phase Run (Multi-Role)
 
-Execute a multi-role advocate/contrarian debate across disciplines using a three-tier scoped debate: alignment → depth → polish.
+Execute a multi-role advocate/contrarian debate across disciplines. By default it runs lite: the alignment scope across every role, then the integrator duel over the alignment files. `--depth full` runs the three-tier scoped debate: alignment → depth → polish.
 
 ## Arguments
 
 - `$ARGUMENTS`: Required. Format: `--text "your idea or objective"`
+- Optional: `--depth <lite|full>`. This command runs `lite` unless you pass it or `--no-scopes`.
 - Optional: `--role-pack <name>` (default: studio_core), `--roles +role -role`, `--max-iterations N` (default 6 across all scopes)
 - Optional: `--runtime <claude|codex>`: the provider that writes the proposals. It defaults to the tool you are running in. The contrarian always runs on the other provider.
 - Optional: `--no-scopes` to use flat mode (all roles at full depth, no tiers)
 
 ## Instructions
 
-Read the prepared run's `instructions.md`. Dispatch every advocate, contrarian, polish reviewer and both integrator roles through its `debate-role` command. Supply the full assembled prompt on stdin and the indicated artifact filename to `--output`. Studio writes the Markdown from the provider response. Keep each pair sequential, including when multiple roles run in parallel.
+Read the prepared run's `instructions.md`. Dispatch every advocate, contrarian, polish reviewer and both integrator roles through its `debate-role` command. Supply the full assembled prompt on stdin and the indicated artifact filename to `--output`. Studio writes the Markdown from the provider response. When a scope's debate mode is all roles, launch that round's advocates together, then its contrarians together once every advocate has published and its questions are answered. Otherwise launch one role at a time, each advocate before its contrarian.
 
 ### Step 1: Prepare
 
 **Studio path:** Use `.studio/source/run_phase.py` for all commands below. If that file does not exist but `studio/run_phase.py` does, use `studio/run_phase.py` instead (you are in the Studio source repo).
 
 ```bash
-python ".studio/source/run_phase.py" prepare --phase studio $ARGUMENTS
+python ".studio/source/run_phase.py" prepare --phase studio $ARGUMENTS --depth lite
 ```
+
+Leave out `--depth lite` when `$ARGUMENTS` already carries `--depth` or `--no-scopes`.
 
 If running from a repo that is NOT the Studio repo itself, artifacts will automatically land in the current repo under `.studio/output/`.
 
-Note the run_id and run directory path from the output.
+Note the run_id, the run directory path and the `Depth:` line from the output.
 
 ### Step 2: Read Instructions and Role Menu
 
@@ -37,17 +40,30 @@ Read the generated `instructions.md` file. **It is the authority on run procedur
 - The **Scope-Based Iteration Plan** (if scopes are enabled)
 - File naming convention
 
-For deliverable runs, the first advocates open their files with the open questions.
+For deliverable runs, the first advocates open their files with the open questions; there is no separate pre-flight pass.
 
 ### Decision Point Handling (applies to ALL scopes)
 
-If `debate-role` or `finalize` refuses, use the recovery steps in `instructions.md` to clear running roles and unanswered P0s and P1s. P2 answers are optional. Question-mode runs bypass the gate.
+`debate-role`, `held-decisions` and `finalize` refuse while a role is still running or a P0 or P1 lacks the owner's answer. The refusal ends with JSON naming `running`, `held`, `optional` and `too_broad`. Question-mode runs bypass the gate. Handle a refusal in this order:
+
+1. **Running roles.** Wait for each role in `running` to publish its file, or relaunch an interrupted one with its same `debate-role` command. Then retry.
+2. **Too broad.** When `too_broad` is true, first ask the owner one question: is the objective too broad? If they say answer them all, go to step 3. If they say narrow it, write the reason under `## Hand-off` at the end of `{run_dir}/summary.md`, run `finalize --phase studio --run-id {run_id} --status stopped --handoff none`, and start the narrower objective as a new run.
+3. **Held questions.** Ask the owner every `held` question in one message, with the `optional` P2s listed as optional. Fill in each entry's `answer` with the owner's own words, keep `answered_by` as `user`, add any P2 they answered, and save the list to `{run_dir}/answers.json`. Record it and retry:
+
+   ```bash
+   python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json
+   ```
+
+Only the owner's answer releases a P0 or P1. Never record an assumption, or an answer the owner did not give, as theirs.
 
 Use `inject-context` to include scope guidance and settled decisions in each scoped role prompt. For deliverable roles without injected context, include the Decision Point Protocol from `instructions.md` and ask them to read `{run_dir}/decisions.md` for settled constraints if it exists.
 
 ### Step 3: Execute Scoped Debate
 
-If `instructions.md` contains a **Scope-Based Iteration Plan**, follow the three-tier flow below. If `--no-scopes` was used, skip to the **Flat Mode** section at the bottom.
+If `--no-scopes` was used, skip to the **Flat Mode** section at the bottom. Otherwise `instructions.md` contains a **Scope-Based Iteration Plan**:
+
+- **Lite (the default):** run Scope 1 only, then go straight to the Integrator Duel in Step 4 with the S1 files as its input. There is no `S2-brief.md` and no polish file.
+- **Full:** run all three scopes below, then the Integrator Duel.
 
 ---
 
@@ -83,13 +99,13 @@ python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope 
 1. Recompute clarity: `python ".studio/source/run_phase.py" recompute-clarity --phase studio --run-id {run_id}`
 
 **Read all contrarian verdicts.**
-- If all APPROVED → proceed to Scope 2 with alignment context
-- If any REJECTED → note the rejection reasons. Proceed to Scope 2 anyway (the depth pass will address them), but include rejection context in each rejected role's depth prompt
 - If `max_iterations` for alignment scope allows iteration 2, loop rejected roles only (still with 500-word cap)
+- **Lite run:** once the alignment round closes (all approved, or its iterations spent), go to Step 4. Carry every rejection into the integrator pair through the S1 files.
+- **Full run:** if all APPROVED → proceed to Scope 2 with alignment context. If any REJECTED → note the rejection reasons and proceed to Scope 2 anyway (the depth pass will address them), but include rejection context in each rejected role's depth prompt
 
 ---
 
-#### Scope 2: DEPTH (per-role, sequential, with briefs and scoped reads)
+#### Scope 2: DEPTH (full runs only; per-role, sequential, with briefs and scoped reads)
 
 **Goal:** Detailed analysis per discipline. "How exactly should we do this?"
 
@@ -161,7 +177,7 @@ python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope 
 
 ---
 
-#### Scope 3: POLISH (single consolidated agent)
+#### Scope 3: POLISH (full runs only; single consolidated agent)
 
 **Goal:** Cross-discipline gut-check. "Anything still broken across disciplines?"
 
@@ -190,7 +206,7 @@ After all roles in Scope 2 are approved, run **one consolidated agent**, not per
 
 ---
 
-### Step 4: Integrator Duel (after Scope 3)
+### Step 4: Integrator Duel (after Scope 1 in a lite run, after Scope 3 in a full run)
 
 Run the duel as `integrator-advocate_1.md` then `integrator-contrarian_1.md`. Assemble both returned texts verbatim under the corresponding headings in `integrator.md`.
 
@@ -198,12 +214,14 @@ Run the duel as `integrator-advocate_1.md` then `integrator-contrarian_1.md`. As
 
 > You are the **Integrator Advocate**, a Systems Integrator & Ops Lead.
 >
-> Read these artifacts (briefs over full files):
+> {Lite run: "Read every S1 file: `{run_dir}/advocate--*--S1-*.md` and `{run_dir}/contrarian--*--S1-*.md`. They are the whole debate."}
+>
+> {Full run: "Read these artifacts (briefs over full files):
 > - S2 condensed brief: `{run_dir}/S2-brief.md` (primary context)
 > - S3 consolidated polish: `{run_dir}/polish--consolidated--S3-01.md` (cross-discipline conflicts and open items)
 > - S1 alignment verdicts: skim `{run_dir}/*--S1-*.md` for rejected roles and key flags
 >
-> You do NOT need to read every individual S2 advocate/contrarian file. The brief and polish doc contain the distilled decisions.
+> You do NOT need to read every individual S2 advocate/contrarian file. The brief and polish doc contain the distilled decisions."}
 >
 > {If `{run_dir}/decisions.md` exists: "**Settled decisions:** Read `{run_dir}/decisions.md`. Incorporate all settled constraints into your unified plan."}
 >
@@ -214,31 +232,50 @@ Run the duel as `integrator-advocate_1.md` then `integrator-contrarian_1.md`. As
 > You are the **Integrator Contrarian**, Director of Live Service Operations.
 >
 > Read the supplied Integrator Advocate proposal. Critique for feasibility, sequencing, and missing concerns.
+>
+> {Lite run: "Check it against every S1 file: `{run_dir}/advocate--*--S1-*.md` and `{run_dir}/contrarian--*--S1-*.md`."}
+>
 > End with `VERDICT: APPROVED` or `VERDICT: REJECTED`.
 > Return the Integrator Contrarian section.
 
-#### c. Integrated Plan
+#### c. Check held questions
+
+The integrator contrarian is the last agent. Run:
+
+```bash
+python ".studio/source/run_phase.py" held-decisions --run-dir {run_dir}
+```
+
+Handle a refusal as in **Decision Point Handling**. Go on only once it exits 0.
+
+#### d. Integrated Plan
 
 Append `### Integrated Plan` to `{run_dir}/integrator.md`.
 
-### Step 5: Summary
+### Step 5: Summary and hand-off
 
 Write `{run_dir}/summary.md` covering:
 - Original input/objective
 - Scope progression (what was caught at each tier)
 - Which roles participated and their verdicts per scope
 - The integrated plan highlights
-- Concrete next actions
+
+End it with a `## Hand-off` section naming the run's next step, as exactly one of these kinds:
+
+- **`spec`**: the debate found something worth building whose architecture still needs settling. The section's first line is the objective to pass to `/spec`.
+- **`note`**: the next step belongs to a person, such as a proposal for the design board or a decision to share. The section is that note, written for them. Studio posts nothing; the person decides where it goes.
+- **`none`**: nothing here is worth building, or the run ended early. The section is the reason.
 
 ### Step 6: Finalize
 
 ```bash
-python ".studio/source/run_phase.py" finalize --phase studio --run-id {run_id} --status completed
+python ".studio/source/run_phase.py" finalize --phase studio --run-id {run_id} --status completed --handoff <spec|note|none>
 ```
 
-`finalize` records the verdict `integrator.md` ends with, and refuses a `--verdict` that differs
-from it. It also refuses a studio run with no `integrator.md`, and one in which no role completed both
-stances (an advocate file and a contrarian file).
+Pass the kind you chose in Step 5. `finalize` records the verdict `integrator.md` ends with, and refuses a `--verdict` that differs
+from it. It also refuses a studio run with no `integrator.md`, one in which no role completed both
+stances (an advocate file and a contrarian file), one with no `## Hand-off` section in `summary.md`, and
+any run the gate would refuse, which can only close with `--status stopped --handoff none`.
 
 ---
 
@@ -252,15 +289,17 @@ For each role sequentially:
 3. If REJECTED and iterations remain, loop
 4. If APPROVED, next role
 
-Then run integrator duel and summary as above.
+Then run the integrator duel, the held-questions check, the summary and finalize as above.
 
 ## Key Rules
 
 - **Advocate and Contrarian run in separate provider sessions**: no shared context.
 - **Scope 1 runs all roles in parallel**: short enough to parallelize.
-- **Scope 2 runs roles sequentially** with scoped reads and rolling briefs (`S2-brief.md`).
-- **Scope 3 is a single consolidated agent**: one cross-discipline check, not per-role pairs.
-- **Briefs over full reads**: later roles and integrator read `S2-brief.md` instead of all individual files.
+- **Lite is the default**: Scope 1, then the integrator pair over the S1 files.
+- **Scope 2 runs roles sequentially** with scoped reads and rolling briefs (`S2-brief.md`). Full runs only.
+- **Scope 3 is a single consolidated agent**: one cross-discipline check, not per-role pairs. Full runs only.
+- **Every run ends with a hand-off**: `spec`, `note` or `none`, written under `## Hand-off` in `summary.md` and passed to `finalize --handoff`.
+- **Briefs over full reads**: in a full run, later roles and integrator read `S2-brief.md` instead of all individual files.
 - **Word caps are instruction-enforced**: include them in the agent prompt, not as runtime truncation.
 - **`decisions.md` is the single source of truth** for settled constraints, accumulating throughout the run.
 - File naming: `advocate--marketing--S1-01.md`, `contrarian--engineering--S2-02.md`, `polish--consolidated--S3-01.md`
