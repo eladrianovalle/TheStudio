@@ -1714,6 +1714,7 @@ def test_a_visible_change_shown_before_and_after_passes(visible_change, pictures
         ("[before](https://github.com/owner/repo/raw/0123abc/before.png) and [after](after.png)", 0),
         (f"Embed them like this:\n\n```\n{BEFORE_PICTURE}\n{AFTER_PICTURE}\n```\n", 0),
         (f"~~~md\n{BEFORE_PICTURE}\n~~~\n{AFTER_PICTURE}\n", 1),
+        (f"```md\n```example\n{BEFORE_PICTURE}\n{AFTER_PICTURE}\n", 0),
     ],
 )
 def test_one_picture_or_links_to_pictures_still_ask(visible_change, body, count):
