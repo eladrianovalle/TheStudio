@@ -201,6 +201,7 @@ For `gh`: the last `cd`, else `cwd`.
 | `ask-before-merge` | opt-in | `gh pr merge` | `ask_before_merge = true`, and the command's tree belongs to the guard's repository | ask |
 | `pr-base` | opt-in | `gh pr create` or `gh pr edit` with `--base X`, `--base=X` or `-B X` | `pr_base` is set, `X` differs, and the command's tree belongs to the guard's repository | deny |
 | `no-pr-references` | everywhere | `gh pr create` or `gh pr edit` with `--title`, `--body` or `--body-file <path>` | the text names a pull request: `PR #N`, `PRs #N`, `pull request #N` or a `/pull/N` link; an issue mention such as `Closes #N` passes | ask |
+| `before-after-screenshots` | opt-in | `gh pr create` | `visible_paths` is set, the command's tree belongs to the guard's repository, a path the branch changes matches one of its patterns, and the `--body` or `--body-file` text embeds fewer than two pictures (`![alt](url)` or `<img>`) | ask |
 
 - **"Live"** means the record exists, has never been checked, and started less than four hours ago.
 - **`git checkout` is a switch** when it carries `-b`, `-B`, `--detach` or `--orphan`, or when it has
@@ -226,6 +227,7 @@ script, so a worktree with no `.studio/` gets the main checkout's policy.
 ```toml
 ask_before_merge = true
 pr_base = "main"
+visible_paths = ["src/*", "index.html", "docs/*"]
 ```
 
 There is no shipped default. A missing file or key means the rule is off. A file that exists and
@@ -233,6 +235,8 @@ cannot be parsed denies the two matched commands and names the file. TOML is par
 falling back to `tomli`, imported only when the file exists. When neither can be imported, the file
 counts as one that cannot be parsed: the same two commands are denied, naming the file and the
 missing parser.
+
+`visible_paths` holds shell-style patterns, matched with `fnmatch` against each path the branch changes, and `*` also matches `/`: `src/*` covers everything under `src/`. An empty list is the same as no key. The changed paths are `git diff --name-only <base>...<head>`. The base is the command's `--base`, else `pr_base`, tried as `origin/<base>` and then as `<base>`; with neither, it is `origin/HEAD`. The head is the command's `--head` without an `owner:` prefix, else `HEAD`. When git cannot diff the two, the rule does not apply.
 
 **Messages.** Each begins `Studio guard (<rule>):` so decisions can be counted per rule from
 transcripts.
@@ -248,6 +252,7 @@ transcripts.
 | `ask-before-merge` | This repository asks a person to approve every merge. Merge `<arguments>`? |
 | `pr-base` | Pull requests in this repository target `<pr_base>`; this one targets `<X>`. A fix to an open pull request is a commit on that pull request's branch, not a second pull request aimed at it. |
 | `no-pr-references` | This title or body names another pull request (`<match>`). A pull request stands on what is in the branch it merges into, and a mention of another one goes stale as soon as that one merges or closes. Fix: take the mention out, or keep it only if this change cannot be understood without it. See CLAUDE.md. Send it anyway? |
+| `before-after-screenshots` | This pull request changes `<first matching path>`, which this repository lists as something a person sees, and its description embeds `<n>` of the 2 pictures a reviewer needs. A reviewer should be able to check a visible change at a glance, without checking out or running anything. Fix: capture the same view before this change and after it, commit the images to a records/pr-screenshots branch, never to this pull request's branch, and embed both in the description as ![before](https://github.com/<owner>/<repo>/raw/<commit>/<path>). See CLAUDE.md. Open it anyway? |
 
 `<check command>` is the exact command, built from the guard's own location:
 `"<python>" "<dir>/impl_loop.py" --check --work-dir "<tree>"`.
@@ -273,6 +278,8 @@ boundary.
 - A machine where the installer never ran: the entry lives in `settings.local.json`, which is per
   machine.
 - The user's own shell. The guard only sees commands an agent runs.
+- A description that changes after the pull request opens: `gh pr edit`, `gh pr ready`, the web UI, and a pull request a script opens itself, such as `/board`'s publish step. The guard reads no pull request from GitHub.
+- Whether the pictures show the same view before and after the change, or load at all. `before-after-screenshots` counts embedded pictures; what they show is the reviewer's call.
 
 ### The loop record
 

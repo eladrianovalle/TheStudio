@@ -1482,7 +1482,13 @@ def test_a_command_in_another_repository_gets_no_policy(policy_repository, comma
 )
 @pytest.mark.parametrize(
     "policy_text",
-    ["ask_before_merge = \n", "pr_base = 3\n", 'ask_before_merge = "yes"\n'],
+    [
+        "ask_before_merge = \n",
+        "pr_base = 3\n",
+        'ask_before_merge = "yes"\n',
+        'visible_paths = "src/*"\n',
+        "visible_paths = [1]\n",
+    ],
 )
 def test_a_policy_file_that_cannot_be_parsed_denies_both_commands_and_names_it(
     policy_repository, policy_text, command, rule
@@ -1633,3 +1639,114 @@ def test_naming_another_pull_request_is_denied_where_nobody_can_answer(plain_rep
 )
 def test_a_pull_request_that_names_no_other_pull_request_passes(plain_repository, command):
     assert decision_of(run_guard(command, plain_repository)) is None
+
+
+SCREENSHOTS_MESSAGE = (
+    "Studio guard (before-after-screenshots): This pull request changes {path}, which this repository lists as "
+    "something a person sees, and its description embeds {count} of the 2 pictures a reviewer needs. A reviewer "
+    "should be able to check a visible change at a glance, without checking out or running anything. Fix: capture "
+    "the same view before this change and after it, commit the images to a records/pr-screenshots branch, never to "
+    "this pull request's branch, and embed both in the description as "
+    "![before](https://github.com/<owner>/<repo>/raw/<commit>/<path>). See CLAUDE.md. Open it anyway?"
+)
+UNILLUSTRATED_BODY = (
+    "## Fix\n\n"
+    "The camera feed skips its distance fog in daylight levels, as the main view already does.\n\n"
+    "## How to check\n\n"
+    "```\n"
+    'npm run shot -- --query "level=gym&raise=1" --out shots/feed/gym.png --wait 2000\n'
+    "```\n\n"
+    "The feed's sky should match the bright grey of the main view.\n"
+)
+BEFORE_PICTURE = "![before](https://github.com/owner/repo/raw/0123abc/feed/before.png)"
+AFTER_PICTURE = "![after](https://github.com/owner/repo/raw/0123abc/feed/after.png)"
+
+
+@pytest.fixture
+def visible_change(policy_repository):
+    write(policy_repository["policy"], 'visible_paths = ["src/*", "index.html"]\n')
+    worktree = policy_repository["worktree"]
+    write(worktree / "src" / "render" / "feed.ts", "export const daylightFogDensity = 0\n")
+    git(worktree, "add", "-A")
+    git(worktree, "commit", "-q", "-m", "Skip the camera feed's fog by day")
+    write(worktree / "body.md", UNILLUSTRATED_BODY)
+    return policy_repository
+
+
+@pytest.mark.parametrize(
+    "command, directory",
+    [
+        ("gh pr create --base main --title 'Show the daylight sky in the camera feed' --body-file body.md", "worktree"),
+        ("gh pr create --base main --head feature --title T --body-file ../policy-worktree/body.md", "main"),
+        ("gh pr create -B main -H owner:feature -t T -F ../policy-worktree/body.md", "main"),
+    ],
+)
+def test_a_visible_change_whose_description_shows_no_picture_asks(visible_change, command, directory):
+    decision = policy_guard(visible_change, command, visible_change[directory])
+
+    assert decision is not None
+    assert decision["permissionDecision"] == "ask"
+    reason = decision["permissionDecisionReason"]
+    assert reason == SCREENSHOTS_MESSAGE.format(path="src/render/feed.ts", count=0)
+    assert "Fix: capture the same view before this change and after it" in reason
+    assert "See CLAUDE.md" in reason
+
+
+@pytest.mark.parametrize(
+    "pictures",
+    [
+        f"{BEFORE_PICTURE}\n{AFTER_PICTURE}\n",
+        f"| Before | After |\n|---|---|\n| {BEFORE_PICTURE} | {AFTER_PICTURE} |\n",
+        '<img src="https://github.com/owner/repo/raw/0123abc/feed/before.png" width="400">\n<IMG SRC="after.png">\n',
+    ],
+)
+def test_a_visible_change_shown_before_and_after_passes(visible_change, pictures):
+    write(visible_change["worktree"] / "body.md", UNILLUSTRATED_BODY + "\n## Before and after\n\n" + pictures)
+
+    command = "gh pr create --base main --title T --body-file body.md"
+    assert policy_guard(visible_change, command, visible_change["worktree"]) is None
+
+
+@pytest.mark.parametrize(
+    "body, count",
+    [
+        (AFTER_PICTURE, 1),
+        ("[before](https://github.com/owner/repo/raw/0123abc/before.png) and [after](after.png)", 0),
+    ],
+)
+def test_one_picture_or_links_to_pictures_still_ask(visible_change, body, count):
+    command = f"gh pr create --base main --title T --body '{body}'"
+
+    decision = policy_guard(visible_change, command, visible_change["worktree"])
+
+    assert decision["permissionDecisionReason"] == SCREENSHOTS_MESSAGE.format(path="src/render/feed.ts", count=count)
+
+
+def test_a_visible_change_with_no_description_is_denied_where_nobody_can_answer(visible_change):
+    decision = policy_guard(
+        visible_change, "gh pr create --base main --fill", visible_change["worktree"], permission_mode=None
+    )
+
+    assert decision["permissionDecision"] == "deny"
+    assert decision["permissionDecisionReason"].startswith("Studio guard (before-after-screenshots): ")
+
+
+def test_the_base_is_the_policys_pr_base_when_the_command_names_none(visible_change):
+    write(visible_change["policy"], 'pr_base = "main"\nvisible_paths = ["src/*"]\n')
+
+    decision = policy_guard(visible_change, "gh pr create --fill", visible_change["worktree"])
+
+    assert decision["permissionDecision"] == "ask"
+    assert decision["permissionDecisionReason"].startswith("Studio guard (before-after-screenshots): ")
+
+
+@pytest.mark.parametrize("policy_text", ['pr_base = "main"\n', "visible_paths = []\n", 'visible_paths = ["docs/*"]\n'])
+def test_a_change_outside_the_visible_paths_passes(visible_change, policy_text):
+    write(visible_change["policy"], policy_text)
+
+    assert policy_guard(visible_change, "gh pr create --base main --fill", visible_change["worktree"]) is None
+
+
+@pytest.mark.parametrize("command", ["gh pr edit 12 --body 'Reworded.'", "gh pr merge 12"])
+def test_only_opening_a_pull_request_is_checked_for_pictures(visible_change, command):
+    assert policy_guard(visible_change, command, visible_change["worktree"]) is None

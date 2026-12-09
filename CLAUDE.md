@@ -87,6 +87,8 @@ Draft is a signal about the state of the work, not a ceremony every PR passes th
 
 **A pull request does not name another pull request.** It stands on what is in the branch it merges into, so its title, body and commits describe this change alone. A mention of another pull request goes stale as soon as that one merges or closes. Keep one only when this change cannot be understood without it, which should almost never happen.
 
+**A pull request that changes what a person sees shows it.** Put a picture of the same view before the change and one after it in the description, so the reviewer can check it at a glance without checking out or running anything. That covers a screen, a rendered frame, a web page and a document's pictures. Commit the pictures to a `records/pr-screenshots` branch, never to the pull request's own branch, and embed each by its commit: `![before](https://github.com/<owner>/<repo>/raw/<commit>/<path>)`. The link also works in a private repository, for anyone who can read it.
+
 **One pull request per feature, not per commit-sized piece.** A pull request should carry a complete MVI unit — something usable on its own — and when a spec's units only make sense together, one pull request carries the whole spec. Splitting a feature across several pull requests makes a reviewer judge half a thing, and it strands the later halves when the earlier ones merge.
 
 **"The PR got rejected" means a review comment, not a GitHub state.**
