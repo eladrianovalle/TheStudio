@@ -49,6 +49,7 @@ PR_BODY_OPTIONS = {"-b", "--body"}
 PR_BODY_FILE_OPTIONS = {"-F", "--body-file"}
 PULL_REQUEST_REFERENCE = re.compile(r"(?i)\b(?:PRs?|pull requests?)\s*#\d+|/pull/\d+")
 EMBEDDED_PICTURE = re.compile(r"(?i)!\[[^\]]*\]\([^)\s]+[^)]*\)|<img\b")
+FENCED_CODE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)")
 PICTURES_A_REVIEWER_NEEDS = 2
 POLICY_FILE_NAME = "guard.toml"
 PR_VALUE_OPTIONS = PR_HEAD_OPTIONS | PR_BASE_OPTIONS | {
@@ -753,9 +754,9 @@ def body_file_text(directory: str, path: str | None) -> str | None:
     except RuntimeError:
         pass
     texts = []
-    for candidate in candidates:
+    for candidate in dict.fromkeys(Path(directory) / candidate for candidate in candidates):
         try:
-            texts.append((Path(directory) / candidate).read_text(encoding="utf-8"))
+            texts.append(candidate.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             continue
     return "\n".join(texts) if texts else None
@@ -819,7 +820,9 @@ def screenshots_decision(
         pr_option_value(arguments, PR_BODY_OPTIONS),
         body_file_text(directory, pr_option_value(arguments, PR_BODY_FILE_OPTIONS)),
     ]
-    pictures = sum(len(EMBEDDED_PICTURE.findall(text)) for text in descriptions if text is not None)
+    pictures = sum(
+        len(EMBEDDED_PICTURE.findall(FENCED_CODE.sub("", text))) for text in descriptions if text is not None
+    )
     if pictures >= PICTURES_A_REVIEWER_NEEDS:
         return None
     return asking(

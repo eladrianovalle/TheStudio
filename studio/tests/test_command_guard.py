@@ -1712,6 +1712,8 @@ def test_a_visible_change_shown_before_and_after_passes(visible_change, pictures
     [
         (AFTER_PICTURE, 1),
         ("[before](https://github.com/owner/repo/raw/0123abc/before.png) and [after](after.png)", 0),
+        (f"Embed them like this:\n\n```\n{BEFORE_PICTURE}\n{AFTER_PICTURE}\n```\n", 0),
+        (f"~~~md\n{BEFORE_PICTURE}\n~~~\n{AFTER_PICTURE}\n", 1),
     ],
 )
 def test_one_picture_or_links_to_pictures_still_ask(visible_change, body, count):
@@ -1720,6 +1722,14 @@ def test_one_picture_or_links_to_pictures_still_ask(visible_change, body, count)
     decision = policy_guard(visible_change, command, visible_change["worktree"])
 
     assert decision["permissionDecisionReason"] == SCREENSHOTS_MESSAGE.format(path="src/render/feed.ts", count=count)
+
+
+def test_one_picture_in_a_body_file_is_counted_once(visible_change):
+    write(visible_change["worktree"] / "body.md", UNILLUSTRATED_BODY + "\n" + AFTER_PICTURE + "\n")
+
+    decision = policy_guard(visible_change, "gh pr create --base main --body-file body.md", visible_change["worktree"])
+
+    assert decision["permissionDecisionReason"] == SCREENSHOTS_MESSAGE.format(path="src/render/feed.ts", count=1)
 
 
 def test_a_visible_change_with_no_description_is_denied_where_nobody_can_answer(visible_change):
