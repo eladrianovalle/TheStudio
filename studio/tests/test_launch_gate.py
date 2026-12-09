@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+import run_phase_roles
 from test_debate import attempts, cli, prepare, role
 
 PROVIDER = r'''
@@ -223,21 +224,26 @@ def test_an_alignment_round_launches_its_advocates_together_and_holds_everything
         assert "Waiting on running role(s): contrarian--marketing--S1-01.md." in refusal
 
 
-def test_a_two_role_full_run_in_its_documented_order_is_never_refused(project):
-    directory = prepare("claude", "studio")
+@pytest.mark.parametrize("scoped", [True, False], ids=["scoped", "flat"])
+def test_a_two_role_full_run_in_its_documented_order_is_never_refused(project, scoped):
+    flags = [] if scoped else ["--no-scopes"]
+    directory = prepare("claude", "studio", *flags)
     roles = ("product", "marketing")
-    for stance in ("advocate", "contrarian"):
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            launches = [workers.submit(role, directory, f"{stance}--{name}--S1-01.md", "PARALLEL")
-                        for name in roles]
-            for launch in launches:
-                launch.result()
-        for marker in project.glob("parallel-*"):
-            marker.unlink()
+    if scoped:
+        for stance in ("advocate", "contrarian"):
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                launches = [workers.submit(role, directory, f"{stance}--{name}--S1-01.md", "PARALLEL")
+                            for name in roles]
+                for launch in launches:
+                    launch.result()
+            for marker in project.glob("parallel-*"):
+                marker.unlink()
+    suffix = "S2-01" if scoped else "01"
     for name in roles:
         for stance in ("advocate", "contrarian"):
-            role(directory, f"{stance}--{name}--S2-01.md")
-    role(directory, "polish--consolidated--S3-01.md")
+            role(directory, f"{stance}--{name}--{suffix}.md")
+    if scoped:
+        role(directory, "polish--consolidated--S3-01.md")
     parts = []
     for stance in ("advocate", "contrarian"):
         name = f"integrator-{stance}_1.md"
@@ -249,15 +255,6 @@ def test_a_two_role_full_run_in_its_documented_order_is_never_refused(project):
     cli("finalize", "--run-id", directory.name)
 
     assert json.loads((directory / "run.json").read_text())["status"] == "COMPLETED"
-
-
-def test_a_flat_run_one_pair_at_a_time_is_never_refused(project):
-    directory = prepare("claude", "studio", "--no-scopes")
-    for name in ("product", "marketing"):
-        for stance in ("advocate", "contrarian"):
-            role(directory, f"{stance}--{name}--01.md")
-    for stance in ("advocate", "contrarian"):
-        role(directory, f"integrator-{stance}_1.md")
 
 
 def test_a_run_without_debate_mode_refuses_a_second_parallel_launch(project):
@@ -348,6 +345,25 @@ def test_a_failed_attempt_does_not_hide_one_still_in_flight(project):
     assert finalized.returncode == 1
     assert "Which platform first?" in finalized.stderr
     assert (directory / "run.json").read_bytes() == meta_before
+
+
+def test_a_question_published_during_the_ledger_read_holds_the_gate(tmp_path, monkeypatch):
+    artifact = "advocate--marketing--01.md"
+    attempt = mark_attempt(tmp_path, artifact, "started")
+    read_attempts = run_phase_roles._attempt_outcomes
+
+    def read_during_publication(records):
+        outcomes = read_attempts(records)
+        mark_attempt(tmp_path, artifact, "ended", attempt=attempt, outcome="ok")
+        (tmp_path / artifact).write_text("> **DECISION [P1]:** Which platform first?\n> **Unblocks:** Scope\n")
+        return outcomes
+
+    monkeypatch.setattr(run_phase_roles, "_attempt_outcomes", read_during_publication)
+
+    report = run_phase_roles.gate_report(tmp_path, "advocate--product--01.md")
+
+    assert report["running"] == []
+    assert [entry["question"] for entry in report["held"]] == ["Which platform first?"]
 
 
 def test_a_question_mode_run_is_never_refused_by_the_gate(project):

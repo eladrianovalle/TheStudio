@@ -37,7 +37,7 @@ If running from a repo that is NOT the Studio repo itself, artifacts will automa
 
 Read the generated `instructions.md` file in the run directory. It contains the phase-specific advocate/contrarian personas, iteration rules, and deliverable requirements. **`instructions.md` is the authority on run procedure**: follow the steps it lists, in order, even if they aren't repeated here.
 
-In particular, there is no separate pre-flight pass: the first advocate opens its file with the open questions, and `debate-role` starts no further agent while a P0 or P1 lacks the owner's answer. When it refuses, ask the owner the held questions it prints and record the answers as instructions.md directs. (Question-mode runs are never held.)
+For deliverable runs, include the Decision Point Protocol from `instructions.md` in every role prompt. The first advocate opens its file with the open questions. If `debate-role` or `finalize` refuses, use the recovery steps in `instructions.md` to clear running roles and unanswered P0s and P1s. P2 answers are optional. Question-mode runs bypass the gate.
 
 ### Step 3: Execute Advocate/Contrarian Loop
 
@@ -55,52 +55,9 @@ Run every role with the `debate-role` command in `instructions.md`. Pass the ass
 >
 > {If `{run_dir}/clarity.json` exists, run `python ".studio/source/run_phase.py" show-clarity` and include the output here. Tell the agent: "**Clarity context:** Topics marked Settled are constraints; do not re-litigate. For topics marked Needs work, actively surface decision points. For Settling topics, only flag genuine new gaps."}
 >
-> **Decision Point Protocol:** When you encounter a gap, ambiguity, or fork that could meaningfully change your approach, flag it inline using this exact blockquote format:
->
-> ```
-> > **DECISION [P0]:** Should the mechanic be real-time or turn-based?
-> > **Unblocks:** Core loop design — fundamentally different gameplay
-> > **Options:** (a) Real-time (b) Turn-based
-> ```
->
-> Priority levels:
-> - **P0 (Blocking):** Cannot proceed without an answer. No further agent starts until the owner answers.
-> - **P1 (Important):** Held like a P0: no further agent starts until the owner answers.
-> - **P2 (Context):** Nice-to-know, logged for completeness.
->
-> Surface decision points as you encounter them. Prefer fewer, high-quality P0/P1 flags over many P2s. Each must name what it unblocks.
->
 > Write a thorough advocate proposal. Structure it with clear sections, concrete recommendations, and actionable details. Save your output to `{run_dir}/advocate_{N}.md`.
 
-**b. Extract decision points: MANDATORY, DO NOT SKIP**
-
-```bash
-python ".studio/source/run_phase.py" extract-decisions --run-dir {run_dir} --json
-```
-
-`--json` emits `{"count": N, "decisions": [...]}`. **If `count > 0`, you MUST pause and present
-every decision to the user before proceeding.** Do not continue to the contrarian until the user
-has responded. (Gate on `count`, not on whether stdout is empty.)
-
-Present each decision to the user:
-
-  **Decision [priority]:** [question]
-  Unblocks: [context]
-  Options: [options if present]
-
-Wait for the user to answer ALL decisions. Then record them in one batch. Write a JSON file and run:
-```bash
-python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {tmp_json_path}
-```
-JSON format: `[{"priority": "P0", "question": "...", "answer": "...", "unblocks": "...", "source_file": "advocate_{N}.md", "answered_by": "user"}, ...]`
-
-After recording, show updated clarity scores to the user:
-```bash
-python ".studio/source/run_phase.py" show-clarity
-```
-This displays per-topic confidence scores so the user can see which areas are settling and which still need work. If a topic score seems wrong, the user can override: `python ".studio/source/run_phase.py" set-clarity --topic <slug> --score <0.0-1.0>`.
-
-**c. Contrarian:** Run `debate-role --output contrarian_{N}.md` with this prompt:
+**b. Contrarian:** Run `debate-role --output contrarian_{N}.md` with this prompt:
 
 > You are the **Contrarian** for this Studio run. Your role: {contrarian role from instructions.md}.
 >
@@ -110,12 +67,6 @@ This displays per-topic confidence scores so the user can see which areas are se
 >
 > Read the advocate's proposal at `{run_dir}/advocate_{N}.md`.
 >
-> **Decision points:** If the advocate assumed something that is actually unsettled, flag it using this blockquote format:
-> `> **DECISION [P0]:** [question]`
-> `> **Unblocks:** [what this decision affects]`
-> `> **Options:** (a) ... (b) ...`
-> Your primary job is critique; decision points are secondary, only when assumptions are genuinely unsettled.
->
 > Critically evaluate the proposal. Look for fatal flaws, unrealistic assumptions, missing considerations, and risks. Be rigorous but fair.
 >
 > End your response with exactly `VERDICT: APPROVED` or `VERDICT: REJECTED`.
@@ -123,13 +74,11 @@ This displays per-topic confidence scores so the user can see which areas are se
 >
 > Save your output to `{run_dir}/contrarian_{N}.md`.
 
-**d. Extract contrarian decision points:** Run `python ".studio/source/run_phase.py" extract-decisions --run-dir {run_dir} --json` again. If `count > 0` (new decision points from the contrarian), present them to the user and record as in step (b).
-
-**e. Check verdict:** Read the contrarian output. If `VERDICT: APPROVED`, proceed to Step 4. If `VERDICT: REJECTED` and iterations remain, loop back to (a) with the rejection feedback.
+**c. Check verdict:** Read the contrarian output. If `VERDICT: APPROVED`, proceed to Step 4. If `VERDICT: REJECTED` and iterations remain, loop back to (a) with the rejection feedback.
 
 ### Step 4: Implementation (if approved)
 
-For market/design/tech phases, after approval the instructions.md lists an Implementer role with specific deliverables. Generate the implementation and save to `{run_dir}/implementation.md`.
+For market/design/tech deliverable runs, run `python ".studio/source/run_phase.py" held-decisions --run-dir {run_dir}` after approval and resolve any refusal before starting implementation. Use the Implementer checklist in `instructions.md` and save to `{run_dir}/implementation.md`.
 
 ### Step 5: Summary
 
@@ -151,5 +100,4 @@ differs from it. It also refuses a run with no advocate file or no contrarian fi
 - The contrarian must ONLY read the advocate's written file, not share context.
 - Each iteration produces exactly one `advocate_N.md` and one `contrarian_N.md`.
 - Stop iterating when APPROVED or when max iterations are exhausted.
-- **All P0 decisions from a single agent are presented to the user at once**: do not ask one at a time.
 - **`decisions.md` accumulates across the full run**: decisions settled in iteration 1 carry forward as constraints for all subsequent iterations.

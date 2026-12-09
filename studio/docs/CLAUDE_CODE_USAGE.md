@@ -10,12 +10,11 @@ Run Studio phase debates natively in Claude Code using slash commands.
 
 This triggers the full advocate/contrarian loop:
 1. Prepares a run directory with instructions
-2. Has the first advocate open with its open questions; `debate-role` starts no further agent while a P0 or P1 lacks the owner's answer or another role is still running
-3. Spawns an Advocate agent to build the case
-4. Spawns a separate Contrarian agent to stress-test it
-5. Iterates until APPROVED or max iterations exhausted
-6. Generates implementation deliverables (if approved)
-7. Writes summary and finalizes the run
+2. Runs the first advocate, who opens its proposal with any open questions
+3. Runs a separate contrarian after the advocate finishes and the owner answers any held P0s and P1s
+4. Iterates until APPROVED or max iterations exhausted
+5. Generates implementation deliverables (if approved)
+6. Writes summary and finalizes the run
 
 The **Contrarian is an editor by default**: alongside flaws and edge cases it carries an always-on mandate to cut, merge, and simplify. The advocate adds, the contrarian carves out the essence. (This mandate is off in `--mode questions`, where the contrarian instead judges whether each surfaced question is *relevant* and must not drop genuinely-open questions.)
 
@@ -83,8 +82,8 @@ All runs (except question mode) now include inline decision point surfacing. As 
 | Priority | Meaning | Agent behavior |
 |----------|---------|----------------|
 | **P0** | Blocking | Orchestrator pauses for human input before continuing |
-| **P1** | Important | Agent states an assumption and continues; human can override later |
-| **P2** | Context | Logged only; useful for future reference but not blocking |
+| **P1** | Important | The owner answers before agents continue |
+| **P2** | Context | Optional for the owner to answer |
 
 Decision points are automatically injected into `instructions.md` during `prepare`. After a run completes, you can extract all surfaced decisions from agent output files using `decision_points.extract_decisions_from_run()`, which produces a consolidated `decisions.md` grouped by priority.
 
@@ -137,11 +136,7 @@ Usage is logged to `.studio/usage.log` with the mode field for observability.
 
 ### Pause-and-Ask (Collaborative Decisions)
 
-During any run, agents may flag decision points, questions where your input changes the outcome. The orchestrator detects these and pauses to ask you:
-
-- **P0 (Blocking):** The run pauses and presents the decision with options. You answer before agents continue. Your answers become hard constraints for all subsequent agents.
-- **P1 (Important):** Shown as "FYI: agent assumes X for: [question]." You can override or accept the assumption.
-- **P2 (Context):** Logged silently to `decisions.md`, no interruption.
+In deliverable runs, `debate-role` and `finalize` refuse while a P0 or P1 awaits the owner's answer. Follow the recovery steps in `instructions.md` to record the answers. Optional P2s can be offered in the same batch.
 
 All your decisions accumulate in `{run_dir}/decisions.md` throughout the run. Later agents read this file and treat settled decisions as constraints they cannot re-litigate.
 
@@ -153,8 +148,8 @@ All your decisions accumulate in `{run_dir}/decisions.md` throughout the run. La
 5. Subsequent iterations build on your decision
 
 This works in both single-phase (`/run-phase`) and multi-role (`/run-studio-phase`) runs. In scoped runs:
-- **S1 (Alignment):** Decisions checked after each agent (advocate/contrarian), surfaced immediately
-- **S2 (Depth):** Decisions checked per-role (sequential), earlier role decisions inform later roles
+- **S1 (Alignment):** Run advocates in parallel, then run their contrarians in parallel after the advocates finish and the owner answers any held questions.
+- **S2 (Depth):** Run one role at a time so later roles can use the earlier answers.
 - **S3 (Polish) + Integrator:** Receive all accumulated decisions as constraints
 
 ### Clarity Scores (Adaptive Question Density)

@@ -37,40 +37,13 @@ Read the generated `instructions.md` file. **It is the authority on run procedur
 - The **Scope-Based Iteration Plan** (if scopes are enabled)
 - File naming convention
 
-In particular, there is no separate pre-flight pass: the first advocates open their files with the open questions, and `debate-role` starts no further agent while a P0 or P1 lacks the owner's answer or another role is still running (advocates of one parallel round excepted). When it refuses, wait for the running roles, ask the owner the held questions it prints and record the answers as instructions.md directs. (Question-mode runs are never held.)
+For deliverable runs, the first advocates open their files with the open questions.
 
 ### Decision Point Handling (applies to ALL scopes)
 
-**MANDATORY, DO NOT SKIP:** After EVERY agent (advocate or contrarian) saves its output:
+If `debate-role` or `finalize` refuses, use the recovery steps in `instructions.md` to clear running roles and unanswered P0s and P1s. P2 answers are optional. Question-mode runs bypass the gate.
 
-1. **Extract decision points:** Run this command (do NOT manually scan files):
-   ```bash
-   python ".studio/source/run_phase.py" extract-decisions --run-dir {run_dir} --json
-   ```
-   `--json` emits `{"count": N, "decisions": [...]}`.
-
-2. **If `count > 0`**, you MUST pause and present ALL decision points to the user. Do not spawn the next agent until the user has responded. Present each as:
-   - **Decision [priority]:** [question]
-   - Unblocks: [context]
-   - Options: [options if present]
-
-3. **Wait for the user to answer ALL decisions.** Then record in one batch:
-   ```bash
-   python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {tmp_json_path}
-   ```
-   JSON format: `[{"priority": "P0", "question": "...", "answer": "...", "unblocks": "...", "source_file": "[filename]", "answered_by": "user"}, ...]`
-
-   After recording, show updated clarity scores: `python ".studio/source/run_phase.py" show-clarity`
-   Display the scores to the user. They can override with `set-clarity --topic <slug> --score <0.0-1.0>`.
-
-4. **Context injection:** Before spawning each agent, generate its context block:
-   ```bash
-   python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope {scope} --role {role} --stance {stance}
-   ```
-   Append the output to the agent prompt. This automatically includes settled decisions, clarity summary, prior-scope file lists, and scope-specific instructions. No manual assembly needed.
-
-5. **Settled context:** If `{run_dir}/decisions.md` exists, the `inject-context` command includes this automatically. If NOT using `inject-context`, ALL subsequent agent prompts must include:
-   > Read `{run_dir}/decisions.md` for settled constraints. Treat these as hard constraints; do not re-litigate.
+Use `inject-context` to include scope guidance and settled decisions in each scoped role prompt. For deliverable roles without injected context, include the Decision Point Protocol from `instructions.md` and ask them to read `{run_dir}/decisions.md` for settled constraints if it exists.
 
 ### Step 3: Execute Scoped Debate
 
@@ -82,7 +55,7 @@ If `instructions.md` contains a **Scope-Based Iteration Plan**, follow the three
 
 **Goal:** Directional alignment. "Should we go this way at all?"
 
-For each role in the Role Menu, generate context and run pairs **in parallel across roles**. Within each pair wait for the advocate and its decisions before dispatching the contrarian:
+Launch the advocates for all roles in parallel. Once they finish and any held decisions are answered, launch their contrarians in parallel.
 
 **Before each agent**, generate its context:
 ```bash
@@ -105,9 +78,6 @@ python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope 
 >
 > End with `VERDICT: APPROVED` or `VERDICT: REJECTED` with numbered reasons.
 > Save to `{run_dir}/contrarian--{role}--S1-01.md`.
-
-**Decision checking within S1, after EACH agent saves output:**
-Even though S1 roles run in parallel, you MUST extract and check decision points after each individual agent (advocate or contrarian) completes. Follow the Decision Point Handling protocol above. Do not batch decisions until the end of the scope. Surface them as they appear so the user can answer early and those answers flow into subsequent agents.
 
 **After all S1 roles complete (before proceeding to S2):**
 1. Recompute clarity: `python ".studio/source/run_phase.py" recompute-clarity --phase studio --run-id {run_id}`
@@ -180,12 +150,6 @@ python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope 
 >
 > End with `VERDICT: APPROVED` or `VERDICT: REJECTED` with numbered reasons.
 > Save to `{run_dir}/contrarian--{role}--S2-{NN}.md`.
-
-**Check decision points:** After each S2 advocate and contrarian saves output, run:
-```bash
-python ".studio/source/run_phase.py" extract-decisions --run-dir {run_dir} --scope S2 --json
-```
-If `count > 0`, follow the Decision Point Handling protocol above. Since S2 is sequential, decisions from earlier roles inform later roles.
 
 **Brief update cadence (MANDATORY):** After every 2-3 roles complete:
 1. Run `python ".studio/source/run_phase.py" extract-decisions --run-dir {run_dir}` to gather all decisions
@@ -284,14 +248,9 @@ When `--no-scopes` is used, fall back to the original single-tier flow:
 
 For each role sequentially:
 1. Dispatch the advocate (full depth, no word cap)
-   - Include the Decision Point Protocol inline (format example + P0/P1/P2 levels)
-   - Include settled decisions context if `{run_dir}/decisions.md` exists
 2. Dispatch the contrarian on the opposite runtime
-   - Include the Decision Point Protocol inline (format + "flag unsettled assumptions")
-   - Include settled decisions context if `{run_dir}/decisions.md` exists
-3. **Check decision points:** follow the Decision Point Handling protocol after each advocate and contrarian output
-4. If REJECTED and iterations remain, loop
-5. If APPROVED, next role
+3. If REJECTED and iterations remain, loop
+4. If APPROVED, next role
 
 Then run integrator duel and summary as above.
 
@@ -303,6 +262,5 @@ Then run integrator duel and summary as above.
 - **Scope 3 is a single consolidated agent**: one cross-discipline check, not per-role pairs.
 - **Briefs over full reads**: later roles and integrator read `S2-brief.md` instead of all individual files.
 - **Word caps are instruction-enforced**: include them in the agent prompt, not as runtime truncation.
-- **Decision points are checked after every agent in every scope**: S1, S2, flat mode all extract and surface per-agent. S3 and integrator receive all accumulated decisions.
 - **`decisions.md` is the single source of truth** for settled constraints, accumulating throughout the run.
 - File naming: `advocate--marketing--S1-01.md`, `contrarian--engineering--S2-02.md`, `polish--consolidated--S3-01.md`

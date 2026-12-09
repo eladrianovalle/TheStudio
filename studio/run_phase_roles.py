@@ -323,11 +323,11 @@ def _load_run_meta(run_dir):
 
 def gate_report(run_dir, artifact):
     meta = _load_run_meta(run_dir)
+    question_mode = is_question_mode(meta.get("output_type"))
+    running = [] if question_mode else running_roles(run_dir, artifact, meta)
     held, optional = open_questions(run_dir)
-    running = running_roles(run_dir, artifact, meta)
-    if is_question_mode(meta.get("output_type")):
+    if question_mode:
         held = []
-        running = []
     return {
         "too_broad": len(held) >= TOO_BROAD_THRESHOLD,
         "running": running,
@@ -351,16 +351,18 @@ def refusal_message(report, run_dir):
         lines.append(f"This run has {len(report['held'])} unanswered owner question(s) (P0/P1).")
     if report["running"]:
         lines.append("Waiting on running role(s): " + ", ".join(report["running"]) + ".")
-    lines.append(
-        "Fix: let every running role publish its file, ask the owner every held question in one "
-        "batch, save the held list with the answers filled in as answers.json, then run the "
-        "command below and launch again."
-    )
+        lines.append("Fix: wait for active roles to publish or retry an interrupted role.")
+    if report["held"]:
+        lines.append(
+            "Fix: ask the owner every held question in one batch, save the held list with "
+            "the answers filled in as answers.json, and run:"
+        )
     lines.append(f"See .claude/commands/{command_doc}")
-    lines.append(shlex.join([
-        sys.executable, str(Path(__file__).resolve().with_name("run_phase.py")), "record-decisions",
-        "--run-dir", str(run_dir), "--decisions-file", "answers.json",
-    ]))
+    if report["held"]:
+        lines.append(shlex.join([
+            sys.executable, str(Path(__file__).resolve().with_name("run_phase.py")), "record-decisions",
+            "--run-dir", str(run_dir), "--decisions-file", "answers.json",
+        ]))
     return "\n".join(lines)
 
 
@@ -419,11 +421,12 @@ def run_debate_role(args):
     record = _read_role_record(run_dir, name, author)
     if proposal is not None and record.get("reviewed_sha256") != _body_digest(proposal):
         raise ValueError(f"Review does not match its proposal: {name}")
-    try:
-        _publish_artifact(path, record["body"])
-    except FileExistsError:
-        if path.read_bytes() != record["body"].encode("utf-8"):
-            raise ValueError(f"Artifact differs from its provider record: {path}")
+    with _exclusive_lock(records / "launch.lock"):
+        try:
+            _publish_artifact(path, record["body"])
+        except FileExistsError:
+            if path.read_bytes() != record["body"].encode("utf-8"):
+                raise ValueError(f"Artifact differs from its provider record: {path}")
     print(f"{record['runtime']} {stance} ({record['session_id']}): {path}")
 
 
