@@ -146,7 +146,7 @@ def test_finalize_writes_session_json(studio_root, monkeypatch, capsys):
 
     save_decisions_json(run_dir, [
         _decision("P0", answer="settled it", answered_by="user"),
-        _decision("P1", answer="guessed", answered_by="assumption"),
+        _decision("P2", answer="guessed", answered_by="assumption"),
     ])
 
     record_fixture_roles(run_dir)

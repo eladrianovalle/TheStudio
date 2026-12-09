@@ -37,7 +37,7 @@ Read the generated `instructions.md` file. **It is the authority on run procedur
 - The **Scope-Based Iteration Plan** (if scopes are enabled)
 - File naming convention
 
-In particular, the run opens with **Step 0: Open-Questions Pre-Flight**, a fast pass that surfaces what is genuinely unsettled and pauses on P0 blockers. Do this pre-flight (record answers as instructions.md directs) before the scoped debate below. (Not applicable to `--mode questions` runs.)
+In particular, there is no separate pre-flight pass: the first advocates open their files with the open questions, and `debate-role` starts no further agent while a P0 or P1 lacks the owner's answer or another role is still running (advocates of one parallel round excepted). When it refuses, wait for the running roles, ask the owner the held questions it prints and record the answers as instructions.md directs. (Question-mode runs are never held.)
 
 ### Decision Point Handling (applies to ALL scopes)
 

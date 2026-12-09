@@ -4,14 +4,18 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 from uuid import uuid4
 
+from decision_points import TOO_BROAD_THRESHOLD, open_questions
+from question_mode import is_question_mode
 from role_overrides import apply_role_overrides
 
 
@@ -242,8 +246,9 @@ def _reviewed_proposal(run_dir, name, author):
     return record["body"]
 
 
-def _append_attempt(records, identity, event, **details):
-    with (records / "attempts.lock").open("a+b") as lock:
+@contextmanager
+def _exclusive_lock(lock_path):
+    with lock_path.open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
             lock.seek(0)
@@ -251,8 +256,112 @@ def _append_attempt(records, identity, event, **details):
         else:
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _append_attempt(records, identity, event, **details):
+    with _exclusive_lock(records / "attempts.lock"):
         with (records / "attempts.jsonl").open("a", encoding="utf-8") as ledger:
             ledger.write(json.dumps({**identity, "event": event, **details}) + "\n")
+
+
+def _attempt_outcomes(records):
+    ledger_path = records / "attempts.jsonl"
+    if not ledger_path.is_file():
+        return {}
+    with _exclusive_lock(records / "attempts.lock"):
+        lines = ledger_path.read_text(encoding="utf-8").splitlines()
+    outcomes_by_artifact = {}
+    for line in lines:
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        outcomes = outcomes_by_artifact.setdefault(entry["artifact"], {})
+        if entry["event"] == "started":
+            outcomes.setdefault(entry["attempt"], None)
+        elif entry["event"] == "ended":
+            outcomes[entry["attempt"]] = entry.get("outcome")
+    return outcomes_by_artifact
+
+
+SCOPED_ROLE_FILE = re.compile(r"(advocate|contrarian)--[\w-]+--S([0-9]+)-([0-9]+)\.md")
+
+
+def _parallel_peers(name, other, scopes):
+    first = SCOPED_ROLE_FILE.fullmatch(name)
+    second = SCOPED_ROLE_FILE.fullmatch(other)
+    if not first or not second:
+        return False
+    if first.groups() != second.groups():
+        return False
+    scope_index = int(first[2]) - 1
+    if scope_index < 0 or scope_index >= len(scopes):
+        return False
+    return scopes[scope_index].get("debate_mode") == "all_roles"
+
+
+def running_roles(run_dir, artifact, meta):
+    scopes = (meta.get("scopes") or {}).get("scopes") or []
+    running = []
+    for name, outcomes in _attempt_outcomes(run_dir / ".roles").items():
+        if name == artifact or (run_dir / name).exists():
+            continue
+        if all(outcome == "failed" for outcome in outcomes.values()):
+            continue
+        if artifact is not None and _parallel_peers(artifact, name, scopes):
+            continue
+        running.append(name)
+    return sorted(running)
+
+
+def _load_run_meta(run_dir):
+    meta_path = run_dir / "run.json"
+    if not meta_path.is_file():
+        return {}
+    return json.loads(meta_path.read_text(encoding="utf-8"))
+
+
+def gate_report(run_dir, artifact):
+    meta = _load_run_meta(run_dir)
+    held, optional = open_questions(run_dir)
+    running = running_roles(run_dir, artifact, meta)
+    if is_question_mode(meta.get("output_type")):
+        held = []
+        running = []
+    return {
+        "too_broad": len(held) >= TOO_BROAD_THRESHOLD,
+        "running": running,
+        "held": [entry.to_dict() for entry in held],
+        "optional": [entry.to_dict() for entry in optional],
+    }
+
+
+def launch_refusal(run_dir, artifact):
+    report = gate_report(run_dir, artifact)
+    if report["held"] or report["running"]:
+        return report
+    return None
+
+
+def refusal_message(report, run_dir):
+    phase = _load_run_meta(run_dir).get("phase")
+    command_doc = "run-studio-phase.md" if phase == "studio" else "run-phase.md"
+    lines = []
+    if report["held"]:
+        lines.append(f"This run has {len(report['held'])} unanswered owner question(s) (P0/P1).")
+    if report["running"]:
+        lines.append("Waiting on running role(s): " + ", ".join(report["running"]) + ".")
+    lines.append(
+        "Fix: let every running role publish its file, ask the owner every held question in one "
+        "batch, save the held list with the answers filled in as answers.json, then run the "
+        "command below and launch again."
+    )
+    lines.append(f"See .claude/commands/{command_doc}")
+    lines.append(shlex.join([
+        sys.executable, str(Path(__file__).resolve().with_name("run_phase.py")), "record-decisions",
+        "--run-dir", str(run_dir), "--decisions-file", "answers.json",
+    ]))
+    return "\n".join(lines)
 
 
 def run_debate_role(args):
@@ -286,7 +395,11 @@ def run_debate_role(args):
         identity = {"artifact": name, "attempt": uuid4().hex}
         outcome = "failed"
         usage = None
-        _append_attempt(records, identity, "started")
+        with _exclusive_lock(records / "launch.lock"):
+            refusal = launch_refusal(run_dir, name)
+            if refusal is not None:
+                raise ValueError(refusal_message(refusal, run_dir) + "\n" + json.dumps(refusal, indent=2))
+            _append_attempt(records, identity, "started")
         try:
             result = subprocess.run(["node", host, "debate-role", runtime], input=prompt, text=True, stdout=subprocess.PIPE)
             record = json.loads(result.stdout) if result.stdout else {}

@@ -8,10 +8,7 @@ import sys
 
 import pytest
 
-from install import SOURCE_FILES
 
-
-STUDIO = Path(__file__).resolve().parents[1]
 PROVIDER = r'''
 import json, os, sys, time, uuid
 from pathlib import Path
@@ -80,20 +77,6 @@ else:
                   "item": {"type": "agentMessage", "text": json.dumps({"markdown": body})}}})
             send({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": "turn", "status": "completed"}}})
 '''
-
-
-@pytest.fixture
-def installed_project(tmp_path, monkeypatch):
-    source = tmp_path / ".studio/source"
-    for name in SOURCE_FILES:
-        dest = source / name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(STUDIO / name, dest)
-    shutil.copytree(STUDIO / "role_packs", source / "role_packs")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("STUDIO_ROOT", raising=False)
-    monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
-    return tmp_path
 
 
 @pytest.fixture

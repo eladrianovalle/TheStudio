@@ -27,7 +27,10 @@ from persona_overrides import load_persona_overrides, apply_persona_overrides
 from run_phase_roles import (
     RUNTIMES,
     add_debate_parser,
+    gate_report,
+    launch_refusal,
     opposite_runtime,
+    refusal_message,
     run_debate_role,
     starting_runtime,
     verify_roles,
@@ -54,7 +57,6 @@ from scopes import (
 )
 from decision_points import (
     DECISION_BLOCK_EXAMPLE,
-    TOO_BROAD_THRESHOLD,
     DecisionPoint,
     extract_decisions_from_run,
     filter_unsettled,
@@ -62,7 +64,6 @@ from decision_points import (
     format_settled_decisions,
     load_decisions_json,
     merge_decisions,
-    open_questions,
     parse_decision_points,
     save_decisions_json,
 )
@@ -859,28 +860,6 @@ def build_instruction_doc(
                 "- Integrator runs its own capped duel (Advocate vs. Contrarian) inside `integrator.md` once the pods approve."
             )
 
-    preflight_section: List[str] = []
-    if not is_qmode:
-        preflight_section.extend([
-            "",
-            "## Step 0: Open-Questions Pre-Flight (required before the loop)",
-            "",
-            "Before anyone produces deliverables, run a fast reconnaissance pass to surface what is genuinely unsettled. The point is to stop building on silent assumptions — not to gate progress. Keep it lean.",
-            "",
-            "1. Across the participating role(s), surface the **open questions** that must be answered to build the *simplest system that actually solves the problem*. Tag each P0/P1/P2 using the Decision Point format (defined under **Decision Point Protocol** below).",
-            "2. **Pause on every P0** and ask the user — batch all P0s into a single message. For P1s, state your assumption and proceed but flag it for override. Log P2s only.",
-            "3. Record the answers so every later pass treats them as settled:",
-            "",
-            "```bash",
-            f'python "{get_studio_root()}/run_phase.py" record-decisions --run-dir {rel_dir} --decisions-file <answers.json>',
-            "```",
-            "",
-            "4. If nothing is genuinely open, say so in one line and proceed. Then begin the Iteration Loop.",
-            "5. If the pre-flight shows the run should not go ahead at all (and the user agrees), write `summary.md` saying why and finalize with `--status stopped`: that is the one status `finalize` accepts without advocate or contrarian files.",
-            "",
-            "In scoped studio runs, fold this into the start of the **Alignment** scope (S1). This pre-flight front-loads the obvious questions; it does **not** replace ongoing flagging — every later pass must keep raising new questions as they surface.",
-        ])
-
     artifact_suffix = "_<n>.md" if phase != "studio" else "--<role>--<iteration>.md"
     loop_section = [
         "",
@@ -922,7 +901,20 @@ def build_instruction_doc(
             "",
             "## Decision Point Protocol",
             "",
-            "When you encounter a gap, ambiguity, or fork that could meaningfully change your approach, flag it as a decision point. Do NOT silently assume — surface it. This applies to **every pass** — the pre-flight front-loads the obvious questions, but each later pass must keep raising new ones as they surface.",
+            "When you encounter a gap, ambiguity, or fork that could meaningfully change your approach, flag it as a decision point. Do NOT silently assume — surface it. This applies to **every pass**.",
+            "",
+            "- **The first advocate opens with its open questions.** Before any deliverable content, the run's first advocate lists the open questions that must be answered to build the *simplest system that actually solves the problem*, each as a decision point.",
+            "- **Do not raise what is already answered.** A question that `decisions.md` in the run directory or the repository already answers is not a decision point.",
+            "",
+            "### When `debate-role` refuses",
+            "",
+            "`debate-role` starts no agent while a P0 or P1 lacks the owner's answer, or while another role is still running (roles of one parallel round excepted). It prints the held questions, the optional P2s and the running roles as JSON. Wait for the running roles, ask the owner every held question with the optional P2s in one batch, save the list with the answers filled in, and record it:",
+            "",
+            "```bash",
+            f'python "{get_studio_root()}/run_phase.py" record-decisions --run-dir {rel_dir} --decisions-file <answers.json>',
+            "```",
+            "",
+            "Then launch the role again. Only an answer recorded as the owner's releases a question; an assumption does not.",
             "",
             "> **Known failure mode — do not repeat.** An earlier version let agents hold their decisions and present them in a batch at the end (or leave them for the integrator). By then the run had already built on top of the unasked question, so the answer arrived too late to matter. Surface each decision the moment you hit it, per agent, inline — never collect them into a closing section and never defer them downstream.",
             "",
@@ -936,12 +928,12 @@ def build_instruction_doc(
             "",
             "### Priority Levels",
             "",
-            "- **P0 (Blocking):** Cannot proceed without an answer. The orchestrator will pause and ask the user.",
-            "- **P1 (Important):** Shapes the approach significantly. State your assumption and continue, but flag it so the user can override.",
-            "- **P2 (Context):** Nice-to-know. Log it for completeness but do not pause.",
+            "- **P0 (Blocking):** Cannot proceed without an answer. No further agent starts until the owner answers.",
+            "- **P1 (Important):** Shapes the approach significantly. Held like a P0: no further agent starts until the owner answers.",
+            "- **P2 (Context):** Nice-to-know. Shown to the owner as optional; it never holds the run.",
             "",
             "### For Advocates",
-            "You MUST surface at least 1 decision point (P0 or P1) per output. If nothing is genuinely unsettled, state that explicitly rather than omitting the section. Prefer fewer, high-quality P0/P1 flags over many P2s. Each decision point must name what it unblocks — if you can't articulate the impact, it's not worth flagging.",
+            "Flag only what is genuinely unsettled; if nothing is, say so in one line. Prefer fewer, high-quality P0/P1 flags over many P2s. Each decision point must name what it unblocks — if you can't articulate the impact, it's not worth flagging.",
             "",
             "### Think-First Checkpoint (Advocates)",
             "Before producing any analysis, state in 2-3 sentences: (1) what you understand the objective to be, (2) what constraints you are treating as fixed, and (3) what you are unsure about. This goes at the top of your output before any deliverable content.",
@@ -1076,7 +1068,6 @@ def build_instruction_doc(
                 + scope_section
                 + rerun_section
                 + roles_section
-                + preflight_section
                 + loop_section
                 + decision_point_section
                 + clarity_section
@@ -1143,7 +1134,8 @@ def _resolve_scopes(args: argparse.Namespace):
         meta: Dict = {
             "config_path": scopes_path.as_posix(),
             "scopes": [
-                {"name": s.name, "focus": s.focus, "allocated_iterations": allocations[s.name]}
+                {"name": s.name, "focus": s.focus, "allocated_iterations": allocations[s.name],
+                 "debate_mode": s.debate_mode}
                 for s in config.scopes
             ],
             "total_iterations": sum(allocations.values()),
@@ -1457,6 +1449,10 @@ def finalize_run(args: argparse.Namespace) -> None:
 
     meta = load_json(meta_path)
     meta["status"] = args.status.upper()
+    if meta["status"] != STOPPED_STATUS:
+        refusal = launch_refusal(run_dir, None)
+        if refusal is not None:
+            raise ValueError(refusal_message(refusal, run_dir) + "\n" + json.dumps(refusal, indent=2))
     final_verdict = _final_verdict(run_dir, phase, meta["status"], args.verdict)
     if args.summary:
         meta["summary_path"] = args.summary
@@ -2384,26 +2380,11 @@ def report_held_decisions(args: argparse.Namespace) -> int:
     if not run_dir.is_dir():
         raise FileNotFoundError(f"Run directory not found: {run_dir}")
 
-    held, optional = open_questions(run_dir)
-    report = {
-        "too_broad": len(held) >= TOO_BROAD_THRESHOLD,
-        "running": [],
-        "held": [entry.to_dict() for entry in held],
-        "optional": [entry.to_dict() for entry in optional],
-    }
+    report = gate_report(run_dir, None)
     print(json.dumps(report, indent=2))
-    if not held:
+    if not report["held"] and not report["running"]:
         return 0
-    record_command = shlex.join([
-        sys.executable, str(Path(__file__).resolve()), "record-decisions",
-        "--run-dir", str(run_dir), "--decisions-file", "answers.json",
-    ])
-    print(
-        f"This run has {len(held)} unanswered owner question(s) (P0/P1). "
-        "Ask the owner and save the completed list as answers.json. Then run:\n"
-        f"{record_command}",
-        file=sys.stderr,
-    )
+    print(refusal_message(report, run_dir), file=sys.stderr)
     return 1
 
 

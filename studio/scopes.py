@@ -262,16 +262,21 @@ def generate_scope_prompt(
         *DECISION_BLOCK_TEMPLATE.splitlines(),
         "```",
         "",
-        "- **P0 (Blocking):** Cannot proceed without an answer.",
-        "- **P1 (Important):** State your assumption and continue, but flag it.",
-        "- **P2 (Context):** Nice-to-know, logged for completeness.",
+        "- **P0 (Blocking):** Cannot proceed without an answer. No further agent starts until the owner answers.",
+        "- **P1 (Important):** Held like a P0: no further agent starts until the owner answers.",
+        "- **P2 (Context):** Nice-to-know. Shown to the owner as optional; it never holds the run.",
+        "",
+        "Do not raise a question that `decisions.md` in the run directory or the repository already answers.",
         "",
         "> **Known failure mode — do not repeat.** Do not hold decisions for a closing section or defer them to the integrator. By the time a batched decision surfaces, the run has already assumed past it. Flag each one inline, the moment you hit it.",
         "",
     ])
 
+    if stance == "advocate" and scope_index == 0:
+        lines.append("**Open questions first:** On this scope's first pass, open your file with the open questions that must be answered to build the simplest system that actually solves the problem, each as a decision point, before any other content.")
+        lines.append("")
     if stance == "advocate":
-        lines.append("You MUST surface at least 1 decision point (P0 or P1) per output. If nothing is genuinely unsettled, state that explicitly rather than omitting the section.")
+        lines.append("Flag only what is genuinely unsettled; if nothing is, say so in one line.")
     else:
         lines.append("If the advocate assumed something that is actually unsettled, you MUST flag it as a decision point. Decision points are required output when assumptions are unsettled.")
 

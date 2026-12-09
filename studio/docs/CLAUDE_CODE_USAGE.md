@@ -10,7 +10,7 @@ Run Studio phase debates natively in Claude Code using slash commands.
 
 This triggers the full advocate/contrarian loop:
 1. Prepares a run directory with instructions
-2. Runs the **Open-Questions Pre-Flight** (Step 0): surfaces what is genuinely unsettled, pauses on P0 blockers, records the answers
+2. Has the first advocate open with its open questions; `debate-role` starts no further agent while a P0 or P1 lacks the owner's answer or another role is still running
 3. Spawns an Advocate agent to build the case
 4. Spawns a separate Contrarian agent to stress-test it
 5. Iterates until APPROVED or max iterations exhausted

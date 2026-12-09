@@ -222,12 +222,14 @@ def test_tech_phase_omits_design_critique_guide(studio_root):
     assert "embarrassment self-gate" not in instructions
 
 
-def test_instruction_doc_has_open_questions_preflight(studio_root):
+def test_instruction_doc_folds_the_preflight_into_the_first_advocate(studio_root):
     run_id = run_phase.prepare_run(make_prepare_args())
     run_dir = studio_root / "output" / "market" / run_id
     instructions = (run_dir / "instructions.md").read_text()
-    assert "Open-Questions Pre-Flight" in instructions
-    assert "Pause on every P0" in instructions
+    assert "Open-Questions Pre-Flight" not in instructions
+    assert "Step 0" not in instructions
+    assert "The first advocate opens with its open questions." in instructions
+    assert "`decisions.md` in the run directory or the repository already answers" in instructions
 
 
 def test_question_mode_omits_editor_mandate_and_preflight(studio_root):

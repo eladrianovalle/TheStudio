@@ -54,7 +54,7 @@ class TestGenerateScopePrompt:
         assert "under 500 words" in prompt
         assert "Do NOT produce full deliverables" in prompt
         assert "DECISION [P0]" in prompt
-        assert "MUST surface at least 1 decision point" in prompt
+        assert "**Open questions first:**" in prompt
         assert "assumptions" in prompt
         assert "simplest" in prompt
 
@@ -423,7 +423,7 @@ class TestInjectContextCLI:
 
 
 class TestStrengthenedDecisionProtocol:
-    def test_advocate_must_surface(self, tmp_path):
+    def test_advocate_flags_only_what_is_unsettled(self, tmp_path):
         from run_phase import build_instruction_doc
 
         meta = {
@@ -436,7 +436,7 @@ class TestStrengthenedDecisionProtocol:
             "output_type": "deliverables",
         }
         doc = build_instruction_doc(meta, tmp_path)
-        assert "You MUST surface at least 1 decision point" in doc
+        assert "Flag only what is genuinely unsettled" in doc
 
     def test_contrarian_must_flag(self, tmp_path):
         from run_phase import build_instruction_doc

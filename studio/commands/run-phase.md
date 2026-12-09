@@ -37,7 +37,7 @@ If running from a repo that is NOT the Studio repo itself, artifacts will automa
 
 Read the generated `instructions.md` file in the run directory. It contains the phase-specific advocate/contrarian personas, iteration rules, and deliverable requirements. **`instructions.md` is the authority on run procedure**: follow the steps it lists, in order, even if they aren't repeated here.
 
-In particular, every deliverable run opens with **Step 0: Open-Questions Pre-Flight**, a fast pass that surfaces what is genuinely unsettled and pauses on P0 blockers before the loop begins. Do this pre-flight (record answers as instructions.md directs) before starting the advocate/contrarian loop below. (Not applicable to `--mode questions` runs, which are themselves a questions-only pass.)
+In particular, there is no separate pre-flight pass: the first advocate opens its file with the open questions, and `debate-role` starts no further agent while a P0 or P1 lacks the owner's answer. When it refuses, ask the owner the held questions it prints and record the answers as instructions.md directs. (Question-mode runs are never held.)
 
 ### Step 3: Execute Advocate/Contrarian Loop
 
@@ -64,8 +64,8 @@ Run every role with the `debate-role` command in `instructions.md`. Pass the ass
 > ```
 >
 > Priority levels:
-> - **P0 (Blocking):** Cannot proceed without an answer. The orchestrator will pause and ask the user.
-> - **P1 (Important):** State your assumption and continue, but flag it so the user can override.
+> - **P0 (Blocking):** Cannot proceed without an answer. No further agent starts until the owner answers.
+> - **P1 (Important):** Held like a P0: no further agent starts until the owner answers.
 > - **P2 (Context):** Nice-to-know, logged for completeness.
 >
 > Surface decision points as you encounter them. Prefer fewer, high-quality P0/P1 flags over many P2s. Each must name what it unblocks.
