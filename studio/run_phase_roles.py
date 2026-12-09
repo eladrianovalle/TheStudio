@@ -398,6 +398,8 @@ def run_debate_role(args):
         outcome = "failed"
         usage = None
         with _exclusive_lock(records / "launch.lock"):
+            if json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["status"] != "PENDING":
+                raise ValueError("Prepare a new run to add roles after finalization.")
             refusal = launch_refusal(run_dir, name)
             if refusal is not None:
                 raise ValueError(refusal_message(refusal, run_dir) + "\n" + json.dumps(refusal, indent=2))

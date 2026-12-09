@@ -1,6 +1,8 @@
 import json
 import os
+import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -364,6 +366,61 @@ def test_a_question_published_during_the_ledger_read_holds_the_gate(tmp_path, mo
 
     assert report["running"] == []
     assert [entry["question"] for entry in report["held"]] == ["Which platform first?"]
+
+
+def start_under_held_launch_lock(directory, *args, prompt=None):
+    records = directory / ".roles"
+    records.mkdir(exist_ok=True)
+    lock = run_phase_roles._exclusive_lock(records / "launch.lock")
+    lock.__enter__()
+    process = subprocess.Popen([sys.executable, ".studio/source/run_phase.py", *args], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if prompt is not None:
+        process.stdin.write(prompt)
+    process.stdin.close()
+    time.sleep(1)
+    return lock, process
+
+
+def finish(lock, process):
+    lock.__exit__(None, None, None)
+    process.wait(timeout=20)
+    return process.returncode, process.stderr.read()
+
+
+def test_finalize_waits_for_a_launch_in_progress_and_then_refuses_naming_it(project):
+    directory = prepare("claude", "studio", "--no-scopes")
+    (directory / "summary.md").write_text("Summary")
+    meta_before = (directory / "run.json").read_bytes()
+    launching = "advocate--marketing--01.md"
+
+    lock, process = start_under_held_launch_lock(directory, "finalize", "--run-id", directory.name,
+                                                 "--status", "completed")
+    mark_attempt(directory, launching, "started")
+    returncode, stderr = finish(lock, process)
+
+    assert returncode == 1
+    assert f"Waiting on running role(s): {launching}." in stderr
+    assert (directory / "run.json").read_bytes() == meta_before
+
+
+def test_a_launch_waiting_on_the_lock_refuses_once_the_run_is_finalized(project):
+    directory = prepare("claude", "studio", "--no-scopes")
+    meta_path = directory / "run.json"
+
+    lock, process = start_under_held_launch_lock(directory, "debate-role", "--run-dir", str(directory),
+                                                 "--output", "advocate--product--01.md",
+                                                 prompt="Write the role output.")
+    meta = json.loads(meta_path.read_text())
+    meta["status"] = "COMPLETED"
+    meta_path.write_text(json.dumps(meta))
+    returncode, stderr = finish(lock, process)
+
+    assert returncode == 1
+    assert "Prepare a new run to add roles after finalization." in stderr
+    assert provider_calls(project) == []
+    assert not (directory / ".roles" / "attempts.jsonl").exists()
+    assert not (directory / "advocate--product--01.md").exists()
 
 
 def test_a_question_mode_run_is_never_refused_by_the_gate(project):

@@ -26,6 +26,7 @@ from role_overrides import load_role_overrides
 from persona_overrides import load_persona_overrides, apply_persona_overrides
 from run_phase_roles import (
     RUNTIMES,
+    _exclusive_lock,
     add_debate_parser,
     gate_report,
     launch_refusal,
@@ -1449,35 +1450,38 @@ def finalize_run(args: argparse.Namespace) -> None:
 
     meta = load_json(meta_path)
     meta["status"] = args.status.upper()
-    if meta["status"] != STOPPED_STATUS:
-        refusal = launch_refusal(run_dir, None)
-        if refusal is not None:
-            raise ValueError(refusal_message(refusal, run_dir) + "\n" + json.dumps(refusal, indent=2))
-    final_verdict = _final_verdict(run_dir, phase, meta["status"], args.verdict)
-    if args.summary:
-        meta["summary_path"] = args.summary
-    summary_path = _ensure_summary_path(meta, run_dir)
+    records = run_dir / ".roles"
+    records.mkdir(exist_ok=True)
+    with _exclusive_lock(records / "launch.lock"):
+        if meta["status"] != STOPPED_STATUS:
+            refusal = launch_refusal(run_dir, None)
+            if refusal is not None:
+                raise ValueError(refusal_message(refusal, run_dir) + "\n" + json.dumps(refusal, indent=2))
+        final_verdict = _final_verdict(run_dir, phase, meta["status"], args.verdict)
+        if args.summary:
+            meta["summary_path"] = args.summary
+        summary_path = _ensure_summary_path(meta, run_dir)
 
-    (
-        iterations_count,
-        advocate_files,
-        completed_roles,
-        missing_roles,
-    ) = _validate_artifacts(phase, run_dir, summary_path, meta)
+        (
+            iterations_count,
+            advocate_files,
+            completed_roles,
+            missing_roles,
+        ) = _validate_artifacts(phase, run_dir, summary_path, meta)
 
-    if meta.get("advocate_runtime") and meta["status"] != STOPPED_STATUS:
-        verify_roles(run_dir, meta)
+        if meta.get("advocate_runtime") and meta["status"] != STOPPED_STATUS:
+            verify_roles(run_dir, meta)
 
-    if final_verdict:
-        meta["verdict"] = final_verdict
-    meta["iterations_run"] = args.iterations_run if args.iterations_run is not None else iterations_count
-    if phase == "studio":
-        studio_meta = meta.setdefault("studio_roles", {})
-        studio_meta["completed"] = completed_roles
-        studio_meta["missing"] = missing_roles
-    meta["updated_iso"] = utc_now().isoformat(timespec="seconds")
+        if final_verdict:
+            meta["verdict"] = final_verdict
+        meta["iterations_run"] = args.iterations_run if args.iterations_run is not None else iterations_count
+        if phase == "studio":
+            studio_meta = meta.setdefault("studio_roles", {})
+            studio_meta["completed"] = completed_roles
+            studio_meta["missing"] = missing_roles
+        meta["updated_iso"] = utc_now().isoformat(timespec="seconds")
 
-    write_json(meta_path, meta)
+        write_json(meta_path, meta)
     rebuild_index()
     _append_run_log(meta)
     _maybe_notify(run_dir)
