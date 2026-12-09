@@ -322,8 +322,9 @@ class TestInjectContextCLI:
         monkeypatch.setenv("STUDIO_ROOT", str(studio_root))
 
         import argparse
-        from run_phase import inject_context, set_artifact_root
-        set_artifact_root(tmp_path)
+        import run_phase
+        from run_phase import inject_context
+        monkeypatch.setattr(run_phase, "_artifact_root_override", tmp_path)
 
         args = argparse.Namespace(
             run_dir=run_dir,
@@ -360,8 +361,9 @@ class TestInjectContextCLI:
         monkeypatch.setenv("STUDIO_ROOT", str(studio_root))
 
         import argparse
-        from run_phase import inject_context, set_artifact_root
-        set_artifact_root(tmp_path)
+        import run_phase
+        from run_phase import inject_context
+        monkeypatch.setattr(run_phase, "_artifact_root_override", tmp_path)
 
         args = argparse.Namespace(
             run_dir=run_dir,
@@ -378,8 +380,9 @@ class TestInjectContextCLI:
         monkeypatch.setenv("STUDIO_ROOT", str(studio_root))
 
         import argparse
-        from run_phase import inject_context, set_artifact_root
-        set_artifact_root(tmp_path)
+        import run_phase
+        from run_phase import inject_context
+        monkeypatch.setattr(run_phase, "_artifact_root_override", tmp_path)
 
         def _run(output_type):
             run_dir = tmp_path / f"run_{output_type}"
