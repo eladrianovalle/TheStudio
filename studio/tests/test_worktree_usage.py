@@ -36,7 +36,7 @@ def _use_roots(monkeypatch, studio_root: Path, artifact_root: Path) -> None:
         monkeypatch.delenv(variable, raising=False)
     _seed_studio_root(studio_root)
     monkeypatch.setenv("STUDIO_ROOT", str(studio_root))
-    monkeypatch.setenv("STUDIO_ARTIFACT_ROOT", str(artifact_root))
+    monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
     monkeypatch.chdir(artifact_root)
 
 
@@ -102,12 +102,13 @@ def test_prepare_outside_git_writes_its_local_log(studio_root, monkeypatch):
     assert len(_log_lines(studio_root / ".studio" / "usage.log")) == 1
 
 
-@pytest.mark.parametrize("failure", [OSError("no git"), subprocess.TimeoutExpired("git", 5)])
-def test_git_raising_falls_back_to_the_local_log(source_layout, monkeypatch, failure):
+@pytest.mark.parametrize("failure", [None, OSError("no git"), subprocess.TimeoutExpired("git", 5)])
+def test_git_failure_falls_back_to_the_local_log(source_layout, monkeypatch, failure):
     main_root, worktree_root = source_layout
 
     def failing_git(*arguments):
-        raise failure
+        if failure is not None:
+            raise failure
 
     monkeypatch.setattr(run_phase, "_git", failing_git)
     assert _run_prepare(monkeypatch) == 0
@@ -115,25 +116,19 @@ def test_git_raising_falls_back_to_the_local_log(source_layout, monkeypatch, fai
     assert _log_lines(main_root / ".studio" / "usage.log") == []
 
 
-def test_git_failing_falls_back_to_the_local_log(source_layout, monkeypatch):
-    main_root, worktree_root = source_layout
-    monkeypatch.setattr(run_phase, "_git", lambda *arguments: None)
-    assert _run_prepare(monkeypatch) == 0
-    assert len(_log_lines(worktree_root / ".studio" / "usage.log")) == 1
-    assert _log_lines(main_root / ".studio" / "usage.log") == []
-
-
 def test_worktree_of_a_bare_repository_falls_back_to_the_local_log(tmp_path, monkeypatch):
     main_checkout, _ = _make_main_with_worktree(tmp_path, "studio")
-    bare_repository = tmp_path / "bare.git"
-    subprocess.run(["git", "clone", "-q", "--bare", str(main_checkout), str(bare_repository)], check=True, capture_output=True)
+    matching_root = tmp_path / "bare-parent" / "studio"
+    matching_root.mkdir(parents=True)
+    bare_repository = matching_root.parent / ".git"
+    _git(main_checkout, "clone", "-q", "--bare", ".", str(bare_repository))
     bare_worktree = tmp_path / "bare-worktree"
     _git(bare_repository, "worktree", "add", "-q", str(bare_worktree), "main")
     artifact_root = bare_worktree.resolve() / "studio"
     _use_roots(monkeypatch, artifact_root, artifact_root)
     assert _run_prepare(monkeypatch) == 0
     assert len(_log_lines(artifact_root / ".studio" / "usage.log")) == 1
-    assert not (bare_repository / "studio").exists()
+    assert _log_lines(matching_root / ".studio" / "usage.log") == []
 
 
 def test_missing_matching_directory_falls_back_to_the_local_log(tmp_path, monkeypatch):

@@ -1439,26 +1439,26 @@ def prepare_run(args: argparse.Namespace) -> str:
 def _main_checkout_usage_log(artifact_root: Path) -> Optional[Path]:
     try:
         top_level = _git(artifact_root, "rev-parse", "--show-toplevel")
-        common_dir = _git(artifact_root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if top_level is None or common_dir is None:
-        return None
-    top_level_path = Path(top_level).resolve()
-    common_dir_path = Path(common_dir).resolve()
-    if common_dir_path.name != ".git":
-        return None
-    main_checkout = common_dir_path.parent
-    if main_checkout == top_level_path:
-        return None
-    try:
+        if top_level is None:
+            return None
+        worktrees = _git(artifact_root, "worktree", "list", "--porcelain", "-z")
+        if not worktrees:
+            return None
+        main_record = worktrees.split("\0\0", 1)[0]
+        main_worktree, *attributes = main_record.split("\0")
+        if not main_worktree.startswith("worktree ") or "bare" in attributes:
+            return None
+        main_checkout = Path(main_worktree.removeprefix("worktree ")).resolve()
+        top_level_path = Path(top_level).resolve()
+        if main_checkout == top_level_path:
+            return None
         relative_artifact_root = artifact_root.resolve().relative_to(top_level_path)
-    except ValueError:
+        matching_directory = main_checkout / relative_artifact_root
+        if matching_directory.is_dir():
+            return matching_directory / ".studio" / "usage.log"
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
-    matching_directory = main_checkout / relative_artifact_root
-    if not matching_directory.is_dir():
-        return None
-    return matching_directory / ".studio" / "usage.log"
+    return None
 
 
 def _append_usage_line(artifact_root: Path, log_line: str) -> None:
@@ -1468,8 +1468,8 @@ def _append_usage_line(artifact_root: Path, log_line: str) -> None:
             main_log.parent.mkdir(parents=True, exist_ok=True)
             main_log_file = open(main_log, "a", encoding="utf-8")
         except OSError:
-            main_log_file = None
-        if main_log_file is not None:
+            pass
+        else:
             try:
                 with main_log_file:
                     main_log_file.write(log_line)
