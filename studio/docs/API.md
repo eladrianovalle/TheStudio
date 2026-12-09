@@ -24,7 +24,7 @@ Supported commands:
 | `check-decisions` | Parses decision points from a single agent output file. |
 | `extract-decisions` | Extracts decision points from all agent files in a run directory. |
 | `held-decisions` | Lists a run's P0/P1 questions that the owner has not answered, merged by identical question text, as JSON (`too_broad`, `running`, `held`, `optional`). Only a `decisions.json` row with the same question, a non-blank answer and `answered_by: user` releases one; an assumption does not. Reads role files outside code fences (not the assembled `integrator.md`) and `decisions.json`. `running` names every role with an attempt in `.roles/attempts.jsonl` that has not failed and whose file is not yet published. Exits 1 while any is held or running; a question-mode run reports neither. The `held` list, answers filled in, records as is with `record-decisions --decisions-file`. |
-| `inject-context` | Generates the context block for the next agent in a scoped run. Refuses a scope that the run's `run.json` does not list. |
+| `inject-context` | Generates the context block for the next agent in a scoped run. When `run.json` includes a scope list, it refuses scopes outside that list. |
 | `show-clarity` | Displays current project clarity scores. |
 | `set-clarity` | Overrides a topic's clarity score. |
 | `recompute-clarity` | Recomputes clarity from a run's decisions. |
@@ -82,7 +82,7 @@ Inside each run directory:
 - `instructions.md`
 - `run.json` (see schema below)
 - Empty placeholders for artifacts:
-  - Non-studio phases → `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md` (plus `implementation.md` for tech phase)
+  - Non-studio phases → `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md` (plus `implementation.md` for full tech deliverable runs)
   - Studio phase → `advocate--<role>--<n>.md`, `contrarian--<role>--<n>.md`, `integrator.md`, `summary.md`
 
 `prepare` also regenerates `<active_output_root>/index.md` so downstream repos can discover pending runs immediately.
@@ -178,8 +178,8 @@ No API keys or third-party credentials are required.
 | Phase | Required files |
 | --- | --- |
 | `market`, `design` | `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md` |
-| `tech` | `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md`, `implementation.md` (with tests) |
-| `studio` | `integrator.md` (with duel sections), `summary.md`, plus per-role agent files. In the default scoped mode those are `advocate--<role>--S1-<nn>.md` / `S2-` / `S3-` (alignment / depth / polish) and the matching `contrarian--` files; with `--no-scopes` they are `advocate--<role>--<n>.md` and `contrarian--<role>--<n>.md`. |
+| `tech` | `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md`. Full deliverable instructions also call for `implementation.md` with tests. |
+| `studio` | `integrator.md` (with duel sections), `summary.md`, plus per-role agent files. In the default scoped mode those are `advocate--<role>--S1-<nn>.md` / `S2-` / `S3-` (alignment / depth / polish) and the matching `contrarian--` files. Lite uses only the S1 files. With `--no-scopes` they are `advocate--<role>--<n>.md` and `contrarian--<role>--<n>.md`. |
 
 `finalize` ensures these files exist inside the run directory. The one exception is a run finalized with `--status stopped`, which owes only its `summary.md`. You can add extra context (screenshots, spreadsheets, etc.) so long as they live in the same folder.
 

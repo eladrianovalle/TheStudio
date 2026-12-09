@@ -740,15 +740,19 @@ def build_instruction_doc(
     info = (phase_details or PHASE_DETAILS)[phase]
     rel_dir = run_dir.as_posix()
     is_lite = meta.get("depth") == "lite"
-    held_decisions_command = f'python "{get_studio_root()}/run_phase.py" held-decisions --run-dir {rel_dir}'
+    lite_studio = is_lite and phase == "studio"
+    studio_suffix = "--<role>--S1-<nn>.md" if lite_studio else "--<role>--<iteration>.md"
+    integrator_timing = "after alignment" if lite_studio else "after approval"
+    run_dir_arg = shlex.quote(rel_dir)
     base_section = [
         f"# Studio Instructions — {meta['run_id']}",
         "",
         f"- **Phase:** {phase.title()}",
         f"- **Run directory:** `{rel_dir}`",
-        f"- **Max iterations:** {meta['max_iterations']}",
-        f"- **Input:** {meta['input']}",
     ]
+    if not is_lite:
+        base_section.append(f"- **Max iterations:** {meta['max_iterations']}")
+    base_section.append(f"- **Input:** {meta['input']}")
     if phase == "studio":
         base_section.append(f"- **Budget Cap:** {meta['budget_cap']}")
         studio_info = meta.get("studio_roles") or {}
@@ -765,11 +769,11 @@ def build_instruction_doc(
     if phase == "studio":
         base_section.append(
             "  - Advocate outputs → per-role files like "
-            f"`{rel_dir}/advocate--marketing--<iteration>.md` (see Role Menu)"
+            f"`{rel_dir}/advocate{studio_suffix}` (see Role Menu)"
         )
         base_section.append(
             "  - Contrarian outputs → per-role files like "
-            f"`{rel_dir}/contrarian--marketing--<iteration>.md`"
+            f"`{rel_dir}/contrarian{studio_suffix}`"
         )
     else:
         base_section.append(f"  - Advocate outputs → `{rel_dir}/advocate_<iteration>.md`")
@@ -780,7 +784,7 @@ def build_instruction_doc(
     else:
         base_section.append(
             "  - Integrator/Roadmap → "
-            f"`{rel_dir}/integrator.md` (after approval; include integrator duel sections)"
+            f"`{rel_dir}/integrator.md` ({integrator_timing}; include integrator duel sections)"
         )
     base_section.append(f"  - Summary → `{rel_dir}/summary.md`")
 
@@ -799,9 +803,12 @@ def build_instruction_doc(
             f'`python "{Path(__file__).resolve()}" debate-role --run-dir "{run_dir.resolve()}" --output <role-filename> < prompt.txt`',
             "Run each matching advocate before its contrarian. The host supplies the exact proposal to the reviewer. "
             "Use a new iteration number for revisions. Stop on a provider error.",
-            "For the integrator duel use integrator-advocate_1.md and integrator-contrarian_1.md "
-            "(increment together on revision). Include their text verbatim in integrator.md before the integrated plan.",
         ])
+        if phase == "studio" or not is_lite:
+            base_section.append(
+                "For the integrator duel use integrator-advocate_1.md and integrator-contrarian_1.md "
+                "(increment together on revision). Include their text verbatim in integrator.md before the integrated plan."
+            )
 
     scope_section: List[str] = []
     if scopes_config and scopes_allocations:
@@ -904,10 +911,10 @@ def build_instruction_doc(
             )
         else:
             roles_section.append(
-                "- Integrator runs its own capped duel (Advocate vs. Contrarian) inside `integrator.md` once the pods approve."
+                f"- Integrator runs its own capped duel (Advocate vs. Contrarian) inside `integrator.md` {integrator_timing}."
             )
 
-    artifact_suffix = "_<n>.md" if phase != "studio" else "--<role>--<iteration>.md"
+    artifact_suffix = studio_suffix if phase == "studio" else "_<n>.md"
     loop_section = [
         "",
         "## Iteration Loop",
@@ -922,33 +929,41 @@ def build_instruction_doc(
         ]
     )
     if phase != "studio":
-        if is_qmode:
+        if is_qmode and not is_lite:
             loop_section.append(
                 "5. As soon as a contrarian returns `VERDICT: APPROVED`, write `summary.md` with the consolidated question set."
             )
-        elif is_lite:
-            loop_section.extend([
-                "5. The run ends on the closing contrarian: once one returns `VERDICT: APPROVED`, or the iterations run out, run "
-                f"`{held_decisions_command}` and handle a refusal as in the Decision Point Protocol.",
-                "6. Once `held-decisions` exits 0, write `summary.md`.",
-            ])
         else:
+            held_decisions_command = f'python "{get_studio_root()}/run_phase.py" held-decisions --run-dir {run_dir_arg}'
+            if is_lite:
+                closing = "After the closing contrarian (approval or alignment budget exhausted)"
+                next_step = "write `summary.md`"
+                if is_qmode:
+                    next_step += " with the consolidated question set"
+            else:
+                closing = "As soon as a contrarian returns `VERDICT: APPROVED`"
+                next_step = "move to the Implementer checklist"
+            refusal = "" if is_qmode else " and handle a refusal as in the Decision Point Protocol"
             loop_section.extend([
-                "5. As soon as a contrarian returns `VERDICT: APPROVED`, run "
-                f"`{held_decisions_command}` and handle a refusal as in the Decision Point Protocol.",
-                "6. Once `held-decisions` exits 0, move to the Implementer checklist.",
+                f"5. {closing}, run `{held_decisions_command}`{refusal}.",
+                f"6. Once `held-decisions` exits 0, {next_step}.",
             ])
     else:
         if is_qmode:
             loop_section.append(
                 "5. Once all contrarians return `VERDICT: APPROVED`, the Integrator consolidates all questions into `integrator.md`."
             )
+        elif is_lite:
+            loop_section.append(
+                "5. After the alignment round closes (all roles approved or its iteration budget exhausted), "
+                "run the Integrator Duel using the S1 files."
+            )
         else:
             loop_section.append(
                 "5. Once the contrarian returns `VERDICT: APPROVED`, operate as the Integrator to merge inspiration + constraints into a roadmap (`integrator.md`)."
             )
-    loop_section.append("")
-    loop_section.append(f"**Notes:** {info['notes']}")
+    if not is_lite:
+        loop_section.extend(["", f"**Notes:** {info['notes']}"])
 
     decision_point_section: List[str] = []
     if not is_qmode:
@@ -961,15 +976,15 @@ def build_instruction_doc(
             "- **The first advocate opens with its open questions.** Before any deliverable content, the run's first advocate lists the open questions that must be answered to build the *simplest system that actually solves the problem*, each as a decision point.",
             "- **Do not raise what is already answered.** A question that `decisions.md` in the run directory or the repository already answers is not a decision point.",
             "",
-            "### When `debate-role` refuses",
+            "### When the decision gate refuses",
             "",
             "`debate-role` starts no agent while a P0 or P1 lacks the owner's answer, or while another role is still running. Advocates of one parallel round can run together, and its contrarians can run together once the advocates finish. The refusal lists running roles, held questions and optional P2s as JSON. Wait for active roles to publish or retry an interrupted role. If there are held questions, ask the owner all of them in one batch. Offer the P2s as optional, save the answered entries, and record them:",
             "",
             "```bash",
-            f'python "{get_studio_root()}/run_phase.py" record-decisions --run-dir {rel_dir} --decisions-file <answers.json>',
+            f'python "{get_studio_root()}/run_phase.py" record-decisions --run-dir {run_dir_arg} --decisions-file <answers.json>',
             "```",
             "",
-            "Then launch the role again. Only an answer recorded as the owner's releases a question; an assumption does not.",
+            "Then retry the command. Only an answer recorded as the owner's releases a question; an assumption does not.",
             "",
             "> **Known failure mode — do not repeat.** An earlier version let agents hold their decisions and present them in a batch at the end (or leave them for the integrator). By then the run had already built on top of the unasked question, so the answer arrived too late to matter. Surface each decision the moment you hit it, per agent, inline — never collect them into a closing section and never defer them downstream.",
             "",
@@ -1018,13 +1033,14 @@ def build_instruction_doc(
                 "| --- | --- | --- | --- | --- | --- |",
             ]
         )
+        role_scope = "S1" if lite_studio else None
         for details in studio_roles:
             slug = details.name.replace(" ", "-")
             deliverables_text = "<br>".join(details.deliverables) or "-"
             files_text = "<br>".join(
                 [
-                    f"`{normalize_role_filename(details.name, 1, 'advocate')}`",
-                    f"`{normalize_role_filename(details.name, 1, 'contrarian')}`",
+                    f"`{normalize_role_filename(details.name, 1, 'advocate', scope=role_scope)}`",
+                    f"`{normalize_role_filename(details.name, 1, 'contrarian', scope=role_scope)}`",
                 ]
             )
             prompt_link = details.prompt_doc or "-"
@@ -1087,7 +1103,7 @@ def build_instruction_doc(
             integrator_duel_section.extend(
                 [
                     "",
-                    "## Integrator Duel (after approval)",
+                    f"## Integrator Duel ({integrator_timing})",
                     "",
                     "1. Inside `integrator.md`, add `### Integrator Advocate` summarizing the fused plan.",
                     "2. Add `### Integrator Contrarian` critiquing feasibility, ops risk, and sequencing. End with `VERDICT: APPROVED/REJECTED`.",
@@ -1101,7 +1117,7 @@ def build_instruction_doc(
                     "",
                     "**Lite run:** the integrator pair follows the alignment scope directly. "
                     "Give both `integrator-advocate_<n>.md` and `integrator-contrarian_<n>.md` every S1 file "
-                    f"(`{rel_dir}/advocate--<role>--S1-<nn>.md` and `{rel_dir}/contrarian--<role>--S1-<nn>.md`) as their input.",
+                    f"(`{rel_dir}/advocate{studio_suffix}` and `{rel_dir}/contrarian{studio_suffix}`) as their input.",
                 ])
 
     finalize_snippet = textwrap.dedent(
@@ -1189,6 +1205,8 @@ def _resolve_scopes(args: argparse.Namespace):
             scopes_path = shipped_scopes if shipped_scopes.exists() else None
 
     if not scopes_path:
+        if _run_depth(args) == "lite":
+            raise ValueError("--depth lite needs a scopes configuration. Pass --scopes or use --depth full.")
         return None, None, None
 
     try:
@@ -1327,6 +1345,7 @@ def prepare_run(args: argparse.Namespace) -> str:
     if not skip_cleanup:
         _maybe_run_cleanup(dry_run=cleanup_dry)
 
+    scopes_config, scopes_allocations, scopes_meta = _resolve_scopes(args)
     now = utc_now()
     timestamp_slug = now.strftime("%Y%m%d_%H%M%S")
     run_id = f"run_{phase}_{timestamp_slug}"
@@ -1343,7 +1362,6 @@ def prepare_run(args: argparse.Namespace) -> str:
     run_dir_abs = run_dir.resolve()
 
     studio_role_meta, studio_role_details = _resolve_studio_roles(args)
-    scopes_config, scopes_allocations, scopes_meta = _resolve_scopes(args)
     meta = _build_run_meta(phase, text, now, run_id, args, studio_role_meta, scopes_meta)
 
     project_clarity = clarity.load_project_clarity(artifact_root)

@@ -88,6 +88,16 @@ def test_lite_with_no_scopes_exits_non_zero_naming_both_flags(scoped_root, monke
     assert not list((scoped_root / "output").glob("market/run_*"))
 
 
+def test_lite_requires_a_scopes_configuration(studio_root, monkeypatch, capsys):
+    (studio_root / "config" / "scopes.toml").unlink(missing_ok=True)
+    exit_code = _run_cli(monkeypatch, [
+        "prepare", "--phase", "market", "--text", "An idea", "--depth", "lite", "--skip-cleanup",
+    ])
+    assert exit_code != 0
+    assert "--depth lite needs a scopes configuration" in capsys.readouterr().err
+    assert not list((studio_root / "output").glob("market/run_*"))
+
+
 def test_inject_context_refuses_a_scope_not_in_run_json(scoped_root, monkeypatch, capsys):
     run_dir = _prepare(scoped_root, phase="studio", depth="lite")
     capsys.readouterr()
@@ -105,13 +115,19 @@ def test_inject_context_refuses_a_scope_not_in_run_json(scoped_root, monkeypatch
     assert (run_dir / "context--design--alignment--advocate.md").exists()
 
 
-def test_lite_single_discipline_ends_on_contrarian_held_decisions_and_summary(scoped_root):
-    instructions = (_prepare(scoped_root, phase="tech", depth="lite") / "instructions.md").read_text()
+@pytest.mark.parametrize("phase", ["market", "design", "tech"])
+def test_lite_single_discipline_ends_on_contrarian_held_decisions_and_summary(scoped_root, phase):
+    instructions = (_prepare(scoped_root, phase=phase, depth="lite") / "instructions.md").read_text()
     assert "Implementer" not in instructions
     assert "implementation.md" not in instructions
-    loop = instructions.split("## Iteration Loop", 1)[1].split("**Notes:**", 1)[0]
+    assert "then run implementation" not in instructions
+    assert "then implement to pass tests" not in instructions
+    assert "integrator.md" not in instructions
+    assert "- **Max iterations:** 3" not in instructions
+    assert "**Total iteration budget**: 2" in instructions
+    loop = instructions.split("## Iteration Loop", 1)[1].split("## Decision Point Protocol", 1)[0]
     assert "closing contrarian" in loop
-    assert loop.index("held-decisions") < loop.index("summary.md")
+    assert loop.index("closing contrarian") < loop.index("held-decisions") < loop.index("summary.md")
 
 
 def test_full_single_discipline_runs_held_decisions_before_the_implementer(scoped_root):
@@ -124,11 +140,15 @@ def test_full_single_discipline_runs_held_decisions_before_the_implementer(scope
 
 def test_lite_studio_gives_both_integrators_the_s1_files(scoped_root):
     instructions = (_prepare(scoped_root, phase="studio", depth="lite") / "instructions.md").read_text()
+    loop = instructions.split("## Iteration Loop", 1)[1].split("## Decision Point Protocol", 1)[0]
+    assert "--output advocate--<role>--S1-<nn>.md" in loop
+    assert "--output contrarian--<role>--S1-<nn>.md" in loop
+    assert "alignment round closes" in loop
     duel = instructions.split("## Integrator Duel", 1)[1]
-    assert "integrator-advocate_" in duel
-    assert "integrator-contrarian_" in duel
-    assert "advocate--<role>--S1-" in duel
-    assert "contrarian--<role>--S1-" in duel
+    inputs = next(line for line in duel.splitlines() if "Give both" in line)
+    assert "`integrator-advocate_<n>.md` and `integrator-contrarian_<n>.md` every S1 file" in inputs
+    assert "advocate--<role>--S1-" in inputs
+    assert "contrarian--<role>--S1-" in inputs
     assert "S2-brief.md" not in instructions
     assert "polish" not in instructions.lower()
 
