@@ -450,6 +450,54 @@ def test_running_the_copy_line_from_the_denial_lets_the_removal_through(reposito
     assert_silent(f"git worktree remove {worktree}", main)
 
 
+def copy_line_of(reason: str) -> str:
+    return reason.split("Copy them first with `", 1)[1].split("`, then remove", 1)[0]
+
+
+def test_a_file_the_main_checkout_holds_with_other_contents_is_not_a_copy(repository):
+    worktree, main = repository["worktree"], repository["main"]
+    relative = ".studio/output/tech/same-run/advocate_1.md"
+    write(worktree / relative, "the worktree's advocate\n")
+    write(main / relative, "the main checkout's advocate\n")
+
+    reason = denial_reason(f"git worktree remove --force {worktree}", main)
+
+    assert reason.startswith(RULE_PREFIX)
+    assert relative in reason
+
+
+def test_running_the_copy_line_keeps_both_versions_of_a_file_the_main_checkout_holds_differently(repository):
+    worktree, main = repository["worktree"], repository["main"]
+    relative = ".studio/output/tech/same-run/advocate_1.md"
+    write(worktree / relative, "the worktree's advocate\n")
+    write(main / relative, "the main checkout's advocate\n")
+    write(worktree / "reviewer-concerns" / "unit.md")
+    reason = denial_reason(f"git worktree remove {worktree}", main)
+
+    subprocess.run(["sh", "-c", copy_line_of(reason)])
+
+    assert (main / relative).read_text() == "the main checkout's advocate\n"
+    main_artifacts = [path.read_text() for path in (main / ".studio" / "output").rglob("*") if path.is_file()]
+    assert "the worktree's advocate\n" in main_artifacts
+    assert (main / "reviewer-concerns" / "unit.md").is_file()
+    assert_silent(f"git worktree remove {worktree}", main)
+
+
+def test_running_the_copy_line_copies_every_directory_when_one_already_holds_an_identical_file(repository):
+    worktree, main = repository["worktree"], repository["main"]
+    write(worktree / ".studio" / "output" / "run_1" / "copied.md")
+    write(main / ".studio" / "output" / "run_1" / "copied.md")
+    write(worktree / ".studio" / "output" / "run_1" / "summary.md")
+    write(worktree / "reviewer-concerns" / "unit.md")
+    reason = denial_reason(f"git worktree remove {worktree}", main)
+
+    subprocess.run(["sh", "-c", copy_line_of(reason)])
+
+    assert (main / ".studio" / "output" / "run_1" / "summary.md").is_file()
+    assert (main / "reviewer-concerns" / "unit.md").is_file()
+    assert_silent(f"git worktree remove {worktree}", main)
+
+
 def test_nothing_is_printed_when_every_artifact_has_a_copy(repository):
     worktree, main = repository["worktree"], repository["main"]
     for relative in (".studio/output/run_1/summary.md", "reviewer-concerns/unit.md"):
