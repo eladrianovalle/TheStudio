@@ -57,8 +57,6 @@ GROUNDING_HEADING = "Game evidence supplied by the orchestrator"
 DESIGN_GROUNDING = [
     "## Design grounding for the advocate (design phase)",
     "",
-    "Each role prompt carries game evidence supplied by the orchestrator under its own heading: a design board region or game files, with an excerpt. Argue from that evidence.",
-    "",
     "- Start with what the game already has that bears on the question, and cite the supplied region or files for each claim.",
     "- If the evidence says something is missing, say so first, before you judge novelty.",
     "- Name a specific outside comparison: a particular game, mechanic or system the proposal resembles, and what this proposal does that it does not. A genre label is not a comparison.",
@@ -70,6 +68,6 @@ DESIGN_NOVELTY = [
     "",
     "- Check every claim in the proposal against the supplied game evidence. A claim the evidence does not back is a finding.",
     "- Check the outside comparison: is it specific, and does the proposal really differ from it?",
-    "- End your review with a `Novelty:` line that assesses what is new here against the supplied evidence and the comparison, and whether it is worth building. Place it immediately before the final `VERDICT:` line, with nothing between them.",
-    "- A reasoned \"nothing worth building\" conclusion may be approved. Approve it when its reasons hold up against the evidence, and reject it only when they do not.",
+    "- Put a `Novelty:` line immediately before the final `VERDICT:` line. Assess what is new against the supplied evidence and the outside comparison, and whether it is worth building.",
+    "- A reasoned \"nothing worth building\" conclusion may be approved.",
 ]

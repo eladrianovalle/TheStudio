@@ -15,7 +15,7 @@ from verdict import extract_verdict
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 ADVOCATE_TEXT = "\n".join(DESIGN_GROUNDING)
 CONTRARIAN_TEXT = "\n".join(DESIGN_NOVELTY)
-EVIDENCE = "Region: inventory. The recipe files list twelve recipes and no workbench tiers."
+EVIDENCE = "    Region: inventory. The recipe files list twelve recipes and no workbench tiers."
 
 __all__ = ["project"]
 
@@ -106,6 +106,7 @@ def test_both_texts_survive_a_design_persona_override(studio_root):
 
     assert "Cozy farming designer" in instructions
     assert "Cozy farming critic" in instructions
+    assert "Before launching the first role, write `grounding.md`" in instructions
     assert ADVOCATE_TEXT in instructions
     assert CONTRARIAN_TEXT in instructions
 
@@ -120,6 +121,7 @@ def test_both_texts_are_absent_outside_design_deliverables(studio_root, override
 
     assert DESIGN_GROUNDING[0] not in instructions
     assert DESIGN_NOVELTY[0] not in instructions
+    assert "`grounding.md`" not in instructions
     assert "`Novelty:`" not in instructions
 
 

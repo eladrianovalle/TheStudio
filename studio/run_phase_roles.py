@@ -371,8 +371,8 @@ def design_grounding(run_dir, meta):
     if meta.get("phase") != "design" or is_question_mode(meta.get("output_type")):
         return None
     path = run_dir / GROUNDING_FILENAME
-    grounding = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
-    if not grounding:
+    grounding = path.read_text(encoding="utf-8").strip("\n") if path.is_file() else ""
+    if not grounding.strip():
         raise ValueError(
             f"Write {path} before launching a design role: the board region or game files you read "
             "and the excerpt, or what evidence is missing and why."

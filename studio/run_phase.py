@@ -49,7 +49,7 @@ from run_phase_roles import (
     parse_iteration_from_filename,
     resolve_role_list,
 )
-from design_mandate import DESIGN_CRITIQUE_GUIDE, DESIGN_GROUNDING, DESIGN_NOVELTY
+from design_mandate import DESIGN_CRITIQUE_GUIDE, DESIGN_GROUNDING, DESIGN_NOVELTY, GROUNDING_FILENAME
 from scopes import (
     CONTRARIAN_MANDATE,
     ScopesConfig,
@@ -878,6 +878,12 @@ def build_instruction_doc(
         roles_section.extend(CONTRARIAN_MANDATE)
         roles_section.append("")
         if phase == "design":
+            roles_section.extend([
+                f"Before launching the first role, write `{GROUNDING_FILENAME}` in the run directory with the board "
+                "region or game files you read and an excerpt. If evidence is missing, record what is missing and why. "
+                "Include the design critique guide and the matching design role guidance below in each role prompt.",
+                "",
+            ])
             roles_section.extend(DESIGN_CRITIQUE_GUIDE)
             roles_section.append("")
             roles_section.extend(DESIGN_GROUNDING)
