@@ -288,7 +288,7 @@ def registered_worktree(directory: str, argument: str) -> str:
 def kept_beside(main_copy: Path, worktree: Path) -> Path:
     candidate = main_copy.with_name(f"{main_copy.stem}.{worktree.name}{main_copy.suffix}")
     number = 2
-    while candidate.exists():
+    while candidate.exists() or candidate.is_symlink():
         candidate = main_copy.with_name(f"{main_copy.stem}.{worktree.name}.{number}{main_copy.suffix}")
         number += 1
     return candidate
