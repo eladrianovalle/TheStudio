@@ -135,6 +135,11 @@ def history(tmp_path_factory):
 
 @pytest.fixture
 def checkout_root():
+    temp_folder = editor_measure.claude_temp_folder()
+    system_temp = Path(tempfile.gettempdir()).resolve()
+    if temp_folder is not None and editor_measure.is_within(system_temp, temp_folder):
+        pytest.skip(f"the temp directory {system_temp} is inside Claude Code's temp folder, "
+                    "where editor_measure refuses every build root")
     parent = Path(tempfile.mkdtemp(prefix="checkouts-")).resolve()
     yield parent / "trees"
     shutil.rmtree(parent, ignore_errors=True)
