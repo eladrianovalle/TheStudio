@@ -112,6 +112,11 @@ def rule_key(sentence: str) -> str:
     return hashlib.sha256(sentence.encode("utf-8")).hexdigest()[:12]
 
 
+def rules_sha(rules: list[Rule]) -> str:
+    keys = "\n".join(sorted(rule.key for rule in rules))
+    return hashlib.sha256(keys.encode("utf-8")).hexdigest()[:12]
+
+
 def read_rule_table(path: Path) -> list[Rule]:
     if not path.is_file():
         return []
@@ -437,15 +442,21 @@ def invalidation_rows(ledger: dict[str, dict], ingested: Ingested) -> list[dict]
 
 def findings_to_judge(findings: list[Finding], ledger: dict[str, dict], rules: list[Rule]) -> list[Finding]:
     current_rule_keys = {rule.key for rule in rules}
+    current_rules_sha = rules_sha(rules)
     pending: dict[str, Finding] = {}
     for finding in findings:
         row = ledger.get(finding.finding_id)
-        if not is_live(row) or (row["rule_key"] is not None and row["rule_key"] not in current_rule_keys):
+        if not is_live(row):
+            pending.setdefault(finding.finding_id, finding)
+            continue
+        rule_was_removed = row["rule_key"] is not None and row["rule_key"] not in current_rule_keys
+        unmatched_under_other_rules = row["rule_key"] is None and row.get("rules_sha") != current_rules_sha
+        if rule_was_removed or unmatched_under_other_rules:
             pending.setdefault(finding.finding_id, finding)
     return list(pending.values())
 
 
-def finding_row(finding: Finding, assigned_rule_key: str | None) -> dict:
+def finding_row(finding: Finding, assigned_rule_key: str | None, judged_rules_sha: str) -> dict:
     return {
         "row": "finding",
         "finding_id": finding.finding_id,
@@ -455,6 +466,7 @@ def finding_row(finding: Finding, assigned_rule_key: str | None) -> dict:
         "section": finding.section,
         "text": finding.text,
         "rule_key": assigned_rule_key,
+        "rules_sha": judged_rules_sha,
         "class_id": None,
         "judge_model": repeats_judge.JUDGE_MODEL,
         "prompt_sha": repeats_judge.PROMPT_SHA,
@@ -465,6 +477,7 @@ def judge_pending(
     pending: list[Finding], rules: list[Rule], ask: repeats_judge.Ask, ledger_path: Path,
 ) -> int:
     rules_payload = [{"rule_key": rule.key, "list": rule.list_name, "sentence": rule.sentence} for rule in rules]
+    judged_rules_sha = rules_sha(rules)
     unjudged = 0
     for start in range(0, len(pending), BATCH_SIZE):
         batch = pending[start:start + BATCH_SIZE]
@@ -476,7 +489,9 @@ def judge_pending(
         if assignments is None:
             unjudged += len(batch)
             continue
-        append_rows(ledger_path, [finding_row(finding, assignments[finding.finding_id]) for finding in batch])
+        append_rows(ledger_path, [
+            finding_row(finding, assignments[finding.finding_id], judged_rules_sha) for finding in batch
+        ])
     return unjudged
 
 

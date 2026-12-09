@@ -1,3 +1,4 @@
+import contextlib
 from datetime import datetime, timezone
 import json
 import os
@@ -11,8 +12,9 @@ import sys
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
 from install import studio_owned_claude_paths
-from impl_loop import (check_command, gate_command, load_knobs, load_loop_config, no_grader_message,
-                       open_loop_record, pack_check_command, project_config_root, runtime_knobs, validate_work_dir)
+from impl_loop import (CheckError, check_command, check_loop, gate_command, load_knobs, load_loop_config,
+                       no_grader_message, open_loop_record, pack_check_command, project_config_root, runtime_knobs,
+                       validate_work_dir)
 import spec_rules
 from stats import parse_frontmatter
 
@@ -142,4 +144,15 @@ def run(args):
     host = Path(__file__).with_name("forge_host.mjs")
     result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd,
                             env={**os.environ, "STUDIO_FORGE_PYTHON": sys.executable})
-    raise SystemExit(result.returncode)
+    if result.returncode:
+        raise SystemExit(result.returncode)
+    raise SystemExit(final_check(cwd))
+
+
+def final_check(tree):
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            return check_loop(tree)
+    except CheckError as error:
+        print(error, file=sys.stderr)
+        return 2

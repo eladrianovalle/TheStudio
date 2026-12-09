@@ -458,7 +458,7 @@ the `--check` command) while a native run there was never checked, or with `unre
 the refusal names it to remove.
 
 **After the loop, `impl_loop.py --check [--work-dir <tree>]` says whether the unit is clean.**
-The original slash command ran this check in its report step. It reads git and the record, never the agents' handoffs.
+The original slash command ran this check in its report step. It reads git and the record, never the agents' handoffs. `run_phase.py forge` runs it itself once the host exits 0, which is after the host has released its lock; it prints the check's JSON on stderr, so stdout stays the attempt record, and exits with the check's code. A run that stops keeps its record unchecked, because its resume recipe starts with this check.
 Two git checks run first: `wrong-branch` (the tree is not on the record's branch) and
 `no-writer-commit` (no commit between `base_sha` and `HEAD` has a subject starting
 `writer: <unit_id>`; a `writer(stuck):` commit does not count). Only when both pass does it run the

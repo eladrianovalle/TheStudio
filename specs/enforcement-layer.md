@@ -186,7 +186,7 @@ For `gh`: the last `cd`, else `cwd`.
 | `forge-branch-lock` | everywhere | `git switch`; `git checkout` when git itself would switch | the tree has a live record | deny |
 | `forge-commit-branch` | everywhere | `git commit` | the tree has a live record and is on a different branch | deny |
 | `forge-check-before-push` | everywhere | `git push`, `gh pr create` | the tree has a record, and is on the record's branch or the command names it | live: deny, without the check command. Expired and never checked: deny. Checked with problems, or unreadable: ask |
-| `worktree-artifacts` | everywhere | `git worktree remove <path>`, forced or not | a file git does not track under `<path>/.studio/output/`, `<path>/studio/output/` or `<path>/reviewer-concerns/` has no file at the same relative path in the main checkout | deny |
+| `worktree-artifacts` | everywhere | `git worktree remove <path>`, forced or not | a file git does not track under `<path>/.studio/output/`, `<path>/studio/output/` or `<path>/reviewer-concerns/` has no file with the same contents at the same relative path in the main checkout | deny |
 | `ask-before-merge` | opt-in | `gh pr merge` | `ask_before_merge = true`, and the command's tree belongs to the guard's repository | ask |
 | `pr-base` | opt-in | `gh pr create` or `gh pr edit` with `--base X`, `--base=X` or `-B X` | `pr_base` is set, `X` differs, and the command's tree belongs to the guard's repository | deny |
 | `no-pr-references` | everywhere | `gh pr create` or `gh pr edit` with `--title`, `--body` or `--body-file <path>` | the text names a pull request: `PR #N`, `PRs #N`, `pull request #N` or a `/pull/N` link; an issue mention such as `Closes #N` passes | ask |

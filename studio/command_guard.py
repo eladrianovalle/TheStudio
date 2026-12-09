@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import filecmp
 import json
 import os
 import re
@@ -284,15 +285,28 @@ def registered_worktree(directory: str, argument: str) -> str:
     return joined_directory(directory, argument)
 
 
-def copy_command(worktree: Path, main_checkout: Path, missing: list[str]) -> str:
+def kept_beside(main_copy: Path, worktree: Path) -> Path:
+    candidate = main_copy.with_name(f"{main_copy.stem}.{worktree.name}{main_copy.suffix}")
+    number = 2
+    while candidate.exists() or candidate.is_symlink():
+        candidate = main_copy.with_name(f"{main_copy.stem}.{worktree.name}.{number}{main_copy.suffix}")
+        number += 1
+    return candidate
+
+
+def copy_command(worktree: Path, main_checkout: Path, missing: list[str], differing: list[str]) -> str:
     steps = []
+    for path in differing:
+        source = shlex.quote(str(worktree / path))
+        destination = shlex.quote(str(kept_beside(main_checkout / path, worktree)))
+        steps.append(f"mv -n {source} {destination}")
     for directory in ARTIFACT_DIRECTORIES:
         if not any(path.startswith(directory + "/") for path in missing):
             continue
         source = shlex.quote(str(worktree / directory))
         destination = shlex.quote(str(main_checkout / directory))
         steps.append(f"mkdir -p {destination} && cp -Rn {source}/. {destination}/")
-    return " && ".join(steps)
+    return "; ".join(steps)
 
 
 def worktree_artifacts_message(worktree_path: str) -> str | None:
@@ -315,19 +329,29 @@ def worktree_artifacts_message(worktree_path: str) -> str | None:
     if main_checkout == worktree:
         return None
     missing = []
+    differing = []
     for path in untracked:
         copy = main_checkout / path
         if not copy.is_file() or copy.resolve().is_relative_to(worktree):
             missing.append(path)
-    if not missing:
+        elif not filecmp.cmp(worktree / path, copy, shallow=False):
+            differing.append(path)
+    unsaved = missing + differing
+    if not unsaved:
         return None
-    named = ", ".join(missing[:MAXIMUM_NAMED_FILES])
-    if len(missing) > MAXIMUM_NAMED_FILES:
-        named += f", and {len(missing) - MAXIMUM_NAMED_FILES} more"
+    named = ", ".join(unsaved[:MAXIMUM_NAMED_FILES])
+    if len(unsaved) > MAXIMUM_NAMED_FILES:
+        named += f", and {len(unsaved) - MAXIMUM_NAMED_FILES} more"
+    differing_note = ""
+    if differing:
+        differing_note = (
+            " Where the main checkout holds a different file at the same path, the command moves the "
+            f"worktree's version in beside it, with `.{worktree.name}` before the extension."
+        )
     return (
         f"Studio guard (worktree-artifacts): {worktree} holds run artifacts that exist nowhere "
-        f"else and that `git worktree remove` would delete: {named}. Copy them first with "
-        f"`{copy_command(worktree, main_checkout, missing)}`, then remove the worktree."
+        f"else and that `git worktree remove` would delete: {named}.{differing_note} Copy them first with "
+        f"`{copy_command(worktree, main_checkout, missing, differing)}`, then remove the worktree."
     )
 
 

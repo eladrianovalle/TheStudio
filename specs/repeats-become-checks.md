@@ -116,12 +116,14 @@ the repository's id gives two worktrees of one repository one queue.
 
 | Row | Fields |
 |---|---|
-| `finding` | `finding_id` (`<node id>:<sha256 of the finding text>`), `pr`, `url`, `created_at`, `section`, `text`, `rule_key` or null, `class_id` or null, `judge_model`, `prompt_sha` |
+| `finding` | `finding_id` (`<node id>:<sha256 of the finding text>`), `pr`, `url`, `created_at`, `section`, `text`, `rule_key` or null, `rules_sha`, `class_id` or null, `judge_model`, `prompt_sha` |
 | `class` | `class_id`, `sentence`, `check_kind`, `representative` (a `finding_id`), `minted_from`, `judge_model`, `prompt_sha` |
 | `issue` | `key` (`class_id` or `rule_key` for a proposal, `<rule_key>@<generation>` for a hole), `type` (`proposal` or `hole`), `number`, `state` (`open`, `declined`, `built`), `pr_number` |
 
 `rule_key` is the first 12 hex characters of the rule sentence's SHA-256. An edited sentence orphans
-its assignments, which are judged again.
+its assignments, which are judged again. `rules_sha` is the first 12 hex characters of the SHA-256 of
+the sorted rule keys the judge was given. A finding no rule matched is judged again when the table's
+rules no longer hash to its `rules_sha`, so a rule added later can claim it.
 
 Each issue body ends with a marker carrying the recoverable record:
 

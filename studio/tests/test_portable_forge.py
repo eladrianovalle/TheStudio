@@ -555,16 +555,8 @@ def test_installed_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
         assert record['requested_runtime'] == record['actual_runtime'] == {'writer': 'claude', 'editor': 'codex'}[role]
         assert record['observed_models'] == [record['requested_model']] == [f'{role}-pin']
         assert record['host_test']['passed']
-    loop_record = project / '.git' / 'studio-forge.json'
-    launched = json.loads(loop_record.read_text())
-    assert (launched['unit_id'], launched['branch'], launched['checked_at']) == ('demo_unit', 'impl/demo_unit', None)
-    assert launched['base_sha'] == first['base_sha']
+    assert not (project / '.git' / 'studio-forge.json').exists()
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'unknown')
-    refused = cli(project, *args, '--writer-model', 'writer-pin', entry=entry)
-    assert refused.returncode and 'unchecked-loop' in refused.stderr
-    checked = command(project, sys.executable, '-B', str(source / 'impl_loop.py'), '--check', '--work-dir', str(project))
-    assert checked.returncode == 0, checked.stdout + checked.stderr
-    assert not loop_record.exists()
     run = cli(project, *args, '--writer-model', 'writer-pin', entry=entry)
     assert run.returncode != 0
     retry = read_attempt(project, run)
@@ -580,6 +572,21 @@ def test_installed_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
         'completed': False, 'status': 'skipped', 'policy_files': [],
     }
     assert json.loads(Path(first['record']).read_text()) == first
+
+
+def test_a_delivered_run_whose_final_check_fails_exits_1_and_keeps_the_problems(project, mixed_clis, monkeypatch):
+    monkeypatch.delenv('STUDIO_FORGE_PYTHON', raising=False)
+    (project / '.studio/implementation_loop.toml').write_text(
+        '[gate]\ntest_command = "[ -n \\"$STUDIO_FORGE_PYTHON\\" ]"\n')
+    command(project, 'git', 'commit', '-qam', 'a gate only the host passes', check=True)
+    run = cli(project, '--spec', 'demo', '--runtime', 'claude')
+    assert run.returncode == 1, run.stdout + run.stderr
+    state = read_attempt(project, run)
+    assert state['result']['delivered'] is True and state['result']['flagged'] is False
+    record = json.loads((project / '.git' / 'studio-forge.json').read_text())
+    assert (record['unit_id'], record['branch'], record['base_sha']) == ('demo_unit', 'impl/demo_unit', state['base_sha'])
+    assert record['checked_at'] is not None
+    assert [problem.split(':', 1)[0] for problem in record['problems']] == ['tests-failed']
 
 
 def test_claude_roles_that_work_around_a_refused_command_still_deliver(project, mixed_clis, monkeypatch):
