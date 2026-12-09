@@ -52,6 +52,7 @@ from run_phase_roles import (
 from design_mandate import DESIGN_CRITIQUE_GUIDE
 from scopes import (
     CONTRARIAN_MANDATE,
+    ScopesConfig,
     allocate_iterations,
     generate_scope_instructions,
     generate_scope_prompt,
@@ -436,6 +437,10 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _run_depth(args: argparse.Namespace) -> str:
+    return getattr(args, "depth", None) or "full"
+
+
 def _log_cleanup_report(report) -> None:
     if report.total_runs == 0:
         print("Cleanup: no prior runs detected.")
@@ -734,6 +739,8 @@ def build_instruction_doc(
     phase = meta["phase"]
     info = (phase_details or PHASE_DETAILS)[phase]
     rel_dir = run_dir.as_posix()
+    is_lite = meta.get("depth") == "lite"
+    held_decisions_command = f'python "{get_studio_root()}/run_phase.py" held-decisions --run-dir {rel_dir}'
     base_section = [
         f"# Studio Instructions — {meta['run_id']}",
         "",
@@ -768,7 +775,8 @@ def build_instruction_doc(
         base_section.append(f"  - Advocate outputs → `{rel_dir}/advocate_<iteration>.md`")
         base_section.append(f"  - Contrarian outputs → `{rel_dir}/contrarian_<iteration>.md`")
     if phase != "studio":
-        base_section.append(f"  - Implementation → `{rel_dir}/implementation.md` (after approval)")
+        if not is_lite:
+            base_section.append(f"  - Implementation → `{rel_dir}/implementation.md` (after approval)")
     else:
         base_section.append(
             "  - Integrator/Roadmap → "
@@ -778,10 +786,14 @@ def build_instruction_doc(
 
     if meta.get("advocate_runtime"):
         author = meta["advocate_runtime"]
+        if is_lite:
+            reviewers = "Contrarians run"
+        else:
+            reviewers = "Contrarians and the consolidated polish reviewer run"
         base_section.extend([
             "",
             "## Dispatch every debate role",
-            f"Advocates run on {author}. Contrarians and the consolidated polish reviewer run on {opposite_runtime(author)}.",
+            f"Advocates run on {author}. {reviewers} on {opposite_runtime(author)}.",
             "From the project root, supply the assembled role prompt on stdin. Include the scope context, "
             "settled decisions and relevant file paths. The host saves the returned Markdown and execution record.",
             f'`python "{Path(__file__).resolve()}" debate-role --run-dir "{run_dir.resolve()}" --output <role-filename> < prompt.txt`',
@@ -873,7 +885,7 @@ def build_instruction_doc(
                 "",
                 "**Do NOT produce deliverables, specs, or recommendations — only questions.**",
             ])
-        else:
+        elif not is_lite:
             impl = info["implementer"]
             roles_section.extend(
                 [
@@ -914,10 +926,18 @@ def build_instruction_doc(
             loop_section.append(
                 "5. As soon as a contrarian returns `VERDICT: APPROVED`, write `summary.md` with the consolidated question set."
             )
+        elif is_lite:
+            loop_section.extend([
+                "5. The run ends on the closing contrarian: once one returns `VERDICT: APPROVED`, or the iterations run out, run "
+                f"`{held_decisions_command}` and handle a refusal as in the Decision Point Protocol.",
+                "6. Once `held-decisions` exits 0, write `summary.md`.",
+            ])
         else:
-            loop_section.append(
-                "5. As soon as a contrarian returns `VERDICT: APPROVED`, move to the Implementer checklist."
-            )
+            loop_section.extend([
+                "5. As soon as a contrarian returns `VERDICT: APPROVED`, run "
+                f"`{held_decisions_command}` and handle a refusal as in the Decision Point Protocol.",
+                "6. Once `held-decisions` exits 0, move to the Implementer checklist.",
+            ])
     else:
         if is_qmode:
             loop_section.append(
@@ -1076,6 +1096,13 @@ def build_instruction_doc(
                     "   **Lone-critical override:** a single serious finding from one role's contrarian must not be dropped just because it wasn't the consensus or another role disagreed. Carry it into the plan — either resolved, or explicitly logged as an accepted risk with the reason. Synthesis reconciles findings; it never quietly buries the inconvenient one.",
                 ]
             )
+            if is_lite:
+                integrator_duel_section.extend([
+                    "",
+                    "**Lite run:** the integrator pair follows the alignment scope directly. "
+                    "Give both `integrator-advocate_<n>.md` and `integrator-contrarian_<n>.md` every S1 file "
+                    f"(`{rel_dir}/advocate--<role>--S1-<nn>.md` and `{rel_dir}/contrarian--<role>--S1-<nn>.md`) as their input.",
+                ])
 
     finalize_snippet = textwrap.dedent(
         f"""
@@ -1166,7 +1193,12 @@ def _resolve_scopes(args: argparse.Namespace):
 
     try:
         config = load_scopes_config(scopes_path)
-        allocations = allocate_iterations(config, args.max_iterations)
+        if _run_depth(args) == "lite":
+            alignment = config.scopes[0]
+            config = ScopesConfig(scopes=[alignment])
+            allocations = {alignment.name: min(alignment.max_iterations, args.max_iterations)}
+        else:
+            allocations = allocate_iterations(config, args.max_iterations)
         meta: Dict = {
             "config_path": scopes_path.as_posix(),
             "scopes": [
@@ -1222,6 +1254,7 @@ def _build_run_meta(
         "verdict": "",
         "iterations_run": None,
         "output_type": getattr(args, "mode", "deliverables"),
+        "depth": _run_depth(args),
     }
     if studio_role_meta:
         meta["studio_roles"] = studio_role_meta
@@ -1274,6 +1307,12 @@ def prepare_run(args: argparse.Namespace) -> str:
     text = args.text.strip()
     if not text:
         raise ValueError("Input text cannot be empty.")
+    depth = _run_depth(args)
+    if depth == "lite" and args.no_scopes:
+        raise ValueError(
+            "--depth lite runs only the alignment scope, so it cannot be combined with --no-scopes. "
+            "Drop --no-scopes, or pass --depth full."
+        )
 
     artifact_root = get_artifact_root()
     effective_details = apply_persona_overrides(
@@ -1339,6 +1378,7 @@ def prepare_run(args: argparse.Namespace) -> str:
             "advocate_runtime": meta["advocate_runtime"],
             "contrarian_runtime": opposite_runtime(meta["advocate_runtime"]),
             "objective_changed": bool(objective_changed),
+            "depth": depth,
         }))
     else:
         print(f"Prepared {run_id} ({phase})")
@@ -1346,6 +1386,10 @@ def prepare_run(args: argparse.Namespace) -> str:
         print(f"- Advocate: {author}. Contrarian: {opposite_runtime(author)}.")
         print(f"- Run directory: {run_dir_abs}")
         print(f"- Instructions: {instructions_abs_path}")
+        if depth == "lite":
+            print("- Depth: lite (alignment only; pass --depth full for depth and polish)")
+        else:
+            print("- Depth: full")
         if objective_changed:
             print("- Fresh run: cleared stale clarity from previous objective")
 
@@ -1359,7 +1403,7 @@ def prepare_run(args: argparse.Namespace) -> str:
         mode = getattr(args, "mode", "deliverables")
         roles_str = ",".join(r.name for r in (studio_role_details or []))
         scoped = "true" if scopes_meta else "false"
-        log_line = f"{now.isoformat(timespec='seconds')} | prepare | {phase} | {mode} | roles={roles_str} | scoped={scoped}\n"
+        log_line = f"{now.isoformat(timespec='seconds')} | prepare | {phase} | {mode} | roles={roles_str} | scoped={scoped} | depth={depth}\n"
         usage_log = artifact_root / ".studio" / "usage.log"
         usage_log.parent.mkdir(parents=True, exist_ok=True)
         with open(usage_log, "a", encoding="utf-8") as f:
@@ -1774,6 +1818,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-scopes",
         action="store_true",
         help="Disable scope-based iteration (skip default .studio/scopes.toml).",
+    )
+    prepare_parser.add_argument(
+        "--depth",
+        choices=["lite", "full"],
+        default="full",
+        help="'lite' runs only the first configured scope (alignment); 'full' runs every scope.",
     )
     prepare_parser.add_argument(
         "--skip-cleanup",
@@ -2685,6 +2735,12 @@ def inject_context(args: argparse.Namespace) -> None:
                 f"Warning: scopes config {scopes_path} (from run.json) not found; "
                 "emitting context without scope guidance.",
                 file=sys.stderr,
+            )
+        listed_scopes = [entry.get("name") for entry in scopes_meta.get("scopes", [])]
+        resolved_name = scope.name if scope else scope_name
+        if resolved_name not in listed_scopes:
+            raise ValueError(
+                f"Scope '{scope_name}' is not part of this run. run.json lists: {', '.join(listed_scopes)}."
             )
 
     manifest = load_manifest(studio_root)

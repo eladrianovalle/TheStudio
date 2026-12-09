@@ -132,7 +132,7 @@ Contrarians must challenge at least 30% of questions on priority level, surface 
 
 Question-mode runs set `"output_type": "questions"` in `run.json`. The `DocumentValidator.validate_question_mode()` method validates question-mode artifacts (checks for >= 3 question-form lines, no verdict tokens, non-empty content).
 
-Usage is logged to `.studio/usage.log` with the mode field for observability.
+Usage is logged to `.studio/usage.log` with the mode and depth fields for observability.
 
 ### Pause-and-Ask (Collaborative Decisions)
 

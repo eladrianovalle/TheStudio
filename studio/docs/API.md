@@ -24,7 +24,7 @@ Supported commands:
 | `check-decisions` | Parses decision points from a single agent output file. |
 | `extract-decisions` | Extracts decision points from all agent files in a run directory. |
 | `held-decisions` | Lists a run's P0/P1 questions that the owner has not answered, merged by identical question text, as JSON (`too_broad`, `running`, `held`, `optional`). Only a `decisions.json` row with the same question, a non-blank answer and `answered_by: user` releases one; an assumption does not. Reads role files outside code fences (not the assembled `integrator.md`) and `decisions.json`. `running` names every role with an attempt in `.roles/attempts.jsonl` that has not failed and whose file is not yet published. Exits 1 while any is held or running; a question-mode run reports neither. The `held` list, answers filled in, records as is with `record-decisions --decisions-file`. |
-| `inject-context` | Generates the context block for the next agent in a scoped run. |
+| `inject-context` | Generates the context block for the next agent in a scoped run. Refuses a scope that the run's `run.json` does not list. |
 | `show-clarity` | Displays current project clarity scores. |
 | `set-clarity` | Overrides a topic's clarity score. |
 | `recompute-clarity` | Recomputes clarity from a run's decisions. |
@@ -66,6 +66,7 @@ Branch movement or a refused reset prints `not resumed` and skips the launch.
 | `--roles [+role|-role ...]` | ❌ | `None` | Studio-only: include/exclude roles relative to the selected pack. Supports `--roles +product +engineering +qa` and repeated flags (`--roles=+product --roles=+engineering --roles=+qa`). Use `-role` only when you explicitly need to remove a role. |
 | `--scopes PATH` | ❌ | `.studio/scopes.toml` if present | Optional scopes config for iteration budget allocation. |
 | `--no-scopes` | ❌ | `False` | Disable scope-based allocation for this run. |
+| `--depth {lite,full}` | ❌ | `full` | `lite` keeps only the first configured scope (alignment), capped at the smaller of its `max_iterations` and `--max-iterations`, and ends without the depth and polish scopes or a single-discipline Implementer step. Cannot be combined with `--no-scopes`. |
 | `--skip-cleanup` | ❌ | `False` | Skip automatic retention cleanup before preparing the run. |
 | `--runtime {claude,codex}` | ❌ | Current host, otherwise Claude | Advocate runtime for the entire run. The other runtime reviews. |
 | `--mode` | ❌ | `deliverables` | Output mode: `deliverables` (default) produces specs; `questions` surfaces open questions. |
@@ -203,6 +204,7 @@ Every run directory contains a `run.json` created by `prepare` and updated by `f
 | `iterations_run` | int or null | Auto-counted from artifacts unless overridden. |
 | `handoff` | object (optional) | Added by finalize: `{ "kind": "spec" \| "note" \| "none", "text": str }`, the text being the `## Hand-off` section of `summary.md`. |
 | `output_type` | string | `"deliverables"` or `"questions"` (from `--mode`). |
+| `depth` | string | `"lite"` or `"full"` (from `--depth`). Absent on older runs, which read as full. |
 | `studio_roles` | object or null | Studio-only metadata: `{ "pack": str, "overrides": list[str], "invited": list[str], "completed": list[str], "missing": list[str] }`. |
 | `scopes` | object or null | Scope config snapshot: `{ "config_path": str, "scopes": [...], "total_iterations": int }`. |
 | `storage` | object | Storage stats at prepare time: `{ "total_size_mb": float, "file_count": int, "oldest_artifact_days": float, "cleanup_suggested": bool }`. |
