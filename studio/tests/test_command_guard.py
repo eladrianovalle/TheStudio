@@ -621,6 +621,23 @@ def test_the_refusal_follows_the_directory_the_command_runs_in(worktree_with_art
     assert "reviewer-concerns/unit.md" in reason
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git --git-dir={main}/.git worktree remove feature",
+        "git --git-dir {main}/.git worktree remove feature",
+        "GIT_DIR={main}/.git git worktree remove feature",
+    ],
+)
+def test_the_refusal_follows_the_repository_git_would_use(worktree_with_artifact, command):
+    text = command.format(main=worktree_with_artifact["main"])
+
+    reason = denial_reason(text, worktree_with_artifact["elsewhere"])
+
+    assert reason.startswith(RULE_PREFIX)
+    assert "reviewer-concerns/unit.md" in reason
+
+
 def test_a_removal_through_a_variable_is_allowed_when_no_worktree_holds_artifacts(repository):
     main, worktree = repository["main"], repository["worktree"]
 
@@ -744,6 +761,9 @@ SWITCHING_COMMANDS = [
     "git checkout -Bbrand-new",
     "git checkout --detach",
     "git checkout -",
+    "git --attr-source HEAD switch other",
+    "git --namespace other switch other",
+    "git --config-env core.editor=HOME switch other",
 ]
 RESTORING_COMMANDS = [
     "git checkout tracked.txt",
@@ -826,6 +846,94 @@ def test_the_branch_lock_follows_git_dash_c_and_cd(forge_tree, tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git --git-dir={git_dir} --work-tree={tree} switch other",
+        "git --git-dir {git_dir} --work-tree {tree} switch other",
+        "git --git-dir={git_dir} switch other",
+        "git --git-dir {git_dir} checkout other",
+        "git --work-tree={tree} switch other",
+        "git --work-tree {tree} checkout other",
+        "git -C {parent} --git-dir={relative_git_dir} switch other",
+        "git --git-dir={relative_git_dir} -C {parent} switch other",
+        "git -C / -C {parent}/main/sub --work-tree ../../forge switch other",
+        "GIT_DIR={git_dir} git switch other",
+        "env GIT_DIR={git_dir} git switch other",
+        "GIT_WORK_TREE={tree} git switch other",
+        "GIT_DIR={relative_git_dir} git -C {parent} switch other",
+    ],
+)
+def test_the_branch_lock_follows_the_repository_and_work_tree_git_would_use(forge_tree, command):
+    tree = forge_tree["tree"]
+    main = tree.parent / "main"
+    (main / "sub").mkdir()
+    git_dir = forge_tree["record"].parent
+    text = command.format(
+        tree=tree,
+        git_dir=git_dir,
+        parent=tree.parent,
+        relative_git_dir=os.path.relpath(git_dir, tree.parent),
+    )
+
+    reason = denial_reason(text, main)
+    completed = subprocess.run(["sh", "-c", text], cwd=main, capture_output=True, text=True)
+
+    assert reason.startswith("Studio guard (forge-branch-lock): ")
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_a_git_dir_alone_checks_out_into_the_directory_it_runs_in(forge_tree):
+    tree = forge_tree["tree"]
+    main = tree.parent / "main"
+
+    assert denial_reason(f"git --git-dir={main}/.git switch other", tree).startswith(
+        "Studio guard (forge-branch-lock): "
+    )
+
+
+def test_a_work_tree_elsewhere_still_switches_the_branch_of_the_repository_it_runs_in(forge_tree):
+    tree = forge_tree["tree"]
+    main = tree.parent / "main"
+
+    for command in [f"git --work-tree={main} switch other", f"git --work-tree {main} checkout other"]:
+        assert denial_reason(command, tree).startswith("Studio guard (forge-branch-lock): ")
+
+
+def test_a_switch_of_another_repository_and_work_tree_is_allowed_from_the_forge_tree(forge_tree):
+    tree = forge_tree["tree"]
+    main = tree.parent / "main"
+
+    assert_silent(f"git --git-dir={main}/.git --work-tree={main} switch other", tree)
+    assert_silent(f"git --git-dir {main}/.git --work-tree {main} switch other", tree)
+
+
+def test_git_options_win_over_git_variables_set_before_the_command(forge_tree):
+    tree = forge_tree["tree"]
+    main = tree.parent / "main"
+    git_dir = forge_tree["record"].parent
+
+    assert_silent(f"GIT_DIR={git_dir} git --git-dir={main}/.git switch other", main)
+    assert_silent(f"GIT_WORK_TREE={tree} git --work-tree={main} switch other", main)
+
+
+def test_the_commit_rule_follows_the_repository_git_would_use(forge_tree):
+    tree = forge_tree["tree"]
+    git(tree, "switch", "-q", "other")
+
+    reason = denial_reason(f"git --git-dir={forge_tree['record'].parent} commit -m 'work'", tree.parent / "main")
+
+    assert reason.startswith("Studio guard (forge-commit-branch): ")
+
+
+def test_the_push_rule_follows_the_repository_git_would_use(forge_tree):
+    tree = forge_tree["tree"]
+
+    reason = denial_reason(f"GIT_DIR={forge_tree['record'].parent} git push", tree.parent / "main")
+
+    assert reason.startswith("Studio guard (forge-check-before-push): ")
+
+
 def test_a_straight_cd_chain_out_of_the_forge_tree_is_judged_where_it_lands(forge_tree, tmp_path):
     tree = forge_tree["tree"]
     sibling = tmp_path / "sibling"
@@ -846,6 +954,118 @@ def test_the_branch_lock_denies_checkout_that_would_create_a_tracking_branch(for
 
     assert denial_reason("git checkout upstream-only", tree).startswith("Studio guard (forge-branch-lock): ")
     assert_silent("git checkout --no-guess upstream-only", tree)
+
+
+def checkout_of_a_remote_only_branch(forge_tree, same_named_file: str) -> str:
+    tree = forge_tree["tree"]
+    git(tree, "remote", "add", "origin", ".")
+    git(tree, "update-ref", "refs/remotes/origin/remote-only", "HEAD")
+    (tree / "sub").mkdir()
+    write(tree.parent / same_named_file)
+    return f"git --git-dir={forge_tree['record'].parent} --work-tree={tree} checkout remote-only"
+
+
+@pytest.mark.parametrize(
+    ("same_named_file", "run_in"),
+    [("main/remote-only", "main"), ("forge/remote-only", "forge/sub")],
+)
+def test_a_tracking_branch_checkout_is_denied_when_the_same_named_file_is_not_where_git_looks(
+    forge_tree, same_named_file, run_in
+):
+    command = checkout_of_a_remote_only_branch(forge_tree, same_named_file)
+    cwd = forge_tree["tree"].parent / run_in
+
+    reason = denial_reason(command, cwd)
+    subprocess.run(["sh", "-c", command], cwd=cwd, capture_output=True)
+
+    assert reason.startswith("Studio guard (forge-branch-lock): ")
+    assert git(forge_tree["tree"], "branch", "--show-current").strip() == "remote-only"
+
+
+@pytest.mark.parametrize(
+    ("same_named_file", "run_in"),
+    [("forge/remote-only", "main"), ("forge/sub/remote-only", "forge/sub")],
+)
+def test_a_tracking_branch_checkout_git_refuses_for_a_same_named_file_passes(forge_tree, same_named_file, run_in):
+    command = checkout_of_a_remote_only_branch(forge_tree, same_named_file)
+    cwd = forge_tree["tree"].parent / run_in
+
+    assert_silent(command, cwd)
+    completed = subprocess.run(["sh", "-c", command], cwd=cwd, capture_output=True)
+
+    assert completed.returncode != 0
+    assert git(forge_tree["tree"], "branch", "--show-current").strip() == FORGE_BRANCH
+
+
+@pytest.fixture
+def repository_beside_the_forge_tree(forge_tree):
+    other_repository = forge_tree["tree"].parent / "other-repository"
+    other_repository.mkdir()
+    git(other_repository, "init", "-q", "-b", "main")
+    write(other_repository / "first.txt")
+    git(other_repository, "add", "-A")
+    git(other_repository, "commit", "-q", "-m", "first")
+    git(other_repository, "switch", "-q", "-c", "other")
+    write(other_repository / "written-by-other.txt")
+    git(other_repository, "add", "-A")
+    git(other_repository, "commit", "-q", "-m", "other")
+    git(other_repository, "switch", "-q", "main")
+    (forge_tree["tree"].parent / "elsewhere").mkdir()
+    return other_repository
+
+
+@pytest.mark.parametrize(
+    ("configured_work_tree", "command", "run_in"),
+    [
+        ("{tree}", "git --git-dir={repository}/.git switch other", "elsewhere"),
+        ("../../forge", "git --git-dir={repository}/.git switch other", "elsewhere"),
+        ("{tree}", "git switch other", "other-repository"),
+    ],
+)
+def test_the_branch_lock_follows_a_work_tree_the_repository_configures(
+    forge_tree, repository_beside_the_forge_tree, configured_work_tree, command, run_in
+):
+    tree, repository = forge_tree["tree"], repository_beside_the_forge_tree
+    git(repository, "config", "core.worktree", configured_work_tree.format(tree=tree))
+    text = command.format(repository=repository)
+    cwd = tree.parent / run_in
+
+    reason = denial_reason(text, cwd)
+    subprocess.run(["sh", "-c", text], cwd=cwd, capture_output=True)
+
+    assert reason.startswith("Studio guard (forge-branch-lock): ")
+    assert (tree / "written-by-other.txt").is_file()
+
+
+def test_a_switch_from_the_forge_tree_into_a_configured_work_tree_elsewhere_passes(
+    forge_tree, repository_beside_the_forge_tree
+):
+    tree, repository = forge_tree["tree"], repository_beside_the_forge_tree
+    elsewhere = tree.parent / "elsewhere"
+    git(repository, "config", "core.worktree", str(elsewhere))
+    command = f"git --git-dir={repository}/.git switch other"
+
+    assert_silent(command, tree)
+    subprocess.run(["sh", "-c", command], cwd=tree, capture_output=True)
+
+    assert (elsewhere / "written-by-other.txt").is_file()
+    assert not (tree / "written-by-other.txt").exists()
+
+
+def test_the_branch_lock_follows_a_work_tree_one_linked_worktree_configures(
+    forge_tree, repository_beside_the_forge_tree
+):
+    tree, repository = forge_tree["tree"], repository_beside_the_forge_tree
+    linked = tree.parent / "linked"
+    git(repository, "worktree", "add", "-q", "-b", "linked", str(linked))
+    git(repository, "config", "extensions.worktreeConfig", "true")
+    git(linked, "config", "--worktree", "core.worktree", str(tree))
+
+    reason = denial_reason("git switch other", linked)
+    subprocess.run(["sh", "-c", "git switch other"], cwd=linked, capture_output=True)
+
+    assert reason.startswith("Studio guard (forge-branch-lock): ")
+    assert (tree / "written-by-other.txt").is_file()
 
 
 @pytest.mark.parametrize("age", ["expired", "stamped"])
