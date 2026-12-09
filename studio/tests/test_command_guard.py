@@ -483,6 +483,23 @@ def test_running_the_copy_line_keeps_both_versions_of_a_file_the_main_checkout_h
     assert_silent(f"git worktree remove {worktree}", main)
 
 
+def test_running_the_copy_line_keeps_a_differing_file_when_an_earlier_kept_copy_already_has_its_name(repository):
+    worktree, main = repository["worktree"], repository["main"]
+    relative = ".studio/output/tech/same-run/advocate_1.md"
+    write(worktree / relative, "this run's advocate\n")
+    write(main / relative, "the main checkout's advocate\n")
+    earlier_kept = main / ".studio/output/tech/same-run" / f"advocate_1.{worktree.name}.md"
+    write(earlier_kept, "an earlier run's advocate\n")
+    reason = denial_reason(f"git worktree remove {worktree}", main)
+
+    subprocess.run(["sh", "-c", copy_line_of(reason)])
+
+    assert earlier_kept.read_text() == "an earlier run's advocate\n"
+    main_artifacts = [path.read_text() for path in (main / ".studio" / "output").rglob("*") if path.is_file()]
+    assert "this run's advocate\n" in main_artifacts
+    assert_silent(f"git worktree remove {worktree}", main)
+
+
 def test_running_the_copy_line_copies_every_directory_when_one_already_holds_an_identical_file(repository):
     worktree, main = repository["worktree"], repository["main"]
     write(worktree / ".studio" / "output" / "run_1" / "copied.md")
