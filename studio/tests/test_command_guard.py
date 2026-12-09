@@ -1725,6 +1725,13 @@ def test_one_picture_or_links_to_pictures_still_ask(visible_change, body, count)
     assert decision["permissionDecisionReason"] == SCREENSHOTS_MESSAGE.format(path="src/render/feed.ts", count=count)
 
 
+def test_pictures_after_a_closed_example_in_a_crlf_body_pass(visible_change):
+    body = f"```md\r\nexample\r\n```\r\n{BEFORE_PICTURE}\r\n{AFTER_PICTURE}\r\n"
+    command = f"gh pr create --base main --title T --body '{body}'"
+
+    assert policy_guard(visible_change, command, visible_change["worktree"]) is None
+
+
 def test_one_picture_in_a_body_file_is_counted_once(visible_change):
     write(visible_change["worktree"] / "body.md", UNILLUSTRATED_BODY + "\n" + AFTER_PICTURE + "\n")
 
