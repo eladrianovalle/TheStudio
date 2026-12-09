@@ -161,6 +161,13 @@ class TestWhichFilesAreRead:
 
         assert _held_questions(tmp_path) == ["Real question?"]
 
+    @pytest.mark.parametrize("fence", ["```", "~~~"])
+    def test_a_blockquoted_fence_line_does_not_close_an_outer_fence(self, tmp_path, fence):
+        fenced = f"{fence}markdown\n> {fence}\n{_block('P0', 'Example question?')}> {fence}\n{fence}\n"
+        _write(tmp_path, "advocate--design--01.md", fenced, _block("P1", "Real question?"))
+
+        assert _held_questions(tmp_path) == ["Real question?"]
+
     @pytest.mark.parametrize("inner", ["~~~python", "~~~ text"])
     def test_a_fence_line_with_an_info_string_does_not_close_the_outer_fence(self, tmp_path, inner):
         fenced = f"~~~markdown\n{inner}\n{_block('P0', 'Example question?')}~~~\n"
