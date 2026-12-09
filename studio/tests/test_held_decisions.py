@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -9,12 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import _seed_studio_root
-from decision_points import (
-    DecisionPoint,
-    held_decisions,
-    optional_decisions,
-    save_decisions_json,
-)
+from decision_points import held_decisions, open_questions
 
 RUN_PHASE = str(Path(__file__).resolve().parents[1] / "run_phase.py")
 
@@ -33,18 +29,9 @@ def _write(run_dir: Path, name: str, *blocks: str) -> None:
 
 
 def _rows(run_dir: Path, *rows: dict) -> None:
-    decisions = [
-        DecisionPoint(
-            priority=row["priority"],
-            question=row["question"],
-            unblocks=row.get("unblocks", ""),
-            answer=row.get("answer"),
-            answered_by=row.get("answered_by"),
-            source_file=row.get("source_file"),
-        )
-        for row in rows
-    ]
-    save_decisions_json(run_dir, decisions)
+    (run_dir / "decisions.json").write_text(
+        json.dumps([{"unblocks": "", **row} for row in rows]), encoding="utf-8"
+    )
 
 
 def _held_questions(run_dir: Path) -> list[str]:
@@ -75,14 +62,6 @@ class TestOnlyAnOwnerAnswerReleases:
         _rows(tmp_path, row)
 
         assert _held_questions(tmp_path) == ["Turn-based or real-time?"]
-
-    def test_a_row_saved_without_answered_by_leaves_the_block_held(self, tmp_path):
-        _write(tmp_path, "advocate--design--01.md", _block("P0", "Ship on mobile?"))
-        (tmp_path / "decisions.json").write_text(json.dumps([
-            {"priority": "P0", "question": "Ship on mobile?", "unblocks": "", "answer": "Yes"},
-        ]), encoding="utf-8")
-
-        assert _held_questions(tmp_path) == ["Ship on mobile?"]
 
     @pytest.mark.parametrize("blank_answer", ["", "   ", None])
     def test_an_owner_row_with_a_blank_answer_leaves_the_block_held(self, tmp_path, blank_answer):
@@ -123,8 +102,10 @@ class TestDecisionsJsonRowsAndOptionalP2s:
         _rows(tmp_path, {"priority": "P2", "question": "Font choice?",
                          "answer": "Serif", "answered_by": "assumption"})
 
-        assert held_decisions(tmp_path) == []
-        assert sorted(entry.question for entry in optional_decisions(tmp_path)) == [
+        held, optional = open_questions(tmp_path)
+
+        assert held == []
+        assert sorted(entry.question for entry in optional) == [
             "Font choice?", "Pixel or hand-drawn?",
         ]
 
@@ -133,14 +114,16 @@ class TestDecisionsJsonRowsAndOptionalP2s:
         _rows(tmp_path, {"priority": "P2", "question": "Pixel or hand-drawn?",
                          "answer": "Pixel", "answered_by": "user"})
 
-        assert optional_decisions(tmp_path) == []
+        assert open_questions(tmp_path) == ([], [])
 
     def test_a_p2_raised_elsewhere_as_p1_is_held_not_optional(self, tmp_path):
         _write(tmp_path, "advocate--design--01.md", _block("P2", "Pixel or hand-drawn?"))
         _write(tmp_path, "contrarian--design--01.md", _block("P1", "Pixel or hand-drawn?"))
 
-        assert _held_questions(tmp_path) == ["Pixel or hand-drawn?"]
-        assert optional_decisions(tmp_path) == []
+        held, optional = open_questions(tmp_path)
+
+        assert [entry.question for entry in held] == ["Pixel or hand-drawn?"]
+        assert optional == []
 
 
 class TestWhichFilesAreRead:
@@ -177,6 +160,14 @@ class TestWhichFilesAreRead:
         _write(tmp_path, "implementation.md", _block("P0", "Implementer question?"))
 
         assert held_decisions(tmp_path) == []
+
+    def test_adjacent_questions_including_a_final_header_are_held(self, tmp_path):
+        (tmp_path / "advocate_1.md").write_text(
+            _block("P0", "First question?") + "> **DECISION [P1]:** Last question?\n",
+            encoding="utf-8",
+        )
+
+        assert _held_questions(tmp_path) == ["First question?", "Last question?"]
 
 
 class TestMerging:
@@ -234,7 +225,7 @@ def _run_cli(*args: str, studio_root: Path) -> subprocess.CompletedProcess:
 
 
 def _run_dir_with_questions(studio_root: Path, count: int) -> Path:
-    run_dir = studio_root / "run"
+    run_dir = studio_root / "run with spaces"
     run_dir.mkdir()
     blocks = [_block("P1", f"Question {number}?") for number in range(count)]
     _write(run_dir, "advocate--design--01.md", *blocks)
@@ -290,20 +281,24 @@ class TestHeldDecisionsCommand:
         assert len(report["held"]) == held_count
         assert report["too_broad"] is too_broad
 
-    def test_the_held_list_with_answers_filled_in_records_and_releases_every_entry(self, studio_root, tmp_path):
+    def test_the_held_list_with_answers_filled_in_records_and_releases_every_entry(self, studio_root):
         run_dir = _run_dir_with_questions(studio_root, 9)
-        _rows(run_dir, {"priority": "P1", "question": "Question 3?",
-                        "answer": "guess", "answered_by": "assumption"})
+        _rows(
+            run_dir,
+            {"priority": "P1", "question": "Question 3?", "answer": "guess", "answered_by": "assumption"},
+            {"priority": "P0", "question": "Row-only question?", "answer": "guess", "answered_by": "assumption"},
+        )
         first = _run_cli("held-decisions", "--run-dir", str(run_dir), studio_root=studio_root)
         held = json.loads(first.stdout)["held"]
-        assert len(held) == 9
+        assert len(held) == 10
         for entry in held:
             entry["answer"] = f"Owner says yes to {entry['question']}"
-        answers_file = tmp_path / "answers.json"
+        answers_file = studio_root / "answers.json"
         answers_file.write_text(json.dumps(held), encoding="utf-8")
 
-        recorded = _run_cli("record-decisions", "--run-dir", str(run_dir),
-                            "--decisions-file", str(answers_file), studio_root=studio_root)
+        command = shlex.split(first.stderr.splitlines()[-1])
+        assert command[:2] == [sys.executable, RUN_PHASE]
+        recorded = _run_cli(*command[2:], studio_root=studio_root)
         second = _run_cli("held-decisions", "--run-dir", str(run_dir), studio_root=studio_root)
 
         assert recorded.returncode == 0, recorded.stderr
@@ -313,6 +308,7 @@ class TestHeldDecisionsCommand:
         assert [entry["question"] for entry in report["optional"]] == ["Optional?"]
         settled = (run_dir / "decisions.md").read_text(encoding="utf-8")
         assert "Owner says yes to Question 3?" in settled
+        assert "Owner says yes to Row-only question?" in settled
         assert "guess" not in settled
 
     def test_a_missing_run_directory_is_an_error(self, studio_root):

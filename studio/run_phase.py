@@ -54,16 +54,15 @@ from scopes import (
 )
 from decision_points import (
     DECISION_BLOCK_EXAMPLE,
+    TOO_BROAD_THRESHOLD,
     DecisionPoint,
     extract_decisions_from_run,
     filter_unsettled,
     format_decisions_log,
     format_settled_decisions,
-    held_decisions,
     load_decisions_json,
     merge_decisions,
-    optional_decisions,
-    TOO_BROAD_THRESHOLD,
+    open_questions,
     parse_decision_points,
     save_decisions_json,
 )
@@ -2385,21 +2384,24 @@ def report_held_decisions(args: argparse.Namespace) -> int:
     if not run_dir.is_dir():
         raise FileNotFoundError(f"Run directory not found: {run_dir}")
 
-    held = [entry.to_dict() for entry in held_decisions(run_dir)]
-    optional = [entry.to_dict() for entry in optional_decisions(run_dir)]
+    held, optional = open_questions(run_dir)
     report = {
         "too_broad": len(held) >= TOO_BROAD_THRESHOLD,
         "running": [],
-        "held": held,
-        "optional": optional,
+        "held": [entry.to_dict() for entry in held],
+        "optional": [entry.to_dict() for entry in optional],
     }
     print(json.dumps(report, indent=2))
     if not held:
         return 0
+    record_command = shlex.join([
+        sys.executable, str(Path(__file__).resolve()), "record-decisions",
+        "--run-dir", str(run_dir), "--decisions-file", "answers.json",
+    ])
     print(
         f"This run has {len(held)} unanswered owner question(s) (P0/P1). "
-        "Ask the owner, fill in each answer and record them with: "
-        f'python "{get_studio_root()}/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file <answers.json>',
+        "Ask the owner and save the completed list as answers.json. Then run:\n"
+        f"{record_command}",
         file=sys.stderr,
     )
     return 1

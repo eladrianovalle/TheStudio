@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,14 +30,13 @@ DECISION_LINE_RE = re.compile(
     r"^>\s*\*\*DECISION\s*\[P[012]\]:", re.MULTILINE | re.IGNORECASE
 )
 
+_BLOCK_BODY = r"((?:> (?!\*\*DECISION \[P[012]\]:).+\n?)*)"
 _BLOCK_RE = re.compile(
-    r"^> \*\*DECISION \[(P[012])\]:\*\*\s*(.+)\n"
-    r"((?:> .+\n?)*)",
+    r"^> \*\*DECISION \[(P[012])\]:\*\*\s*(.+)(?:\n|$)" + _BLOCK_BODY,
     re.MULTILINE | re.IGNORECASE,
 )
 _BLOCK_RE_ALT = re.compile(
-    r"^> \*\*DECISION \[(P[012])\]:\s*(.+?)\*\*\s*\n"
-    r"((?:> .+\n?)*)",
+    r"^> \*\*DECISION \[(P[012])\]:\s*(.+?)\*\*\s*(?:\n|$)" + _BLOCK_BODY,
     re.MULTILINE | re.IGNORECASE,
 )
 
@@ -230,22 +230,31 @@ class OpenQuestion:
         }
 
 
-def _role_file_decisions(run_dir: Path) -> list[DecisionPoint]:
+def _role_file_decisions(run_dir: Path) -> Iterator[tuple[DecisionPoint, str]]:
     role_files: set[Path] = set()
     for pattern in HELD_ROLE_FILE_PATTERNS:
         role_files.update(path for path in run_dir.glob(pattern) if path.is_file())
 
-    decisions: list[DecisionPoint] = []
     for role_file in sorted(role_files):
         text = role_file.read_text(encoding="utf-8")
         text_outside_fences = strip_fenced_blocks(text, fence=_CODE_FENCE)
-        decisions.extend(parse_decision_points(text_outside_fences, source_file=role_file.name))
-    return decisions
+        for dp in parse_decision_points(text_outside_fences, source_file=role_file.name):
+            yield dp, role_file.name
 
 
-def _merge_open_questions(candidates: list[tuple[DecisionPoint, str]]) -> list[OpenQuestion]:
+def open_questions(run_dir: Path) -> tuple[list[OpenQuestion], list[OpenQuestion]]:
+    run_path = Path(run_dir)
+    rows = load_decisions_json(run_path)
+    released = {row.question for row in rows if is_owner_answer(row)}
+    candidates = itertools.chain(
+        _role_file_decisions(run_path),
+        ((row, DECISIONS_JSON_SOURCE) for row in rows),
+    )
+
     merged: dict[str, OpenQuestion] = {}
     for dp, source in candidates:
+        if dp.priority not in _PRIORITY_ORDER or dp.question in released:
+            continue
         entry = merged.get(dp.question)
         if entry is None:
             merged[dp.question] = OpenQuestion(
@@ -264,36 +273,15 @@ def _merge_open_questions(candidates: list[tuple[DecisionPoint, str]]) -> list[O
             entry.unblocks = dp.unblocks
         if not entry.options and dp.options:
             entry.options = dp.options
-    return list(merged.values())
-
-
-def open_questions(run_dir: Path) -> list[OpenQuestion]:
-    run_path = Path(run_dir)
-    rows = load_decisions_json(run_path)
-    released = {row.question for row in rows if is_owner_answer(row)}
-
-    candidates: list[tuple[DecisionPoint, str]] = []
-    for dp in _role_file_decisions(run_path):
-        candidates.append((dp, dp.source_file))
-    for row in rows:
-        candidates.append((row, DECISIONS_JSON_SOURCE))
-
-    unreleased = [
-        (dp, source)
-        for dp, source in candidates
-        if dp.priority in _PRIORITY_ORDER and dp.question not in released
-    ]
-    merged = _merge_open_questions(unreleased)
-    merged.sort(key=lambda entry: _PRIORITY_ORDER[entry.priority])
-    return merged
+    ordered = sorted(merged.values(), key=lambda entry: _PRIORITY_ORDER[entry.priority])
+    held = [entry for entry in ordered if entry.priority in ("P0", "P1")]
+    optional = [entry for entry in ordered if entry.priority == "P2"]
+    return held, optional
 
 
 def held_decisions(run_dir: Path) -> list[OpenQuestion]:
-    return [entry for entry in open_questions(run_dir) if entry.priority in ("P0", "P1")]
-
-
-def optional_decisions(run_dir: Path) -> list[OpenQuestion]:
-    return [entry for entry in open_questions(run_dir) if entry.priority == "P2"]
+    held, _ = open_questions(run_dir)
+    return held
 
 
 def format_settled_decisions(decisions: list[DecisionPoint]) -> str:
