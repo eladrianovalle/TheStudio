@@ -292,8 +292,6 @@ def without_git_options(directory: str, arguments: list[str]) -> tuple[GitLocati
         work_tree = joined_directory(directory, work_tree)
     if git_directory is not None:
         git_directory = joined_directory(directory, git_directory)
-        if work_tree is None:
-            work_tree = directory
     return GitLocation(directory, git_directory, work_tree), arguments[index:]
 
 
@@ -321,6 +319,8 @@ def git_command(location: GitLocation, *arguments: str) -> list[str]:
     command = ["git", "-C", location.directory]
     if location.git_directory is not None:
         command.append("--git-dir=" + location.git_directory)
+    if location.work_tree is not None:
+        command.append("--work-tree=" + location.work_tree)
     return [*command, *arguments]
 
 
@@ -487,9 +487,26 @@ def resolves_to_commit(location: GitLocation, argument: str) -> bool:
     return completed.returncode == 0
 
 
-def guesses_tracking_branch(location: GitLocation, branch: str, arguments: list[str]) -> bool:
+class CheckoutTree(NamedTuple):
+    top_level: str
+    prefix: str
+
+
+def checkout_tree(location: GitLocation) -> CheckoutTree | None:
+    try:
+        output = git_output(location, "rev-parse", "--show-toplevel", "--show-prefix")
+    except subprocess.CalledProcessError:
+        return None
+    top_level, prefix = output.split("\n")[:2]
+    return CheckoutTree(top_level, prefix)
+
+
+def guesses_tracking_branch(
+    location: GitLocation, tree: CheckoutTree, branch: str, arguments: list[str]
+) -> bool:
     guess = next((word for word in reversed(arguments) if word in ("--guess", "--no-guess")), None)
-    if guess == "--no-guess" or os.path.lexists(os.path.join(location.directory, branch)):
+    same_named_path = os.path.join(tree.top_level, tree.prefix, branch)
+    if guess == "--no-guess" or os.path.lexists(same_named_path):
         return False
     try:
         if guess is None and git_output(
@@ -508,7 +525,7 @@ def guesses_tracking_branch(location: GitLocation, branch: str, arguments: list[
         return False
 
 
-def switches_branch(location: GitLocation, verb_and_arguments: list[str]) -> bool:
+def switches_branch(location: GitLocation, tree: CheckoutTree, verb_and_arguments: list[str]) -> bool:
     if verb_and_arguments[0] == "switch":
         return True
     arguments = verb_and_arguments[1:]
@@ -537,7 +554,7 @@ def switches_branch(location: GitLocation, verb_and_arguments: list[str]) -> boo
     return (
         target == "-"
         or resolves_to_commit(location, target)
-        or guesses_tracking_branch(location, target, arguments)
+        or guesses_tracking_branch(location, tree, target, arguments)
     )
 
 
@@ -547,10 +564,13 @@ def check_command(tree: str) -> str:
 
 
 def branch_lock_decision(location: GitLocation, verb_and_arguments: list[str]) -> Decision | None:
+    tree = checkout_tree(location)
+    if tree is None:
+        return None
     fields = live_record_fields(location)
-    if fields is None and location.work_tree is not None:
-        fields = live_record_fields(GitLocation(location.work_tree))
-    if fields is None or not switches_branch(location, verb_and_arguments):
+    if fields is None:
+        fields = live_record_fields(GitLocation(tree.top_level))
+    if fields is None or not switches_branch(location, tree, verb_and_arguments):
         return None
     return Decision(
         "deny",

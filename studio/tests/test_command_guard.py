@@ -857,7 +857,7 @@ def test_the_branch_lock_follows_git_dash_c_and_cd(forge_tree, tmp_path):
         "git --work-tree {tree} checkout other",
         "git -C {parent} --git-dir={relative_git_dir} switch other",
         "git --git-dir={relative_git_dir} -C {parent} switch other",
-        "git -C / -C {parent} --work-tree forge switch other",
+        "git -C / -C {parent}/main/sub --work-tree ../../forge switch other",
         "GIT_DIR={git_dir} git switch other",
         "env GIT_DIR={git_dir} git switch other",
         "GIT_WORK_TREE={tree} git switch other",
@@ -866,6 +866,8 @@ def test_the_branch_lock_follows_git_dash_c_and_cd(forge_tree, tmp_path):
 )
 def test_the_branch_lock_follows_the_repository_and_work_tree_git_would_use(forge_tree, command):
     tree = forge_tree["tree"]
+    main = tree.parent / "main"
+    (main / "sub").mkdir()
     git_dir = forge_tree["record"].parent
     text = command.format(
         tree=tree,
@@ -874,9 +876,11 @@ def test_the_branch_lock_follows_the_repository_and_work_tree_git_would_use(forg
         relative_git_dir=os.path.relpath(git_dir, tree.parent),
     )
 
-    reason = denial_reason(text, tree.parent / "main")
+    reason = denial_reason(text, main)
+    completed = subprocess.run(["sh", "-c", text], cwd=main, capture_output=True, text=True)
 
     assert reason.startswith("Studio guard (forge-branch-lock): ")
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_a_git_dir_alone_checks_out_into_the_directory_it_runs_in(forge_tree):
