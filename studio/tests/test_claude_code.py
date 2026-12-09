@@ -116,7 +116,8 @@ class TestMarketPhaseE2E:
             "## Key Recommendations\n"
             "- Target 18-35 casual gamers\n"
             "- Multi-channel GTM (Steam, Discord, TikTok, Reddit)\n"
-            "- Conservative $200M niche TAM\n"
+            "- Conservative $200M niche TAM\n\n"
+            "## Hand-off\nReview the plan.\n"
         )
 
         record_fixture_roles(run_dir)
@@ -170,7 +171,7 @@ class TestTechPhaseE2E:
         )
 
         (run_dir / "summary.md").write_text(
-            "# Summary\n\nApproved in 1 iteration. WebSocket + Redis architecture.\n"
+            "# Summary\n\nApproved in 1 iteration. WebSocket + Redis architecture.\n\n## Hand-off\nReview the plan.\n"
         )
 
         record_fixture_roles(run_dir)
@@ -355,7 +356,8 @@ class TestStudioPhaseE2E:
             "- Marketing: APPROVED (1 iteration)\n"
             "- Engineering: APPROVED (2 iterations)\n\n"
             "## Integrated Plan\n"
-            "4-phase rollout for AI critique engine.\n"
+            "4-phase rollout for AI critique engine.\n\n"
+            "## Hand-off\nReview the plan.\n"
         )
 
         record_fixture_roles(run_dir)

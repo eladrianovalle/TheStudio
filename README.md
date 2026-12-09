@@ -16,10 +16,10 @@ git clone <repo-url> && cd TheGameStudio
 python studio/run_phase.py prepare --phase market --text "A cozy farming sim with time travel"
 
 # 3. Hand the generated instructions.md to your AI assistant
-#    It will produce advocate_1.md, contrarian_1.md, summary.md
+#    It will produce advocate_1.md, contrarian_1.md, summary.md (ending in a ## Hand-off section)
 
-# 4. Finalize the run
-python studio/run_phase.py finalize --phase market --run-id <run_id> --status completed
+# 4. Finalize the run, naming its next step: spec, note or none
+python studio/run_phase.py finalize --phase market --run-id <run_id> --status completed --handoff note
 ```
 
 **With Claude Code**, use slash commands instead:
@@ -185,7 +185,7 @@ python studio/run_phase.py prepare --phase studio --text "..." \
 
 # Finalize a completed run
 python studio/run_phase.py finalize --phase <phase> --run-id <run_id> \
-  --status completed
+  --status completed --handoff <spec|note|none>
 
 # Validate document quality and code
 python studio/run_phase.py validate --phase <phase> --run-id <run_id>

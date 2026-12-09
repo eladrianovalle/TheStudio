@@ -173,8 +173,8 @@ def test_installed_spec_debate_rejection_revision_and_finalize(project, author, 
     calls = [json.loads(line) for line in (project / "calls.jsonl").read_text().splitlines()]
     assert [name for name, _ in calls] == [author, reviewer, author, reviewer]
     assert (directory / "advocate_2.md").read_text() in calls[-1][1]
-    (directory / "summary.md").write_text("Revised proposal accepted.")
-    cli("finalize", "--run-id", directory.name, "--verdict", "APPROVED")
+    (directory / "summary.md").write_text("Revised proposal accepted.\n\n## Hand-off\nReview the plan.\n")
+    cli("finalize", "--run-id", directory.name, "--handoff", "note", "--verdict", "APPROVED")
     assert json.loads((directory / "run.json").read_text())["iterations_run"] == 2
 
 
@@ -186,14 +186,14 @@ def test_limited_reviewer_can_resume_and_a_changed_artifact_cannot_finalize(proj
     result = role(directory, "contrarian_1.md", check=False)
     assert result.returncode and "rate_limit" in result.stderr
     assert not (directory / "contrarian_1.md").exists()
-    (directory / "summary.md").write_text("Summary")
+    (directory / "summary.md").write_text("Summary\n\n## Hand-off\nReview the plan.\n")
     (directory / "contrarian_1.md").write_text("Local review")
-    assert "Missing provider record" in cli("finalize", "--run-id", directory.name, check=False).stderr
+    assert "Missing provider record" in cli("finalize", "--run-id", directory.name, "--handoff", "note", check=False).stderr
     (directory / "contrarian_1.md").unlink()
     monkeypatch.delenv("RATE_LIMIT")
     role(directory, "contrarian_1.md")
     (directory / "advocate_1.md").write_text("A new proposal")
-    assert "differs from its provider record" in cli("finalize", "--run-id", directory.name, check=False).stderr
+    assert "differs from its provider record" in cli("finalize", "--run-id", directory.name, "--handoff", "note", check=False).stderr
     assert json.loads((directory / "run.json").read_text())["status"] == "PENDING"
 
 
@@ -209,17 +209,17 @@ def test_studio_integrator_and_polish_use_the_reviewer(project, scoped):
         name = "polish--consolidated--S3-01.md"
         role(directory, name)
         assert json.loads((directory / ".roles" / (name + ".json")).read_text())["runtime"] == "codex"
-    (directory / "summary.md").write_text("Summary")
+    (directory / "summary.md").write_text("Summary\n\n## Hand-off\nReview the plan.\n")
     integrator = directory / "integrator.md"
     integrator.write_text("Local synthesis")
-    assert "integrator-advocate_1.md" in cli("finalize", "--run-id", directory.name, check=False).stderr
+    assert "integrator-advocate_1.md" in cli("finalize", "--run-id", directory.name, "--handoff", "note", check=False).stderr
     parts = []
     for stance in ("advocate", "contrarian"):
         name = f"integrator-{stance}_1.md"
         role(directory, name)
         parts.append((directory / name).read_text())
     integrator.write_text("\n".join(parts) + "\n### Integrated Plan\nUse the reviewed proposal.")
-    cli("finalize", "--run-id", directory.name)
+    cli("finalize", "--run-id", directory.name, "--handoff", "note")
 
 def test_question_mode_reviews_and_pre_routing_runs(project):
     directory = prepare("claude", "studio", "--no-scopes", "--mode", "questions")
@@ -227,14 +227,14 @@ def test_question_mode_reviews_and_pre_routing_runs(project):
     invited = meta["studio_roles"]["invited"][0]
     for stance in ("advocate", "contrarian"):
         role(directory, f"{stance}--{invited}--01.md")
-    (directory / "summary.md").write_text("Question set")
+    (directory / "summary.md").write_text("Question set\n\n## Hand-off\nReview the plan.\n")
     (directory / "integrator.md").write_text("Consolidated questions")
-    cli("finalize", "--run-id", directory.name)
+    cli("finalize", "--run-id", directory.name, "--handoff", "note")
     assert "after finalization" in role(directory, f"advocate--{invited}--02.md", check=False).stderr
     del meta["advocate_runtime"]
     (directory / "run.json").write_text(json.dumps(meta))
     shutil.rmtree(directory / ".roles")
-    cli("finalize", "--run-id", directory.name)
+    cli("finalize", "--run-id", directory.name, "--handoff", "note")
 
 
 def test_copied_execution_records_cannot_cover_a_new_iteration(project):
@@ -246,8 +246,8 @@ def test_copied_execution_records_cannot_cover_a_new_iteration(project):
         shutil.copyfile(directory / first, directory / second)
         records = directory / ".roles"
         shutil.copyfile(records / (first + ".json"), records / (second + ".json"))
-    (directory / "summary.md").write_text("Summary")
-    result = cli("finalize", "--run-id", directory.name, check=False)
+    (directory / "summary.md").write_text("Summary\n\n## Hand-off\nReview the plan.\n")
+    result = cli("finalize", "--run-id", directory.name, "--handoff", "note", check=False)
     assert result.returncode and "execution record for advocate_2.md" in result.stderr
 
 @pytest.mark.skipif(os.environ.get("STUDIO_LIVE_DEBATE") != "1", reason="requires both signed-in CLIs")
@@ -257,8 +257,8 @@ def test_live_debate(installed_project, author):
     for stance, prompt in (("advocate", "Propose a formula to convert seconds to milliseconds. Give one example."),
                           ("contrarian", "Check the supplied formula and example and give your verdict.")):
         cli("debate-role", "--run-dir", directory, "--output", stance + "_1.md", prompt=prompt, timeout=240)
-    (directory / "summary.md").write_text("Both role sessions completed the conversion exercise.")
-    cli("finalize", "--run-id", directory.name)
+    (directory / "summary.md").write_text("Both role sessions completed the conversion exercise.\n\n## Hand-off\nReview the plan.\n")
+    cli("finalize", "--run-id", directory.name, "--handoff", "note")
     records = [json.loads((directory / ".roles" / (stance + "_1.md.json")).read_text())
                for stance in ("advocate", "contrarian")]
     assert [r["runtime"] for r in records] == [author, "claude" if author == "codex" else "codex"]

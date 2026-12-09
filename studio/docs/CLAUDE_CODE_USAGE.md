@@ -136,7 +136,7 @@ Usage is logged to `.studio/usage.log` with the mode field for observability.
 
 ### Pause-and-Ask (Collaborative Decisions)
 
-In deliverable runs, `debate-role` and `finalize` refuse while a P0 or P1 awaits the owner's answer. Follow the recovery steps in `instructions.md` to record the answers. Optional P2s can be offered in the same batch.
+In deliverable runs, `debate-role` and `finalize` refuse while a P0 or P1 awaits the owner's answer; the one way to close such a run is `finalize --status stopped --handoff none`. Follow the recovery steps in `instructions.md` to record the answers. Optional P2s can be offered in the same batch.
 
 All your decisions accumulate in `{run_dir}/decisions.md` throughout the run. Later agents read this file and treat settled decisions as constraints they cannot re-litigate.
 
@@ -443,8 +443,8 @@ python "$STUDIO_ROOT/run_phase.py" prepare --phase market --text "your idea"
 
 # 2. Use the debate-role command in instructions.md for each advocate and contrarian
 
-# 3. Finalize
-python "$STUDIO_ROOT/run_phase.py" finalize --phase market --run-id run_market_... --status completed
+# 3. End summary.md with a ## Hand-off section, then finalize with the matching kind (spec, note or none)
+python "$STUDIO_ROOT/run_phase.py" finalize --phase market --run-id run_market_... --status completed --handoff note
 ```
 
 ## Studio Phase (Multi-Role)

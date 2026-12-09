@@ -142,7 +142,7 @@ def test_finalize_writes_session_json(studio_root, monkeypatch, capsys):
     (run_dir / "advocate_2.md").write_text("word " * 120, encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("Too thin.\nVERDICT: REJECTED\n", encoding="utf-8")
     (run_dir / "contrarian_2.md").write_text("Good enough.\nVERDICT: APPROVED\n", encoding="utf-8")
-    (run_dir / "summary.md").write_text("Summary output", encoding="utf-8")
+    (run_dir / "summary.md").write_text("Summary output\n\n## Hand-off\nReview the plan.\n", encoding="utf-8")
 
     save_decisions_json(run_dir, [
         _decision("P0", answer="settled it", answered_by="user"),

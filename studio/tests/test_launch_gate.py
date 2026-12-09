@@ -252,9 +252,9 @@ def test_a_two_role_full_run_in_its_documented_order_is_never_refused(project, s
         role(directory, name)
         parts.append((directory / name).read_text())
     (directory / "integrator.md").write_text("\n".join(parts) + "\n### Integrated Plan\nShip it.")
-    (directory / "summary.md").write_text("Summary")
+    (directory / "summary.md").write_text("Summary\n\n## Hand-off\nReview the plan.\n")
 
-    cli("finalize", "--run-id", directory.name)
+    cli("finalize", "--run-id", directory.name, "--handoff", "note")
 
     assert json.loads((directory / "run.json").read_text())["status"] == "COMPLETED"
 
@@ -323,8 +323,8 @@ def test_a_failed_attempt_does_not_hide_one_still_in_flight(project):
     assert held.returncode == 1
     assert json.loads(held.stdout)["running"] == [artifact]
     assert f"Waiting on running role(s): {artifact}." in held.stderr
-    (directory / "summary.md").write_text("Summary")
-    finalized = cli("finalize", "--run-id", directory.name, "--status", "completed", check=False)
+    (directory / "summary.md").write_text("Summary\n\n## Hand-off\nReview the plan.\n")
+    finalized = cli("finalize", "--run-id", directory.name, "--handoff", "note", "--status", "completed", check=False)
     assert finalized.returncode == 1
     assert f"Waiting on running role(s): {artifact}." in finalized.stderr
     assert "Fix:" in finalized.stderr
@@ -343,7 +343,7 @@ def test_a_failed_attempt_does_not_hide_one_still_in_flight(project):
     assert held.returncode == 1
     assert report["running"] == []
     assert [entry["question"] for entry in report["held"]] == ["Which platform first?"]
-    finalized = cli("finalize", "--run-id", directory.name, "--status", "completed", check=False)
+    finalized = cli("finalize", "--run-id", directory.name, "--handoff", "note", "--status", "completed", check=False)
     assert finalized.returncode == 1
     assert "Which platform first?" in finalized.stderr
     assert (directory / "run.json").read_bytes() == meta_before
@@ -390,11 +390,11 @@ def finish(lock, process):
 
 def test_finalize_waits_for_a_launch_in_progress_and_then_refuses_naming_it(project):
     directory = prepare("claude", "studio", "--no-scopes")
-    (directory / "summary.md").write_text("Summary")
+    (directory / "summary.md").write_text("Summary\n\n## Hand-off\nReview the plan.\n")
     meta_before = (directory / "run.json").read_bytes()
     launching = "advocate--marketing--01.md"
 
-    lock, process = start_under_held_launch_lock(directory, "finalize", "--run-id", directory.name,
+    lock, process = start_under_held_launch_lock(directory, "finalize", "--run-id", directory.name, "--handoff", "note",
                                                  "--status", "completed")
     mark_attempt(directory, launching, "started")
     returncode, stderr = finish(lock, process)
@@ -432,9 +432,9 @@ def test_a_question_mode_run_is_never_refused_by_the_gate(project):
 
     held = cli("held-decisions", "--run-dir", directory)
     assert json.loads(held.stdout)["held"] == []
-    (directory / "summary.md").write_text("Question set")
+    (directory / "summary.md").write_text("Question set\n\n## Hand-off\nReview the plan.\n")
     (directory / "integrator.md").write_text("Consolidated questions")
-    cli("finalize", "--run-id", directory.name)
+    cli("finalize", "--run-id", directory.name, "--handoff", "note")
 
 
 @pytest.mark.parametrize(("phase", "flags"), [

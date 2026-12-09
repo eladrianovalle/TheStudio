@@ -151,6 +151,7 @@ def make_finalize_args(**overrides) -> SimpleNamespace:
         "summary": None,
         "verdict": "APPROVED",
         "iterations_run": None,
+        "handoff": "note",
     }
     defaults.update(overrides)
     return SimpleNamespace(**defaults)

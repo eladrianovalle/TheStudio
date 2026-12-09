@@ -23,7 +23,7 @@ def test_prepare_and_finalize_creates_index_and_log(studio_root):
 
     (run_dir / "advocate_1.md").write_text("Advocate output", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("Contrarian output", encoding="utf-8")
-    (run_dir / "summary.md").write_text("Summary output", encoding="utf-8")
+    (run_dir / "summary.md").write_text("Summary output\n\n## Hand-off\nReview the plan.\n", encoding="utf-8")
     record_fixture_roles(run_dir)
 
     run_phase.finalize_run(make_finalize_args(run_id=run_id))
@@ -44,7 +44,7 @@ def test_finalize_requires_required_artifacts(studio_root):
     run_id = run_phase.prepare_run(make_prepare_args(phase="design"))
     run_dir = studio_root / "output" / "design" / run_id
 
-    (run_dir / "summary.md").write_text("Summary only", encoding="utf-8")
+    (run_dir / "summary.md").write_text("Summary only\n\n## Hand-off\nReview the plan.\n", encoding="utf-8")
 
     with pytest.raises(FileNotFoundError):
         run_phase.finalize_run(
@@ -63,7 +63,7 @@ def _prepare_studio_run(studio_root):
     run_dir = studio_root / "output" / "studio" / run_id
     invited = json.loads((run_dir / "run.json").read_text())["studio_roles"]["invited"]
     assert {"marketing", "engineering"} <= set(invited)
-    (run_dir / "summary.md").write_text("# Summary\n", encoding="utf-8")
+    (run_dir / "summary.md").write_text("# Summary\n\n\n## Hand-off\nReview the plan.\n", encoding="utf-8")
     return run_id, run_dir
 
 
@@ -506,7 +506,7 @@ def test_finalize_updates_status_to_completed(studio_root):
 
     (run_dir / "advocate_1.md").write_text("Advocate output", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("Contrarian output", encoding="utf-8")
-    (run_dir / "summary.md").write_text("Summary output", encoding="utf-8")
+    (run_dir / "summary.md").write_text("Summary output\n\n## Hand-off\nReview the plan.\n", encoding="utf-8")
     record_fixture_roles(run_dir)
 
     run_phase.finalize_run(make_finalize_args(run_id=run_id))
@@ -523,7 +523,7 @@ def test_finalize_updates_status_to_rejected(studio_root):
 
     (run_dir / "advocate_1.md").write_text("Advocate output", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("Contrarian output", encoding="utf-8")
-    (run_dir / "summary.md").write_text("Summary output", encoding="utf-8")
+    (run_dir / "summary.md").write_text("Summary output\n\n## Hand-off\nReview the plan.\n", encoding="utf-8")
     record_fixture_roles(run_dir)
 
     run_phase.finalize_run(
@@ -988,7 +988,7 @@ def test_finalize_asks_for_nothing_even_at_a_terminal(studio_root, monkeypatch, 
     run_dir = studio_root / "output" / "market" / run_id
     (run_dir / "advocate_1.md").write_text("a", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("c", encoding="utf-8")
-    (run_dir / "summary.md").write_text("s", encoding="utf-8")
+    (run_dir / "summary.md").write_text("s\n\n## Hand-off\nReview the plan.\n", encoding="utf-8")
     record_fixture_roles(run_dir)
 
     run_phase.finalize_run(make_finalize_args(run_id=run_id))
@@ -1208,7 +1208,7 @@ def test_finalize_derives_phase_when_omitted(studio_root):
     run_dir = studio_root / "output" / "market" / run_id
     (run_dir / "advocate_1.md").write_text("a", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text("c", encoding="utf-8")
-    (run_dir / "summary.md").write_text("s", encoding="utf-8")
+    (run_dir / "summary.md").write_text("s\n\n## Hand-off\nReview the plan.\n", encoding="utf-8")
     record_fixture_roles(run_dir)
     run_phase.finalize_run(make_finalize_args(phase=None, run_id=run_id))
     meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
@@ -1343,7 +1343,7 @@ def _run_with_contrarian_text(studio_root, contrarian_text: str):
     run_dir = studio_root / "output" / "market" / run_id
     (run_dir / "advocate_1.md").write_text("Advocate output", encoding="utf-8")
     (run_dir / "contrarian_1.md").write_text(contrarian_text, encoding="utf-8")
-    (run_dir / "summary.md").write_text("Summary output", encoding="utf-8")
+    (run_dir / "summary.md").write_text("Summary output\n\n## Hand-off\nReview the plan.\n", encoding="utf-8")
     record_fixture_roles(run_dir)
     return run_id, run_dir
 

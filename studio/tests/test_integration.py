@@ -73,7 +73,7 @@ def test_finalize_updates_index(temp_studio_root):
     run_dir = temp_studio_root / "output" / "design" / run_id
     (run_dir / "advocate_1.md").write_text("# Advocate\n\nProposal...")
     (run_dir / "contrarian_1.md").write_text("# Contrarian\n\nVERDICT: APPROVED")
-    (run_dir / "summary.md").write_text("# Summary\n\nCompleted successfully")
+    (run_dir / "summary.md").write_text("# Summary\n\nCompleted successfully\n\n## Hand-off\nReview the plan.\n")
 
     record_fixture_roles(run_dir)
     run_phase.finalize_run(make_finalize_args(phase="design", run_id=run_id))
@@ -87,7 +87,7 @@ def test_rerun_detection(temp_studio_root):
     run_dir_1 = temp_studio_root / "output" / "tech" / run_id_1
 
     (run_dir_1 / "advocate_1.md").write_text("# Advocate\n\nUse microservices")
-    (run_dir_1 / "summary.md").write_text("# Summary\n\nRejected")
+    (run_dir_1 / "summary.md").write_text("# Summary\n\nRejected\n\n## Hand-off\nReview the plan.\n")
     (run_dir_1 / "contrarian_1.md").write_text(
         "# Contrarian\n\nVERDICT: REJECTED\n\n1. Too complex\n2. Operational overhead"
     )
@@ -106,7 +106,7 @@ def test_scopes_and_rerun_together(temp_studio_root):
     run_dir_1 = temp_studio_root / "output" / "tech" / run_id_1
 
     (run_dir_1 / "advocate_1.md").write_text("# Advocate\n\nFirst attempt")
-    (run_dir_1 / "summary.md").write_text("# Summary\n\nRejected")
+    (run_dir_1 / "summary.md").write_text("# Summary\n\nRejected\n\n## Hand-off\nReview the plan.\n")
     (run_dir_1 / "contrarian_1.md").write_text("VERDICT: REJECTED\n\n1. Bad approach")
 
     record_fixture_roles(run_dir_1)
@@ -125,7 +125,7 @@ def test_full_workflow_prepare_finalize(temp_studio_root):
 
     (run_dir / "advocate_1.md").write_text("# Advocate\n\nBuild REST API")
     (run_dir / "contrarian_1.md").write_text("# Contrarian\n\nVERDICT: APPROVED")
-    (run_dir / "summary.md").write_text("# Summary\n\nAPI design approved")
+    (run_dir / "summary.md").write_text("# Summary\n\nAPI design approved\n\n## Hand-off\nReview the plan.\n")
 
     record_fixture_roles(run_dir)
     run_phase.finalize_run(make_finalize_args(phase="tech", run_id=run_id, iterations_run=1))

@@ -516,6 +516,30 @@ def _objective_changed(
 
 
 STOPPED_STATUS = "STOPPED"
+HANDOFF_KINDS = ("spec", "note", "none")
+HANDOFF_HEADING = "## Hand-off"
+
+
+def _iterations_shown(phase: str, run_dir: Path) -> int:
+    if phase == "studio":
+        role_files = list(run_dir.glob("advocate--*--*.md")) + list(run_dir.glob("contrarian--*--*.md"))
+        return max((parse_iteration_from_filename(path.name) for path in role_files), default=0)
+    return len(list(run_dir.glob("advocate_*.md")))
+
+
+def _handoff_section(summary_path: Path) -> str:
+    lines = summary_path.read_text(encoding="utf-8").splitlines()
+    section: List[str] = []
+    inside = False
+    for line in lines:
+        if line.strip().lower() == HANDOFF_HEADING.lower():
+            inside = True
+            continue
+        if inside and (line.startswith("# ") or line.startswith("## ")):
+            break
+        if inside:
+            section.append(line)
+    return "\n".join(section).strip()
 
 
 def _ensure_summary_path(meta: Dict, run_dir: Path) -> Path:
@@ -537,7 +561,7 @@ def _validate_artifacts(
 
     if stopped_before_debate:
         advocate_files: List[Path] = []
-        iterations_value = 0
+        iterations_value = _iterations_shown(phase, run_dir)
     elif phase == "studio":
         studio_meta = (meta or {}).get("studio_roles") or {}
         invited_roles = studio_meta.get("invited") or []
@@ -1046,7 +1070,7 @@ def build_instruction_doc(
     finalize_snippet = textwrap.dedent(
         f"""
         ```
-        python "{get_studio_root()}/run_phase.py" finalize --phase {phase} --run-id {meta['run_id']} --status completed
+        python "{get_studio_root()}/run_phase.py" finalize --phase {phase} --run-id {meta['run_id']} --status completed --handoff <spec|note|none>
         ```
         """
     ).strip()
@@ -1056,7 +1080,8 @@ def build_instruction_doc(
         "## Summary & Packaging",
         "",
         "- Summarize the entire run (inputs, iterations, verdict, key recommendations, next actions) in `summary.md`.",
-        "- When finished, finalize the index entry:",
+        "- End `summary.md` with a `## Hand-off` section stating the run's next step: for `spec`, its first line is the `/spec` objective; for `note`, the note for the person who acts next; for `none`, the reason the run ends here.",
+        "- When finished, finalize the index entry with the matching `--handoff`. While a question is held or a role is running, only `--status stopped --handoff none` is accepted:",
         finalize_snippet,
         "- `finalize` will update `output/index.md` so other projects can discover this run.",
     ]
@@ -1448,15 +1473,25 @@ def finalize_run(args: argparse.Namespace) -> None:
     if not meta_path.exists():
         raise FileNotFoundError(f"Could not find metadata for {run_id} at {meta_path}")
 
+    handoff_kind = getattr(args, "handoff", None)
+    if handoff_kind not in HANDOFF_KINDS:
+        raise ValueError(
+            f"finalize needs --handoff spec, note or none, with the next step under {HANDOFF_HEADING} in summary.md. Nothing was written."
+        )
+
     meta = load_json(meta_path)
     meta["status"] = args.status.upper()
     records = run_dir / ".roles"
     records.mkdir(exist_ok=True)
     with _exclusive_lock(records / "launch.lock"):
-        if meta["status"] != STOPPED_STATUS:
-            refusal = launch_refusal(run_dir, None)
-            if refusal is not None:
-                raise ValueError(refusal_message(refusal, run_dir) + "\n" + json.dumps(refusal, indent=2))
+        refusal = launch_refusal(run_dir, None)
+        held_run_may_stop = meta["status"] == STOPPED_STATUS and handoff_kind == "none"
+        if refusal is not None and not held_run_may_stop:
+            raise ValueError(
+                refusal_message(refusal, run_dir)
+                + "\nWhile this holds, the run can only stop: finalize --status stopped --handoff none."
+                + "\n" + json.dumps(refusal, indent=2)
+            )
         final_verdict = _final_verdict(run_dir, phase, meta["status"], args.verdict)
         if args.summary:
             meta["summary_path"] = args.summary
@@ -1469,9 +1504,17 @@ def finalize_run(args: argparse.Namespace) -> None:
             missing_roles,
         ) = _validate_artifacts(phase, run_dir, summary_path, meta)
 
+        handoff_text = _handoff_section(summary_path)
+        if not handoff_text:
+            raise ValueError(
+                f"{summary_path} has no {HANDOFF_HEADING} section, or it is blank. Nothing was written.\n"
+                f"  Fix: add {HANDOFF_HEADING} with the next step (for --handoff none, the reason the run ends here)."
+            )
+
         if meta.get("advocate_runtime") and meta["status"] != STOPPED_STATUS:
             verify_roles(run_dir, meta)
 
+        meta["handoff"] = {"kind": handoff_kind, "text": handoff_text}
         if final_verdict:
             meta["verdict"] = final_verdict
         meta["iterations_run"] = args.iterations_run if args.iterations_run is not None else iterations_count
@@ -1540,18 +1583,26 @@ def finalize_run(args: argparse.Namespace) -> None:
     )
 
     print(f"Finalized {run_id} ({phase}) → {meta['status']}")
+    _print_handoff(meta["handoff"], summary_path)
 
-    if meta['status'] == 'COMPLETED' and meta.get('verdict') == 'APPROVED':
-        print("\n💡 Next steps:")
-        print(f"   1. Validate outputs: {_entrypoint()} validate --phase {phase} --run-id {run_id}")
-        print(f"   2. Review summary: {run_dir}/summary.md")
-        if phase != 'studio':
-            print("   3. Implement recommendations from the run")
-    elif meta['status'] == 'COMPLETED' and meta.get('verdict') == 'REJECTED':
+    if meta['status'] == 'COMPLETED' and meta.get('verdict') == 'REJECTED':
         print("\n💡 Run was rejected. Consider:")
         print("   1. Review rejection reasons in contrarian files")
         print("   2. Prepare a rerun with revised approach")
         print("   3. Rerun will automatically inject failure context")
+
+
+def _print_handoff(handoff: Dict, summary_path: Path) -> None:
+    if handoff["kind"] == "spec":
+        first_line = next(line.strip() for line in handoff["text"].splitlines() if line.strip())
+        escaped = first_line.replace('"', '\\"')
+        print(f'\nNext: /spec "{escaped}"')
+        print(f"   Full hand-off: {summary_path.resolve()}")
+    elif handoff["kind"] == "note":
+        print("\nHand-off note:")
+        print(handoff["text"])
+    else:
+        print(f"\nHand-off: none. The reason is recorded under {HANDOFF_HEADING} in summary.md.")
 
 
 def _report_unverified_findings(findings_path: Path, run_dir: Path) -> None:
@@ -1761,6 +1812,12 @@ def build_parser() -> argparse.ArgumentParser:
     finalize_parser.add_argument(
         "--verdict",
         help="Final verdict (APPROVED/REJECTED/N/A).",
+    )
+    finalize_parser.add_argument(
+        "--handoff",
+        required=True,
+        choices=HANDOFF_KINDS,
+        help="The run's next step: spec, note or none. Its text is the ## Hand-off section of summary.md.",
     )
     finalize_parser.add_argument(
         "--iterations-run",

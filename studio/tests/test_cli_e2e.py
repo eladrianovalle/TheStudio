@@ -100,14 +100,14 @@ class TestCLIFinalize:
 
         (run_dir / "advocate_1.md").write_text("# Advocate\nProposal")
         (run_dir / "contrarian_1.md").write_text("# Contrarian\nVERDICT: APPROVED")
-        (run_dir / "summary.md").write_text("# Summary\nDone")
+        (run_dir / "summary.md").write_text("# Summary\nDone\n\n## Hand-off\nReview the plan.\n")
         record_fixture_roles(run_dir)
 
         fin = _run_cli(
             "finalize", "--phase", "tech",
             "--run-id", run_id,
             "--status", "completed",
-            "--verdict", "APPROVED",
+            "--verdict", "APPROVED", "--handoff", "note",
             studio_root=cli_studio_root,
         )
         assert fin.returncode == 0, fin.stderr
@@ -126,10 +126,10 @@ class TestCLIFinalize:
 
     def test_a_run_stopped_at_its_pre_flight_finalizes_on_its_summary_alone(self, cli_studio_root):
         run_dir = self._prepare_tech_run(cli_studio_root)
-        (run_dir / "summary.md").write_text("# Summary\nStopped: the baseline never failed.")
+        (run_dir / "summary.md").write_text("# Summary\nStopped: the baseline never failed.\n\n## Hand-off\nReview the plan.\n")
 
         fin = _run_cli(
-            "finalize", "--run-id", run_dir.name, "--status", "stopped", "--verdict", "N/A",
+            "finalize", "--run-id", run_dir.name, "--status", "stopped", "--verdict", "N/A", "--handoff", "none",
             studio_root=cli_studio_root,
         )
         assert fin.returncode == 0, fin.stderr
@@ -144,7 +144,7 @@ class TestCLIFinalize:
         run_dir = self._prepare_tech_run(cli_studio_root)
 
         fin = _run_cli(
-            "finalize", "--run-id", run_dir.name, "--status", "stopped",
+            "finalize", "--run-id", run_dir.name, "--status", "stopped", "--handoff", "none",
             studio_root=cli_studio_root,
         )
         assert fin.returncode != 0
@@ -152,10 +152,10 @@ class TestCLIFinalize:
 
     def test_a_completed_run_with_only_a_summary_is_still_refused(self, cli_studio_root):
         run_dir = self._prepare_tech_run(cli_studio_root)
-        (run_dir / "summary.md").write_text("# Summary\nDone")
+        (run_dir / "summary.md").write_text("# Summary\nDone\n\n## Hand-off\nReview the plan.\n")
 
         fin = _run_cli(
-            "finalize", "--run-id", run_dir.name, "--status", "completed",
+            "finalize", "--run-id", run_dir.name, "--status", "completed", "--handoff", "note",
             studio_root=cli_studio_root,
         )
         assert fin.returncode != 0
@@ -182,7 +182,7 @@ class TestCLIFinalize:
             "finalize", "--phase", "market",
             "--run-id", run_id,
             "--status", "completed",
-            "--verdict", "APPROVED",
+            "--verdict", "APPROVED", "--handoff", "note",
             studio_root=cli_studio_root,
         )
         assert fin.returncode != 0
@@ -381,11 +381,11 @@ class TestShippedFeaturesBlock:
         run_dir = root / "output" / "tech" / run_id
         (run_dir / "advocate_1.md").write_text("# Advocate\nProposal")
         (run_dir / "contrarian_1.md").write_text("# Contrarian\nVERDICT: APPROVED")
-        (run_dir / "summary.md").write_text("# Summary\nDone")
+        (run_dir / "summary.md").write_text("# Summary\nDone\n\n## Hand-off\nReview the plan.\n")
         record_fixture_roles(run_dir)
         fin = _run_cli(
             "finalize", "--phase", "tech", "--run-id", run_id,
-            "--status", "completed", "--verdict", "APPROVED",
+            "--status", "completed", "--verdict", "APPROVED", "--handoff", "note",
             studio_root=root,
         )
         assert fin.returncode == 0, fin.stderr
@@ -488,11 +488,11 @@ class TestRetiredEfficiencyMetrics:
         run_dir = root / "output" / "tech" / run_id
         (run_dir / "advocate_1.md").write_text("# Advocate\nProposal")
         (run_dir / "contrarian_1.md").write_text("# Contrarian\nVERDICT: APPROVED")
-        (run_dir / "summary.md").write_text("# Summary\nDone")
+        (run_dir / "summary.md").write_text("# Summary\nDone\n\n## Hand-off\nReview the plan.\n")
         record_fixture_roles(run_dir)
         fin = _run_cli(
             "finalize", "--phase", "tech", "--run-id", run_id,
-            "--status", "completed", "--verdict", "APPROVED",
+            "--status", "completed", "--verdict", "APPROVED", "--handoff", "note",
             studio_root=root,
         )
         assert fin.returncode == 0, fin.stderr
@@ -501,7 +501,7 @@ class TestRetiredEfficiencyMetrics:
     def test_finalize_rejects_the_retired_flags(self, cli_studio_root):
         result = _run_cli(
             "finalize", "--phase", "tech", "--run-id", "run_tech_20260101_000000",
-            "--cost", "5", "--hours", "2",
+            "--handoff", "note", "--cost", "5", "--hours", "2",
             studio_root=cli_studio_root,
         )
         assert result.returncode != 0
