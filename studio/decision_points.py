@@ -206,7 +206,7 @@ DECISIONS_JSON_SOURCE = "decisions.json"
 
 TOO_BROAD_THRESHOLD = 9
 
-_CODE_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_CODE_FENCE = re.compile(r"^\s*(?:>\s*)*(`{3,}|~{3,})")
 
 
 @dataclass

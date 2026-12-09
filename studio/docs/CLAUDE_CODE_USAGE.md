@@ -13,8 +13,8 @@ This triggers the full advocate/contrarian loop:
 2. Runs the first advocate, who opens its proposal with any open questions
 3. Runs a separate contrarian after the advocate finishes and the owner answers any held P0s and P1s
 4. Iterates until APPROVED or max iterations exhausted
-5. Generates implementation deliverables (if approved)
-6. Writes summary and finalizes the run
+5. With `--depth full` only: generates implementation deliverables (if approved). The default lite run skips this step
+6. Writes the summary, ending in a hand-off that names the next step, and finalizes the run
 
 The **Contrarian is an editor by default**: alongside flaws and edge cases it carries an always-on mandate to cut, merge, and simplify. The advocate adds, the contrarian carves out the essence. (This mandate is off in `--mode questions`, where the contrarian instead judges whether each surfaced question is *relevant* and must not drop genuinely-open questions.)
 
