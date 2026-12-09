@@ -50,7 +50,8 @@ def strip_fenced_blocks(text: str, *, fence: re.Pattern = _FENCE_LINE) -> str:
     for line in text.splitlines():
         marker = fence.match(line)
         if open_fence:
-            if marker and marker.group(1).startswith(open_fence):
+            closes = marker and marker.group(1).startswith(open_fence) and not line[marker.end():].strip()
+            if closes:
                 open_fence = ""
             kept.append("")
         elif marker:

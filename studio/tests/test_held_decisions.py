@@ -154,6 +154,13 @@ class TestWhichFilesAreRead:
 
         assert _held_questions(tmp_path) == ["Real question?"]
 
+    @pytest.mark.parametrize("inner", ["~~~python", "~~~ text"])
+    def test_a_fence_line_with_an_info_string_does_not_close_the_outer_fence(self, tmp_path, inner):
+        fenced = f"~~~markdown\n{inner}\n{_block('P0', 'Example question?')}~~~\n"
+        _write(tmp_path, "integrator-advocate_1.md", fenced, _block("P1", "Real question?"))
+
+        assert _held_questions(tmp_path) == ["Real question?"]
+
     def test_other_markdown_files_are_not_read(self, tmp_path):
         _write(tmp_path, "summary.md", _block("P0", "Summary question?"))
         _write(tmp_path, "decisions.md", _block("P0", "Settled table question?"))
