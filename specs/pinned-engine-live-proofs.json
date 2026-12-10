@@ -17,5 +17,17 @@
       "attempt_record_in_worktree": true,
       "engine_checkout_unchanged": true
     }
+  },
+  "u2": {
+    "candidate_commit": "3ba7f42a18673d69f3e54174284bb7cb0517daa5",
+    "recorded_on": "2026-12-10",
+    "claude_code_version": "2.1.341 (Claude Code)",
+    "command_form": "bang-line",
+    "checks": {
+      "each_pin_gets_its_own_body": true,
+      "literal_arguments": true,
+      "correct_hidden_from_model": true,
+      "finding_verifier_listed": true
+    }
   }
 }
