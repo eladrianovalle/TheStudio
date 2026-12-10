@@ -39,7 +39,7 @@ SKILL_REFUSAL = "Studio: /studio:correct runs only when a person types it.\n"
 OLD_HANDLER = 'python3 "$CLAUDE_PROJECT_DIR/.studio/source/finish_check.py"'
 BOARD_TOOL = "mcp__miro__canvas_search"
 BOARD = "https://example.invalid/board/lantern"
-SHELL_TOOLS = ("sh", "dirname", "grep", "git", "mv", "rm")
+SHELL_TOOLS = ("sh", "dirname", "git", "mv", "rm")
 
 
 def _handlers(event: str, matcher: str | None) -> list[dict]:
@@ -524,16 +524,17 @@ def test_the_registered_guard_passes_whenever_the_role_flag_is_set(machine, tmp_
     assert _decision(without_the_flag)["permissionDecision"] == "deny"
 
 
-@pytest.mark.parametrize("event", ["session-start", "stop", "post-tool-use", "pre-skill"])
-def test_the_launcher_runs_no_hook_while_the_role_flag_is_set(machine, tmp_path, event):
+@pytest.mark.parametrize("event", EVENTS)
+def test_an_empty_role_flag_still_suppresses_every_plugin_hook(machine, tmp_path, event):
     project_root = _project_with_a_session_brief(tmp_path / "game")
     _board_config(project_root)
     stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload(),
-             "pre-skill": _skill_payload("studio:correct")}.get(event, "")
+             "pre-skill": _skill_payload("studio:correct"), "pre-tool-use": "not json"}.get(event, "")
 
-    result = machine.run(project_root, "hook", event, stdin=stdin, STUDIO_FORGE_ROLE="1")
+    result = machine.run(project_root, "hook", event, stdin=stdin, STUDIO_FORGE_ROLE="")
 
     assert _silent(result)
+    assert _silent(machine.registered(event, project_root, stdin, STUDIO_FORGE_ROLE=""))
     assert _captures(project_root) == []
 
 
@@ -634,7 +635,7 @@ def test_every_registered_command_acts_on_the_worktree_it_runs_in_not_the_sessio
     assert not _observation(session_checkout).exists()
 
 
-def test_pre_skill_refuses_a_guarded_command_and_passes_every_other_skill(machine, tmp_path):
+def test_pre_skill_refuses_a_guarded_command_and_passes_every_other_skill(machine, tmp_path, source_checkout):
     project_root = _pinned(tmp_path / "game", ONE)
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -651,9 +652,11 @@ def test_pre_skill_refuses_a_guarded_command_and_passes_every_other_skill(machin
     for stdin in ("not json", "[]", json.dumps({"tool_input": {"skill": 7}}), json.dumps({"tool_input": None})):
         assert _silent(machine.run(project_root, "hook", "pre-skill", stdin=stdin)), stdin
     assert _silent(machine.run(outside, "hook", "pre-skill", stdin=_skill_payload("studio:correct")))
+    assert _silent(machine.run(source_checkout, "hook", "pre-skill", stdin=_skill_payload("studio:correct")))
 
 
 def test_the_guarded_set_comes_from_the_pinned_engines_command_frontmatter(machine, tmp_path):
+    machine = HookMachine(tmp_path / "cold-cache", machine.remote)
     guarded_pin = _pinned(tmp_path / "guarded", ONE)
     unguarded_pin = _pinned(tmp_path / "unguarded", TWO)
     payload = _skill_payload("studio:correct")
@@ -663,7 +666,7 @@ def test_the_guarded_set_comes_from_the_pinned_engines_command_frontmatter(machi
 
     assert GUARDED_FLAG in (machine.entry(ONE) / "studio" / "commands" / "correct.md").read_text(encoding="utf-8")
     assert GUARDED_FLAG not in (machine.entry(TWO) / "studio" / "commands" / "correct.md").read_text(encoding="utf-8")
-    assert (guarded.returncode, guarded.stderr) == (2, SKILL_REFUSAL)
+    assert (guarded.returncode, guarded.stdout, guarded.stderr) == (2, "", SKILL_REFUSAL)
     assert _silent(unguarded)
 
 

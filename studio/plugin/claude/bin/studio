@@ -246,18 +246,20 @@ def fill(entry, tag, remote):
             head = git(entry, "rev-parse", "HEAD")
             if head.returncode != 0 or head.stdout.strip() != winner["commit"]:
                 raise cache_invalid(entry)
-        else:
-            print("studio: cached %s at %s" % (tag, entry), file=sys.stderr)
+            return False
+        return True
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
 
 
-def cached_engine(tag):
+def cached_engine(tag, *, announce=True):
     remote = os.environ.get("STUDIO_REMOTE") or DEFAULT_REMOTE
     key = hashlib.sha256(remote.encode("utf-8")).hexdigest()[:12]
     entry = os.path.join(cache_root(), "engines", key, tag)
     if not os.path.isdir(entry):
-        fill(entry, tag, remote)
+        filled = fill(entry, tag, remote)
+        if filled and announce:
+            print("studio: cached %s at %s" % (tag, entry), file=sys.stderr)
     marker = checked_marker(entry, tag)
     return entry, marker["commit"]
 
@@ -293,7 +295,7 @@ def prepare_engine(command, arguments):
             return None, None
         tag = unpinned_tag(kind, command, arguments)
     python = engine_python()
-    entry, commit = cached_engine(tag)
+    entry, commit = cached_engine(tag, announce=command != "hook")
     set_or_remove("STUDIO_ROOT", None)
     set_or_remove("STUDIO_PROJECT_ROOT", project)
     set_or_remove("STUDIO_ENGINE_SOURCE", "pin")
@@ -306,7 +308,7 @@ def main(arguments):
     command = arguments[0] if arguments else ""
     is_hook = command == "hook"
     is_guard = is_hook and arguments[1:2] == [GUARD_EVENT]
-    if is_hook and os.environ.get("STUDIO_FORGE_ROLE"):
+    if is_hook and "STUDIO_FORGE_ROLE" in os.environ:
         return 0
     try:
         if command == "init":

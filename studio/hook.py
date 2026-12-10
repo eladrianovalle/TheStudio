@@ -96,6 +96,8 @@ def requested_skill(text):
 
 
 def run_pre_skill():
+    if os.environ.get("STUDIO_ENGINE_SOURCE") == "source-checkout":
+        return 0
     try:
         skill = requested_skill(sys.stdin.read())
         if skill is None or not skill.startswith(SKILL_PREFIX):

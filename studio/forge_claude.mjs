@@ -56,19 +56,15 @@ function allowedToolArgs(readOnly, commands) {
   return [];
 }
 
-function settingsArgs(sandboxed, guardCommand) {
-  if (!sandboxed && !guardCommand) return [];
+function permissionArgs(readOnly, commands, guardCommand) {
+  const allowed = allowedToolArgs(readOnly, commands);
+  const sandboxed = allowed.length === 0;
+  if (!sandboxed && !guardCommand) return allowed;
   const settings = {
     ...(sandboxed ? writeSettings : {}),
     ...(guardCommand ? { hooks: guardHooks(guardCommand) } : {}),
   };
-  return ['--settings', JSON.stringify(settings)];
-}
-
-function permissionArgs(readOnly, commands, guardCommand) {
-  const allowed = allowedToolArgs(readOnly, commands);
-  const sandboxed = allowed.length === 0;
-  return [...allowed, ...settingsArgs(sandboxed, guardCommand)];
+  return [...allowed, '--settings', JSON.stringify(settings)];
 }
 
 export function claudeLaunch({ schema, model, commands, readOnly = false, guardCommand }) {

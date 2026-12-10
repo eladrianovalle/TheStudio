@@ -80,16 +80,8 @@ def pinned_control_path(name):
     return os.path.join(project, ".studio", name)
 
 
-def override_path():
-    return pinned_control_path("finish-check.txt") or OVERRIDE_PATH
-
-
-def off_switch_path():
-    return pinned_control_path("finish-check.off") or OFF_SWITCH_PATH
-
-
 def reason_text():
-    path = override_path()
+    path = pinned_control_path("finish-check.txt") or OVERRIDE_PATH
     try:
         if os.path.getsize(path) > OVERRIDE_MAX_BYTES:
             return DEFAULT_REASON
@@ -130,7 +122,7 @@ def block_stop(path):
 
 def main():
     raw_text = sys.stdin.read()
-    if os.path.exists(off_switch_path()):
+    if os.path.exists(pinned_control_path("finish-check.off") or OFF_SWITCH_PATH):
         sys.exit(0)
 
     try:

@@ -420,10 +420,13 @@ def _forget_observation(tree: Path) -> None:
 
 def _clone_with_a_worktree_on_another_pin(root: Path) -> tuple[Path, Path]:
     first_tag, second_tag = U3_TAGS
-    clone = _pinned_repository(root, first_tag)
-    (clone / ".studio" / "guard.toml").write_text('pr_base = "main"\n', encoding="utf-8")
-    _git(clone, "add", "-A")
-    _git(clone, "commit", "-qm", "policy")
+    source = _pinned_repository(root, first_tag)
+    (source / ".studio" / "guard.toml").write_text('pr_base = "main"\n', encoding="utf-8")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "policy")
+    clone = root / "fixture-clone"
+    _git(root, "clone", "-q", str(source), str(clone))
+    _identity(clone)
     worktree = root / "fixture-entered"
     _git(clone, "worktree", "add", "-q", "-b", "entered", str(worktree))
     (worktree / ".studio" / "VERSION").write_text(second_tag + "\n", encoding="utf-8")

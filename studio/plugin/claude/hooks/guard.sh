@@ -1,5 +1,5 @@
 #!/bin/sh
-if [ -n "${STUDIO_FORGE_ROLE:-}" ]; then
+if [ "${STUDIO_FORGE_ROLE+x}" = x ]; then
   exit 0
 fi
 
@@ -10,10 +10,10 @@ identity=
 if [ -f "$project/.studio/VERSION" ]; then
   first_line=
   IFS= read -r first_line < "$project/.studio/VERSION" || true
-  if printf '%s\n' "$first_line" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'; then
+  if printf '%s\n' "$first_line" | command -p grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'; then
     identity=$first_line
   fi
-elif [ -f "$project/studio/run_phase.py" ] && grep -q '"engine_api"' "$project/studio/studio.manifest.json" 2>/dev/null; then
+elif [ -f "$project/studio/run_phase.py" ] && command -p grep -q '"engine_api"' "$project/studio/studio.manifest.json" 2>/dev/null; then
   identity=source-checkout
 fi
 
