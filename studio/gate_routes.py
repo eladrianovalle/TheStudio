@@ -8,10 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib
+import tomllib
 
 RUN_RECORD_PREFIXES = (".studio/output/impl_loop/", "reviewer-concerns/")
 SUITE_KEYS = ("command", "paths")

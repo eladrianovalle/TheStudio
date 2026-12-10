@@ -12,6 +12,7 @@ import pytest
 
 from pinned_engine_support import (
     LIVE_PROOFS, REPO, SECTION_CHECKS, clean_env, live_proof_problems, section_problems, set_writable, tree_digests,
+    write_marker,
 )
 
 
@@ -56,6 +57,7 @@ def _engine_from_annotated_tag(root: Path, candidate: str) -> tuple[Path, str, b
     _git(checkout, "checkout", "-q", "--detach", commit)
     peeled = (commit == candidate and tag_object != commit
               and _git(checkout, "cat-file", "-t", tag_object) == "tag")
+    write_marker(checkout, TAG, commit)
     set_writable(checkout, False)
     return checkout, commit, peeled
 

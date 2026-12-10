@@ -1299,7 +1299,7 @@ def policy_repository(tmp_path):
 
 BOTH_RULES_ON = 'ask_before_merge = true\npr_base = "main"\n'
 NO_PARSER_RUNNER = (
-    "import runpy, sys; sys.modules['tomllib'] = None; sys.modules['tomli'] = None; "
+    "import runpy, sys; sys.modules['tomllib'] = None; "
     "runpy.run_path(sys.argv[1], run_name='__main__')"
 )
 
@@ -1510,7 +1510,7 @@ def test_a_policy_file_with_no_toml_parser_denies_both_commands_and_names_it(pol
     assert decision["permissionDecision"] == "deny"
     reason = decision["permissionDecisionReason"]
     assert policy in reason
-    assert "neither tomllib nor tomli can be imported" in reason
+    assert "tomllib cannot be imported" in reason
 
 
 @pytest.mark.parametrize("command", ["gh pr merge 12", "gh pr create --base develop"])

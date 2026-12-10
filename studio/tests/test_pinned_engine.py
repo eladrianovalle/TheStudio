@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pinned_engine_support import REPO, clean_env, set_writable, tree_digests
+from pinned_engine_support import REPO, clean_env, copy_engine, set_writable, tree_digests, write_marker
 
 
 OVERRIDE_COMMAND = "echo worktree-override-sentinel"
@@ -19,22 +19,14 @@ def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def _engine_files() -> list[str]:
-    listed = subprocess.run(
-        ["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "studio"],
-        check=True, capture_output=True, text=True,
-    ).stdout.split("\0")
-    return [name for name in listed if name and not name.startswith("studio/tests/") and (REPO / name).is_file()]
+PINNED_TAG = "v2026.12.10"
 
 
 @pytest.fixture(scope="module")
 def engine(tmp_path_factory):
     checkout = tmp_path_factory.mktemp("engine-checkout").resolve()
-    for name in _engine_files():
-        target = checkout / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(REPO / name, target)
-    studio = checkout / "studio"
+    studio = copy_engine(checkout)
+    write_marker(checkout, PINNED_TAG)
     set_writable(checkout, False)
     before = tree_digests(checkout)
     yield studio
@@ -53,7 +45,7 @@ def pinned(tmp_path):
     (main / ".studio").mkdir(parents=True)
     (main / "src" / "deep").mkdir(parents=True)
     (main / "src" / "deep" / "keep.txt").write_text("keep\n", encoding="utf-8")
-    (main / ".studio" / "VERSION").write_text("v2026.12.10\n", encoding="utf-8")
+    (main / ".studio" / "VERSION").write_text(PINNED_TAG + "\n", encoding="utf-8")
     (main / ".studio" / "implementation_loop.toml").write_text(_gate_toml(MAIN_COMMAND), encoding="utf-8")
     (main / ".gitignore").write_text(".studio/output/\n", encoding="utf-8")
     _git(main, "init", "-q", "-b", "main")

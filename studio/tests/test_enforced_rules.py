@@ -170,7 +170,7 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_setup.py::test_never_overwrites_a_hand_written_file",
     ),
     EnforcedRule(
-        rule="Studio's code imports only the standard library, plus `tomli` on Python 3.10.",
+        rule="Studio's code imports only the standard library.",
         stated_in="CLAUDE.md",
         enforcer="studio/tests/test_stdlib_only.py::test_every_studio_module_imports_only_the_standard_library",
         proof="studio/tests/test_stdlib_only.py::test_every_studio_module_imports_only_the_standard_library",

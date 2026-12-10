@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+
+
+DEFAULT_REMOTE = "https://github.com/eladrianovalle/TheStudio.git"
+RECOMMENDED_TAG = "v2026.12.10"
+SUPPORTED_ENGINE_APIS = (1,)
+PIN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+ENGINE_PYTHONS = ("python3.13", "python3.12", "python3.11")
+GUARD_EVENT = "pre-tool-use"
+UNPINNED_COMMANDS = ("init", "prompt")
+GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+
+NO_PROJECT = 70
+LEGACY_PIN = 71
+FETCH = 72
+NO_PYTHON = 73
+CACHE_INVALID = 74
+BAD_PIN = 75
+
+
+class LauncherError(Exception):
+    def __init__(self, exit_code, reason, fix):
+        super().__init__(reason)
+        self.exit_code = exit_code
+        self.reason = reason
+        self.fix = " ".join(str(fix).split())
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def manifest_engine_api(checkout):
+    manifest = read_json(os.path.join(checkout, "studio", "studio.manifest.json"))
+    if not isinstance(manifest, dict):
+        return None
+    return manifest.get("engine_api")
+
+
+def is_source_checkout(directory):
+    if not os.path.exists(os.path.join(directory, ".git")):
+        return False
+    if not os.path.isfile(os.path.join(directory, "studio", "run_phase.py")):
+        return False
+    return manifest_engine_api(directory) is not None
+
+
+def discover(start):
+    directory = os.path.realpath(start)
+    while True:
+        if os.path.isfile(os.path.join(directory, ".studio", "VERSION")):
+            return "pin", directory
+        if is_source_checkout(directory):
+            return "source-checkout", directory
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            return None, None
+        directory = parent
+
+
+def checked_tag(tag, origin):
+    if not PIN_PATTERN.fullmatch(tag):
+        raise LauncherError(BAD_PIN, "bad_pin",
+                            "%s must hold one release tag, such as %s" % (origin, RECOMMENDED_TAG))
+    return tag
+
+
+def read_pin(project):
+    path = os.path.join(project, ".studio", "VERSION")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, ValueError):
+        raise LauncherError(BAD_PIN, "bad_pin", "%s cannot be read; write one release tag in it" % path)
+    if text.startswith("{"):
+        return None
+    lines = text.splitlines()
+    if len(lines) != 1:
+        raise LauncherError(BAD_PIN, "bad_pin",
+                            "%s must hold one release tag, such as %s" % (path, RECOMMENDED_TAG))
+    return checked_tag(lines[0], path)
+
+
+def option_value(arguments, name):
+    for index, argument in enumerate(arguments):
+        if argument == name and index + 1 < len(arguments):
+            return arguments[index + 1]
+        if argument.startswith(name + "="):
+            return argument[len(name) + 1:]
+    return None
+
+
+def requested_tag(arguments):
+    requested = option_value(arguments, "--to")
+    if requested is None:
+        return RECOMMENDED_TAG
+    return checked_tag(requested, "--to")
+
+
+def python_version(python):
+    try:
+        result = subprocess.run([python, "-c", "import sys; print('%d %d' % sys.version_info[:2])"],
+                                capture_output=True, text=True)
+        major, minor = result.stdout.split()
+        return int(major), int(minor)
+    except (OSError, ValueError):
+        return 0, 0
+
+
+def engine_python():
+    missing = LauncherError(NO_PYTHON, "no_python", "no Python 3.11 or newer; set STUDIO_PYTHON to one")
+    configured = os.environ.get("STUDIO_PYTHON")
+    if configured:
+        found = shutil.which(configured)
+        if found and python_version(found) >= (3, 11):
+            return found
+        raise missing
+    if sys.version_info >= (3, 11):
+        return sys.executable
+    for name in ENGINE_PYTHONS:
+        found = shutil.which(name)
+        if found:
+            return found
+    raise missing
+
+
+def cache_root():
+    configured = os.environ.get("STUDIO_CACHE")
+    if configured:
+        return os.path.abspath(os.path.expanduser(configured))
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "studio")
+
+
+def git(directory, *arguments):
+    environment = {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARIABLES}
+    environment["LC_ALL"] = "C"
+    try:
+        return subprocess.run(["git", "-C", directory, *arguments], capture_output=True, text=True,
+                              env=environment)
+    except OSError:
+        raise LauncherError(FETCH, "fetch_failed", "git is not installed")
+
+
+def last_line(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else "git gave no message"
+
+
+def checked_git(directory, *arguments):
+    result = git(directory, *arguments)
+    if result.returncode != 0:
+        raise LauncherError(FETCH, "fetch_failed", last_line(result.stderr))
+    return result.stdout.strip()
+
+
+def read_marker(entry):
+    marker = read_json(os.path.join(entry, ".git", "studio-engine.json"))
+    if not isinstance(marker, dict):
+        return None
+    if not isinstance(marker.get("tag"), str) or not isinstance(marker.get("commit"), str):
+        return None
+    return marker
+
+
+def make_files_read_only(root):
+    write_bits = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
+    for directory, _subdirectories, files in os.walk(root):
+        for name in files:
+            path = os.path.join(directory, name)
+            mode = os.lstat(path).st_mode
+            if stat.S_ISREG(mode):
+                os.chmod(path, mode & ~write_bits)
+
+
+def cache_invalid(entry):
+    return LauncherError(CACHE_INVALID, "cache_invalid", "delete %s" % entry)
+
+
+def checked_marker(entry, tag):
+    marker = read_marker(entry)
+    if marker is None or marker["tag"] != tag or marker.get("engine_api") not in SUPPORTED_ENGINE_APIS:
+        raise cache_invalid(entry)
+    return marker
+
+
+def fetch_tag(temporary, tag, remote):
+    reference = "refs/tags/%s" % tag
+    checked_git(temporary, "init", "--quiet")
+    fetched = git(temporary, "fetch", "--depth", "1", "--no-tags", remote, "+%s:%s" % (reference, reference))
+    if fetched.returncode != 0:
+        if "couldn't find remote ref" in fetched.stderr:
+            raise LauncherError(FETCH, "tag_not_found", "%s has no tag %s; name a published tag" % (remote, tag))
+        raise LauncherError(FETCH, "fetch_failed", last_line(fetched.stderr))
+    commit = checked_git(temporary, "rev-parse", reference + "^{commit}")
+    checked_git(temporary, "checkout", "--quiet", "--detach", commit)
+    engine_api = manifest_engine_api(temporary)
+    if engine_api not in SUPPORTED_ENGINE_APIS:
+        raise LauncherError(BAD_PIN, "bad_pin",
+                            "tag %s has no engine_api this launcher supports; pin a newer tag" % tag)
+    marker = {"tag": tag, "commit": commit, "remote": remote, "engine_api": engine_api}
+    with open(os.path.join(temporary, ".git", "studio-engine.json"), "w", encoding="utf-8") as handle:
+        json.dump(marker, handle)
+    make_files_read_only(temporary)
+
+
+def fill(entry, tag, remote):
+    engines = os.path.dirname(entry)
+    os.makedirs(engines, exist_ok=True)
+    temporary = os.path.join(engines, ".tmp-%d-%s" % (os.getpid(), secrets.token_hex(4)))
+    os.mkdir(temporary)
+    try:
+        fetch_tag(temporary, tag, remote)
+    except BaseException:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+    try:
+        os.rename(temporary, entry)
+    except OSError:
+        shutil.rmtree(temporary, ignore_errors=True)
+        winner = checked_marker(entry, tag)
+        head = git(entry, "rev-parse", "HEAD")
+        if head.returncode != 0 or head.stdout.strip() != winner["commit"]:
+            raise cache_invalid(entry)
+        return
+    print("studio: cached %s at %s" % (tag, entry), file=sys.stderr)
+
+
+def cached_engine(tag):
+    remote = os.environ.get("STUDIO_REMOTE") or DEFAULT_REMOTE
+    key = hashlib.sha256(remote.encode("utf-8")).hexdigest()[:12]
+    entry = os.path.join(cache_root(), "engines", key, tag)
+    if not os.path.isdir(entry):
+        fill(entry, tag, remote)
+    marker = checked_marker(entry, tag)
+    return entry, marker["commit"]
+
+
+def set_or_remove(name, value):
+    if value is None:
+        os.environ.pop(name, None)
+    else:
+        os.environ[name] = value
+
+
+def unpinned_tag(kind, command, arguments):
+    if kind == "pin" and command != "migrate":
+        raise LauncherError(LEGACY_PIN, "legacy_pin", "run studio migrate --to %s" % RECOMMENDED_TAG)
+    if kind is None and command not in UNPINNED_COMMANDS:
+        raise LauncherError(NO_PROJECT, "no_project",
+                            "no .studio/VERSION above %s; run studio init in the repository" % os.getcwd())
+    return requested_tag(arguments)
+
+
+def prepare_engine(command, arguments):
+    kind, project = discover(os.getcwd())
+    if kind == "source-checkout":
+        python = engine_python()
+        set_or_remove("STUDIO_PROJECT_ROOT", project)
+        set_or_remove("STUDIO_ENGINE_SOURCE", "source-checkout")
+        set_or_remove("STUDIO_PIN_TAG", None)
+        set_or_remove("STUDIO_ENGINE_COMMIT", None)
+        return python, os.path.join(project, "studio")
+    tag = read_pin(project) if kind == "pin" else None
+    if tag is None:
+        if command == "hook":
+            return None, None
+        tag = unpinned_tag(kind, command, arguments)
+    python = engine_python()
+    entry, commit = cached_engine(tag)
+    set_or_remove("STUDIO_ROOT", None)
+    set_or_remove("STUDIO_PROJECT_ROOT", project)
+    set_or_remove("STUDIO_ENGINE_SOURCE", "pin")
+    set_or_remove("STUDIO_PIN_TAG", tag)
+    set_or_remove("STUDIO_ENGINE_COMMIT", commit)
+    return python, os.path.join(entry, "studio")
+
+
+def main(arguments):
+    command = arguments[0] if arguments else ""
+    is_hook = command == "hook"
+    is_guard = is_hook and arguments[1:2] == [GUARD_EVENT]
+    if is_hook and os.environ.get("STUDIO_FORGE_ROLE"):
+        return 0
+    try:
+        python, engine = prepare_engine(command, arguments)
+        if is_hook and engine is not None and not os.path.isfile(os.path.join(engine, "hook.py")):
+            raise LauncherError(BAD_PIN, "bad_pin", "this engine has no hook dispatcher")
+    except LauncherError as error:
+        if is_guard:
+            print("Studio guard (unavailable): %s: %s. Run studio where." % (error.reason, error.fix),
+                  file=sys.stderr)
+            return 2
+        if is_hook:
+            return 0
+        print("studio: %s: %s" % (error.reason, error.fix), file=sys.stderr)
+        return error.exit_code
+    if engine is None:
+        return 0
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    if is_hook:
+        script, passed = os.path.join(engine, "hook.py"), arguments[1:]
+    else:
+        script, passed = os.path.join(engine, "run_phase.py"), arguments
+    os.execv(python, [python, script] + list(passed))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

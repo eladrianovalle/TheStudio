@@ -840,14 +840,10 @@ def assert_only_reads(gh_log: Path) -> None:
         assert call[:2] == ["repo", "view"] or call[:4] == ["api", "graphql", "-f", f"query={repeats.PULL_REQUESTS_QUERY}"]
 
 
-stdlib_only = pytest.mark.skipif(sys.version_info < (3, 11), reason="Python 3.10 reads TOML through tomli, a site package")
-
-
 def test_site_packages_are_out_of_reach_under_dash_capital_s():
     assert subprocess.run([sys.executable, "-S", "-c", "import pytest"], capture_output=True).returncode != 0
 
 
-@stdlib_only
 def test_the_installed_report_runs_on_the_standard_library_with_no_rule_table(tmp_path):
     target = tmp_path / "installed"
     git_init(target)
@@ -878,7 +874,6 @@ def test_the_installed_report_runs_on_the_standard_library_with_no_rule_table(tm
     assert Path(claude_calls[0]["cwd"]).resolve() == report_path.parent.resolve()
 
 
-@stdlib_only
 def test_the_studio_report_reads_the_real_table_on_the_standard_library(tmp_path):
     from test_enforced_rules import NOT_YET_ENFORCED
     checkout = tmp_path / "studio-checkout"

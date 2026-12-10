@@ -273,7 +273,7 @@ shallow-merges over (mirrors `persona_overrides.py` and `role_overrides.py`).
 ### 4. Config: `implementation_loop.toml`
 
 Follows the `scopes.toml` + `ScopeConfig` pattern: same `[table]` shape, same
-tomllib/tomli loader, same resolution chain (CLI flag → `.studio/` override → shipped default).
+`tomllib` loader, same resolution chain (CLI flag → `.studio/` override → shipped default).
 `LoopConfig` + `load_loop_config()` live in `studio/impl_loop.py`, co-located like
 `ScopeConfig`/`load_scopes_config()` in `scopes.py`.
 

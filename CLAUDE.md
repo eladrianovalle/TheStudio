@@ -199,8 +199,8 @@ override behavior breaks consuming repos.
 
 ## Important Conventions
 
-- **Python 3.10+** required. Uses `tomllib` (3.11+) with `tomli` fallback.
-- **No heavy dependencies**: stdlib only (plus `tomli` on Python 3.10). `run_phase.py` has grown large; a decomposition is planned in `studio/docs/RUN_PHASE_SPLIT_PLAN.md`.
+- **Python 3.11+** required for the engine, which reads TOML with the built-in `tomllib`. The launcher `studio/plugin/claude/bin/studio` runs on any `python3` from 3.8.
+- **No heavy dependencies**: stdlib only. `run_phase.py` has grown large; a decomposition is planned in `studio/docs/RUN_PHASE_SPLIT_PLAN.md`.
 - **MVI (Minimum Viable Interaction)**: every task, sprint, and milestone must end in something usable. "Build a skateboard, not a wheel." Product, Engineering, and Design contrarians enforce this. See `studio/docs/MVI_METHODOLOGY.md`.
 - **AI-TDD discipline** is mandatory for tech phase implementations. AI writes scenarios and boilerplate; humans own assertions. See `studio/docs/AI_TDD_METHODOLOGY.md` for the full methodology (scenario-first, stack boundary, mutation verification, anti-pattern detection).
 - **No comments in tracked code, whoever writes them.** `studio/tests/test_no_code_comments.py` checks Python, JavaScript and bash. It allows Python `# noqa` (optionally with `until=YYYY-MM-DD reason`), Python `# type: ignore`, and line-1 shebangs for supported interpreters. Patches, TOML, YAML and `.gitignore` are exempt.

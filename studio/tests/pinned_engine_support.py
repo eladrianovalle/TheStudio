@@ -1,13 +1,18 @@
 import hashlib
+import json
 import os
 import re
+import shutil
 import stat
+import subprocess
 from datetime import date
 from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[2]
 LIVE_PROOFS = REPO / "specs" / "pinned-engine-live-proofs.json"
+LAUNCHER = REPO / "studio" / "plugin" / "claude" / "bin" / "studio"
+MARKER = Path(".git") / "studio-engine.json"
 
 SECTION_CHECKS = {
     "u1": (
@@ -136,3 +141,36 @@ def set_writable(root: Path, writable: bool) -> None:
         if stat.S_ISLNK(mode):
             continue
         path.chmod(mode | stat.S_IWUSR if writable else mode & ~write_bits)
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def engine_files() -> list[str]:
+    listed = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "studio"],
+        check=True, capture_output=True, text=True,
+    ).stdout.split("\0")
+    return [name for name in listed if name and not name.startswith("studio/tests/") and (REPO / name).is_file()]
+
+
+def copy_engine(checkout: Path) -> Path:
+    for name in engine_files():
+        target = checkout / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO / name, target)
+    return checkout / "studio"
+
+
+def write_marker(checkout: Path, tag: str, commit: str = "0" * 40) -> None:
+    marker = checkout / MARKER
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"tag": tag, "commit": commit, "remote": "fixture", "engine_api": 1}),
+                      encoding="utf-8")
+
+
+def init_repository(root: Path) -> None:
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.name", "Fixture")
+    git(root, "config", "user.email", "fixture@example.test")

@@ -239,7 +239,7 @@ SUBCOMMANDS = {
     "prepare", "finalize", "cleanup", "validate",
     "record-decisions", "check-decisions",
     "extract-decisions", "held-decisions", "inject-context",
-    "init", "check-install", "check-updates", "update",
+    "where", "init", "check-install", "check-updates", "update",
     "show-clarity", "set-clarity", "recompute-clarity",
     "offload", "setup",
     "stats", "notify",
@@ -2080,14 +2080,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override artifact root directory.",
     )
 
+    where_parser = subparsers.add_parser(
+        "where", help="Report the engine that runs here, its project and whether its cache entry verifies."
+    )
+    where_parser.add_argument(
+        "--engine-dir",
+        action="store_true",
+        help="Print only the engine directory.",
+    )
+
     init_parser = subparsers.add_parser(
-        "init", help="Install Studio into a target project directory."
+        "init", help="Pin this repository to a Studio release tag in .studio/VERSION."
     )
     init_parser.add_argument(
         "--target",
         type=Path,
-        required=True,
-        help="Path to the target project directory.",
+        help="Run the legacy installer into this project directory.",
+    )
+    init_parser.add_argument(
+        "--to",
+        help="The release tag to pin. Defaults to the tag of the engine that runs this command.",
     )
     init_parser.add_argument(
         "--no-hook",
@@ -2905,6 +2917,24 @@ def recompute_clarity(args: argparse.Namespace) -> None:
     print(clarity.format_clarity_summary(snapshot))
 
 
+def _do_where(args: argparse.Namespace) -> int:
+    import pin
+    studio_root = get_studio_root().resolve()
+    report, exit_code = pin.where(studio_root, project_root(studio_root), get_output_root())
+    if args.engine_dir:
+        print(report["engine_dir"])
+    else:
+        print(json.dumps(report))
+    return exit_code
+
+
+def _do_pin_init(args: argparse.Namespace) -> int:
+    import pin
+    report, exit_code = pin.init(Path(__file__).resolve().parent, Path.cwd(), args.to)
+    print(json.dumps(report))
+    return exit_code
+
+
 def _do_init(args: argparse.Namespace) -> None:
     from install import (
         SLASH_COMMANDS, _get_studio_root, _source_at_default_branch, install_studio,
@@ -3477,7 +3507,11 @@ def _dispatch(args: argparse.Namespace) -> None:
         sys.exit(report_held_decisions(args))
     elif args.command == "inject-context":
         inject_context(args)
+    elif args.command == "where":
+        sys.exit(_do_where(args))
     elif args.command == "init":
+        if args.target is None:
+            sys.exit(_do_pin_init(args))
         _do_init(args)
     elif args.command == "check-install":
         _do_check_install(args)

@@ -15,8 +15,12 @@ from install import studio_owned_claude_paths
 from impl_loop import (CheckError, check_command, check_loop, gate_command, load_knobs, load_loop_config,
                        no_grader_message, open_loop_record, pack_check_command, project_config_root, runtime_knobs,
                        validate_work_dir)
+import pin
 import spec_rules
 from stats import parse_frontmatter
+
+
+UNBOUND_IN_THE_HOST = ("STUDIO_ARTIFACT_ROOT", "STUDIO_ROOT")
 
 
 def add_parser(subparsers):
@@ -81,11 +85,24 @@ def editor_model(runtime, override, config_path=None, test_command_fallback=None
     return runtime_knobs(config)["editor_models"][runtime]
 
 
+def host_environment(work_dir):
+    environment = {name: value for name, value in os.environ.items() if name not in UNBOUND_IN_THE_HOST}
+    environment["STUDIO_PROJECT_ROOT"] = str(work_dir)
+    environment["STUDIO_FORGE_PYTHON"] = sys.executable
+    return environment
+
+
 def run(args):
     root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
     cwd = validate_work_dir(args.work_dir or root, root)
     if Path(subprocess.check_output(["git", "-C", cwd, "rev-parse", "--show-toplevel"], text=True).strip()) != cwd:
         raise ValueError("--work-dir must name the worktree root")
+    running = pin.engine_identity(Path(__file__).resolve().parent)
+    target_pin = pin.pinned_identity(cwd)
+    if running != target_pin:
+        print(f"studio: pin_mismatch: running {running}, target pins {target_pin}; "
+              f"run /studio:forge from {cwd}", file=sys.stderr)
+        raise SystemExit(2)
     unit = resolve_unit(args, cwd)
     try:
         spec_rules.require_runnable_unit_id(unit["unit_id"])
@@ -142,8 +159,7 @@ def run(args):
         pack_check=pack_check_command(config), suites=gate["suites"], gate_config=gate_config,
         gate_config_sha256=gate["gate_config_sha256"])
     host = Path(__file__).with_name("forge_host.mjs")
-    result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd,
-                            env={**os.environ, "STUDIO_FORGE_PYTHON": sys.executable})
+    result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd, env=host_environment(cwd))
     if result.returncode:
         raise SystemExit(result.returncode)
     raise SystemExit(final_check(cwd))

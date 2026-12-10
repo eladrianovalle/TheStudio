@@ -676,16 +676,9 @@ def belongs_to_guard_repository(directory: str) -> bool:
 def toml_parser():
     try:
         import tomllib
-
-        return tomllib
     except ImportError:
-        pass
-    try:
-        import tomli
-
-        return tomli
-    except ImportError:
-        raise ValueError("neither tomllib nor tomli can be imported to read it") from None
+        raise ValueError("tomllib cannot be imported to read it; run the guard on Python 3.11 or newer") from None
+    return tomllib
 
 
 def read_policy(path: Path) -> dict:

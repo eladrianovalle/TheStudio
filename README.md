@@ -245,6 +245,16 @@ python studio/run_phase.py init --target ~/my-game-project
 # Then from my-game-project: /run-phase --phase tech --text "Build lobby system"
 ```
 
+**Pinned release:** a repository can instead hold one line, `.studio/VERSION`, naming a Studio release tag. The launcher downloads that tag once into `~/.cache/studio` and runs it from there, so two repositories on one machine can run different releases, offline once cached:
+
+```bash
+cd ~/my-game-project
+python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio init --to <tag>   # writes .studio/VERSION
+python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio where             # which release runs here
+```
+
+To change release, edit that line. See [API.md](./studio/docs/API.md#14-the-launcher).
+
 **Alternative:** Set `STUDIO_ROOT` and run manually:
 
 ```bash
@@ -377,7 +387,9 @@ studio/
   run_phase.py              # CLI entrypoint: prepare, finalize, validate, cleanup, decision, clarity, stats, install, setup, offload, notify
   stats.py                  # Pure cross-run aggregation + formatting + shipped-spec/session-health roll-up (backs `stats`)
   session.py                # Pure builder for the session.json health record finalize writes per run
-  config_loading.py         # Shared TOML loader (tomllib/tomli fallback), used by every config reader
+  plugin/claude/bin/studio  # Launcher: runs the release a repository pins in .studio/VERSION, from a user cache
+  pin.py                    # Engine side of a pin: where, init, pin eligibility, engine identity
+  config_loading.py         # Shared TOML loader (the built-in tomllib), used by every config reader
   run_phase_roles.py        # Role system: manifest, packs, dependencies, file naming
   role_overrides.py         # Project-local role customization (.studio/roles/*.json)
   persona_overrides.py      # Project-local phase persona overrides (.studio/personas.toml)
@@ -417,7 +429,7 @@ cd studio && python -m pytest tests/ -v
 
 The tests cover prepare/finalize lifecycle, role resolution with dependency injection, TTL/budget cleanup with boundary conditions, loose file cleanup, scope allocation, rerun detection, fresh-run/cross-phase context reset, verdict extraction, document validation, code validation, decision point parsing, contrarian FINDING-block parsing and the independent finding verifier, the design-phase critique guide (AI-slop blacklist + Goodwill Reservoir) gating, doc-parity (CLI/config docs vs source), installer ship-list parity (every slash command and workflow on disk is one the installer actually copies, so a new command can't work here and nowhere else), the spec-verification convention (a prompt-shaped spec may not be called shipped while its evidence file is unfilled, or has one of its headings dropped or left unanswered, every hand-copy of the evidence skeleton's rules must still match the live one, and an approved spec whose `verification_due` date has passed reds the suite without any `shipped` claim at all), clarity scoring, role overrides, phase persona overrides, cross-repo artifact routing, install/update workflows (incl. stale-snapshot resolution), CLAUDE.md principles injection, cross-run stats, the shipped-features block read off spec frontmatter, session-health records, CLAUDE.md offload analysis, unstale audit configuration, smoke test configuration, setup wizard configuration, and Slack/n8n run-digest webhooks.
 
-Python 3.10+ required. stdlib only, plus `tomli` on Python 3.10 (see `pyproject.toml`).
+Python 3.11+ required. stdlib only (see `pyproject.toml`).
 
 ---
 

@@ -41,6 +41,7 @@ SOURCE_FILES = [
     "impl_loop.py",
     "gate_routes.py",
     "forge.py",
+    "pin.py",
     "code_comments.py",
     "forge_loop.mjs",
     "forge_host.mjs",

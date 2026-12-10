@@ -489,10 +489,7 @@ class TestFormatPersonasToml:
         assert 'deliverables = ["A", "B"]' in result
 
     def test_roundtrips_via_tomllib(self) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         custs = {
             "tech": {
                 "advocate": 'A "quoted" \\ value',
@@ -504,10 +501,7 @@ class TestFormatPersonasToml:
         assert parsed == custs
 
     def test_roundtrips_with_control_chars(self) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         custs = {
             "tech": {
                 "notes": "Hold AI-TDD discipline.\nAccount for native\tbuild constraints.\r",
@@ -642,10 +636,7 @@ class TestFormatUnstaleToml:
         assert "[audit]" not in result
 
     def test_roundtrips_via_tomllib(self) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         cfg = {
             "snapshot": {
                 "module_inventory": "find src -type f \\( -name '*.ts' \\) | wc -l",
@@ -658,10 +649,7 @@ class TestFormatUnstaleToml:
 
 class TestApplyUnstaleConfig:
     def test_writes_and_roundtrips(self, project: Path) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         cfg = setup.suggest_unstale_from_stack(project) or {
             "snapshot": {"test_count": "cargo test"},
             "audit": {"source_globs": ["src/**/*.rs"]},
@@ -735,10 +723,7 @@ class TestFormatSmokeToml:
         assert "bogus" not in result
 
     def test_roundtrips_via_tomllib(self) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         cfg = {
             "kind": "service",
             "launch": 'run --flag "quoted" \\ path',
@@ -751,10 +736,7 @@ class TestFormatSmokeToml:
 
 class TestApplySmokeConfig:
     def test_writes_and_roundtrips(self, project: Path) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         cfg = setup.suggest_smoke_from_stack(project) or {"kind": "cli"}
         setup.apply_smoke_config(project, cfg)
         path = project / ".studio" / "smoke.toml"
