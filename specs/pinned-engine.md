@@ -384,11 +384,14 @@ with `<event>` one of `session-start`, `stop`, `post-tool-use` and `pre-skill`. 
 may fail open: when the engine cannot run, the command's own `studio prompt` call cannot run either.
 
 The guard handler's command checks for a Studio project before it depends on any plugin file. It
-walks up from the hook's working directory, as the launcher does, and hands the directory it finds
+walks up from the hook's working directory and stops where the launcher's own search stops: at a
+pin, or at a source checkout (a git checkout with `studio/run_phase.py` and a manifest that names
+`engine_api`). A stray `studio/studio.manifest.json` below a pinned project does not end the walk,
+so the guard cannot be switched off from a subdirectory. It hands the directory it finds
 to the wrapper:
 
 ```sh
-d=$PWD; until [ -f "$d/.studio/VERSION" ] || [ -f "$d/studio/studio.manifest.json" ]; do [ "$d" = / ] && exit 0; d=$(dirname "$d"); done; STUDIO_HOOK_PROJECT=$d exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
+d=$PWD; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=$(dirname "$d"); done; STUDIO_HOOK_PROJECT=$d exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
 ```
 
 **The guard wrapper** `hooks/guard.sh` does these steps in order. Every path in them is relative to

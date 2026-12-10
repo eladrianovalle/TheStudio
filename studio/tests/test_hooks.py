@@ -436,6 +436,33 @@ def test_the_registered_guard_blocks_when_the_launcher_is_missing(machine, tmp_p
     assert not _observation(project_root).exists()
 
 
+def _stray_manifest(directory: Path) -> Path:
+    _write(directory / "studio" / "studio.manifest.json", "{}")
+    return directory
+
+
+def test_the_registered_guard_blocks_below_a_stray_manifest_when_the_launcher_is_missing(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+    plugin = _plugin_without_launcher(tmp_path / "plugin")
+    cwd = _stray_manifest(project_root / "src" / "deep")
+
+    result = machine.registered("pre-tool-use", cwd, _bash_payload("git status", cwd), plugin=plugin)
+
+    assert (result.returncode, result.stdout, result.stderr) == (2, "", LAUNCHER_MISSING)
+    assert not _observation(project_root).exists()
+
+
+def test_the_registered_guard_applies_the_pins_policy_below_a_stray_manifest(machine, tmp_path):
+    project_root = _policy_project(tmp_path / "game", ONE)
+    cwd = _stray_manifest(project_root / "src" / "deep")
+
+    result = machine.registered("pre-tool-use", cwd, _bash_payload("gh pr create --base other", cwd))
+
+    assert _decision(result)["permissionDecision"] == "deny"
+    git_directory = _git_directory(project_root)
+    assert (git_directory / OBSERVATION).read_text(encoding="utf-8") == f"engine {ONE}\ngit-dir {git_directory}\n"
+
+
 @pytest.mark.parametrize("kind", PLACES)
 def test_the_registered_guard_blocks_when_python3_is_absent_from_path(machine, tmp_path, source_checkout, kind):
     project_root = _studio_project(kind, machine, tmp_path, source_checkout)

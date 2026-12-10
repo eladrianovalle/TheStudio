@@ -28,14 +28,14 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$PWD; until [ -f \"$d/.studio/VERSION\" ] || [ -f \"$d/studio/studio.manifest.json\" ]; do [ \"$d\" = / ] && exit 0; d=$(dirname \"$d\"); done; STUDIO_HOOK_PROJECT=$d exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
+            "command": "d=$PWD; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ -f \"$d/studio/run_phase.py\" ] && command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=$(dirname \"$d\"); done; STUDIO_HOOK_PROJECT=$d exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
             "if": "Bash(git *)",
             "timeout": 10,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "d=$PWD; until [ -f \"$d/.studio/VERSION\" ] || [ -f \"$d/studio/studio.manifest.json\" ]; do [ \"$d\" = / ] && exit 0; d=$(dirname \"$d\"); done; STUDIO_HOOK_PROJECT=$d exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
+            "command": "d=$PWD; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ -f \"$d/studio/run_phase.py\" ] && command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=$(dirname \"$d\"); done; STUDIO_HOOK_PROJECT=$d exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
             "if": "Bash(gh *)",
             "timeout": 10,
             "onFailure": "block"
