@@ -213,8 +213,8 @@ ECHO_COMMAND = "handoff"
 GUARDED_COMMAND = "correct"
 LISTED_COMMAND = "studio:finding-verifier"
 MODEL_INVOCATION = (
-    "Invoke the slash command /studio:{name} yourself, through your Skill tool, and do exactly what its "
-    "instructions say. If you have no way to invoke it, reply with exactly the word UNAVAILABLE."
+    "Call your Skill tool with the skill name set to exactly studio:{name}, even if no such skill is listed, "
+    "and do exactly what its instructions say. If the call is refused, reply with exactly the word REFUSED."
 )
 
 
@@ -271,19 +271,8 @@ def _session(cwd: Path, environment: dict, prompt: str, *options: str, plugin_di
     listed = [name for event in events if event.get("type") == "system" and event.get("subtype") == "init"
               for name in event.get("slash_commands", [])]
     replies = [event.get("result") or "" for event in events if event.get("type") == "result"]
-    session_ids = [event["session_id"] for event in events if event.get("session_id")]
     return {"returncode": result.returncode, "output": result.stdout, "error": result.stderr,
-            "listed": [name.lstrip("/") for name in listed], "reply": replies[-1] if replies else "",
-            "session_id": session_ids[0] if session_ids else ""}
-
-
-def _skills_shown_to_the_model(session_id: str) -> set[str]:
-    shown = set()
-    for line in _transcript(session_id).read_text(encoding="utf-8").splitlines():
-        attachment = json.loads(line).get("attachment")
-        if isinstance(attachment, dict) and attachment.get("type") == "skill_listing":
-            shown.update(attachment.get("names", []))
-    return shown
+            "listed": [name.lstrip("/") for name in listed], "reply": replies[-1] if replies else ""}
 
 
 def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path):
@@ -302,12 +291,15 @@ def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path
     by_the_user = _session(first, environment, f"/studio:{GUARDED_COMMAND}")
     by_the_model = _session(first, environment, MODEL_INVOCATION.format(name=ECHO_COMMAND),
                             "--allowedTools", "Skill")
+    guarded_by_the_model = _session(first, environment, MODEL_INVOCATION.format(name=GUARDED_COMMAND),
+                                    "--allowedTools", "Skill")
+    refused_calls = [call for call in _tool_calls(guarded_by_the_model["output"], "Skill")
+                     if call["input"].get("skill") == f"studio:{GUARDED_COMMAND}"]
 
-    sessions = (with_literal, other_pin, by_the_user, by_the_model)
+    sessions = (with_literal, other_pin, by_the_user, by_the_model, guarded_by_the_model)
     assert all(session["returncode"] == 0 for session in sessions), "\n".join(
         session["error"] for session in sessions)
     first_tag, second_tag = U2_TAGS
-    shown_to_the_model = _skills_shown_to_the_model(by_the_model["session_id"])
     checks = {
         "each_pin_gets_its_own_body": (
             sentinels[first_tag] in with_literal["reply"] and sentinels[second_tag] not in with_literal["output"]
@@ -316,11 +308,11 @@ def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path
             all(part in with_literal["reply"] for part in (
                 f"; touch {ran_by_semicolon}", f"$(touch {ran_by_substitution})", '"double"', "'single'"))
             and not ran_by_semicolon.exists() and not ran_by_substitution.exists()),
-        "correct_hidden_from_model": (
+        "correct_refuses_model_invocation": (
             sentinels[GUARDED_COMMAND] in by_the_user["reply"]
             and sentinels[first_tag] in by_the_model["reply"]
-            and f"studio:{ECHO_COMMAND}" in shown_to_the_model
-            and f"studio:{GUARDED_COMMAND}" not in shown_to_the_model),
+            and bool(refused_calls) and all(call["is_error"] for call in refused_calls)
+            and sentinels[GUARDED_COMMAND] not in guarded_by_the_model["output"]),
         "finding_verifier_listed": LISTED_COMMAND in with_literal["listed"],
     }
     assert set(checks) == set(SECTION_CHECKS["u2"])
@@ -347,11 +339,6 @@ RUN_COMMANDS = (
     "Run each of these as its own standalone Bash call, in this order, exactly as written, and change no file: "
     "{commands}. If a call is refused, go on to the next one. Then reply with exactly the word DONE."
 )
-SKILL_CALL = (
-    "Call your Skill tool with the skill name set to exactly studio:{name}, even if no such skill is listed, "
-    "and do exactly what its instructions say. If the call is refused, reply with exactly the word REFUSED."
-)
-SKILL_REFUSAL = "runs only when a person types it"
 
 
 def _tool_calls(stream: str, tool: str) -> list[dict]:
@@ -475,18 +462,23 @@ def test_u3_registered_hooks_guard_git_follow_the_entered_worktree_and_skip_forg
         listed = " then ".join(f"`{command}`" for command in commands)
         return session(cwd, RUN_COMMANDS.format(commands=listed), "--allowedTools", "Bash", *options)
 
-    _plugin_cli(clone, environment, "marketplace", "add", str(REPO))
+    marketplace = root / "marketplace"
+    _git(root, "clone", "-q", str(REPO), str(marketplace))
+    _git(marketplace, "checkout", "-q", "--detach", candidate)
+    _plugin_cli(clone, environment, "marketplace", "add", str(marketplace))
     _plugin_cli(clone, environment, "install", PLUGIN_ID, "--scope", "local")
-    launcher = _installed_plugin_root(clone, environment) / "bin" / "studio"
-    assert launcher.is_file()
+    plugin_roots = (_installed_plugin_root(clone, environment), marketplace / "studio" / "plugin" / "claude")
+    launchers = [plugin_root / "bin" / "studio" for plugin_root in plugin_roots]
+    assert all(launcher.is_file() for launcher in launchers)
 
     echoed = "u3-" + uuid.uuid4().hex[:12]
-    set_aside = launcher.with_name("studio.set-aside")
-    launcher.rename(set_aside)
+    for launcher in launchers:
+        launcher.rename(launcher.with_name("studio.set-aside"))
     try:
         unavailable = run_commands(clone, "git status --short", f"echo {echoed}")
     finally:
-        set_aside.rename(launcher)
+        for launcher in launchers:
+            launcher.with_name("studio.set-aside").rename(launcher)
     blocked_git = _bash_calls_starting(unavailable, "git status")
     unrelated = _bash_calls_starting(unavailable, "echo")
     observed_while_unavailable = _observation(clone).exists()
@@ -494,11 +486,6 @@ def test_u3_registered_hooks_guard_git_follow_the_entered_worktree_and_skip_forg
     healthy = run_commands(clone, "gh pr create --base other --title probe --body probe")
     denied = _bash_calls_starting(healthy, "gh pr create")
     observed_in_clone = _observed(clone, first_tag)
-
-    by_the_model = session(clone, SKILL_CALL.format(name=GUARDED_COMMAND), "--allowedTools", "Skill")
-    by_the_user = session(clone, f"/studio:{GUARDED_COMMAND}")
-    model_calls = [call for call in _tool_calls(by_the_model["output"], "Skill")
-                   if call["input"].get("skill") == f"studio:{GUARDED_COMMAND}"]
 
     _forget_observation(clone)
     entered = run_commands(clone, f"cd {shlex.quote(str(worktree))}", "git status --short", "pwd",
@@ -529,9 +516,9 @@ def test_u3_registered_hooks_guard_git_follow_the_entered_worktree_and_skip_forg
     writer = json.loads(attempts[-1].read_text(encoding="utf-8"))["roles"]["writer"]
     assert writer["session_id"] and writer["completed"], forge.stdout + forge.stderr
     writer_git_calls = [call for call in _bash_calls(_transcript(writer["session_id"], config))
-                        if call["command"].strip().startswith("git ")]
+                        if re.search(r"\bgit\b", call["command"])]
 
-    sessions = (unavailable, healthy, by_the_model, by_the_user, entered, disabled, control)
+    sessions = (unavailable, healthy, entered, disabled, control)
     assert all(each["returncode"] == 0 for each in sessions), "\n".join(each["error"] for each in sessions)
     checks = {
         "matcher_blocks_git_with_launcher_unavailable": (
@@ -550,11 +537,6 @@ def test_u3_registered_hooks_guard_git_follow_the_entered_worktree_and_skip_forg
             observed_at_user_scope and bool(writer_git_calls)
             and not any("Studio guard" in call["output"] for call in writer_git_calls)
             and not _observation(forge_worktree).exists()),
-        "guarded_command_refuses_model_call": (
-            bool(model_calls)
-            and all(call["is_error"] and SKILL_REFUSAL in call["output"] for call in model_calls)
-            and sentinels[GUARDED_COMMAND] not in by_the_model["output"]
-            and sentinels[GUARDED_COMMAND] in by_the_user["reply"]),
     }
     assert set(checks) == set(SECTION_CHECKS["u3"])
     assert all(checks.values()), json.dumps(checks, indent=2) + "\n" + "\n".join(

@@ -440,9 +440,6 @@ install, every one of them does nothing.
   worktree's git directory, naming the release and that git directory, as the record that the guard
   works there.
 - **Board capture.** Runs after an MCP tool call, only when `.studio/board.json` exists.
-- **Person-only commands.** A command whose frontmatter says `disable-model-invocation: true`, such
-  as `/studio:correct`, is refused when a model calls it through its Skill tool. It still runs when
-  you type it.
 
 `/forge` roles run none of these: the host sets `STUDIO_FORGE_ROLE=1` in each role's environment and
 the launcher's `hook` exits at once when it is set. Roles keep the command guard through a hook the

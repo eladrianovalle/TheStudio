@@ -21,14 +21,13 @@ SECTION_CHECKS = {
         "attempt_record_in_worktree", "engine_checkout_unchanged",
     ),
     "u2": (
-        "each_pin_gets_its_own_body", "literal_arguments", "correct_hidden_from_model",
+        "each_pin_gets_its_own_body", "literal_arguments", "correct_refuses_model_invocation",
         "finding_verifier_listed",
     ),
     "u3": (
         "matcher_blocks_git_with_launcher_unavailable", "matcher_skips_unrelated_bash_with_launcher_unavailable",
         "policy_denial_through_registration", "observation_in_trusted_clone", "no_observation_with_plugin_disabled",
         "hook_runs_in_entered_worktree", "forge_writer_runs_no_studio_hook",
-        "guarded_command_refuses_model_call",
     ),
 }
 COMMAND_FORMS = ("bang-line", "fallback")

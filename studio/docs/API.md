@@ -199,7 +199,6 @@ a pinned project's engine cannot run.
 | `stop` | `finish_check.py` | `.studio/finish-check.txt` rewords it, `.studio/finish-check.off` silences it |
 | `pre-tool-use` | `command_guard.py`, with the payload on standard input and its exit status returned unchanged | `.studio/guard.toml` holds the policy |
 | `post-tool-use` | `node board/capture.mjs`, only when `.studio/board.json` exists | delete `board.json` |
-| `pre-skill` | Exits 2 with `Studio: /studio:<name> runs only when a person types it.` when the payload's `tool_input.skill` is `studio:<name>` and this release's `commands/<name>.md` carries `disable-model-invocation: true`; exits 0 in silence otherwise | none |
 
 An event this release does not know exits 0. Every event but `pre-tool-use` exits 0 even when its script
 fails. The plugin registers these in `studio/plugin/claude/hooks/hooks.json`. Its guard entry runs
