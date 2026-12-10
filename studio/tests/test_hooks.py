@@ -679,7 +679,12 @@ def test_pre_skill_refuses_a_guarded_command_and_passes_every_other_skill(machin
     for stdin in ("not json", "[]", json.dumps({"tool_input": {"skill": 7}}), json.dumps({"tool_input": None})):
         assert _silent(machine.run(project_root, "hook", "pre-skill", stdin=stdin)), stdin
     assert _silent(machine.run(outside, "hook", "pre-skill", stdin=_skill_payload("studio:correct")))
-    assert _silent(machine.run(source_checkout, "hook", "pre-skill", stdin=_skill_payload("studio:correct")))
+    git(source_checkout, "checkout", "-q", "--detach", ONE)
+    in_the_source_checkout = machine.run(source_checkout / "studio", "hook", "pre-skill",
+                                         stdin=_skill_payload("studio:correct"))
+    assert (in_the_source_checkout.returncode, in_the_source_checkout.stdout,
+            in_the_source_checkout.stderr) == (2, "", SKILL_REFUSAL)
+    assert _silent(machine.run(source_checkout, "hook", "pre-skill", stdin=_skill_payload("studio:forge")))
 
 
 def test_the_guarded_set_comes_from_the_pinned_engines_command_frontmatter(machine, tmp_path):
