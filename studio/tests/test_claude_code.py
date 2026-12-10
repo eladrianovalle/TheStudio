@@ -20,10 +20,10 @@ class TestSlashCommand:
         self.content = COMMAND_FILE.read_text()
 
     def test_command_references_prepare(self):
-        assert 'run_phase.py" prepare' in self.content
+        assert "studio prepare " in self.content
 
     def test_command_references_finalize(self):
-        assert 'run_phase.py" finalize' in self.content
+        assert "studio finalize " in self.content
 
     def test_command_references_agent_separation(self):
         assert "debate-role" in self.content
@@ -33,8 +33,9 @@ class TestSlashCommand:
         assert "VERDICT: APPROVED" in self.content
         assert "VERDICT: REJECTED" in self.content
 
-    def test_command_has_arguments_placeholder(self):
-        assert "$ARGUMENTS" in self.content
+    def test_command_passes_the_users_arguments_without_a_placeholder(self):
+        assert "<the user's arguments>" in self.content
+        assert "$ARGUMENTS" not in self.content
 
 
 class TestMarketPhaseE2E:
@@ -248,8 +249,9 @@ class TestStudioSlashCommand:
         assert "advocate--" in self.content
         assert "contrarian--" in self.content
 
-    def test_command_has_arguments_placeholder(self):
-        assert "$ARGUMENTS" in self.content
+    def test_command_passes_the_users_arguments_without_a_placeholder(self):
+        assert "<the user's arguments>" in self.content
+        assert "$ARGUMENTS" not in self.content
 
     def test_command_references_sequential_processing(self):
         assert "sequentially" in self.content.lower() or "sequential" in self.content.lower()

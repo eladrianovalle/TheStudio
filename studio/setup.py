@@ -952,7 +952,7 @@ def show_status(target: Path) -> str:
         lines.append("")
         lines.append(
             "Run /studio-setup to answer them, or accept defaults for the pending ones "
-            "with: python run_phase.py setup --target . --defaults"
+            "with: studio setup --target . --defaults"
         )
         return "\n".join(lines)
 

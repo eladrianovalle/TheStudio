@@ -861,8 +861,8 @@ def test_without_the_branch_flag_the_cli_checks_no_branch(tmp_path, monkeypatch)
 
 def test_forge_invokes_the_host_that_checks_the_branch():
     command = (STUDIO_ROOT.parent / ".claude" / "commands" / "forge.md").read_text()
-    assert "python .studio/source/run_phase.py forge" in command
-    assert "python studio/run_phase.py forge" in command
+    assert "`studio forge <the user's arguments> --plan`" in command
+    assert "`studio forge <the user's arguments>`" in command
     assert "Workflow({" not in command
 
 

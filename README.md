@@ -253,7 +253,7 @@ python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio init --to <tag>  
 python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio where             # which release runs here
 ```
 
-To change release, edit that line. See [API.md](./studio/docs/API.md#14-the-launcher).
+To change release, edit that line. The slash commands for a pinned repository come from the Studio plugin for Claude Code: add this repository as a plugin marketplace and install `studio` at user scope, and every repository gets `/studio:forge`, `/studio:spec`, `/studio:studio-setup` and the rest, each one running the prompt of the release that repository pins. `/studio:studio-setup` pins a repository that has no pin yet. See [API.md](./studio/docs/API.md#14-the-launcher).
 
 **Alternative:** Set `STUDIO_ROOT` and run manually:
 
@@ -388,7 +388,9 @@ studio/
   stats.py                  # Pure cross-run aggregation + formatting + shipped-spec/session-health roll-up (backs `stats`)
   session.py                # Pure builder for the session.json health record finalize writes per run
   plugin/claude/bin/studio  # Launcher: runs the release a repository pins in .studio/VERSION, from a user cache
+  plugin/claude/commands/   # The plugin's command files: each asks the pinned release for its prompt
   pin.py                    # Engine side of a pin: where, init, pin eligibility, engine identity
+  served_prompts.py         # `prompt`: serves each command body, and renders the plugin's command files from them
   config_loading.py         # Shared TOML loader (the built-in tomllib), used by every config reader
   run_phase_roles.py        # Role system: manifest, packs, dependencies, file naming
   role_overrides.py         # Project-local role customization (.studio/roles/*.json)

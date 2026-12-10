@@ -1,0 +1,4 @@
+{
+  "name": "studio",
+  "description": "Studio's slash commands. Each one asks the release this repository pins in .studio/VERSION for its prompt, so the commands always match the pinned version."
+}

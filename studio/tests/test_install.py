@@ -611,12 +611,6 @@ class TestSlashCommandsUseDirectPaths:
                 f"{cmd_file.name} still contains $STUDIO_ROOT references"
             )
 
-    def test_commands_reference_studio_source(self, studio_dir):
-        commands_dir = studio_dir.parent / ".claude" / "commands"
-        run_phase_cmd = commands_dir / "run-phase.md"
-        content = run_phase_cmd.read_text(encoding="utf-8")
-        assert ".studio/source/run_phase.py" in content
-
 
 class TestClaudeMdInjection:
     def test_creates_claude_md_when_missing(self, target_dir, studio_dir):

@@ -11,8 +11,9 @@ Its job is to hold the two things Studio cannot work out for itself: what this p
 
 ## 2. Studio location
 - Studio root: set via the `STUDIO_ROOT` environment variable (e.g., `export STUDIO_ROOT="/path/to/studio"`).
-- Use `/run-phase`, `/run-studio-phase`, `/spec`, `/forge` and `/studio-setup` for Claude Code workflows. In Codex, follow the matching file under `.claude/commands/`. Studio runs the advocate on the starting host and the reviewer on the opposite host. To build with a Codex writer and Claude editor from a terminal, run `python .studio/source/run_phase.py forge --runtime codex --spec <slug> --unit <unit_id>`.
-- If this repo has a one-line `.studio/VERSION`, it pins a Studio release tag. Run Studio through the launcher, `python3 <any Studio checkout>/studio/plugin/claude/bin/studio <arguments>`, which runs that release from a cache in your home directory; `where` reports which release runs here. To change release, edit that line.
+- Use `/studio:run-phase`, `/studio:run-studio-phase`, `/studio:spec`, `/studio:forge` and `/studio:studio-setup` for Claude Code workflows; the Studio plugin supplies them. In Codex, run `studio prompt <name>` and follow what it prints. Studio runs the advocate on the starting host and the reviewer on the opposite host. To build with a Codex writer and Claude editor from a terminal, run `studio forge --runtime codex --spec <slug> --unit <unit_id>`.
+- Studio's instructions write every Studio command as `studio <arguments>`. Run it as written when `studio` is on your PATH. Otherwise run `python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/studio" <arguments>`. If that file is missing, first run `git clone --depth 1 https://github.com/eladrianovalle/TheStudio.git "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.
+- The one line in `.studio/VERSION` pins a Studio release tag. `studio` runs that release from a cache in your home directory; `studio where` reports which release runs here. To change release, edit that line.
 - Artifacts land in this repo under `.studio/output/`. Override with `STUDIO_ARTIFACT_ROOT` if you need them elsewhere.
 
 ## 3. Canon

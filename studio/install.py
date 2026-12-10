@@ -42,6 +42,7 @@ SOURCE_FILES = [
     "gate_routes.py",
     "forge.py",
     "pin.py",
+    "served_prompts.py",
     "code_comments.py",
     "forge_loop.mjs",
     "forge_host.mjs",
@@ -1046,6 +1047,12 @@ def install_studio(
         _install_command_guard_hook(target, guard)
 
     return dot_studio
+
+
+def installed_display_path(rel: str) -> str:
+    if rel.startswith(".claude/"):
+        return rel
+    return f".studio/source/{rel}"
 
 
 def check_studio(target: Path, studio_dir: Optional[Path] = None, fetch: bool = True) -> dict:

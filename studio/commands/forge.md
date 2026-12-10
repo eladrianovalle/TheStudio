@@ -9,7 +9,7 @@ Build one MVI unit through the implementation writer/editor loop: a writer agent
 complete, usable unit and commits its passing state; a fresh editor agent (carrying the
 `CONTRARIAN_MANDATE`) cuts/refines it, reverting if an edit breaks green; then it's delivered.
 Point it at an approved spec with `--spec` and the editor also grades the unit against that spec's
-acceptance criteria, one at a time. See `studio/docs/IMPLEMENTATION_LOOP_SPEC.md` for the full design.
+acceptance criteria, one at a time. See `"$(studio where --engine-dir)/docs/IMPLEMENTATION_LOOP_SPEC.md"` for the full design.
 
 This command is the **authorized, unequivocal trigger** for the loop. Invoking it is explicit
 opt-in to run the portable Forge host (which spawns multiple agents). When the user
@@ -26,7 +26,7 @@ treat that as an invocation of this command.
 
 ## Run Forge
 
-Use `python .studio/source/run_phase.py forge` in an installed project or `python studio/run_phase.py forge` in Studio's source checkout. Pass the user's arguments literally. First append `--plan` and show the writer, editor, branch, work directory and criteria. If the user requested `--plan`, stop there. Otherwise run the same command without the preview flag.
+Pass the user's arguments literally. First run the preview, `studio forge <the user's arguments> --plan`, and show the writer, editor, branch, work directory and criteria. If the user requested `--plan`, stop there. Otherwise run the same command without the preview flag: `studio forge <the user's arguments>`.
 
 The starting host writes and the opposite host edits. Use `--runtime claude` or `--runtime codex` to select the writer explicitly. Role-specific selectors and model pins also work. Both CLIs must be authenticated. A provider error stops the build. Keep the host's attempt record and report its last verified checkpoint.
 

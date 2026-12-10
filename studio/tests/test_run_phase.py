@@ -1382,7 +1382,7 @@ def test_finalize_names_the_verification_step_for_medium_findings(studio_root, c
 
     out = capsys.readouterr().out
     assert "medium-confidence finding(s) have had no second opinion" in out
-    assert f"/finding-verifier {run_dir}" in out
+    assert f"/studio:finding-verifier {run_dir}" in out
 
 
 def test_finalize_stays_quiet_when_no_finding_needs_a_second_opinion(studio_root, capsys):

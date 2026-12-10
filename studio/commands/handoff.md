@@ -7,7 +7,7 @@ A session is about to run out of room, or has already been cleared. `/handoff` w
 
 The command lives in Studio; the note it writes belongs to whatever repo you are working in.
 
-Pick the mode from the first word of `$ARGUMENTS`. There is nothing to look up:
+Pick the mode from the first word of the user's arguments. There is nothing to look up:
 
 - **Resume:** `/handoff resume <slug>` reads that thread's note and picks the work back up. With no slug, list the open threads with their goal line and updated date, and ask which one.
 - **Save:** anything else. `/handoff`, or `/handoff <a note to fold in>`, writes (or overwrites) the handoff note for the thread in flight. It then says in plain words that it is safe to `/clear`, and gives the exact command to resume.

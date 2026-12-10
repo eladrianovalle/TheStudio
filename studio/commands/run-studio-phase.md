@@ -9,7 +9,7 @@ Execute a multi-role advocate/contrarian debate across disciplines. By default i
 
 ## Arguments
 
-- `$ARGUMENTS`: Required. Format: `--text "your idea or objective"`
+- The user's arguments: Required. Format: `--text "your idea or objective"`
 - Optional: `--depth <lite|full>`. This command runs `lite` unless you pass it or `--no-scopes`.
 - Optional: `--role-pack <name>` (default: studio_core), `--roles +role -role`, `--max-iterations N` (default 6 across all scopes)
 - Optional: `--runtime <claude|codex>`: the provider that writes the proposals. It defaults to the tool you are running in. The contrarian always runs on the other provider.
@@ -21,13 +21,11 @@ Read the prepared run's `instructions.md`. Dispatch every advocate, contrarian, 
 
 ### Step 1: Prepare
 
-**Studio path:** Use `.studio/source/run_phase.py` for all commands below. If that file does not exist but `studio/run_phase.py` does, use `studio/run_phase.py` instead (you are in the Studio source repo).
-
 ```bash
-python ".studio/source/run_phase.py" prepare --phase studio $ARGUMENTS --depth lite
+studio prepare --phase studio <the user's arguments> --depth lite
 ```
 
-Leave out `--depth lite` when `$ARGUMENTS` already carries `--depth` or `--no-scopes`.
+Leave out `--depth lite` when the user's arguments already carry `--depth` or `--no-scopes`.
 
 If running from a repo that is NOT the Studio repo itself, artifacts will automatically land in the current repo under `.studio/output/`.
 
@@ -51,7 +49,7 @@ For deliverable runs, the first advocates open their files with the open questio
 3. **Held questions.** Ask the owner every `held` question in one message, with the `optional` P2s listed as optional. Fill in each entry's `answer` with the owner's own words, keep `answered_by` as `user`, add any P2 they answered, and save the list to `{run_dir}/answers.json`. Record it and retry:
 
    ```bash
-   python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json
+   studio record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json
    ```
 
 Only the owner's answer releases a P0 or P1. Never record an assumption, or an answer the owner did not give, as theirs.
@@ -75,7 +73,7 @@ Launch the advocates for all roles in parallel. Once they finish and any held de
 
 **Before each agent**, generate its context:
 ```bash
-python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope alignment --role {role} --stance advocate
+studio inject-context --run-dir {run_dir} --scope alignment --role {role} --stance advocate
 ```
 
 **Advocate prompt:**
@@ -96,7 +94,7 @@ python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope 
 > Save to `{run_dir}/contrarian--{role}--S1-01.md`.
 
 **After all S1 roles complete (before proceeding to S2):**
-1. Recompute clarity: `python ".studio/source/run_phase.py" recompute-clarity --phase studio --run-id {run_id}`
+1. Recompute clarity: `studio recompute-clarity --phase studio --run-id {run_id}`
 
 **Read all contrarian verdicts.**
 - If `max_iterations` for alignment scope allows iteration 2, loop rejected roles only (still with 500-word cap)
@@ -129,7 +127,7 @@ Adjust based on the specific proposal. If a role clearly depends on another's ou
 
 **Before each S2 agent**, generate its context:
 ```bash
-python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope depth --role {role} --stance advocate
+studio inject-context --run-dir {run_dir} --scope depth --role {role} --stance advocate
 ```
 
 **Advocate prompt:**
@@ -168,10 +166,10 @@ python ".studio/source/run_phase.py" inject-context --run-dir {run_dir} --scope 
 > Save to `{run_dir}/contrarian--{role}--S2-{NN}.md`.
 
 **Brief update cadence (MANDATORY):** After every 2-3 roles complete:
-1. Run `python ".studio/source/run_phase.py" extract-decisions --run-dir {run_dir}` to gather all decisions
+1. Run `studio extract-decisions --run-dir {run_dir}` to gather all decisions
 2. Write/update `{run_dir}/S2-brief.md` with key decisions and conditions from completed roles
 3. Include a "Settled Decisions" summary referencing `decisions.md`. Keep under 1 page.
-4. Run `python ".studio/source/run_phase.py" recompute-clarity --phase studio --run-id {run_id}` to update clarity scores
+4. Run `studio recompute-clarity --phase studio --run-id {run_id}` to update clarity scores
 
 **Loop:** If REJECTED and iterations remain (up to 3), feed rejection back to advocate. If APPROVED, move to next role.
 
@@ -243,7 +241,7 @@ Run the duel as `integrator-advocate_1.md` then `integrator-contrarian_1.md`. As
 The integrator contrarian is the last agent. Run:
 
 ```bash
-python ".studio/source/run_phase.py" held-decisions --run-dir {run_dir}
+studio held-decisions --run-dir {run_dir}
 ```
 
 Handle a refusal as in **Decision Point Handling**. Go on only once it exits 0.
@@ -269,11 +267,11 @@ End it with a `## Hand-off` section naming the run's next step, as exactly one o
 ### Step 6: Finalize
 
 ```bash
-python ".studio/source/run_phase.py" finalize --phase studio --run-id {run_id} --status completed --handoff <spec|note|none>
+studio finalize --phase studio --run-id {run_id} --status completed --handoff <spec|note|none>
 ```
 
 Pass the kind you chose in Step 5. `finalize` records the verdict `integrator.md` ends with, and refuses a `--verdict` that differs
-from it. It also refuses a studio run with no `integrator.md`, one in which no role completed both
+from it. It also refuses a multi-role run with no `integrator.md`, one in which no role completed both
 stances (an advocate file and a contrarian file), one with no `## Hand-off` section in `summary.md`, and
 any run the gate would refuse, which can only close with `--status stopped --handoff none`.
 

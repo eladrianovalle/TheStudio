@@ -12,6 +12,19 @@ PIN_FILE = Path(".studio") / "VERSION"
 SOURCE_CHECKOUT = "source-checkout"
 UNVERIFIED_EXIT = 4
 REFUSED_EXIT = 2
+DEFAULT_REMOTE = "https://github.com/eladrianovalle/TheStudio.git"
+STUDIO_CONVENTION = (
+    "Studio's instructions write every Studio command as `studio <arguments>`. Run it as written when "
+    "`studio` is on your PATH. Otherwise run "
+    '`python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/studio" <arguments>`. '
+    "If that file is missing, first run "
+    '`git clone --depth 1 ' + DEFAULT_REMOTE + ' "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.'
+)
+AGENTS_LINE = (
+    "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/studio:spec`, "
+    "`/studio:forge`, `/studio:run-phase` and `/studio:run-studio-phase`, run `studio prompt <name>` "
+    "and follow what it prints. " + STUDIO_CONVENTION
+)
 
 
 def _git(directory: Path, *arguments: str) -> subprocess.CompletedProcess:

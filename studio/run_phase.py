@@ -239,7 +239,7 @@ SUBCOMMANDS = {
     "prepare", "finalize", "cleanup", "validate",
     "record-decisions", "check-decisions",
     "extract-decisions", "held-decisions", "inject-context",
-    "where", "init", "check-install", "check-updates", "update",
+    "where", "init", "prompt", "findings", "check-install", "check-updates", "update",
     "show-clarity", "set-clarity", "recompute-clarity",
     "offload", "setup",
     "stats", "notify",
@@ -770,7 +770,7 @@ def build_instruction_doc(
             f"Advocates run on {author}. {reviewers} on {opposite_runtime(author)}.",
             "From the project root, supply the assembled role prompt on stdin. Include the scope context, "
             "settled decisions and relevant file paths. The host saves the returned Markdown and execution record.",
-            f'`python "{Path(__file__).resolve()}" debate-role --run-dir "{run_dir.resolve()}" --output <role-filename> < prompt.txt`',
+            f'`{_entrypoint()} debate-role --run-dir "{run_dir.resolve()}" --output <role-filename> < prompt.txt`',
             "Run each matching advocate before its contrarian. The host supplies the exact proposal to the reviewer. "
             "Use a new iteration number for revisions. Stop on a provider error.",
         ])
@@ -791,7 +791,7 @@ def build_instruction_doc(
             "The orchestrator **must** generate scope-specific agent context before spawning each agent:",
             "",
             "```bash",
-            f'python "{get_studio_root()}/run_phase.py" inject-context --run-dir {{run_dir}} --scope {{scope}} --role {{role}} --stance {{stance}}',
+            f'{_entrypoint()} inject-context --run-dir {{run_dir}} --scope {{scope}} --role {{role}} --stance {{stance}}',
             "```",
             "",
             "This writes `context--<role>--<scope>--<stance>.md` into the run directory. Read that file and prepend its contents to the agent prompt.",
@@ -799,7 +799,7 @@ def build_instruction_doc(
             "To review the run's decision history, use:",
             "",
             "```bash",
-            f'python "{get_studio_root()}/run_phase.py" extract-decisions --run-dir {{run_dir}}',
+            f'{_entrypoint()} extract-decisions --run-dir {{run_dir}}',
             "```",
             "",
         ])
@@ -914,7 +914,7 @@ def build_instruction_doc(
                 "5. As soon as a contrarian returns `VERDICT: APPROVED`, write `summary.md` with the consolidated question set."
             )
         else:
-            held_decisions_command = f'python "{get_studio_root()}/run_phase.py" held-decisions --run-dir {run_dir_arg}'
+            held_decisions_command = f'{_entrypoint()} held-decisions --run-dir {run_dir_arg}'
             if is_lite:
                 closing = "After the closing contrarian (approval or alignment budget exhausted)"
                 next_step = "write `summary.md`"
@@ -961,7 +961,7 @@ def build_instruction_doc(
             "`debate-role` starts no agent while a P0 or P1 lacks the owner's answer, or while another role is still running. Advocates of one parallel round can run together, and its contrarians can run together once the advocates finish. The refusal lists running roles, held questions and optional P2s as JSON. Wait for active roles to publish or retry an interrupted role. If there are held questions, ask the owner all of them in one batch. Offer the P2s as optional, save the answered entries, and record them:",
             "",
             "```bash",
-            f'python "{get_studio_root()}/run_phase.py" record-decisions --run-dir {run_dir_arg} --decisions-file <answers.json>',
+            f'{_entrypoint()} record-decisions --run-dir {run_dir_arg} --decisions-file <answers.json>',
             "```",
             "",
             "Then retry the command. Only an answer recorded as the owner's releases a question; an assumption does not.",
@@ -1103,7 +1103,7 @@ def build_instruction_doc(
     finalize_snippet = textwrap.dedent(
         f"""
         ```
-        python "{get_studio_root()}/run_phase.py" finalize --phase {phase} --run-id {meta['run_id']} --status completed --handoff note
+        {_entrypoint()} finalize --phase {phase} --run-id {meta['run_id']} --status completed --handoff note
         ```
         """
     ).strip()
@@ -1217,7 +1217,7 @@ def _resolve_scopes(args: argparse.Namespace):
             f"To fix:\n"
             f"1. Create .studio/scopes.toml with scope definitions, or\n"
             f"2. Use --no-scopes to disable scope-based iteration, or\n"
-            f"3. See .studio/source/docs/SCOPES_GUIDE.md for examples"
+            f"3. See {get_studio_root() / 'docs' / 'SCOPES_GUIDE.md'} for examples"
         ) from exc
     except ValueError as exc:
         raise RuntimeError(
@@ -1225,7 +1225,7 @@ def _resolve_scopes(args: argparse.Namespace):
             f"To fix:\n"
             f"1. Check TOML syntax in your scopes config\n"
             f"2. Ensure all scopes have 'focus' and 'max_iterations' fields\n"
-            f"3. See .studio/source/docs/SCOPES_GUIDE.md for valid examples"
+            f"3. See {get_studio_root() / 'docs' / 'SCOPES_GUIDE.md'} for valid examples"
         ) from exc
 
 
@@ -1395,7 +1395,7 @@ def prepare_run(args: argparse.Namespace) -> str:
             print(f"\n💡 Tip: Scopes are active. Work through {scopes_meta['scopes'][0]['name']} scope first.")
         else:
             print("\n💡 Tip: Want to optimize iteration budgets? Create .studio/scopes.toml")
-            print("   See: .studio/source/docs/SCOPES_GUIDE.md")
+            print(f"   See: {get_studio_root() / 'docs' / 'SCOPES_GUIDE.md'}")
 
     try:
         mode = getattr(args, "mode", "deliverables")
@@ -1716,7 +1716,7 @@ def _report_unverified_findings(findings_path: Path, run_dir: Path) -> None:
     )
     print("   A fresh agent re-checks each one from its quote alone, never the")
     print("   contrarian's reasoning, and writes an adjusted confidence back:")
-    print(f"\n     /finding-verifier {run_dir}\n")
+    print(f"\n     /studio:finding-verifier {run_dir}\n")
 
 
 def _maybe_notify(run_dir: Path) -> None:
@@ -1822,7 +1822,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument(
         "--budget",
         default="$0-20/mo",
-        help="Budget cap (only used by studio phase).",
+        help="Budget cap (only used with --phase studio).",
     )
     prepare_parser.add_argument(
         "--max-iterations",
@@ -2114,6 +2114,29 @@ def build_parser() -> argparse.ArgumentParser:
              "stop of each turn open once to ask whether anything was left undone. This "
              "covers this run only; to keep it off, create "
              ".studio/finish-check.off.",
+    )
+
+    prompt_parser = subparsers.add_parser(
+        "prompt", help="Print a command's prompt body as this release ships it, without its frontmatter."
+    )
+    prompt_parser.add_argument("name", help="The command name, such as forge.")
+    prompt_parser.add_argument("--to", help="The release tag to read from when the repository has no pin.")
+
+    findings_parser = subparsers.add_parser(
+        "findings", help="Select a run's Medium-confidence findings for a second opinion, or write the verdicts back."
+    )
+    findings_steps = findings_parser.add_subparsers(dest="findings_step", required=True)
+    findings_select_parser = findings_steps.add_parser(
+        "select", help="Print the Medium-confidence findings as [{index, quote}]."
+    )
+    findings_select_parser.add_argument("run_dir", type=Path, help="The run directory holding findings.json.")
+    findings_apply_parser = findings_steps.add_parser(
+        "apply", help="Write adjusted confidences back from a verdicts file."
+    )
+    findings_apply_parser.add_argument("run_dir", type=Path, help="The run directory holding findings.json.")
+    findings_apply_parser.add_argument(
+        "verdicts", type=Path,
+        help='A JSON file holding [{"index": <int>, "verdict": "confirmed" | "unconfirmed" | "uncertain"}].',
     )
 
     check_install_parser = subparsers.add_parser(
@@ -2935,6 +2958,24 @@ def _do_pin_init(args: argparse.Namespace) -> int:
     return exit_code
 
 
+FINDINGS_MISSING_EXIT = 2
+
+
+def _do_findings(args: argparse.Namespace) -> int:
+    import verifier
+    run_dir = Path(args.run_dir)
+    if not (run_dir / "findings.json").is_file():
+        print(f"studio findings: no findings.json in {run_dir}", file=sys.stderr)
+        return FINDINGS_MISSING_EXIT
+    if args.findings_step == "select":
+        print(json.dumps(verifier.select_rows_for_run(run_dir)))
+        return 0
+    verdicts = json.loads(Path(args.verdicts).read_text(encoding="utf-8"))
+    verifier.apply_verdicts_to_run(run_dir, verdicts)
+    print(json.dumps({"schema": 1, "updated": len(verdicts)}, separators=(",", ":")))
+    return 0
+
+
 def _do_init(args: argparse.Namespace) -> None:
     from install import (
         SLASH_COMMANDS, _get_studio_root, _source_at_default_branch, install_studio,
@@ -2949,7 +2990,7 @@ def _do_init(args: argparse.Namespace) -> None:
             f"WARNING: running from {target}'s own installed snapshot, so there is no "
             "upstream to install from — no source file and no slash command is "
             "refreshed. Re-run from the upstream Studio repo instead: "
-            f"python studio/run_phase.py init --target {target}\n"
+            f"{_entrypoint()} init --target {target}\n"
         )
     with _source_at_default_branch(source_dir, not from_snapshot) as (effective_dir, note):
         if note:
@@ -2988,9 +3029,8 @@ def _do_init(args: argparse.Namespace) -> None:
 
 
 def _installed_display_path(rel: str) -> str:
-    if rel.startswith(".claude/"):
-        return rel
-    return f".studio/source/{rel}"
+    from install import installed_display_path
+    return installed_display_path(rel)
 
 
 def _print_local_edits_preview(locally_modified: list) -> None:
@@ -3513,6 +3553,8 @@ def _dispatch(args: argparse.Namespace) -> None:
         if args.target is None:
             sys.exit(_do_pin_init(args))
         _do_init(args)
+    elif args.command == "findings":
+        sys.exit(_do_findings(args))
     elif args.command == "check-install":
         _do_check_install(args)
     elif args.command == "check-updates":
@@ -3548,6 +3590,11 @@ def _dispatch(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    prompt_arguments = sys.argv[2:]
+    if sys.argv[1:2] == ["prompt"] and not {"-h", "--help"}.intersection(prompt_arguments):
+        import served_prompts
+        sys.exit(served_prompts.run(Path(__file__).resolve().parent, prompt_arguments))
+
     args = parse_cli_args()
 
     artifact_root = getattr(args, "artifact_root", None)

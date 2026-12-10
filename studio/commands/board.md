@@ -8,7 +8,7 @@ argument-hint: '[build N | resume N]'
 This command runs only in Claude Code, where the capture hook Studio installs saves each board tool result for the board tool to check.
 
 Every step below runs the board tool. `board <step> [arguments]` here means
-`node .studio/source/board/cli.mjs <step> --session ${CLAUDE_SESSION_ID} [arguments]`: the session always comes
+`node "$(studio where --engine-dir)/board/cli.mjs" <step> --session ${CLAUDE_SESSION_ID} [arguments]`: the session always comes
 right after the step, and any arguments after the session. The session id is the one the hook files the results under, so never
 change it within a run. The board tool decides every board call. You make only the calls it prints,
 exactly as printed, and nothing else on the board.

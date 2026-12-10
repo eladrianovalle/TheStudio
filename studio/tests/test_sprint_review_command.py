@@ -85,9 +85,9 @@ def test_command_file_exists_and_is_registered():
     assert "sprint-review.md" in install.SLASH_COMMANDS
 
 
-def test_steps_zero_to_five_appear_once_each_in_order():
+def test_steps_one_to_five_appear_once_each_in_order():
     step_numbers, _ = step_sections()
-    assert step_numbers == [0, 1, 2, 3, 4, 5]
+    assert step_numbers == [1, 2, 3, 4, 5]
 
 
 @pytest.mark.parametrize(("step_number", "message"), STOP_MESSAGES_BY_STEP)
@@ -173,7 +173,7 @@ def test_a_hold_sets_verification_due_thirty_days_out():
 
 def test_a_hold_points_at_the_spec_command_skeleton_instead_of_copying_it():
     hold = collapse_whitespace(hold_writes())
-    assert "the evidence skeleton in `.claude/commands/spec.md`" in hold
+    assert "the evidence skeleton that `studio prompt spec` prints" in hold
     spec_command_lines = SPEC_COMMAND_FILE.read_text(encoding="utf-8").splitlines()
     assert any(
         line.strip().startswith("# ") and "Verification Results" in line

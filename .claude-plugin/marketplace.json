@@ -1,0 +1,13 @@
+{
+  "name": "studio",
+  "owner": {
+    "name": "TheStudio"
+  },
+  "plugins": [
+    {
+      "name": "studio",
+      "source": "./studio/plugin/claude",
+      "description": "Studio's slash commands, served from the release each repository pins."
+    }
+  ]
+}

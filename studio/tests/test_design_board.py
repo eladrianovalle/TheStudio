@@ -499,8 +499,7 @@ class TestSpecBoardCitationClause:
 
     def test_points_at_the_discipline_instead_of_restating_it(self):
         clause = _spec_command_paragraph(_BOARD_CLAUSE_LABEL)
-        assert ".studio/source/docs/DESIGN_BOARD.md" in clause
-        assert "`studio/docs/DESIGN_BOARD.md`" in clause
+        assert '`"$(studio where --engine-dir)/docs/DESIGN_BOARD.md"`' in clause
         assert len(clause.split()) <= 110, (
             f"the /spec board clause is {len(clause.split())} words; the discipline "
             "belongs in DESIGN_BOARD.md, not in the command"

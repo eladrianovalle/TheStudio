@@ -9,20 +9,35 @@ Configure this project's Studio installation: role packs, role/phase-persona cus
 
 ## Arguments
 
-- `$ARGUMENTS`: Optional. Pass `--status` to check current config, or `--defaults` to apply all defaults without prompts.
+- The user's arguments: Optional. Pass `--status` to check current config, or `--defaults` to apply all defaults without prompts.
 
 ## Instructions
 
 You are running the Studio setup wizard. This walks the user through configuring their Studio installation. Follow these steps exactly:
 
-**Studio path:** Use `.studio/source/run_phase.py` for all commands below. If that file does not exist but `studio/run_phase.py` does, use `studio/run_phase.py` instead (you are in the Studio source repo).
+### Step 0: Find the Project, Then Check Arguments
 
-### Step 0: Check Arguments
+Before any `setup` call, with or without `--defaults` or `--status`, find out whether this repository is set up:
+
+```bash
+studio where
+```
+
+- **Exit 0:** continue. This repository has a pin, or it is Studio's own source checkout.
+- **Exit 70 and the user passed `--status`:** tell the user that Studio is not set up in this repository and that `/studio:studio-setup` sets it up. Stop. Write nothing.
+- **Exit 70 otherwise:** pin this repository to the release that is running:
+
+  ```bash
+  studio init
+  ```
+
+  On exit 2, report the `refused_because` it printed and stop. On exit 0, continue.
+- **Exit 71:** this repository has a legacy install. Tell the user to run the migration command that the message on stderr names, and stop.
 
 If the user passed `--defaults`, apply defaults and stop:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --defaults
+studio setup --target . --defaults
 ```
 
 Report what was applied and stop.
@@ -30,21 +45,13 @@ Report what was applied and stop.
 If the user passed `--status`, show status and stop:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --status
+studio setup --target . --status
 ```
-
-### Step 1: Verify Installation
-
-Check that `.studio/VERSION` exists in this project. If not, tell the user:
-
-> Studio isn't installed in this project. Install it from a checkout of the Studio source repo: `python studio/run_phase.py init --target /path/to/this/project`.
-
-And stop.
 
 ### Step 2: Check Current Setup Status
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --status
+studio setup --target . --status
 ```
 
 If all steps are already configured, tell the user their setup is complete. Ask if they want to reconfigure anything. If not, stop.
@@ -56,7 +63,7 @@ If steps are pending, tell the user which ones need configuration and proceed.
 Read the available role packs:
 
 ```bash
-ls ".studio/source/role_packs/"
+ls "$(studio where --engine-dir)/role_packs/"
 ```
 
 Read each pack file to get names, descriptions, and roles. Present them as a numbered list:
@@ -72,7 +79,7 @@ Ask the user: **"Which role pack fits your project? (pick a number, or type a pa
 After they choose, read the full role catalog from the manifest:
 
 ```bash
-python -c "import json; m=json.load(open('.studio/source/studio.manifest.json')); [print(f'  {k}: {v[\"title\"]}') for k,v in m['roles'].items()]"
+python3 -c "import json, sys; m=json.load(open(sys.argv[1] + '/studio.manifest.json')); [print(f'  {k}: {v[\"title\"]}') for k,v in m['roles'].items()]" "$(studio where --engine-dir)"
 ```
 
 Ask: **"Want to add (+) or remove (-) any individual roles? (e.g., '+ml -art', or 'none')"**
@@ -80,7 +87,7 @@ Ask: **"Want to add (+) or remove (-) any individual roles? (e.g., '+ml -art', o
 Apply the choice:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --role-pack <name> --roles <overrides>
+studio setup --target . --role-pack <name> --roles <overrides>
 ```
 
 ### Step 4: Role Customization (Optional)
@@ -90,7 +97,7 @@ Ask: **"Do you want to customize any role's focus areas or deliverables? Most us
 If the user says no/skip, apply empty customization to mark the step complete:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '{"role_customizations": {}}'
+studio setup --target . --answers '{"role_customizations": {}}'
 ```
 
 If yes, for each role the user wants to customize:
@@ -107,7 +114,7 @@ If yes, for each role the user wants to customize:
 3. Build a JSON answers file with the customizations and apply:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '<json with role_customizations>'
+studio setup --target . --answers '<json with role_customizations>'
 ```
 
 ### Step 5: Phase Persona Customization (Optional)
@@ -122,7 +129,7 @@ Ask: **"Do you want to tailor the phase personas to your tech stack? Most users 
 If the user says no/skip, apply empty customization to mark the step complete (no file written, neutral defaults stand):
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '{"persona_customizations": {}}'
+studio setup --target . --answers '{"persona_customizations": {}}'
 ```
 
 If yes, for each phase the user wants to customize (`market`, `design`, `tech`, `studio`):
@@ -132,7 +139,7 @@ If yes, for each phase the user wants to customize (`market`, `design`, `tech`, 
 2. Build a JSON answers file with the customizations and apply:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '<json with persona_customizations>'
+studio setup --target . --answers '<json with persona_customizations>'
 ```
 
 ### Step 6: Unstale Audit Configuration (Optional)
@@ -144,19 +151,19 @@ Ask: **"Want to pin the `/unstale` audit's commands and file globs for this repo
 If the user says no/skip, mark the step complete (no file written, self-detection stands):
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '{"unstale_config": {}}'
+studio setup --target . --answers '{"unstale_config": {}}'
 ```
 
 If yes, sniff the stack to get a starting point and show it:
 
 ```bash
-python -c "import sys; sys.path.insert(0, '.studio/source'); import json, setup; print(json.dumps(setup.suggest_unstale_from_stack('.'), indent=2))"
+python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import json, setup; print(json.dumps(setup.suggest_unstale_from_stack('.'), indent=2))" "$(studio where --engine-dir)"
 ```
 
 Present the suggested `snapshot` commands and `audit` globs. Let the user edit any of: `snapshot.test_count`, `snapshot.module_inventory`, `snapshot.cli_help`, `audit.doc_globs`, `audit.source_globs`, `audit.cross_refs`. If the sniff returns `{}` (unknown stack), ask the user for the test command and source globs directly, or let them skip. Then apply:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '<json with unstale_config>'
+studio setup --target . --answers '<json with unstale_config>'
 ```
 
 ### Step 6.5: Smoke Test Configuration (Optional)
@@ -168,19 +175,19 @@ Ask: **"Want to pin how `/smoke` stands up a live version of this project? Most 
 If the user says no/skip, mark the step complete (no file written, self-detection stands):
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '{"smoke_config": {}}'
+studio setup --target . --answers '{"smoke_config": {}}'
 ```
 
 If yes, sniff the stack to get a starting point and show it:
 
 ```bash
-python -c "import sys; sys.path.insert(0, '.studio/source'); import json, setup; print(json.dumps(setup.suggest_smoke_from_stack('.'), indent=2))"
+python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import json, setup; print(json.dumps(setup.suggest_smoke_from_stack('.'), indent=2))" "$(studio where --engine-dir)"
 ```
 
 Present the suggested profile. Let the user edit any of: `kind` (`web`/`game`/`service`/`cli`/`desktop`/`library`/`custom`), `setup`, `build`, `launch`, `url`, `ready_probe`, `ready_log`, `golden_path`, `teardown`. If the sniff returns `{}` (unknown stack), ask the user how they normally run the project, or let them skip. Then apply:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '<json with smoke_config>'
+studio setup --target . --answers '<json with smoke_config>'
 ```
 
 ### Step 6.75: Forge Gate Commands (no questions)
@@ -195,7 +202,7 @@ first line says setup wrote it, and setup never touches a file that is already t
 Ask nothing here. Just run it:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '{"implementation_loop_config": {}}'
+studio setup --target . --answers '{"implementation_loop_config": {}}'
 ```
 
 Then relay what it printed:
@@ -223,7 +230,7 @@ Ask: **"Want to change artifact retention settings? (yes/no)"**
 If no, apply defaults:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '{"cleanup": {"ttl_days": 30, "size_limit_mb": 900}}'
+studio setup --target . --answers '{"cleanup": {"ttl_days": 30, "size_limit_mb": 900}}'
 ```
 
 If yes, ask for TTL (days) and size limit (MB), then apply.
@@ -233,7 +240,7 @@ If yes, ask for TTL (days) and size limit (MB), then apply.
 Run the preview and show the user the paths it lists.
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --list-claude-sources
+studio setup --target . --list-claude-sources
 ```
 
 Show the candidates and excluded paths. Explain that project commands and skill directories move to `claude-sources/` and relative links keep them available under `.claude/`. If the preview lists temporary links, explain that conversion also checks them for an interrupted move.
@@ -241,13 +248,13 @@ Show the candidates and excluded paths. Explain that project commands and skill 
 Ask **"Move these project commands and skills to claude-sources/?"** Wait for the user's answer. For yes, run
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '{"claude_sources": {"convert": true}}'
+studio setup --target . --answers '{"claude_sources": {"convert": true}}'
 ```
 
 For no or skip, record the default choice with
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --answers '{"claude_sources": {"convert": false}}'
+studio setup --target . --answers '{"claude_sources": {"convert": false}}'
 ```
 
 Relay the result. If conversion fails, show the reported paths, explain that the step is pending, and stop there.
@@ -257,7 +264,7 @@ Relay the result. If conversion fails, show the reported paths, explain that the
 Show the final configuration:
 
 ```bash
-python ".studio/source/run_phase.py" setup --target . --status
+studio setup --target . --status
 ```
 
 Tell the user:

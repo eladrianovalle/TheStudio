@@ -20,7 +20,7 @@ This is the front door to a feature. When the user says "let's `/spec` a feature
 
 ## Arguments
 
-- `$ARGUMENTS`: Required. Free-text description of the feature to spec.
+- The user's arguments: Required. Free-text description of the feature to spec.
 - Optional `--ticket <id-or-url>`: the issue / ticket / feature this spec belongs to. Recorded in
   the spec's frontmatter so the spec and its tracker stay linked. If omitted, ask once whether
   there's a ticket; if there isn't, proceed and leave it blank.
@@ -37,7 +37,7 @@ This is the front door to a feature. When the user says "let's `/spec` a feature
 
 This is a **single advocate / single contrarian** pass, with the two sides on different providers:
 Claude and Codex review each other here just as they do in `/forge`. It runs the `tech` phase, *not*
-the multi-role scoped studio debate, and it's deliberately **discovery-forward**. The tech phase paces one
+the multi-role scoped debate, and it's deliberately **discovery-forward**. The tech phase paces one
 advocate/contrarian pair across scopes, which happens to front-load discovery exactly the way a
 spec wants:
 
@@ -53,9 +53,6 @@ spec wants:
 
 ## Instructions
 
-**Studio path:** use `.studio/source/run_phase.py` for the commands below. If that file does not
-exist but `studio/run_phase.py` does, use `studio/run_phase.py` (you are in the Studio source repo).
-
 **Finding code:** if this repo has a code index or symbol search, use it to locate code during
 discovery and throughout the debate, before grepping or opening files blind. It tells you where, not
 what — open the file at the returned `file:line` and quote what you read there. An index summary or
@@ -65,8 +62,8 @@ an inlined source excerpt is not evidence, however sufficient the tool says it i
 scoped the feature against, and never copy board content the spec could cite instead — the board is
 the only place that says what the game is, so a copy becomes a second source that goes stale the
 moment the board moves, while a citation stays true. `/spec` never writes to the board: scoping is
-read-only. The discipline the reads follow is `.studio/source/docs/DESIGN_BOARD.md` (or
-`studio/docs/DESIGN_BOARD.md` if you are in the Studio source repo).
+read-only. The discipline the reads follow is
+`"$(studio where --engine-dir)/docs/DESIGN_BOARD.md"`.
 
 ### Step 1: Resolve the spec's identity
 
@@ -94,7 +91,7 @@ steers the debate toward structure — components, data flow, interfaces, failur
 alternatives — rather than product framing:
 
 ```bash
-python ".studio/source/run_phase.py" prepare --phase tech \
+studio prepare --phase tech \
   --text "Architecture spec for: <feature>. Map the components, data flow, interfaces/contracts, data model, failure modes, and dependencies. Surface the architectural unknowns first; prefer the simplest structure that works and cut speculative scope." \
   --max-iterations <N> --json
 ```
@@ -126,14 +123,14 @@ still running or a P0 or P1 lacks the owner's answer. The refusal ends with JSON
 3. **Held questions.** Ask the owner every `held` question in one message, with the `optional` P2s
    listed as optional. Fill in each entry's `answer` with the owner's own words, keep `answered_by`
    as `user`, add any P2 they answered, save the list to `{run_dir}/answers.json`, record it with
-   `python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json`,
+   `studio record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json`,
    and retry.
 
 Only the owner's answer releases a P0 or P1. Never record an assumption, or an answer the owner did
 not give, as theirs.
 
 **After the last contrarian**, run
-`python ".studio/source/run_phase.py" held-decisions --run-dir {run_dir}` and handle a refusal the
+`studio held-decisions --run-dir {run_dir}` and handle a refusal the
 same way. Do not start Step 3 until it exits 0.
 
 Skip `instructions.md`'s implementation/deliverable step — the deliverable for `/spec` is the spec
@@ -405,7 +402,7 @@ Review this draft PR.
 ```
 
 ```bash
-python ".studio/source/run_phase.py" finalize --phase tech --run-id {run_id} \
+studio finalize --phase tech --run-id {run_id} \
   --status completed --handoff note
 ```
 
@@ -424,7 +421,7 @@ role.
   surface the architectural unknowns and get every P0 and P1 answered by the owner before the next
   agent starts. Never paper over an open fork with an assumption.
 - **Single-pair, not multi-role.** One advocate, one contrarian (the `tech` phase, scope-paced
-  discovery → depth). This is a focused architecture pass, not the multi-role studio debate.
+  discovery → depth). This is a focused architecture pass, not the multi-role debate.
 - **Two readers, one doc.** Every spec explains the feature in plain language *and* in build-ready
   technical detail, and carries a diagram. If an engineer couldn't build from it, it's not done.
 - **Approval is the gate.** A spec is the source of truth only after the user approves it. A

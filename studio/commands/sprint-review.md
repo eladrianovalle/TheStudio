@@ -16,11 +16,6 @@ Run the steps in order. Every stop below happens before the meeting, except the 
 nothing to commit, and every answer dropped by the version check. When a step says stop, print the
 quoted message exactly as written, change nothing, and end the command.
 
-### Step 0: Studio path
-
-Use `.studio/source/run_phase.py`. If that file does not exist but `studio/run_phase.py` does, use
-`studio/run_phase.py` instead (you are in the Studio source repo). `<studio>` below means that path.
-
 ### Step 1: Preflight
 
 1. Run `gh auth status`. If it fails, stop: "Opening the batch needs the GitHub CLI signed in. Run `gh auth login` and try again."
@@ -31,7 +26,7 @@ Use `.studio/source/run_phase.py`. If that file does not exist but `studio/run_p
 
 ### Step 2: Read the feed
 
-Run `python <studio> stats --json` and read two keys from it. Never decide for yourself what
+Run `studio stats --json` and read two keys from it. Never decide for yourself what
 "finished" means; the feed's `stale_status` entries are the whole list.
 
 - `obligations` is `null` → stop: "I can't tell what's finished: git history couldn't be read here (a shallow clone, or not a git work tree). Nothing was changed."
@@ -125,7 +120,7 @@ Both are edited in the worktree.
      invented one is exactly the invented answer the evidence template warns against.
   2. **`verification_due`** set to the review date plus 30 days (`YYYY-MM-DD`), replacing any
      existing value.
-  3. **The results file**, written from the evidence skeleton in `.claude/commands/spec.md`, with
+  3. **The results file**, written from the evidence skeleton that `studio prompt spec` prints, with
      `<Feature>` and `<slug>` substituted and the criterion word for word, **overwriting** any
      existing file. Read the skeleton there each time instead of writing one from memory, so the
      two cannot drift. A verdict that already passed stays in git history.

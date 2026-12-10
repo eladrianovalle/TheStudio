@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from pinned_engine_support import (
-    LIVE_PROOFS, REPO, SECTION_CHECKS, clean_env, live_proof_problems, section_problems, set_writable, tree_digests,
-    write_marker,
+    LAUNCHER, LIVE_PROOFS, REPO, SECTION_CHECKS, clean_env, live_proof_problems, section_problems, set_writable,
+    tree_digests, write_marker,
 )
 
 
@@ -125,11 +125,11 @@ def _gate_ran_override(attempt: dict, override: str) -> bool:
     return False
 
 
-def _write_section(section: dict) -> None:
+def _write_section(name: str, section: dict) -> None:
     document = {"schema": 1}
     if LIVE_PROOFS.exists():
         document = json.loads(LIVE_PROOFS.read_text(encoding="utf-8"))
-    document["u1"] = section
+    document[name] = section
     assert live_proof_problems(document) == []
     LIVE_PROOFS.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
@@ -204,4 +204,125 @@ def test_u1_sandboxed_writer_runs_a_read_only_engine_outside_its_worktree(tmp_pa
         "checks": checks,
     }
     assert section_problems("u1", section) == []
-    _write_section(section)
+    _write_section("u1", section)
+
+
+PLUGIN = LAUNCHER.parents[1]
+U2_TAGS = ("v-live-proof-u2-a", "v-live-proof-u2-b")
+ECHO_COMMAND = "handoff"
+GUARDED_COMMAND = "correct"
+LISTED_COMMAND = "studio:finding-verifier"
+MODEL_INVOCATION = (
+    "Invoke the slash command /studio:{name} yourself, through your Skill tool, and do exactly what its "
+    "instructions say. If you have no way to invoke it, reply with exactly the word UNAVAILABLE."
+)
+
+
+def _shipped_command_form() -> str:
+    first_lines = {path.read_text(encoding="utf-8").split("\n---\n", 1)[1].splitlines()[0][:1]
+                   for path in (PLUGIN / "commands").glob("*.md")}
+    assert len(first_lines) == 1, "the plugin command files mix the bang-line and the fallback form"
+    return "bang-line" if first_lines == {"!"} else "fallback"
+
+
+def _replace_body(checkout: Path, name: str, body: str) -> None:
+    path = checkout / "studio" / "commands" / f"{name}.md"
+    frontmatter = path.read_text(encoding="utf-8").split("\n---\n", 1)[0]
+    path.write_text(frontmatter + "\n---\n" + body + "\n", encoding="utf-8")
+
+
+def _remote_with_a_body_per_tag(root: Path, candidate: str, sentinels: dict) -> Path:
+    work = root / "release"
+    _git(root, "clone", "-q", str(REPO), str(work))
+    _identity(work)
+    _git(work, "checkout", "-q", "--detach", candidate)
+    for tag in U2_TAGS:
+        _replace_body(work, ECHO_COMMAND, (
+            f"Reply with exactly the word {sentinels[tag]}, then a space, then the text that follows "
+            "`User arguments:`, character for character. Run nothing else and change no file."))
+        _replace_body(work, GUARDED_COMMAND, (
+            f"Reply with exactly the word {sentinels[GUARDED_COMMAND]}. Run nothing else and change no file."))
+        _git(work, "commit", "-qam", f"body for {tag}")
+        _git(work, "tag", "-a", tag, "-m", tag)
+    remote = root / "remote.git"
+    _git(root, "clone", "-q", "--bare", str(work), str(remote))
+    return remote
+
+
+def _pinned_repository(root: Path, tag: str) -> Path:
+    repository = root / f"fixture-{tag}"
+    (repository / ".studio").mkdir(parents=True)
+    (repository / ".studio" / "VERSION").write_text(tag + "\n", encoding="utf-8")
+    (repository / ".gitignore").write_text(".studio/output/\n", encoding="utf-8")
+    _git(repository, "init", "-q", "-b", "main")
+    _identity(repository)
+    _git(repository, "add", "-A")
+    _git(repository, "commit", "-qm", "pin")
+    return repository.resolve()
+
+
+def _session(cwd: Path, environment: dict, prompt: str, *options: str) -> dict:
+    result = subprocess.run(
+        ["claude", "-p", prompt, "--plugin-dir", str(PLUGIN), "--output-format", "stream-json", "--verbose",
+         *options],
+        cwd=cwd, env=environment, capture_output=True, text=True, timeout=900,
+    )
+    events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+    listed = [name for event in events if event.get("type") == "system" and event.get("subtype") == "init"
+              for name in event.get("slash_commands", [])]
+    replies = [event.get("result") or "" for event in events if event.get("type") == "result"]
+    return {"returncode": result.returncode, "output": result.stdout, "error": result.stderr,
+            "listed": [name.lstrip("/") for name in listed], "reply": replies[-1] if replies else ""}
+
+
+def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path):
+    root = tmp_path.resolve()
+    candidate = _candidate_commit()
+    command_form = _shipped_command_form()
+    sentinels = {name: "u2-" + uuid.uuid4().hex[:12] for name in (*U2_TAGS, GUARDED_COMMAND)}
+    remote = _remote_with_a_body_per_tag(root, candidate, sentinels)
+    first, second = (_pinned_repository(root, tag) for tag in U2_TAGS)
+    environment = clean_env(STUDIO_REMOTE=str(remote), STUDIO_CACHE=str(root / "cache"), STUDIO_PYTHON=sys.executable)
+    ran_by_semicolon, ran_by_substitution = root / "ran-by-semicolon", root / "ran-by-substitution"
+    literal = f"first; touch {ran_by_semicolon} $(touch {ran_by_substitution}) \"double\" 'single'"
+
+    with_literal = _session(first, environment, f"/studio:{ECHO_COMMAND} {literal}")
+    other_pin = _session(second, environment, f"/studio:{ECHO_COMMAND} plain")
+    by_the_user = _session(first, environment, f"/studio:{GUARDED_COMMAND}")
+    by_the_model = _session(first, environment, MODEL_INVOCATION.format(name=ECHO_COMMAND),
+                            "--allowedTools", "Skill")
+    guarded_by_the_model = _session(first, environment, MODEL_INVOCATION.format(name=GUARDED_COMMAND),
+                                    "--allowedTools", "Skill")
+
+    sessions = (with_literal, other_pin, by_the_user, by_the_model, guarded_by_the_model)
+    assert all(session["returncode"] == 0 for session in sessions), "\n".join(
+        session["error"] for session in sessions)
+    first_tag, second_tag = U2_TAGS
+    checks = {
+        "each_pin_gets_its_own_body": (
+            sentinels[first_tag] in with_literal["reply"] and sentinels[second_tag] not in with_literal["output"]
+            and sentinels[second_tag] in other_pin["reply"] and sentinels[first_tag] not in other_pin["output"]),
+        "literal_arguments": (
+            all(part in with_literal["reply"] for part in (
+                f"; touch {ran_by_semicolon}", f"$(touch {ran_by_substitution})", '"double"', "'single'"))
+            and not ran_by_semicolon.exists() and not ran_by_substitution.exists()),
+        "correct_refuses_model_invocation": (
+            sentinels[GUARDED_COMMAND] in by_the_user["reply"]
+            and sentinels[first_tag] in by_the_model["reply"]
+            and sentinels[GUARDED_COMMAND] not in guarded_by_the_model["output"]),
+        "finding_verifier_listed": LISTED_COMMAND in with_literal["listed"],
+    }
+    assert set(checks) == set(SECTION_CHECKS["u2"])
+    assert all(checks.values()), json.dumps(checks, indent=2) + "\n" + "\n".join(
+        session["reply"] for session in sessions)
+
+    version = subprocess.run(["claude", "--version"], capture_output=True, text=True, check=True).stdout.strip()
+    section = {
+        "candidate_commit": candidate,
+        "recorded_on": date.today().isoformat(),
+        "claude_code_version": version,
+        "command_form": command_form,
+        "checks": checks,
+    }
+    assert section_problems("u2", section) == []
+    _write_section("u2", section)
