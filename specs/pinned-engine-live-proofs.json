@@ -17,5 +17,31 @@
       "attempt_record_in_worktree": true,
       "engine_checkout_unchanged": true
     }
+  },
+  "u2": {
+    "candidate_commit": "8746acd1901830a0c87832a11f5b80cf83ad29f2",
+    "recorded_on": "2026-12-10",
+    "claude_code_version": "2.1.341 (Claude Code)",
+    "command_form": "bang-line",
+    "checks": {
+      "each_pin_gets_its_own_body": true,
+      "literal_arguments": true,
+      "correct_refuses_model_invocation": true,
+      "finding_verifier_listed": true
+    }
+  },
+  "u3": {
+    "candidate_commit": "8746acd1901830a0c87832a11f5b80cf83ad29f2",
+    "recorded_on": "2026-12-10",
+    "claude_code_version": "2.1.341 (Claude Code)",
+    "checks": {
+      "matcher_blocks_git_with_launcher_unavailable": true,
+      "matcher_skips_unrelated_bash_with_launcher_unavailable": true,
+      "policy_denial_through_registration": true,
+      "observation_in_trusted_clone": true,
+      "no_observation_with_plugin_disabled": true,
+      "hook_runs_in_entered_worktree": true,
+      "forge_writer_runs_no_studio_hook": true
+    }
   }
 }
