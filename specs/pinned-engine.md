@@ -107,7 +107,7 @@ observation file into the worktree's git directory each time the plugin guard re
 |---|---|---|---|
 | U1 | A sandboxed `/forge` writer with no outbound network can run Python from a read-only engine checkout outside its worktree, both the entry point and the comment checker. The engine resolves the selected worktree's `.studio/` overrides and output. | Unit 1, recorded live by the host before unit 2 | Stop every later unit. Evaluate adding the cache root to the sandbox's read allowlist in `forge_claude.mjs`. Copying only the checker into the worktree does not close U1. |
 | U2 | A plugin command body runs `` !`"${CLAUDE_PLUGIN_ROOT}/bin/studio" prompt <name>` `` under its `allowed-tools`. The qualified name takes literal arguments. `disable-model-invocation` holds. | Unit 3, recorded live by the host before unit 4 | The command body becomes "Run `studio prompt <name>` and follow what it prints." That costs one round trip per command and changes nothing else. The record says which form shipped. |
-| U3 | The plugin's `hooks.json` honors `if: Bash(git *)` with the launcher unavailable, so a git command is blocked and an unrelated command runs. Exit 2 blocks. A `/forge` role started with `--setting-sources project,local` runs no Studio hook. | Unit 4, recorded live by the host before unit 5 | If the matcher fails, the plugin guard does not ship on that Claude Code version. Role isolation is enforced by `STUDIO_FORGE_ROLE` either way. |
+| U3 | The plugin's `hooks.json` honors `if: Bash(git *)` with the launcher unavailable, so a git command is blocked and an unrelated command runs. Exit 2 blocks. A `/forge` role started with `--setting-sources project,local` runs no Studio hook. A hook in a session that has entered a linked worktree runs with that worktree as its working directory. | Unit 4, recorded live by the host before unit 5 | If the matcher fails, or a hook does not run in the entered worktree, the plugin guard does not ship on that Claude Code version. Role isolation is enforced by `STUDIO_FORGE_ROLE` either way. |
 
 ### Components
 
@@ -193,8 +193,10 @@ pin and not the version of the checkout it sits in. CI clones it with
 | `STUDIO_CACHE` | Cache root. Default: `${XDG_CACHE_HOME:-~/.cache}/studio`. |
 | `STUDIO_PYTHON` | Engine interpreter. Otherwise the current interpreter when it is 3.11 or newer, else the first of `python3.13`, `python3.12`, `python3.11` on `PATH`. |
 
-**Project discovery.** For `hook`, the walk starts at `$CLAUDE_PROJECT_DIR` when it is set. For
-everything else it starts at the current directory. Walking up, the first directory that holds
+**Project discovery.** The walk starts at the current directory, for `hook` too. Claude Code runs a
+hook in the session's working directory, which follows a worktree the session has entered.
+`CLAUDE_PROJECT_DIR` stays at the checkout the session started in, so nothing in Studio reads it.
+U3 proves this on each Claude Code version. Walking up, the first directory that holds
 `.studio/VERSION` is the project. A git top level that holds `studio/studio.manifest.json` with an
 `engine_api` key, and `studio/run_phase.py`, is a source checkout. A source checkout runs its working
 tree directly.
@@ -295,7 +297,10 @@ Each plugin command file has this shape:
 User arguments: $ARGUMENTS
 ```
 
-A test renders every file from this template and the engine body, and fails on any difference.
+If the `u2` record says `command_form` is `fallback`, the `!` line is replaced by
+``Run `studio prompt <name>` and follow what it prints.`` and nothing else changes. A test renders
+every file from the template for the recorded form, the bang-line form while no `u2` record exists,
+and the engine body, and fails on any difference.
 
 #### The `studio` convention
 
@@ -376,13 +381,16 @@ Each non-guard handler's command is
 `command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/studio" hook <event>`,
 with `<event>` one of `session-start`, `stop` and `post-tool-use`.
 
-The guard handler's command checks for a Studio project before it depends on any plugin file:
+The guard handler's command checks for a Studio project before it depends on any plugin file. It
+walks up from the hook's working directory, as the launcher does, and hands the directory it finds
+to the wrapper:
 
 ```sh
-[ -f "$CLAUDE_PROJECT_DIR/.studio/VERSION" ] || [ -f "$CLAUDE_PROJECT_DIR/studio/studio.manifest.json" ] || exit 0; exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
+d=$PWD; until [ -f "$d/.studio/VERSION" ] || [ -f "$d/studio/studio.manifest.json" ]; do [ "$d" = / ] && exit 0; d=$(dirname "$d"); done; STUDIO_HOOK_PROJECT=$d exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
 ```
 
-**The guard wrapper** `hooks/guard.sh` does these steps in order:
+**The guard wrapper** `hooks/guard.sh` does these steps in order. Every path in them is relative to
+`STUDIO_HOOK_PROJECT`.
 
 1. If `STUDIO_FORGE_ROLE` is set, exit 0.
 2. Find the engine identity. When the first line of `.studio/VERSION` matches the pin pattern, the
@@ -397,7 +405,7 @@ The guard handler's command checks for a Studio project before it depends on any
    error above.` unless the status was 2, and exit 2.
 6. If there is an identity, write the observation, then exit 0.
 
-**The observation.** The wrapper writes `$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --absolute-git-dir)/studio-guard-observed`
+**The observation.** The wrapper writes `$(git -C "$STUDIO_HOOK_PROJECT" rev-parse --absolute-git-dir)/studio-guard-observed`
 through a temporary file and a rename. It holds exactly two lines:
 
 ```
@@ -479,7 +487,9 @@ every file under those roots one class:
 - `kept_unsafe`: an entry whose path is outside the three roots, a symlink, or not a regular file.
 
 A **customized entry point** is a `kept_modified` file under `.claude/commands/` or
-`.claude/workflows/`, or a `kept_unknown` file there that names `.studio/source` or `run_phase.py`.
+`.claude/workflows/`, or a `kept_unknown` file there that names `.studio/source`, `run_phase.py`, or
+the path or file name of any manifest-owned file under `.claude/commands/` or `.claude/workflows/`.
+A user command that runs `node .claude/workflows/implementation-loop.js` is one.
 While one is waiting, S3 deletes nothing. The legacy commands, workflows and source stay together, so
 a customized command keeps working with everything it calls. Once the owner ports it, by deleting it
 or restoring its shipped bytes, a re-run completes cleanup.
@@ -557,8 +567,8 @@ home-relative path, no repository name other than the test's own fixture names. 
   `finding_verifier_listed`. `command_form` is `bang-line` or `fallback`.
 - **`u3`**: `matcher_blocks_git_with_launcher_unavailable`,
   `matcher_skips_unrelated_bash_with_launcher_unavailable`, `policy_denial_through_registration`,
-  `observation_in_trusted_clone`, `no_observation_with_plugin_disabled` and
-  `forge_writer_runs_no_studio_hook`.
+  `observation_in_trusted_clone`, `no_observation_with_plugin_disabled`,
+  `hook_runs_in_entered_worktree` and `forge_writer_runs_no_studio_hook`.
 
 A section passes when every listed check is present and true.
 
@@ -807,8 +817,8 @@ the bridge template; first-setup discovery; `findings select` and `findings appl
 `studio/commands/finding-verifier.md` body; the `u2` live section.
 
 **Acceptance criteria:**
-- [ ] `studio prompt <name>` prints the engine body without frontmatter or `$ARGUMENTS`, exits 3 listing this tag's served names for an unknown name and for `studio-update`, and exits 64 on bad usage; running each plugin file's `!` line with `CLAUDE_PLUGIN_ROOT` set, in two fixtures pinned to different tags, prints each tag's own body.
-- [ ] The plugin has exactly one command file per served body, and the served set is every `studio/commands/*.md` except `studio-update`; each file equals the template, with frontmatter equal to the engine body's (including `disable-model-invocation` on `correct`) except that `allowed-tools` gains the prompt call; `plugin.json` and the root `marketplace.json` parse and the marketplace points at `./studio/plugin/claude`; `studio-update.md` stays in `studio/commands/`, every name in `install.py`'s command list resolves to an existing body, and `test_install.py` passes with only its assertions on legacy body wording removed.
+- [ ] `studio prompt <name>` prints the engine body without frontmatter or `$ARGUMENTS`, exits 3 listing this tag's served names for an unknown name and for `studio-update`, and exits 64 on bad usage; running each plugin file's prompt call (its `!` line, or under the fallback form the `studio prompt <name>` it names) with `CLAUDE_PLUGIN_ROOT` set, in two fixtures pinned to different tags, prints each tag's own body.
+- [ ] The plugin has exactly one command file per served body, and the served set is every `studio/commands/*.md` except `studio-update`; each file equals the template for the `command_form` in the `u2` record (the bang-line form while no record exists), with frontmatter equal to the engine body's (including `disable-model-invocation` on `correct`) except that `allowed-tools` gains the prompt call; `plugin.json` and the root `marketplace.json` parse and the marketplace points at `./studio/plugin/claude`; `studio-update.md` stays in `studio/commands/`, every name in `install.py`'s command list resolves to an existing body, and `test_install.py` passes with only its assertions on legacy body wording removed.
 - [ ] Every served body, and the instructions the engine generates in a pinned fixture with no `.studio/source`, contain no `.studio/source` and no relative-path call to `run_phase.py`; every `studio <sub>` they name is an existing subcommand; node helpers are reached through `studio where --engine-dir`; the check covers `studio/commands`, pack docs, `offload.py` and `run_phase.py` strings, and skips `install.py`.
 - [ ] The generated `AGENTS.md` line and the bridge template both carry the `studio` convention text exactly as this spec gives it; in a pinned fixture with only system directories on `PATH` and no plugin, a test follows that convention: it runs the launcher file with `python3` to print `prompt forge`, takes the preview command from the printed body, runs it through the launcher the same way, and gets exit 0 with the plan JSON.
 - [ ] A pytest runs the discovery commands written in the served `studio-setup` body, in order, in three fixtures: a fresh git repository with `--defaults` ends pinned with setup applied; `--status` in an uninitialized repository reports that Studio is not set up and writes nothing; and a fresh clone of a committed pin reports its status without running `init`; in the source checkout, discovery reaches `setup` without `init`.
@@ -828,7 +838,8 @@ live section.
 - [ ] With the engine in a separate cache clone, a `pr_base` policy in `P/.studio/guard.toml` denies `gh pr create --base other` invoked from a linked worktree and from a subdirectory, and for every payload in the guard's test fixtures the launcher's stdout and exit status equal those of `command_guard.py` run directly on the same bytes.
 - [ ] The registered guard command exits 2 with its message, in a pinned project and in the source checkout, when the launcher is missing, when `python3` is absent from `PATH`, and when the engine fails; it exits 0 outside a Studio project, in a legacy fixture, and whenever `STUDIO_FORGE_ROLE` is set; the `/forge` host sets `STUDIO_FORGE_ROLE=1` in every role's environment and not in its own or the gate's, and the launcher's `hook` exits 0 with no output when it is set; and each Claude role's `--settings` written by the host carries a PreToolUse guard entry that, with `STUDIO_FORGE_ROLE=1` set, still denies a fixture `pr_base` violation and, while a `/forge` loop record is live, a `git switch` in that loop's worktree (the forge branch lock).
 - [ ] After a guard verdict through the registered command, the worktree's `studio-guard-observed` holds exactly `engine <tag>` (or `engine source-checkout`) and `git-dir <absolute git dir>`; no file appears after an "unavailable" exit, in a legacy fixture, or from a direct `studio hook pre-tool-use` call.
-- [ ] The live test gains a `u3` section, skipped unless `STUDIO_LIVE_PROOF=1`, that installs the plugin from this repository's marketplace into a trusted fixture clone and derives each `u3` check from real Claude Code sessions: one with the launcher made unavailable, one with a healthy policy, one with the plugin disabled, and one real `/forge` writer with the plugin installed at user scope.
+- [ ] With `CLAUDE_PROJECT_DIR` set to checkout A and every registered command run from a subdirectory of linked worktree B, where A and B pin different tags and carry different `finish-check.txt` and `guard.toml`: every event runs B's pinned engine, Stop prints B's message, the guard applies B's policy, and the observation is written only in B's git directory, naming B's tag.
+- [ ] The live test gains a `u3` section, skipped unless `STUDIO_LIVE_PROOF=1`, that installs the plugin from this repository's marketplace into a trusted fixture clone and derives each `u3` check from real Claude Code sessions: one with the launcher made unavailable, one with a healthy policy, one with the plugin disabled, one that starts in the clone and enters a linked worktree pinned to another tag before running a git command, and one real `/forge` writer with the plugin installed at user scope.
 
 **Out of scope:** retiring any old handler; migration.
 
@@ -841,7 +852,7 @@ settings matching and the output contract; `--dry-run`.
 - [ ] Entry: `specs/pinned-engine-live-proofs.json` has a `u3` section that passes the validator, its `candidate_commit` is an ancestor of `HEAD`, `git diff --quiet <candidate_commit> <this unit's base commit> -- studio` succeeds, and this unit's diff does not touch the file.
 - [ ] Each preflight condition (an unparseable `settings.local.json`, an invalid manifest, a manifest key that is absolute, empty, holds a backslash or has an empty, `.` or `..` component, a symlinked deletion root or a symlinked directory between a root and an entry, a pin git would ignore, a `--to` that differs from a tag pin, and an engine self-check failure) gives `status:"refused"` with its `refused_because` value, exit 2 and a byte-identical project tree; an unresolvable `--to` gives launcher exit 72 or 75 with no JSON and an identical tree.
 - [ ] On a legacy fixture, `--dry-run` lists under `deleted` only in-root regular files whose bytes equal their own manifest entry; a file restored to an older shipped version under `kept_modified`; unknown files, including unmanifested `finish_check.py` and `command_guard.py`, under `kept_unknown`; a valid key outside the three roots and a symlinked file under `kept_unsafe`; template-matching handlers under `settings_removed`; and a handler that carries a Studio marker but matches no template under `settings_unrecognized`.
-- [ ] `waiting_for` lists `plugin_guard_observation` unless the observation's `engine` equals the target tag and its `git-dir` equals this worktree's git directory (a missing file, an older tag and another worktree's git directory each leave it listed), and lists `customized_entry_point:<path>` for each modified manifest-listed command or workflow and each unknown file there that names `.studio/source` or `run_phase.py`.
+- [ ] `waiting_for` lists `plugin_guard_observation` unless the observation's `engine` equals the target tag and its `git-dir` equals this worktree's git directory (a missing file, an older tag and another worktree's git directory each leave it listed), and lists `customized_entry_point:<path>` for each modified manifest-listed command or workflow and each unknown file there that names `.studio/source`, `run_phase.py`, or the path or file name of a manifest-owned command or workflow.
 - [ ] `--dry-run` writes nothing in any state, including an already-pinned clone and a clone mid-migration; its output has every field of the output contract with the documented types and values; it exits 0 with `planned`, and 2 with `refused`.
 
 **Out of scope:** every write.
@@ -853,7 +864,7 @@ What gets built: steps A through Q of `studio migrate`; setup's shipped inputs f
 **Acceptance criteria:**
 - [ ] The pin is written first and non-guard handlers are removed next; old guard handlers are removed only when the observation matches the target tag and this worktree's git directory; fault injection after every step leaves at least one guard registered, and a re-run from each interrupted state reaches the same final tree.
 - [ ] Only files classified `deletable` inside the three roots are removed, each hashed again and its ancestors checked with `lstat` immediately before unlinking; a file outside the roots whose bytes match its manifest entry survives; and the real run's `deleted`, `kept_*` and `settings_*` lists equal those of the dry run before it.
-- [ ] A customized command that calls an unchanged legacy workflow leaves every legacy command, workflow and `.studio/source` file in place with `status:"pending"`, and the workflow it calls still exists; after the command is deleted or restored to its shipped bytes, a re-run completes cleanup, and it rewrites the `AGENTS.md` line only when that line equals the last installer release's generated text.
+- [ ] A customized command that calls an unchanged legacy workflow, and separately an unknown user command whose only Studio reference is `node .claude/workflows/implementation-loop.js`, each leave every legacy command, workflow and `.studio/source` file in place with `status:"pending"`, and the workflow called still exists; after the unknown command is deleted and the customized one is deleted or restored to its shipped bytes, a re-run completes cleanup, and it rewrites the `AGENTS.md` line only when that line equals the last installer release's generated text.
 - [ ] A user handler containing `check-updates`, placed in the same group as a Studio handler, survives with its position, and the settings file's unrelated keys are unchanged.
 - [ ] Specs, threads, outputs, TOML overrides, roles, `update.toml` and `CLAUDE.md` are byte-identical after migration, and a forced change to a preserved file during the run yields exit 1 with `post-check-failed`.
 - [ ] A fresh clone of the committed migration resolves its pin with `studio where`; an older clone with untracked remnants and old handlers re-runs idempotently from its surviving manifest; and in a pending fixture whose `.studio/source` and cache entry carry distinguishable role packs, `studio setup` saves roles resolved from the cache entry's pack.
