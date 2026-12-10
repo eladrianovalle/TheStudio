@@ -71,7 +71,7 @@ Rules for what goes in it:
 - **No figures that go stale.** Record identifiers (PR numbers, branches, commits, paths) and settled facts such as a merge. Leave out counts and any state that can still change, such as draft, open, CI or ahead-of-main: resuming reads those live.
 - **Be honest about what is unfinished.** If something is 80% done, name the missing 20% and why it stalled. That last stretch is what usually dies with the session.
 
-Then say, in one short paragraph: what was saved, that it is safe to `/clear` now, and the literal command to resume, `/handoff resume <slug>`, on a line of its own so it can be copied as is.
+Summarize what was saved and say that it is safe to `/clear`. On a separate line, give the command the user invoked followed by `resume <slug>`, with the actual slug substituted.
 
 ## Resuming
 

@@ -17,7 +17,7 @@ You are running the Studio setup wizard. This walks the user through configuring
 
 ### Step 0: Find the Project, Then Check Arguments
 
-Before any `setup` call, with or without `--defaults` or `--status`, find out whether this repository is set up:
+Run these commands from the Git repository root. Find out whether the repository is set up before running `setup`:
 
 ```bash
 studio where
@@ -269,7 +269,7 @@ studio setup --target . --status
 
 Tell the user:
 
-> Setup complete! You can re-run `/studio-setup` anytime to reconfigure, or `/studio-setup --status` to check your current config.
+> Setup complete! Use `/studio:studio-setup` to reconfigure, or `studio setup --target . --status` to check the current configuration.
 
 ## Key Rules
 

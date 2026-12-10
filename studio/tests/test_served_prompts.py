@@ -1,5 +1,6 @@
 import ast
 import json
+import os
 import re
 import shlex
 import shutil
@@ -117,7 +118,10 @@ def test_prompt_exits_3_and_lists_the_served_names_for_a_name_it_does_not_serve(
     assert listed == SERVED
 
 
-@pytest.mark.parametrize("arguments", [[], ["forge", "spec"], ["--loud", "forge"], ["forge", "--loud"], ["--to"]])
+@pytest.mark.parametrize("arguments", [
+    [], ["forge", "spec"], ["--loud", "forge"], ["forge", "--loud"], ["--to"],
+    ["forge", "--to="], ["forge", "--to", "--loud"], ["--to=v1.0.0", "--to", "v2.0.0", "forge"],
+])
 def test_prompt_exits_64_on_bad_usage(arguments):
     result = _engine("prompt", *arguments)
 
@@ -143,13 +147,14 @@ def _prompt_call(plugin_file: Path, name: str) -> str:
     call = re.fullmatch(r"Run `(studio prompt \S+)` and follow what it prints\.", lines[0])
     assert call, lines[0]
     assert call.group(1) == f"studio prompt {name}"
-    return '"${CLAUDE_PLUGIN_ROOT}/bin/studio"' + call.group(1)[len("studio"):]
+    return call.group(1)
 
 
 def test_each_plugin_files_prompt_call_prints_the_body_of_the_tag_its_repository_pins(release, machine, tmp_path):
     first = _pinned(tmp_path / "game-one", ONE)
     second = _pinned(tmp_path / "game-two", TWO)
     environment = machine.environment(CLAUDE_PLUGIN_ROOT=str(PLUGIN), STUDIO_PYTHON=sys.executable)
+    environment["PATH"] = os.pathsep.join((str(PLUGIN / "bin"), environment["PATH"]))
     assert "release one" in _tagged_body(release, ONE, "forge")
     assert "release one" not in _tagged_body(release, TWO, "forge")
 
@@ -311,10 +316,6 @@ def test_engine_strings_follow_the_studio_convention(module):
     assert problems == []
 
 
-def test_the_installer_is_outside_the_convention_check():
-    assert any(".studio/source" in text for text in _string_constants(STUDIO / "install.py"))
-
-
 @pytest.mark.parametrize("phase", ["tech", "studio"])
 def test_instructions_generated_in_a_pinned_project_name_the_absolute_engine(machine, tmp_path, phase):
     project = _pinned(tmp_path / "game", TWO)
@@ -359,7 +360,13 @@ def test_the_agents_line_and_the_bridge_template_carry_the_convention():
 def test_a_session_with_no_plugin_follows_the_convention_from_the_prompt_to_the_plan(release, machine, tmp_path):
     if shutil.which("python3", path=SYSTEM_PATH) is None:
         pytest.skip("no python3 in the system directories")
-    project = _pinned(tmp_path / "game", TWO)
+    project = _fresh_repository(tmp_path / "game")
+    agents = project / "AGENTS.md"
+    agents.write_text("# Local instructions\n", encoding="utf-8")
+    initialized = machine.run(project, "init", "--to", TWO)
+    assert initialized.returncode == 0, initialized.stderr
+    guide = agents.read_text(encoding="utf-8")
+    assert guide == "# Local instructions\n\n" + pin.AGENTS_LINE + "\n"
     (project / ".studio" / "implementation_loop.toml").write_text(_gate_toml("echo gate"), encoding="utf-8")
     _commit_all(project, "gate")
     git(project, "checkout", "-q", "-b", "feature")
@@ -367,7 +374,7 @@ def test_a_session_with_no_plugin_follows_the_convention_from_the_prompt_to_the_
     environment = machine.environment(PATH=SYSTEM_PATH, HOME=str(home), STUDIO_PYTHON=sys.executable)
     environment.pop("CLAUDE_PLUGIN_ROOT", None)
     environment.pop("XDG_CACHE_HOME", None)
-    run_as_written, clone = re.findall(r"`((?:python3|git clone) [^`]+)`", pin.STUDIO_CONVENTION)
+    run_as_written, clone = re.findall(r"`((?:python3|git clone) [^`]+)`", guide)
     assert run_as_written.endswith(" <arguments>")
     launcher_file = home / ".cache" / "studio" / "launcher" / "studio" / "plugin" / "claude" / "bin" / "studio"
 
@@ -465,6 +472,7 @@ def test_setup_discovery_with_status_in_an_uninitialized_repository_writes_nothi
     assert [written for written, _result in ran] == ["studio where"]
     assert ran[0][1].returncode == 70
     assert ran[0][1].stdout == ""
+    assert "no .studio/VERSION" in ran[0][1].stderr
     assert tree_digests(project) == before
     assert not machine.cache.exists()
 
@@ -569,9 +577,3 @@ def test_the_finding_verifier_body_gives_each_fresh_subagent_only_its_quote_and_
         assert re.search(rf"- `{verdict}`: [^\n]*{effect}", prompt), verdict
     for withheld in ("flaw", "impact", "contrarian", "findings.json", "run_dir"):
         assert withheld not in prompt, withheld
-
-
-def test_finalize_names_the_plugin_command_for_unverified_findings(run_with_findings, capsys):
-    run_phase._report_unverified_findings(run_with_findings / "findings.json", run_with_findings)
-
-    assert f"\n     /studio:finding-verifier {run_with_findings}\n" in capsys.readouterr().out

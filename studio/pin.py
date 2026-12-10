@@ -115,6 +115,18 @@ def _refused(reason: str) -> tuple[dict, int]:
     return {"schema": 1, "status": "refused", "refused_because": reason}, REFUSED_EXIT
 
 
+def _write_agents_line(project: Path) -> None:
+    agents = project / "AGENTS.md"
+    content = agents.read_text(encoding="utf-8") if agents.exists() else ""
+    if AGENTS_LINE in content.splitlines():
+        return
+    separator = ""
+    if content:
+        separator = "\n" if content.endswith("\n") else "\n\n"
+    with agents.open("a", encoding="utf-8") as handle:
+        handle.write(separator + AGENTS_LINE + "\n")
+
+
 def init(engine_dir: Path, start: Path, requested_tag: str | None) -> tuple[dict, int]:
     top_level = _git(start, "rev-parse", "--show-toplevel")
     if top_level.returncode != 0:
@@ -132,5 +144,6 @@ def init(engine_dir: Path, start: Path, requested_tag: str | None) -> tuple[dict
     if tag is None or not PIN_PATTERN.fullmatch(tag):
         raise ValueError("init needs --to <tag> naming one release tag when it does not run from a pinned engine")
     (project / ".studio" / "output").mkdir(parents=True, exist_ok=True)
+    _write_agents_line(project)
     (project / PIN_FILE).write_text(tag + "\n", encoding="utf-8")
     return {"schema": 1, "status": "pinned", "pin": tag, "project_root": str(project)}, 0

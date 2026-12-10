@@ -3,7 +3,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-NOT_SERVED = ("studio-update",)
+from pin import PIN_PATTERN
+
 UNKNOWN_NAME_EXIT = 3
 BAD_USAGE_EXIT = 64
 PROMPT_PERMISSION = "Bash(${CLAUDE_PLUGIN_ROOT}/bin/studio prompt:*)"
@@ -18,8 +19,7 @@ ALLOWED_TOOLS_KEY = "allowed-tools:"
 
 
 def served_names(engine_dir: Path) -> list[str]:
-    names = [path.stem for path in (Path(engine_dir) / "commands").glob("*.md")]
-    return sorted(name for name in names if name not in NOT_SERVED)
+    return sorted(path.stem for path in (engine_dir / "commands").glob("*.md") if path.stem != "studio-update")
 
 
 def split_frontmatter(text: str) -> tuple[list[str], str]:
@@ -55,21 +55,20 @@ def plugin_command_file(name: str, engine_text: str, command_form: str) -> str:
 
 
 def _name_from(arguments: list[str]) -> str | None:
-    names = []
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        if argument == "--to" and index + 1 < len(arguments):
-            index += 2
-            continue
+    tokens = []
+    for argument in arguments:
         if argument.startswith("--to="):
-            index += 1
-            continue
-        if argument.startswith("-"):
+            tokens.extend(argument.split("=", 1))
+        else:
+            tokens.append(argument)
+    match tokens:
+        case [name]:
+            pass
+        case [name, "--to", tag] | ["--to", tag, name] if PIN_PATTERN.fullmatch(tag):
+            pass
+        case _:
             return None
-        names.append(argument)
-        index += 1
-    return names[0] if len(names) == 1 else None
+    return name if name and not name.startswith("-") else None
 
 
 def run(engine_dir: Path, arguments: list[str]) -> int:

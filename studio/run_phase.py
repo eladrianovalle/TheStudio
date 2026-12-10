@@ -2958,19 +2958,16 @@ def _do_pin_init(args: argparse.Namespace) -> int:
     return exit_code
 
 
-FINDINGS_MISSING_EXIT = 2
-
-
 def _do_findings(args: argparse.Namespace) -> int:
     import verifier
-    run_dir = Path(args.run_dir)
+    run_dir = args.run_dir
     if not (run_dir / "findings.json").is_file():
         print(f"studio findings: no findings.json in {run_dir}", file=sys.stderr)
-        return FINDINGS_MISSING_EXIT
+        return 2
     if args.findings_step == "select":
         print(json.dumps(verifier.select_rows_for_run(run_dir)))
         return 0
-    verdicts = json.loads(Path(args.verdicts).read_text(encoding="utf-8"))
+    verdicts = json.loads(args.verdicts.read_text(encoding="utf-8"))
     verifier.apply_verdicts_to_run(run_dir, verdicts)
     print(json.dumps({"schema": 1, "updated": len(verdicts)}, separators=(",", ":")))
     return 0
@@ -2989,8 +2986,8 @@ def _do_init(args: argparse.Namespace) -> None:
         print(
             f"WARNING: running from {target}'s own installed snapshot, so there is no "
             "upstream to install from — no source file and no slash command is "
-            "refreshed. Re-run from the upstream Studio repo instead: "
-            f"{_entrypoint()} init --target {target}\n"
+            "refreshed. From the upstream Studio checkout, run "
+            f"studio init --target {shlex.quote(str(target))}\n"
         )
     with _source_at_default_branch(source_dir, not from_snapshot) as (effective_dir, note):
         if note:
