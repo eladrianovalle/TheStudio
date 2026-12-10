@@ -3,7 +3,7 @@ feature: Packs, domain rules a repository opts into, starting with a game pack's
 slug: pack-mechanism
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20261125_030553
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -14,8 +14,8 @@ verification_due:
 # satisfy the gate having edited nothing.
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
-shipped_impact:
-shipped_changed:
+shipped_impact: minor
+shipped_changed: Repositories opt into rule packs for their kind of project, and /forge runs each pack's check as a gate.
 ---
 
 # Packs — Architecture Spec
