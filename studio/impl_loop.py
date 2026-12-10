@@ -407,14 +407,6 @@ class LoopConfig:
 PROJECT_ROOT_ENV = "STUDIO_PROJECT_ROOT"
 
 
-def _is_within(path: Path, parent: Path) -> bool:
-    try:
-        path.relative_to(parent)
-        return True
-    except ValueError:
-        return False
-
-
 def _snapshot_repo(studio_root: Path) -> Path | None:
     if studio_root.name == "source" and studio_root.parent.name == ".studio":
         return studio_root.parent.parent
@@ -429,10 +421,10 @@ def project_root(studio_root: Path) -> Path | None:
     cwd = Path.cwd().resolve()
     snapshot_repo = _snapshot_repo(studio_root)
 
-    if _is_within(cwd, studio_root):
+    if cwd.is_relative_to(studio_root):
         return snapshot_repo if snapshot_repo is not None else studio_root.parent
 
-    if snapshot_repo is None and _is_within(cwd, studio_root.parent):
+    if snapshot_repo is None and cwd.is_relative_to(studio_root.parent):
         return studio_root.parent
 
     for directory in [cwd, *cwd.parents]:
@@ -446,10 +438,11 @@ def project_root(studio_root: Path) -> Path | None:
 
 
 def artifact_root_of(project: Path, studio_root: Path) -> Path:
+    project = project.resolve()
     studio_root = studio_root.resolve()
-    if project.resolve() == studio_root.parent:
+    if project == studio_root.parent:
         return studio_root
-    return project.resolve()
+    return project
 
 
 def project_artifact_root(studio_root: Path) -> Path:

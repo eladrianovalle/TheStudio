@@ -153,7 +153,7 @@ The dashboard also renders a **"Session health"** block, computed from each run'
 | `STUDIO_ROOT` | Optional override pointing to the Studio repo. If unset, `run_phase.py` uses its own directory. |
 | `STUDIO_ARTIFACT_ROOT` | Optional override for where artifacts/logs are written. If unset, Studio writes to repo-local `.studio/` when run outside Studio, otherwise Studio root `output/` + `knowledge/`. |
 | `STUDIO_PROJECT_ROOT` | Optional. Names the project whose `.studio/` overrides Studio reads and whose `.studio/output/` it writes, ahead of any detection from the current directory. `STUDIO_ARTIFACT_ROOT` and `--artifact-root` still win over it. |
-| `STUDIO_FORGE_PERSIST_WRITER` | Optional. `1` keeps the `/forge` writer's Claude or Codex session so its tool calls can be read afterwards. Any other value, or none, launches every role without session persistence. |
+| `STUDIO_FORGE_PERSIST_WRITER` | Optional. `1` keeps the `/forge` writer's Claude or Codex session so its tool calls can be read afterwards. The writer session is ephemeral by default. |
 | `STUDIO_SKIP_CLEANUP` | Optional flag (`1/true/yes/on`) to skip automatic cleanup before `prepare`. |
 | `STUDIO_CLEANUP_DRY_RUN` | Optional flag (`1/true/yes/on`) to preview cleanup deletions without removing files. |
 

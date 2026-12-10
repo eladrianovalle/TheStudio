@@ -98,15 +98,15 @@ def _prepare(engine: Path, cwd: Path, **env: str) -> Path:
 
 
 def _changed_files(root: Path, before: dict[str, str]) -> set[str]:
-    after = {name: digest for name, digest in tree_digests(root).items() if not name.startswith(".git")}
-    return {name for name, digest in after.items() if before.get(name) != digest}
+    after = _snapshot(root)
+    return {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
 
 
 USAGE_TALLY = ".studio/usage.log"
 
 
 def _snapshot(root: Path) -> dict[str, str]:
-    return {name: digest for name, digest in tree_digests(root).items() if not name.startswith(".git")}
+    return {name: digest for name, digest in tree_digests(root).items() if Path(name).parts[0] != ".git"}
 
 
 @pytest.mark.parametrize("where", ["root", "subdirectory", "linked worktree"])

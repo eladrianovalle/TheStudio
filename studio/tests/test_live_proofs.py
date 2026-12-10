@@ -1,4 +1,3 @@
-import copy
 import json
 
 import pytest
@@ -41,12 +40,6 @@ def test_a_complete_sample_passes():
     assert live_proof_problems(_sample()) == []
 
 
-def _broken(edit) -> dict:
-    document = copy.deepcopy(_sample())
-    edit(document)
-    return document
-
-
 @pytest.mark.parametrize("name, edit, expected", [
     ("false check", lambda d: d["u1"]["checks"].update(writer_probe_denied=False),
      "u1.checks.writer_probe_denied is not true"),
@@ -63,9 +56,17 @@ def _broken(edit) -> dict:
     ("bad date", lambda d: d["u2"].update(recorded_on="2026-13-40"),
      "u2.recorded_on is not an ISO date"),
     ("wrong schema", lambda d: d.update(schema=2), "schema is not 1"),
+    ("noninteger schema", lambda d: d.update(schema=1.0), "schema is not 1"),
+    ("false extra check", lambda d: d["u1"]["checks"].update(extra=False), "u1.checks.extra is not true"),
+    ("UNC path", lambda d: d["u1"].update(note=r"\\server\share"), "absolute or home-relative path"),
+    ("home variable", lambda d: d["u1"].update(note="${HOME}/repo"), "absolute or home-relative path"),
     ("unknown command form", lambda d: d["u2"].update(command_form="inline"),
+     "u2.command_form is neither bang-line nor fallback"),
+    ("nonstring command form", lambda d: d["u2"].update(command_form=[]),
      "u2.command_form is neither bang-line nor fallback"),
 ])
 def test_the_validator_rejects_a_broken_record(name, edit, expected):
-    problems = live_proof_problems(_broken(edit))
+    document = _sample()
+    edit(document)
+    problems = live_proof_problems(document)
     assert any(expected in problem for problem in problems), problems

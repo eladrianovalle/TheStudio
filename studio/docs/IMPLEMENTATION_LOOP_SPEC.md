@@ -384,8 +384,8 @@ return. It then verifies the role's identity and changed files, runs the configu
 makes the Git commits. If an editor change fails its tests or the editor requests recovery, the
 host rolls back the verified editor changes and tests the restored writer checkpoint. If the host
 rejects a role's reply, it saves the reply in the attempt record, because headless sessions keep
-no transcript. Set `STUDIO_FORGE_PERSIST_WRITER=1` to keep the writer's session instead, so its tool
-calls can be read afterwards; without it every role launches without session persistence. A rejected editor's verified changes are rolled back the same way. A rejected
+no transcript by default. Set `STUDIO_FORGE_PERSIST_WRITER=1` to keep the writer's session so its tool
+calls can be read afterwards. A rejected editor's verified changes are rolled back the same way. A rejected
 writer's verified files are stashed, which leaves the tree clean for the next run, and the error
 names the stash. Files that don't match the reply stay where they are. The host writes both role
 handoffs and the attempt record under `.studio/output/impl_loop/<unit_id>/`.

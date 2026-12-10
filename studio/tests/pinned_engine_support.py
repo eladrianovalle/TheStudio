@@ -25,11 +25,11 @@ SECTION_CHECKS = {
         "hook_runs_in_entered_worktree", "forge_writer_runs_no_studio_hook",
     ),
 }
-COMMAND_FORMS = {"bang-line", "fallback"}
+COMMAND_FORMS = ("bang-line", "fallback")
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_MACHINE_PATH = re.compile(r"(?:^|[\s\"'=:(,\[])(?:/|~|\$HOME|[A-Za-z]:[\\/])")
+_MACHINE_PATH = re.compile(r"(?:^|[\s\"'=:(,\[])(?:/|\\\\|~|\$(?:HOME|\{HOME\})|[A-Za-z]:[\\/])")
 
 
 def _strings(value):
@@ -83,7 +83,8 @@ def section_problems(name: str, section) -> list[str]:
     for check in SECTION_CHECKS[name]:
         if check not in checks:
             problems.append(f"{name}.checks.{check} is missing")
-        elif checks[check] is not True:
+    for check, result in checks.items():
+        if result is not True:
             problems.append(f"{name}.checks.{check} is not true")
     return problems
 
@@ -92,7 +93,8 @@ def live_proof_problems(document) -> list[str]:
     if not isinstance(document, dict):
         return ["the record is not an object"]
     problems = []
-    if document.get("schema") != 1 or isinstance(document.get("schema"), bool):
+    schema = document.get("schema")
+    if type(schema) is not int or schema != 1:
         problems.append("schema is not 1")
     for name, section in document.items():
         if name == "schema":

@@ -78,7 +78,7 @@ export function commentCheckCommand(unit) {
   return `"${forgePython()}" "${checker}" --repo "${unit.work_dir}" --base HEAD --working-tree`
 }
 
-export function studioEntryPoint() {
+function studioEntryPoint() {
   return `"${forgePython()}" "${fileURLToPath(new URL('./run_phase.py', import.meta.url))}"`
 }
 
@@ -411,7 +411,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     try {
       const runner = join(temp, 'gate_routes.py')
       writeFileSync(runner, gateRoutes)
-      const r = spawnSync(process.env.STUDIO_FORGE_PYTHON || 'python3', [runner, '--gate', '-', '--base', unit.base_sha],
+      const r = spawnSync(forgePython(), [runner, '--gate', '-', '--base', unit.base_sha],
         {cwd, input: JSON.stringify(unit.gate), encoding: 'utf8', stdio: ['pipe', 'pipe', 2], maxBuffer: 32 * 1024 * 1024})
       let report = null
       try { report = JSON.parse(r.stdout) } catch { report = null }
@@ -469,7 +469,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       }
       const checker = join(temp, 'code_comments.py')
       writeFileSync(checker, commentChecker)
-      execFileSync(process.env.STUDIO_FORGE_PYTHON || 'python3', [checker, '--base', checkpoint, '--tree', tree],
+      execFileSync(forgePython(), [checker, '--base', checkpoint, '--tree', tree],
         {cwd, stdio: ['ignore', 'pipe', 'pipe']})
       return tree
     } finally {

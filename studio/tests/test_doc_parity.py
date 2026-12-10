@@ -199,11 +199,11 @@ _ARTIFACT_ROOT_BRANCHES = [
         "**`STUDIO_PROJECT_ROOT` is set**",
     ),
     (
-        "if _is_within(cwd, studio_root):",
+        "if cwd.is_relative_to(studio_root):",
         "**cwd is inside `studio/` itself**",
     ),
     (
-        "if snapshot_repo is None and _is_within(cwd, studio_root.parent):",
+        "if snapshot_repo is None and cwd.is_relative_to(studio_root.parent):",
         "**cwd is elsewhere in the source repo**",
     ),
     (
