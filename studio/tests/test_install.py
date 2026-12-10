@@ -164,6 +164,17 @@ class TestInstallStudio:
         assert (source / "decision_points.py").is_file()
         assert (source / "install.py").is_file()
 
+    def test_every_install_carries_the_agpl_license_text(self, target_dir, studio_dir):
+        install_studio(target_dir, studio_dir)
+        installed = (target_dir / ".studio" / "source" / "LICENSE").read_text()
+        assert installed == (studio_dir.parent / "LICENSE").read_text()
+        assert installed.lstrip().startswith("GNU AFFERO GENERAL PUBLIC LICENSE")
+
+    def test_agpl_license_ships_as_a_regular_file(self, studio_dir):
+        license_file = studio_dir / "LICENSE"
+        assert not license_file.is_symlink()
+        assert license_file.read_text() == (studio_dir.parent / "LICENSE").read_text()
+
     def test_installed_snapshot_imports(self, target_dir, studio_dir):
         import subprocess
         import sys

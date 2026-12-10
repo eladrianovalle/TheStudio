@@ -437,7 +437,13 @@ Python 3.10+ required. stdlib only, plus `tomli` on Python 3.10 (see `pyproject.
 
 ## License
 
-MIT. Reuse freely across your projects.
+Studio is licensed under the GNU Affero General Public License, version 3 (`LICENSE`). You can use it,
+change it and share it. If you share a changed version, or let people use one over a network, you
+publish your changes under the same license. Versions published before this license was added were
+released under the MIT license and stay available under it.
+
+Contributions need the contributor agreement in `CLA.md`, which you accept with one comment on your
+first pull request.
 
 ## Measuring the forge editor
 
