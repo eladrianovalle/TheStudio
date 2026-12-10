@@ -293,14 +293,16 @@ Priority: `--artifact-root` flag > `STUDIO_ARTIFACT_ROOT` env > `STUDIO_PROJECT_
 
 ### The session brief (automatic, at session start)
 
-You don't have to remember to check whether your installed Studio is current, or to go looking for
-work an approved spec planned and nobody built. When you run `studio init` (or `update`), Studio
-installs a small **SessionStart hook** into your project's `.claude/settings.local.json`. At the
-start of each Claude Code session it runs `check-updates`, which has four things it might tell you
-— and says nothing at all when it has none of them.
+You don't have to go looking for work an approved spec planned and nobody built. In a pinned
+repository the Studio plugin registers a **SessionStart hook**; in a legacy install `studio init`
+(or `update`) writes one into your project's `.claude/settings.local.json`. At the start of each
+Claude Code session it runs `check-updates`, which has four things it might tell you — and says
+nothing at all when it has none of them. It never checks for a newer Studio: a pinned repository
+changes release when someone edits `.studio/VERSION`.
 
-**1. An update is available.** A quick, cached check: has the Studio source moved past the commit
-you installed from? If so, you get a single line telling you to run `/studio-update`.
+**1. An old Studio hook is still registered.** In a pinned repository whose
+`.claude/settings.local.json` still holds a hook the legacy installer wrote, one line tells you to
+run `studio migrate`.
 
 **2. Something this repository owes.** It works out everything unfinished — a unit an `approved`
 spec planned that nothing built, a spec whose work is all done while its frontmatter still says
@@ -335,18 +337,15 @@ building an asset. If the last `check-packs` run found problems, it adds how man
 read from the result that run saved; it never runs the asset command itself. A `[packs]` table
 Studio cannot read is reported the same way.
 
-- **Quiet and cheap.** The update half checks the network at most once a day (bounded, best-effort
-  `git fetch`, cached in `.studio/update-check.json`) and is near-instant on repeat sessions; the
-  unfinished-work half is a single `git log` with a five-second ceiling. It works offline, never
-  changes your files, and can never slow down or break a session — if anything goes wrong it just
-  stays silent. Each part is guarded separately, so a spec or a `[packs]` table it can't parse
-  can't take the update nudge down with it.
-- **Nudges once per update.** After it points out a given update, it stays quiet until either a
-  newer update appears or you actually run `/studio-update`. The obligation line is not latched that
-  way: it names the same thing every session until somebody discharges it or closes it on purpose.
-- **Turn it off** two ways: `studio init --no-hook` / `studio update --no-hook` skips (or removes)
-  the hook, and creating an empty `.studio/update-check.off` file disables the check durably, even
-  if a future `update` would otherwise re-add the hook.
+- **Quiet and cheap.** It uses no network; the unfinished-work part is a single `git log` with a
+  five-second ceiling. It never changes your files, and can never slow down or break a session —
+  if anything goes wrong it just stays silent. Each part is guarded separately, so a spec or a
+  `[packs]` table it can't parse can't take the other parts down with it.
+- **Not latched.** The obligation line names the same thing every session until somebody
+  discharges it or closes it on purpose.
+- **Turn it off.** In a pinned repository an empty `.studio/update-check.off` file silences the
+  whole brief. In a legacy install, `studio init --no-hook` / `studio update --no-hook` skips (or
+  removes) the hook.
 - **One caveat worth knowing.** The check only works on the machine that ran `studio init` — the
   one that has the Studio source on disk. A teammate who clones your project but never had Studio
   source gets a safe no-op, never a false nudge. The hook lives in `settings.local.json` (per-user,
@@ -415,7 +414,9 @@ finish-check asks at the one moment they are concrete and countable.
   processes racing the same marker file, one writing it while the other reads it and deletes it. The
   installer cannot spot the global one for you (the old path spells the name with a hyphen,
   `finish-check.py`, and the shipped one with an underscore), so it has to go by hand.
-- **Where it lives.** The script installs at `.studio/source/finish_check.py` and the entry at
+- **Where it lives.** In a pinned repository the plugin registers it and it runs from the pinned
+  release, reading `.studio/finish-check.txt` and `.studio/finish-check.off` in the repository the
+  session is working in. In a legacy install the script installs at `.studio/source/finish_check.py` and the entry at
   `.claude/settings.local.json` (per-user and gitignored, like the session brief's). Unlike every
   other installed file, the script is recorded in no manifest: editing it in place never blocks an
   update, and every `update` overwrites it. Customise the paragraph, not the script.
@@ -423,6 +424,30 @@ finish-check asks at the one moment they are concrete and countable.
   an unwritable temp directory, any unexpected error — lets the stop through and exits 0.
 
 Design and rationale: `specs/shipped-finish-check.md`.
+
+### The plugin's hooks (pinned repositories)
+
+The Studio plugin registers five hooks, and each runs the release pinned by the repository the
+session is working in. That is the directory the hook runs in, so a session that enters a linked
+worktree gets that worktree's pin, messages and policy. Outside a pinned repository, and in a legacy
+install, every one of them does nothing.
+
+- **Session brief** and **finish-check**: described above.
+- **Command guard.** Runs before every `git` and `gh` command and applies the rules in
+  `.studio/guard.toml`. It fails closed: when the plugin's launcher is missing, `python3` is not on
+  `PATH`, or the pinned release cannot run, the command is stopped with a `Studio guard` message
+  instead of going through unchecked. After each verdict it writes `studio-guard-observed` in the
+  worktree's git directory, naming the release and that git directory, as the record that the guard
+  works there.
+- **Board capture.** Runs after an MCP tool call, only when `.studio/board.json` exists.
+- **Person-only commands.** A command whose frontmatter says `disable-model-invocation: true`, such
+  as `/studio:correct`, is refused when a model calls it through its Skill tool. It still runs when
+  you type it.
+
+`/forge` roles run none of these: the host sets `STUDIO_FORGE_ROLE=1` in each role's environment and
+the launcher's `hook` exits at once when it is set. Roles keep the command guard through a hook the
+host writes into each Claude role's own settings, so a role still cannot switch its loop's branch or
+open a pull request against the wrong base.
 
 ## Artifacts
 

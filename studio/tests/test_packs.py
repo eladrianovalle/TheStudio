@@ -13,6 +13,7 @@ import pytest
 
 import install
 import packs
+import pin
 import run_phase
 from install import install_studio
 from packs import Department, binary_asset_problems, load_pack, report_problems, shipped_pack_names
@@ -626,8 +627,13 @@ def owe_a_unit(repo: Path) -> None:
     (specs / "a-feature.md").write_text(OWED_SPEC)
 
 
-def announce_an_update(monkeypatch) -> None:
-    monkeypatch.setattr(install, "compute_update_check", lambda *args, **kwargs: types.SimpleNamespace(should_notify=True))
+def register_an_old_handler(repo: Path) -> None:
+    (repo / ".studio").mkdir(exist_ok=True)
+    (repo / ".studio" / "VERSION").write_text("v1.0.0\n")
+    settings = repo / ".claude" / "settings.local.json"
+    settings.parent.mkdir(exist_ok=True)
+    command = 'python3 "$CLAUDE_PROJECT_DIR/.studio/source/finish_check.py"'
+    settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}))
 
 
 def brief(repo: Path, capsys) -> str | None:
@@ -733,14 +739,14 @@ def test_a_config_that_is_not_toml_is_reported_as_a_config_problem(repo, capsys,
     assert "pack problem" not in context
 
 
-def test_a_malformed_packs_table_keeps_the_update_notice_and_the_unfinished_work(repo, monkeypatch, capsys):
-    announce_an_update(monkeypatch)
+def test_a_malformed_packs_table_keeps_the_migrate_line_and_the_unfinished_work(repo, capsys):
+    register_an_old_handler(repo)
     owe_a_unit(repo)
     config = declare(repo, '[packs.music.art]\nasset_command = "true"\nroutes = ["code-built"]\n')
     blocks = brief(repo, capsys).split("\n\n")
-    assert blocks[0] == install.UPDATE_ADDITIONAL_CONTEXT
-    assert blocks[1] == run_phase._unfinished_context(repo)
-    assert blocks[2].startswith(f"1 pack problem; first: {config}: [packs.music]")
+    assert blocks[0] == run_phase._unfinished_context(repo)
+    assert blocks[1].startswith(f"1 pack problem; first: {config}: [packs.music]")
+    assert blocks[2] == pin.OLD_HANDLER_CONTEXT
     assert len(blocks) == 3
 
 
@@ -758,22 +764,22 @@ def test_check_updates_exits_zero_with_a_malformed_packs_table(repo):
     "saved",
     [b"not json", b'{"problems": "oops"}', b"[]", b"\xff\xfe\x00", b'{"problems": [3, null]}'],
 )
-def test_a_malformed_saved_result_keeps_every_other_sentence(repo, monkeypatch, capsys, saved):
-    announce_an_update(monkeypatch)
+def test_a_malformed_saved_result_keeps_every_other_sentence(repo, capsys, saved):
+    register_an_old_handler(repo)
     owe_a_unit(repo)
     declare_game_art(repo, "true")
     path = saved_result_path(repo)
     path.parent.mkdir(parents=True)
     path.write_bytes(saved)
     blocks = brief(repo, capsys).split("\n\n")
-    assert blocks == [install.UPDATE_ADDITIONAL_CONTEXT, run_phase._unfinished_context(repo), DOC_SENTENCE]
+    assert blocks == [run_phase._unfinished_context(repo), DOC_SENTENCE, pin.OLD_HANDLER_CONTEXT]
     result = check_updates(repo)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].endswith(DOC_SENTENCE)
+    assert DOC_SENTENCE in json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].split("\n\n")
 
 
-def test_a_session_note_that_raises_keeps_the_update_notice_and_the_unfinished_work(repo, monkeypatch, capsys):
-    announce_an_update(monkeypatch)
+def test_a_session_note_that_raises_keeps_the_migrate_line_and_the_unfinished_work(repo, monkeypatch, capsys):
+    register_an_old_handler(repo)
     owe_a_unit(repo)
     declare_game_art(repo, "true")
 
@@ -782,7 +788,7 @@ def test_a_session_note_that_raises_keeps_the_update_notice_and_the_unfinished_w
 
     monkeypatch.setattr(packs, "session_note", explode)
     blocks = brief(repo, capsys).split("\n\n")
-    assert blocks == [install.UPDATE_ADDITIONAL_CONTEXT, run_phase._unfinished_context(repo)]
+    assert blocks == [run_phase._unfinished_context(repo), pin.OLD_HANDLER_CONTEXT]
 
 
 def test_the_session_note_runs_no_command_but_git_rev_parse(repo, monkeypatch):

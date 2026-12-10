@@ -60,7 +60,7 @@ test('the command says what happens with no board, that a build writes nothing t
 })
 
 test('every board step the command names parses as the board tool expects', async t => {
-  const template = body.match(/`(node \.studio\/source\/board\/cli\.mjs <step> --session \$\{CLAUDE_SESSION_ID\} \[arguments\])`/)
+  const template = body.match(/`node "\$\(studio where --engine-dir\)\/board\/cli\.mjs" (<step> --session \$\{CLAUDE_SESSION_ID\} \[arguments\])`/)
   assert.ok(template, 'the command defines how a board step expands')
   const steps = [...body.matchAll(/`board ([a-z-]+)((?: [^`<]*| <keys>)?)`/g)]
   assert.ok(steps.length >= 12)
@@ -68,7 +68,7 @@ test('every board step the command names parses as the board tool expects', asyn
   for (const [written, step, rest] of steps) {
     const argumentsText = rest.replace('<keys>', 'k1,k2').replace(/\bN\b/, '1').trim()
     const argv = template[1].replace('<step>', step).replace('${CLAUDE_SESSION_ID}', 's')
-      .replace('[arguments]', argumentsText).split(/\s+/).filter(Boolean).slice(2)
+      .replace('[arguments]', argumentsText).split(/\s+/).filter(Boolean)
     const { stderr } = await invoke(cwd, argv)
     assert.doesNotMatch(stderr, /expected .*--session|unexpected arguments|expected --writes|select one|unknown board command|--apply requires/, written)
   }

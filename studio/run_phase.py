@@ -2157,9 +2157,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     check_updates_parser = subparsers.add_parser(
         "check-updates",
-        help="Print the session brief: an available Studio update, and one unit an "
-             "approved spec planned that nothing ever built. Silent when neither. "
-             "Invoked by the SessionStart hook.",
+        help="Print the session brief: unfinished work, spec problems, the pack note, "
+             "and a pointer to the migration while an old Studio hook is still "
+             "registered. Silent when there is none. Invoked by the SessionStart hook.",
     )
     check_updates_parser.add_argument(
         "--target",
@@ -3269,16 +3269,14 @@ def _spec_check_context(target: Path) -> str:
     )
 
 
+def _old_handler_context(target: Path) -> str:
+    import pin
+    return pin.OLD_HANDLER_CONTEXT if pin.registers_old_handler(target) else ""
+
+
 def _do_check_updates(args: argparse.Namespace) -> None:
     target = Path(args.target).resolve()
     blocks: List[str] = []
-
-    try:
-        import install
-        if install.compute_update_check(target).should_notify:
-            blocks.append(install.UPDATE_ADDITIONAL_CONTEXT)
-    except Exception:
-        pass
 
     try:
         unfinished = _unfinished_context(target)
@@ -3299,6 +3297,13 @@ def _do_check_updates(args: argparse.Namespace) -> None:
         pack_note = packs.session_note(target)
         if pack_note:
             blocks.append(pack_note)
+    except Exception:
+        pass
+
+    try:
+        old_handler = _old_handler_context(target)
+        if old_handler:
+            blocks.append(old_handler)
     except Exception:
         pass
 

@@ -1,0 +1,826 @@
+import ast
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import finish_check
+import pin
+import run_phase
+from pinned_engine_support import REPO, copy_engine, git, init_repository
+from test_check_specs import _spec
+from test_launcher import Machine, _commit_all, _pinned
+from test_packs import OWED_SPEC, declare_game_art
+from test_portable_forge import CLAUDE_FORGE_FIXTURE, CODEX_FORGE_FIXTURE, cli, command
+
+STUDIO = REPO / "studio"
+PLUGIN = STUDIO / "plugin" / "claude"
+SPEC = REPO / "specs" / "pinned-engine.md"
+HOOKS = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+ONE = "v1.0.0"
+TWO = "v2.0.0"
+ABSENT = "v9.9.9"
+LEGACY_PIN = json.dumps({"version": "abc123", "commit": "abc123"})
+NODE = shutil.which("node")
+OBSERVATION = "studio-guard-observed"
+GUARDED_FLAG = "disable-model-invocation: true\n"
+LAUNCHER_MISSING = "Studio guard (unavailable): the plugin launcher is missing; reinstall the studio plugin.\n"
+PYTHON_MISSING = "Studio guard (unavailable): python3 not found.\n"
+GUARD_FAILED = "Studio guard (failed): see the error above.\n"
+SKILL_REFUSAL = "Studio: /studio:correct runs only when a person types it.\n"
+OLD_HANDLER = 'python3 "$CLAUDE_PROJECT_DIR/.studio/source/finish_check.py"'
+BOARD_TOOL = "mcp__miro__canvas_search"
+BOARD = "https://example.invalid/board/lantern"
+SHELL_TOOLS = ("sh", "dirname", "grep", "git", "mv", "rm")
+
+
+def _handlers(event: str, matcher: str | None) -> list[dict]:
+    groups = [group for group in HOOKS[event] if group.get("matcher") == matcher]
+    assert len(groups) == 1, f"{event} has {len(groups)} groups with matcher {matcher}"
+    return groups[0]["hooks"]
+
+
+REGISTERED = {
+    "session-start": _handlers("SessionStart", None)[0]["command"],
+    "stop": _handlers("Stop", None)[0]["command"],
+    "post-tool-use": _handlers("PostToolUse", "mcp__.*")[0]["command"],
+    "pre-skill": _handlers("PreToolUse", "Skill")[0]["command"],
+    "pre-tool-use": _handlers("PreToolUse", "Bash")[0]["command"],
+}
+EVENTS = tuple(REGISTERED)
+
+
+class HookMachine(Machine):
+    def environment(self, **extra: str) -> dict:
+        return super().environment(**{"STUDIO_PYTHON": sys.executable, **extra})
+
+    def registered(self, event: str, cwd: Path, stdin: str = "", plugin: Path = PLUGIN,
+                   **extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["/bin/sh", "-c", REGISTERED[event]], cwd=cwd, input=stdin,
+                              env=self.environment(CLAUDE_PLUGIN_ROOT=str(plugin), **extra),
+                              capture_output=True, text=True, timeout=300)
+
+
+@pytest.fixture(scope="module")
+def release(tmp_path_factory):
+    root = tmp_path_factory.mktemp("hooks-release").resolve()
+    source = root / "studio-source"
+    source.mkdir()
+    copy_engine(source)
+    init_repository(source)
+    _commit_all(source, "release one")
+    git(source, "tag", "-a", ONE, "-m", "release one")
+    correct = source / "studio" / "commands" / "correct.md"
+    guarded = correct.read_text(encoding="utf-8")
+    assert GUARDED_FLAG in guarded
+    correct.write_text(guarded.replace(GUARDED_FLAG, ""), encoding="utf-8")
+    _commit_all(source, "release two")
+    git(source, "tag", TWO)
+    remote = root / "remote.git"
+    git(root, "clone", "-q", "--bare", str(source), str(remote))
+    return SimpleNamespace(source=source, remote=remote, root=root)
+
+
+@pytest.fixture(scope="module")
+def machine(release):
+    return HookMachine(release.root / "cache", release.remote)
+
+
+@pytest.fixture
+def source_checkout(release, tmp_path):
+    checkout = tmp_path / "studio-checkout"
+    git(tmp_path, "clone", "-q", str(release.source), str(checkout))
+    init_repository_identity(checkout)
+    return checkout.resolve()
+
+
+def init_repository_identity(repository: Path) -> None:
+    git(repository, "config", "user.name", "Fixture")
+    git(repository, "config", "user.email", "fixture@example.test")
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _stop_payload() -> str:
+    return json.dumps({"session_id": uuid.uuid4().hex, "last_assistant_message": "x" * 700})
+
+
+def _bash_payload(command_text: str, cwd: Path, permission_mode: str | None = "default") -> str:
+    payload = {"tool_name": "Bash", "tool_input": {"command": command_text}, "cwd": str(cwd)}
+    if permission_mode is not None:
+        payload["permission_mode"] = permission_mode
+    return json.dumps(payload)
+
+
+def _skill_payload(skill: str) -> str:
+    return json.dumps({"tool_name": "Skill", "tool_input": {"skill": skill}})
+
+
+def _board_payload() -> str:
+    return json.dumps({
+        "session_id": "session", "tool_name": BOARD_TOOL, "tool_use_id": "call-one",
+        "tool_input": {"miro_url": BOARD, "result_mode": "overview"},
+        "tool_response": {"content": [{"type": "text", "text": "overview"}]},
+    })
+
+
+def _board_config(project_root: Path) -> None:
+    _write(project_root / ".studio" / "board.json", json.dumps(
+        {"adapter": "miro", "board": BOARD, "marker_tag": "build-ready", "comment_prefix": "Build:"}))
+
+
+def _captures(project_root: Path) -> list[Path]:
+    return sorted((project_root / ".studio" / "board-reads").rglob("*.json"))
+
+
+def _context(result: subprocess.CompletedProcess, event_name: str) -> str:
+    assert result.returncode == 0, result.stderr
+    output = json.loads(result.stdout)["hookSpecificOutput"]
+    assert output["hookEventName"] == event_name
+    return output["additionalContext"]
+
+
+def _decision(result: subprocess.CompletedProcess) -> dict | None:
+    assert result.returncode == 0, result.stderr
+    if not result.stdout.strip():
+        return None
+    return json.loads(result.stdout)["hookSpecificOutput"]
+
+
+def _silent(result: subprocess.CompletedProcess) -> bool:
+    return (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def _register_old_handler(project_root: Path) -> None:
+    _write(project_root / ".claude" / "settings.local.json", json.dumps(
+        {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": OLD_HANDLER}]}]}}))
+
+
+def _git_directory(tree: Path) -> Path:
+    return Path(git(tree, "rev-parse", "--absolute-git-dir"))
+
+
+def _observation(tree: Path) -> Path:
+    return _git_directory(tree) / OBSERVATION
+
+
+def _linked_worktree(main: Path, path: Path, branch: str) -> Path:
+    git(main, "worktree", "add", "-q", "-b", branch, str(path))
+    return path.resolve()
+
+
+def _plugin_without_launcher(folder: Path) -> Path:
+    shutil.copytree(PLUGIN / "hooks", folder / "hooks")
+    return folder
+
+
+def _path_without_python(folder: Path) -> str:
+    folder.mkdir()
+    for name in SHELL_TOOLS:
+        (folder / name).symlink_to(shutil.which(name))
+    return str(folder)
+
+
+def _spec_section(start: str, end: str) -> str:
+    text = SPEC.read_text(encoding="utf-8")
+    begins = text.index(start) + len(start)
+    return text[begins:text.index(end, begins)]
+
+
+def test_the_dispatcher_imports_no_studio_module():
+    tree = ast.parse((STUDIO / "hook.py").read_text(encoding="utf-8"))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.add((node.module or ".").split(".")[0])
+    assert imported <= set(sys.stdlib_module_names)
+    assert imported
+
+
+def test_the_registration_matches_the_spec():
+    silent = 'command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/studio" hook '
+    for event in ("session-start", "stop", "post-tool-use", "pre-skill"):
+        assert REGISTERED[event] == silent + event
+    guard_line = _spec_section("to the wrapper:\n\n```sh\n", "\n```")
+    guard_handlers = _handlers("PreToolUse", "Bash")
+    assert [handler["if"] for handler in guard_handlers] == ["Bash(git *)", "Bash(gh *)"]
+    for handler in guard_handlers:
+        assert handler["command"] == guard_line
+        assert handler["timeout"] == 10
+        assert handler["onFailure"] == "block"
+    assert set(HOOKS) == {"SessionStart", "Stop", "PreToolUse", "PostToolUse"}
+    assert [group.get("matcher") for group in HOOKS["PreToolUse"]] == ["Bash", "Skill"]
+
+
+def test_stop_uses_each_repositorys_own_message_and_off_switch(machine, tmp_path):
+    first = _pinned(tmp_path / "first", ONE)
+    second = _pinned(tmp_path / "second", ONE)
+    third = _pinned(tmp_path / "third", ONE)
+    _write(first / ".studio" / "finish-check.txt", "message from the first repository")
+    _write(second / ".studio" / "finish-check.txt", "message from the second repository")
+    _write(second / ".studio" / "finish-check.off", "")
+
+    with_message = machine.run(first / "src", "hook", "stop", stdin=_stop_payload())
+    switched_off = machine.run(second, "hook", "stop", stdin=_stop_payload())
+    with_default = machine.run(third, "hook", "stop", stdin=_stop_payload())
+
+    assert _context(with_message, "Stop") == "message from the first repository"
+    assert _silent(switched_off)
+    assert _context(with_default, "Stop") == finish_check.DEFAULT_REASON
+    assert sorted(path.name for path in machine.engines().iterdir() if not path.name.startswith(".tmp-")) == [ONE]
+
+
+def test_stop_in_a_source_checkout_keeps_its_message_at_the_checkout_root(machine, source_checkout):
+    _write(source_checkout / "finish-check.txt", "message at the checkout root")
+    _write(source_checkout / ".studio" / "finish-check.txt", "message a pinned project would use")
+
+    result = machine.run(source_checkout / "studio", "hook", "stop", stdin=_stop_payload())
+
+    assert _context(result, "Stop") == "message at the checkout root"
+
+
+def _project_with_a_session_brief(root: Path) -> Path:
+    project_root = _pinned(root, ONE)
+    _write(project_root / ".studio" / "specs" / "a-feature.md", OWED_SPEC)
+    _write(project_root / ".studio" / "specs" / "bad.md", _spec(status="Shipped", unit_id="bad_unit"))
+    declare_game_art(project_root, "true")
+    return project_root
+
+
+def test_session_start_keeps_its_context_and_names_migrate_only_beside_an_old_handler(machine, tmp_path):
+    project_root = _project_with_a_session_brief(tmp_path / "game")
+
+    without_handler = _context(machine.run(project_root / "src", "hook", "session-start"), "SessionStart")
+    _register_old_handler(project_root)
+    with_handler = _context(machine.run(project_root / "src", "hook", "session-start"), "SessionStart")
+
+    unfinished, spec_check, pack = without_handler.split("\n\n")
+    assert unfinished.startswith("Unfinished work:")
+    assert "`still_owed`" in unfinished
+    assert spec_check.startswith("The spec check found 1 problem in 1 spec, the first in .studio/specs/bad.md")
+    assert pack.startswith("This repository uses Studio's game pack. Read ")
+    assert "update is available" not in with_handler
+    assert "/studio-update" not in with_handler
+    assert with_handler.split("\n\n") == [unfinished, spec_check, pack, pin.OLD_HANDLER_CONTEXT]
+    assert "`studio migrate`" in pin.OLD_HANDLER_CONTEXT
+
+
+def test_session_start_is_silent_behind_the_projects_off_switch(machine, tmp_path):
+    project_root = _project_with_a_session_brief(tmp_path / "game")
+    _write(project_root / ".studio" / "update-check.off", "")
+
+    assert _silent(machine.run(project_root, "hook", "session-start"))
+
+
+def test_the_migrate_line_is_for_pinned_projects_only(tmp_path, capsys):
+    legacy = _pinned(tmp_path / "legacy", LEGACY_PIN)
+    _register_old_handler(legacy)
+
+    run_phase._do_check_updates(SimpleNamespace(target=str(legacy)))
+
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
+def test_board_capture_runs_only_when_the_project_has_a_board(machine, tmp_path):
+    with_board = _pinned(tmp_path / "with-board", ONE)
+    without_board = _pinned(tmp_path / "without-board", ONE)
+    _board_config(with_board)
+    spy_folder = tmp_path / "spy"
+    spy_folder.mkdir()
+    started = tmp_path / "node-started"
+    _write(spy_folder / "node", f"#!/bin/sh\necho started >> {shlex.quote(str(started))}\n").chmod(0o755)
+    spied_path = str(spy_folder) + os.pathsep + os.environ["PATH"]
+
+    captured = machine.run(with_board / "src", "hook", "post-tool-use", stdin=_board_payload())
+    skipped = machine.run(without_board, "hook", "post-tool-use", stdin=_board_payload(), PATH=spied_path)
+    spied = machine.run(with_board, "hook", "post-tool-use", stdin=_board_payload(), PATH=spied_path)
+
+    assert _silent(captured)
+    saved, = _captures(with_board)
+    assert json.loads(saved.read_text(encoding="utf-8"))["tool_use_id"] == "call-one"
+    assert _silent(skipped)
+    assert _captures(without_board) == []
+    assert _silent(spied)
+    assert started.read_text(encoding="utf-8") == "started\n"
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize("place", ["no project", "legacy fixture"])
+def test_every_event_is_silent_outside_a_pinned_project(machine, tmp_path, event, place):
+    cwd = tmp_path
+    if place == "legacy fixture":
+        cwd = _pinned(tmp_path / "legacy", LEGACY_PIN)
+        _write(cwd / ".studio" / "finish-check.txt", "a legacy message")
+        _board_config(cwd)
+    stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload(),
+             "pre-skill": _skill_payload("studio:correct"),
+             "pre-tool-use": _bash_payload("gh pr create --base other", cwd)}.get(event, "")
+
+    through_the_launcher = machine.run(cwd, "hook", event, stdin=stdin)
+    through_the_registration = machine.registered(event, cwd, stdin)
+
+    assert _silent(through_the_launcher)
+    assert _silent(through_the_registration)
+    assert not (cwd / ".studio" / "board-reads").exists()
+    if place == "legacy fixture":
+        assert not _observation(cwd).exists()
+
+
+def test_an_event_this_engine_does_not_know_exits_0(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+
+    assert _silent(machine.run(project_root, "hook", "an-event-from-a-newer-plugin", stdin="{}"))
+
+
+def _policy_project(root: Path, tag: str, base: str = "main") -> Path:
+    project_root = _pinned(root, tag)
+    _write(project_root / ".studio" / "guard.toml", f'ask_before_merge = true\npr_base = "{base}"\n')
+    _commit_all(project_root, "policy")
+    return project_root
+
+
+def test_a_pr_base_policy_denies_from_a_linked_worktree_and_from_a_subdirectory(machine, tmp_path):
+    project_root = _policy_project(tmp_path / "game", ONE)
+    worktree = _linked_worktree(project_root, tmp_path / "game-feature", "feature")
+    engine = machine.entry(ONE) / "studio"
+
+    for cwd in (worktree, worktree / "src" / "deep", project_root / "src" / "deep"):
+        result = machine.run(cwd, "hook", "pre-tool-use", stdin=_bash_payload("gh pr create --base other", cwd))
+        decision = _decision(result)
+        assert decision["permissionDecision"] == "deny", cwd
+        assert decision["permissionDecisionReason"].startswith("Studio guard (pr-base): ")
+        allowed = machine.run(cwd, "hook", "pre-tool-use", stdin=_bash_payload("gh pr create --base main", cwd))
+        assert _silent(allowed)
+    assert engine.is_dir()
+    assert not engine.is_relative_to(project_root)
+    assert not (project_root / ".studio" / "source").exists()
+
+
+def _guard_payloads(cwd: Path) -> dict[str, str]:
+    return {
+        "pr base denied": _bash_payload("gh pr create --base other", cwd),
+        "pr base allowed": _bash_payload("gh pr create --base main", cwd),
+        "pr edit denied": _bash_payload("gh pr edit 3 -B other", cwd),
+        "merge asks": _bash_payload("gh pr merge 12 --squash", cwd),
+        "merge denied where nobody can answer": _bash_payload("gh pr merge 12", cwd, permission_mode=None),
+        "merge under bypass": _bash_payload("gh pr merge 12", cwd, permission_mode="bypassPermissions"),
+        "git status": _bash_payload("git status --short", cwd),
+        "git switch": _bash_payload("git switch -c another", cwd),
+        "chained": _bash_payload("cd src && gh pr create --base other", cwd),
+        "unguarded": _bash_payload("ls -la", cwd),
+        "not json": "not json",
+        "empty": "",
+        "list": "[]",
+        "null": "null",
+        "no tool input": json.dumps({"cwd": str(cwd)}),
+        "command not a string": json.dumps({"tool_input": {"command": ["git", "status"]}, "cwd": str(cwd)}),
+        "cwd not a string": json.dumps({"tool_input": {"command": "git status"}, "cwd": 7}),
+        "permission mode not a string": json.dumps(
+            {"tool_input": {"command": "git status"}, "cwd": str(cwd), "permission_mode": 5}),
+    }
+
+
+def test_the_launcher_answers_every_guard_payload_as_the_guard_itself_does(machine, tmp_path):
+    project_root = _policy_project(tmp_path / "game", ONE)
+    cwd = project_root / "src" / "deep"
+    machine.run(project_root, "where")
+    guard = machine.entry(ONE) / "studio" / "command_guard.py"
+    answers = {}
+
+    for name, payload in _guard_payloads(cwd).items():
+        through_the_launcher = machine.run(cwd, "hook", "pre-tool-use", stdin=payload)
+        direct = subprocess.run([sys.executable, str(guard)], cwd=cwd, input=payload, capture_output=True, text=True,
+                                env=machine.environment(STUDIO_PROJECT_ROOT=str(project_root)))
+        assert (through_the_launcher.stdout, through_the_launcher.returncode) == (direct.stdout, direct.returncode), name
+        answers[name] = (direct.returncode, direct.stdout)
+
+    assert json.loads(answers["pr base denied"][1])["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert json.loads(answers["merge asks"][1])["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert answers["git status"] == (0, "")
+    assert answers["not json"] == (1, "")
+
+
+def _studio_project(kind: str, machine, tmp_path, source_checkout) -> Path:
+    if kind == "source checkout":
+        return source_checkout
+    return _pinned(tmp_path / "game", ONE)
+
+
+PLACES = ["pinned project", "source checkout"]
+
+
+@pytest.mark.parametrize("kind", PLACES)
+def test_the_registered_guard_blocks_when_the_launcher_is_missing(machine, tmp_path, source_checkout, kind):
+    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    plugin = _plugin_without_launcher(tmp_path / "plugin")
+    cwd = project_root / "studio" if kind == "source checkout" else project_root / "src" / "deep"
+
+    result = machine.registered("pre-tool-use", cwd, _bash_payload("git status", cwd), plugin=plugin)
+
+    assert (result.returncode, result.stdout, result.stderr) == (2, "", LAUNCHER_MISSING)
+    assert not _observation(project_root).exists()
+
+
+@pytest.mark.parametrize("kind", PLACES)
+def test_the_registered_guard_blocks_when_python3_is_absent_from_path(machine, tmp_path, source_checkout, kind):
+    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    path = _path_without_python(tmp_path / "tools")
+
+    result = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), PATH=path)
+    silent_event = machine.registered("stop", project_root, _stop_payload(), PATH=path)
+
+    assert (result.returncode, result.stdout, result.stderr) == (2, "", PYTHON_MISSING)
+    assert not _observation(project_root).exists()
+    assert _silent(silent_event)
+
+
+@pytest.mark.parametrize("kind", PLACES)
+def test_the_registered_guard_blocks_when_the_engine_fails(machine, tmp_path, source_checkout, kind):
+    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+
+    result = machine.registered("pre-tool-use", project_root, "not json")
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "JSONDecodeError" in result.stderr
+    assert result.stderr.endswith(GUARD_FAILED)
+    assert not _observation(project_root).exists()
+
+
+def test_the_registered_guard_blocks_when_the_pinned_engine_cannot_be_fetched(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ABSENT)
+
+    result = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root))
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run studio where\.\n", result.stderr)
+    assert not _observation(project_root).exists()
+
+
+def test_the_registered_guard_passes_outside_a_studio_project_even_without_its_launcher(machine, tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    init_repository(plain)
+    plugin = _plugin_without_launcher(tmp_path / "plugin")
+    path = _path_without_python(tmp_path / "tools")
+
+    result = machine.registered("pre-tool-use", plain, _bash_payload("gh pr create --base other", plain),
+                                plugin=plugin, PATH=path)
+
+    assert _silent(result)
+    assert not _observation(plain).exists()
+
+
+def test_the_registered_guard_passes_in_a_legacy_fixture_even_without_its_launcher(machine, tmp_path):
+    legacy = _pinned(tmp_path / "legacy", LEGACY_PIN)
+    plugin = _plugin_without_launcher(tmp_path / "plugin")
+
+    result = machine.registered("pre-tool-use", legacy, _bash_payload("git status", legacy), plugin=plugin)
+
+    assert _silent(result)
+    assert not _observation(legacy).exists()
+
+
+@pytest.mark.parametrize("kind", PLACES)
+@pytest.mark.parametrize("broken", ["launcher missing", "python3 absent", "engine fails", "healthy"])
+def test_the_registered_guard_passes_whenever_the_role_flag_is_set(machine, tmp_path, source_checkout, kind, broken):
+    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    _write(project_root / ".studio" / "guard.toml", 'pr_base = "main"\n')
+    _write(project_root / "studio" / ".studio" / "guard.toml", 'pr_base = "main"\n')
+    options = {"STUDIO_FORGE_ROLE": "1"}
+    stdin = _bash_payload("gh pr create --base other", project_root)
+    if broken == "launcher missing":
+        options["plugin"] = _plugin_without_launcher(tmp_path / "plugin")
+    if broken == "python3 absent":
+        options["PATH"] = _path_without_python(tmp_path / "tools")
+    if broken == "engine fails":
+        stdin = "not json"
+
+    result = machine.registered("pre-tool-use", project_root, stdin, **options)
+    through_the_launcher = machine.run(project_root, "hook", "pre-tool-use", stdin=stdin, STUDIO_FORGE_ROLE="1")
+    observed_as_a_role = _observation(project_root).exists()
+    without_the_flag = machine.registered("pre-tool-use", project_root,
+                                          _bash_payload("gh pr create --base other", project_root))
+
+    assert _silent(result)
+    assert _silent(through_the_launcher)
+    assert not observed_as_a_role
+    assert _decision(without_the_flag)["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("event", ["session-start", "stop", "post-tool-use", "pre-skill"])
+def test_the_launcher_runs_no_hook_while_the_role_flag_is_set(machine, tmp_path, event):
+    project_root = _project_with_a_session_brief(tmp_path / "game")
+    _board_config(project_root)
+    stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload(),
+             "pre-skill": _skill_payload("studio:correct")}.get(event, "")
+
+    result = machine.run(project_root, "hook", event, stdin=stdin, STUDIO_FORGE_ROLE="1")
+
+    assert _silent(result)
+    assert _captures(project_root) == []
+
+
+@pytest.mark.parametrize("command_text, decided", [("git status --short", None), ("gh pr create --base other", "deny")])
+def test_a_verdict_through_the_registration_leaves_the_observation(machine, tmp_path, command_text, decided):
+    project_root = _policy_project(tmp_path / "game", ONE)
+    worktree = _linked_worktree(project_root, tmp_path / "game-feature", "feature")
+    cwd = worktree / "src" / "deep"
+
+    result = machine.registered("pre-tool-use", cwd, _bash_payload(command_text, cwd))
+
+    decision = _decision(result)
+    assert (decision or {}).get("permissionDecision") == decided
+    git_directory = _git_directory(worktree)
+    assert git_directory == _git_directory(project_root) / "worktrees" / worktree.name
+    assert (git_directory / OBSERVATION).read_text(encoding="utf-8") == f"engine {ONE}\ngit-dir {git_directory}\n"
+    assert sorted(path.name for path in git_directory.iterdir() if path.name.startswith(OBSERVATION)) == [OBSERVATION]
+    assert not _observation(project_root).exists()
+    assert git(worktree, "status", "--porcelain") == ""
+
+
+def test_a_verdict_in_the_source_checkout_names_the_source_checkout(machine, source_checkout):
+    cwd = source_checkout / "studio"
+
+    result = machine.registered("pre-tool-use", cwd, _bash_payload("git status --short", cwd))
+
+    assert _silent(result)
+    git_directory = source_checkout / ".git"
+    assert _observation(source_checkout).read_text(encoding="utf-8") == (
+        f"engine source-checkout\ngit-dir {git_directory}\n")
+
+
+def test_a_direct_hook_call_leaves_no_observation(machine, tmp_path):
+    project_root = _policy_project(tmp_path / "game", ONE)
+
+    result = machine.run(project_root, "hook", "pre-tool-use",
+                         stdin=_bash_payload("gh pr create --base other", project_root))
+
+    assert _decision(result)["permissionDecision"] == "deny"
+    assert not _observation(project_root).exists()
+
+
+def _tracing_python(folder: Path) -> SimpleNamespace:
+    folder.mkdir()
+    trace = folder / "engine-calls.txt"
+    wrapper = _write(folder / "traced-python", (
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" >> {shlex.quote(str(trace))}\n"
+        f"exec {shlex.quote(sys.executable)} \"$@\"\n"))
+    wrapper.chmod(0o755)
+    return SimpleNamespace(python=str(wrapper), trace=trace)
+
+
+@pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
+def test_every_registered_command_acts_on_the_worktree_it_runs_in_not_the_session_checkout(machine, tmp_path):
+    session_checkout = _pinned(tmp_path / "game", ONE)
+    _write(session_checkout / ".studio" / "finish-check.txt", "message of the session checkout")
+    _write(session_checkout / ".studio" / "guard.toml", 'pr_base = "main"\n')
+    _commit_all(session_checkout, "session checkout policy")
+    worktree = _linked_worktree(session_checkout, tmp_path / "game-entered", "entered")
+    _write(worktree / ".studio" / "VERSION", TWO)
+    _write(worktree / ".studio" / "finish-check.txt", "message of the entered worktree")
+    _write(worktree / ".studio" / "guard.toml", 'pr_base = "develop"\n')
+    _commit_all(worktree, "entered worktree pin and policy")
+    _write(worktree / ".studio" / "specs" / "a-feature.md", OWED_SPEC)
+    _register_old_handler(worktree)
+    _board_config(worktree)
+    cwd = worktree / "src" / "deep"
+    traced = _tracing_python(tmp_path / "traced")
+    session = {"CLAUDE_PROJECT_DIR": str(session_checkout), "STUDIO_PYTHON": traced.python}
+
+    session_start = machine.registered("session-start", cwd, "", **session)
+    stop = machine.registered("stop", cwd, _stop_payload(), **session)
+    aimed_at_main = machine.registered("pre-tool-use", cwd, _bash_payload("gh pr create --base main", cwd), **session)
+    aimed_at_develop = machine.registered("pre-tool-use", cwd, _bash_payload("gh pr create --base develop", cwd),
+                                          **session)
+    skill = machine.registered("pre-skill", cwd, _skill_payload("studio:correct"), **session)
+    capture = machine.registered("post-tool-use", cwd, _board_payload(), **session)
+
+    dispatcher = str(machine.entry(TWO) / "studio" / "hook.py")
+    dispatched = [line.split() for line in traced.trace.read_text(encoding="utf-8").splitlines() if "hook.py" in line]
+    assert dispatched == [[dispatcher, event] for event in
+                          ("session-start", "stop", "pre-tool-use", "pre-tool-use", "pre-skill", "post-tool-use")]
+    brief = _context(session_start, "SessionStart").split("\n\n")
+    assert brief[0].startswith("Unfinished work:")
+    assert brief[-1] == pin.OLD_HANDLER_CONTEXT
+    assert _context(stop, "Stop") == "message of the entered worktree"
+    denied = _decision(aimed_at_main)
+    assert denied["permissionDecision"] == "deny"
+    assert "target develop; this one targets main" in denied["permissionDecisionReason"]
+    assert _silent(aimed_at_develop)
+    assert _silent(skill)
+    assert _silent(capture)
+    assert len(_captures(worktree)) == 1
+    assert _captures(session_checkout) == []
+    git_directory = _git_directory(worktree)
+    assert (git_directory / OBSERVATION).read_text(encoding="utf-8") == f"engine {TWO}\ngit-dir {git_directory}\n"
+    assert not _observation(session_checkout).exists()
+
+
+def test_pre_skill_refuses_a_guarded_command_and_passes_every_other_skill(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    refused = machine.run(project_root / "src", "hook", "pre-skill", stdin=_skill_payload("studio:correct"))
+    through_the_registration = machine.registered("pre-skill", project_root, _skill_payload("studio:correct"))
+
+    assert (refused.returncode, refused.stdout, refused.stderr) == (2, "", SKILL_REFUSAL)
+    assert (through_the_registration.returncode, through_the_registration.stdout,
+            through_the_registration.stderr) == (2, "", SKILL_REFUSAL)
+    for skill in ("studio:forge", "correct", "another-plugin:correct", "studio:no-such-command",
+                  "studio:../commands/correct", "studio:"):
+        assert _silent(machine.run(project_root, "hook", "pre-skill", stdin=_skill_payload(skill))), skill
+    for stdin in ("not json", "[]", json.dumps({"tool_input": {"skill": 7}}), json.dumps({"tool_input": None})):
+        assert _silent(machine.run(project_root, "hook", "pre-skill", stdin=stdin)), stdin
+    assert _silent(machine.run(outside, "hook", "pre-skill", stdin=_skill_payload("studio:correct")))
+
+
+def test_the_guarded_set_comes_from_the_pinned_engines_command_frontmatter(machine, tmp_path):
+    guarded_pin = _pinned(tmp_path / "guarded", ONE)
+    unguarded_pin = _pinned(tmp_path / "unguarded", TWO)
+    payload = _skill_payload("studio:correct")
+
+    guarded = machine.run(guarded_pin, "hook", "pre-skill", stdin=payload)
+    unguarded = machine.run(unguarded_pin, "hook", "pre-skill", stdin=payload)
+
+    assert GUARDED_FLAG in (machine.entry(ONE) / "studio" / "commands" / "correct.md").read_text(encoding="utf-8")
+    assert GUARDED_FLAG not in (machine.entry(TWO) / "studio" / "commands" / "correct.md").read_text(encoding="utf-8")
+    assert (guarded.returncode, guarded.stderr) == (2, SKILL_REFUSAL)
+    assert _silent(unguarded)
+
+
+def test_a_flag_in_the_body_of_a_command_does_not_guard_it(tmp_path):
+    engine = tmp_path / "engine"
+    shutil.copy(STUDIO / "hook.py", _write(engine / "hook.py", ""))
+    _write(engine / "commands" / "in-body.md", "---\ndescription: x\n---\n" + GUARDED_FLAG)
+    _write(engine / "commands" / "no-frontmatter.md", GUARDED_FLAG)
+    _write(engine / "commands" / "guarded.md", "---\ndescription: x\n" + GUARDED_FLAG + "---\nbody\n")
+
+    def answer(name: str) -> int:
+        return subprocess.run([sys.executable, str(engine / "hook.py"), "pre-skill"], cwd=tmp_path,
+                              input=_skill_payload("studio:" + name), capture_output=True, text=True).returncode
+
+    assert (answer("in-body"), answer("no-frontmatter"), answer("guarded")) == (0, 0, 2)
+
+
+def test_the_live_test_has_a_u3_section_that_is_skipped_without_the_switch():
+    environment = {name: value for name, value in os.environ.items() if name != "STUDIO_LIVE_PROOF"}
+
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "tests/test_pinned_engine_live.py", "-k", "u3", "-q", "-rs",
+         "-p", "no:cacheprovider"],
+        cwd=STUDIO, env=environment, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 skipped" in result.stdout
+    assert "set STUDIO_LIVE_PROOF=1" in result.stdout
+
+
+ROLE_RECORDER = """#!{python}
+import json, os, subprocess, sys
+arguments = sys.argv[1:]
+turns = [json.loads(line) for line in sys.stdin.read().splitlines() if line.strip()]
+prompt = next(turn["message"]["content"] for turn in turns if turn.get("type") == "user")
+settings = json.loads(arguments[arguments.index("--settings") + 1]) if "--settings" in arguments else {{}}
+groups = settings.get("hooks", {{}}).get("PreToolUse", [])
+answers = {{}}
+for name, text in (("pr_base", "gh pr create --base other"), ("switch", "git switch main")):
+    payload = json.dumps({{"tool_name": "Bash", "tool_input": {{"command": text}}, "cwd": os.getcwd(),
+                          "permission_mode": "acceptEdits"}})
+    answers[name] = []
+    for group in groups:
+        for handler in group["hooks"]:
+            ran = subprocess.run(["/bin/sh", "-c", handler["command"]], input=payload, capture_output=True, text=True)
+            answers[name].append({{"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}})
+with open({record!r}, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({{
+        "stage": "writer" if "You are the WRITER" in prompt else "editor",
+        "role_flag": os.environ.get("STUDIO_FORGE_ROLE"),
+        "groups": groups, "answers": answers,
+    }}) + "\\n")
+replay = "".join(json.dumps(turn) + "\\n" for turn in turns)
+finished = subprocess.run([sys.executable, {fixture!r}, *arguments], input=replay, text=True)
+sys.exit(finished.returncode)
+"""
+
+CODEX_RECORDER = """#!{python}
+import json, os, sys
+with open({record!r}, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({{"role_flag": os.environ.get("STUDIO_FORGE_ROLE")}}) + "\\n")
+os.execv(sys.executable, [sys.executable, {fixture!r}, *sys.argv[1:]])
+"""
+
+HOST_RECORDER = """#!{python}
+import json, os, sys
+with open({record!r}, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({{"role_flag": os.environ.get("STUDIO_FORGE_ROLE")}}) + "\\n")
+os.execv({node!r}, [{node!r}, *sys.argv[1:]])
+"""
+
+
+def _repository_with_an_approved_unit(root: Path) -> Path:
+    root.mkdir()
+    init_repository(root)
+    _write(root / ".studio" / "specs" / "demo.md", (
+        "---\nstatus: approved\n---\n## Build Plan\n"
+        "### 1. `demo_unit` — Show a demo\n- [ ] Prints **demo**.\n"))
+    _commit_all(root, "fixture")
+    return root.resolve()
+
+
+def _json_lines(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.skipif(NODE is None, reason="the /forge host requires Node")
+@pytest.mark.parametrize("claude_role, codex_role", [("writer", "editor"), ("editor", "writer")])
+def test_only_roles_carry_the_role_flag_and_each_claude_role_keeps_the_guard(
+        tmp_path, tmp_path_factory, monkeypatch, claude_role, codex_role):
+    project = _repository_with_an_approved_unit(tmp_path / "game")
+    binaries = tmp_path_factory.mktemp("recording-clis")
+    records = SimpleNamespace(claude=binaries / "claude.jsonl", codex=binaries / "codex.jsonl",
+                              host=binaries / "host.jsonl", gate=binaries / "gate.txt")
+    claude_fixture = _write(binaries / "claude_fixture.py", CLAUDE_FORGE_FIXTURE)
+    codex_fixture = _write(binaries / "codex_fixture.py", CODEX_FORGE_FIXTURE)
+    (binaries / "git").symlink_to(shutil.which("git"))
+    python = sys.executable
+    recorders = {
+        "claude": ROLE_RECORDER.format(python=python, record=str(records.claude), fixture=str(claude_fixture)),
+        "codex": CODEX_RECORDER.format(python=python, record=str(records.codex), fixture=str(codex_fixture)),
+        "node": HOST_RECORDER.format(python=python, record=str(records.host), node=NODE),
+    }
+    for name, body in recorders.items():
+        _write(binaries / name, body).chmod(0o755)
+    monkeypatch.setenv("PATH", str(binaries))
+    monkeypatch.delenv("STUDIO_FORGE_ROLE", raising=False)
+    gate = f"echo gate=${{STUDIO_FORGE_ROLE:-unset}} >> {records.gate}"
+    _write(project / ".studio" / "implementation_loop.toml", f"[gate]\ntest_command = {json.dumps(gate)}\n")
+    _write(project / "studio" / ".studio" / "guard.toml", 'pr_base = "main"\n')
+    command(project, "git", "add", ".", check=True)
+    command(project, "git", "commit", "-qm", "gate and policy", check=True)
+
+    run = cli(project, "--spec", "demo", f"--{claude_role}-runtime", "claude", f"--{codex_role}-runtime", "codex")
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert [record["role_flag"] for record in _json_lines(records.host)] == [None]
+    gate_lines = records.gate.read_text(encoding="utf-8").splitlines()
+    assert gate_lines
+    assert set(gate_lines) == {"gate=unset"}
+    assert [record["role_flag"] for record in _json_lines(records.codex)] == ["1"]
+    role, = _json_lines(records.claude)
+    assert role["stage"] == claude_role
+    assert role["role_flag"] == "1"
+    group, = role["groups"]
+    assert group["matcher"] == "Bash"
+    assert [handler["if"] for handler in group["hooks"]] == ["Bash(git *)", "Bash(gh *)"]
+    for answer in role["answers"]["pr_base"]:
+        assert answer["status"] == 0, answer["stderr"]
+        decision = json.loads(answer["stdout"])["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny"
+        assert decision["permissionDecisionReason"].startswith("Studio guard (pr-base): ")
+    for answer in role["answers"]["switch"]:
+        assert answer["status"] == 0, answer["stderr"]
+        decision = json.loads(answer["stdout"])["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny"
+        assert decision["permissionDecisionReason"].startswith("Studio guard (forge-branch-lock): ")
+        assert "demo_unit" in decision["permissionDecisionReason"]
+
+
+@pytest.mark.skipif(NODE is None, reason="the /forge host requires Node")
+def test_a_role_guard_that_cannot_run_blocks_the_command(tmp_path):
+    script = _write(tmp_path / "role_guard.mjs", (
+        "import {roleGuardCommand} from " + json.dumps((STUDIO / "forge_host.mjs").as_uri()) + "\n"
+        "console.log(roleGuardCommand({work_dir: process.argv[2]}))\n"))
+    work_dir = tmp_path / "it's a work dir"
+    work_dir.mkdir()
+    printed = subprocess.run([NODE, str(script), str(work_dir)], capture_output=True, text=True, check=True,
+                             env={**os.environ, "STUDIO_FORGE_PYTHON": sys.executable}).stdout.strip()
+    probe = _write(tmp_path / "probe.py", "import os, sys\nprint(os.environ['STUDIO_PROJECT_ROOT'])\nsys.exit(0)\n")
+    healthy = printed.replace(shlex.quote(str(STUDIO / "command_guard.py")), shlex.quote(str(probe)))
+    assert healthy != printed
+
+    failed = subprocess.run(["/bin/sh", "-c", printed], input="not json", capture_output=True, text=True)
+    bound = subprocess.run(["/bin/sh", "-c", healthy], input="{}", capture_output=True, text=True)
+
+    assert failed.returncode == 2
+    assert failed.stdout == ""
+    assert failed.stderr.splitlines()[-1].startswith("Studio guard (failed): the guard itself failed")
+    assert (bound.returncode, bound.stdout) == (0, str(work_dir) + "\n")

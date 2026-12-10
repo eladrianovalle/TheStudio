@@ -1,0 +1,67 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v python3 >/dev/null 2>&1 || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/bin/studio\" hook session-start"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v python3 >/dev/null 2>&1 || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/bin/studio\" hook stop",
+            "timeout": 10,
+            "statusMessage": "Finish-check: anything left undone?"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$PWD; until [ -f \"$d/.studio/VERSION\" ] || [ -f \"$d/studio/studio.manifest.json\" ]; do [ \"$d\" = / ] && exit 0; d=$(dirname \"$d\"); done; STUDIO_HOOK_PROJECT=$d exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
+            "if": "Bash(git *)",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "d=$PWD; until [ -f \"$d/.studio/VERSION\" ] || [ -f \"$d/studio/studio.manifest.json\" ]; do [ \"$d\" = / ] && exit 0; d=$(dirname \"$d\"); done; STUDIO_HOOK_PROJECT=$d exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
+            "if": "Bash(gh *)",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v python3 >/dev/null 2>&1 || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/bin/studio\" hook pre-skill"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v python3 >/dev/null 2>&1 || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/bin/studio\" hook post-tool-use"
+          }
+        ]
+      }
+    ]
+  }
+}

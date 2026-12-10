@@ -91,7 +91,7 @@ def _cache_exists(target):
     return (target / ".studio" / "update-check.json").exists()
 
 
-def test_update_available_notifies_and_handler_prints(tmp_path, monkeypatch, capsys):
+def test_an_available_update_notifies_the_check_and_the_handler_stays_silent(tmp_path, monkeypatch, capsys):
     source, remote = _make_source(tmp_path)
     installed = _head(source)
     _advance_origin(tmp_path, remote)
@@ -103,12 +103,8 @@ def test_update_available_notifies_and_handler_prints(tmp_path, monkeypatch, cap
     (target / ".studio" / "update-check.json").unlink()
     _do_check_updates(types.SimpleNamespace(target=str(target)))
 
-    out = capsys.readouterr().out.strip()
-    payload = json.loads(out)
-    assert payload["hookSpecificOutput"]["hookEventName"] == "SessionStart"
-    assert payload["hookSpecificOutput"]["additionalContext"] == (
-        install.UPDATE_ADDITIONAL_CONTEXT
-    )
+    assert capsys.readouterr().out == ""
+    assert not _cache_exists(target)
 
 
 def test_up_to_date_is_silent(tmp_path, monkeypatch, capsys):
@@ -347,23 +343,7 @@ def test_two_specs_sharing_a_slug_each_keep_their_own_path(tmp_path, capsys):
     assert "this repository owes 2 obligations" in context
 
 
-def test_update_only_output_is_unchanged(tmp_path, monkeypatch, capsys):
-    source, remote = _make_source(tmp_path)
-    installed = _head(source)
-    _advance_origin(tmp_path, remote)
-    target = _make_target(tmp_path, source, installed, monkeypatch)
-
-    _do_check_updates(types.SimpleNamespace(target=str(target)))
-
-    assert capsys.readouterr().out == json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
-            "additionalContext": install.UPDATE_ADDITIONAL_CONTEXT,
-        }
-    }) + "\n"
-
-
-def test_both_sources_share_one_object_update_first(tmp_path, monkeypatch, capsys):
+def test_an_available_update_adds_no_nudge_to_the_unfinished_work(tmp_path, monkeypatch, capsys):
     source, remote = _make_source(tmp_path)
     installed = _head(source)
     _advance_origin(tmp_path, remote)
@@ -376,9 +356,8 @@ def test_both_sources_share_one_object_update_first(tmp_path, monkeypatch, capsy
     out = capsys.readouterr().out
 
     assert out.count("hookSpecificOutput") == 1
-    context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
-    update, unfinished = context.split("\n\n")
-    assert update == install.UPDATE_ADDITIONAL_CONTEXT
+    unfinished = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert install.UPDATE_ADDITIONAL_CONTEXT not in unfinished
     assert unfinished.startswith("Unfinished work:")
     assert "/forge --spec specs/a-feature.md --unit also_owed" in unfinished
 
@@ -406,11 +385,8 @@ def test_no_news_prints_nothing_and_exits_zero(tmp_path, capsys):
     assert proc.stdout == ""
 
 
-def test_a_broken_ledger_still_prints_the_update(tmp_path, monkeypatch, capsys):
-    source, remote = _make_source(tmp_path)
-    installed = _head(source)
-    _advance_origin(tmp_path, remote)
-    target = _make_target(tmp_path, source, installed, monkeypatch)
+def test_a_broken_ledger_prints_nothing_and_does_not_raise(tmp_path, monkeypatch, capsys):
+    target = _brief(tmp_path, _TWO_OWED, "already_built")
 
     def _explode(_target):
         raise RuntimeError("a spec this repo cannot parse")
@@ -418,16 +394,17 @@ def test_a_broken_ledger_still_prints_the_update(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(run_phase, "_unfinished_context", _explode)
     _do_check_updates(types.SimpleNamespace(target=str(target)))
 
-    assert _context(capsys) == install.UPDATE_ADDITIONAL_CONTEXT
+    assert capsys.readouterr().out == ""
 
 
-def test_a_broken_update_check_still_prints_the_unfinished_work(tmp_path, monkeypatch, capsys):
+def test_the_session_brief_never_runs_the_update_check(tmp_path, monkeypatch, capsys):
     target = _brief(tmp_path, _TWO_OWED, "already_built")
 
     def _explode(*args, **kwargs):
-        raise RuntimeError("the update check fell over")
+        raise AssertionError("the session brief ran the update check")
 
     monkeypatch.setattr(install, "compute_update_check", _explode)
+    monkeypatch.setattr(install, "_git_fetch", _explode)
     _do_check_updates(types.SimpleNamespace(target=str(target)))
 
     context = _context(capsys)

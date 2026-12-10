@@ -71,11 +71,29 @@ def already_fired_this_turn(path):
     return age < MARKER_MAX_AGE_SECONDS
 
 
+def pinned_control_path(name):
+    project = os.environ.get("STUDIO_PROJECT_ROOT")
+    if not project:
+        return None
+    if not os.path.isfile(os.path.join(project, ".studio", "VERSION")):
+        return None
+    return os.path.join(project, ".studio", name)
+
+
+def override_path():
+    return pinned_control_path("finish-check.txt") or OVERRIDE_PATH
+
+
+def off_switch_path():
+    return pinned_control_path("finish-check.off") or OFF_SWITCH_PATH
+
+
 def reason_text():
+    path = override_path()
     try:
-        if os.path.getsize(OVERRIDE_PATH) > OVERRIDE_MAX_BYTES:
+        if os.path.getsize(path) > OVERRIDE_MAX_BYTES:
             return DEFAULT_REASON
-        with open(OVERRIDE_PATH, encoding="utf-8") as override_file:
+        with open(path, encoding="utf-8") as override_file:
             override = override_file.read()
     except (OSError, ValueError, UnicodeDecodeError):
         return DEFAULT_REASON
@@ -112,7 +130,7 @@ def block_stop(path):
 
 def main():
     raw_text = sys.stdin.read()
-    if os.path.exists(OFF_SWITCH_PATH):
+    if os.path.exists(off_switch_path()):
         sys.exit(0)
 
     try:

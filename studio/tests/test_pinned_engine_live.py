@@ -86,8 +86,8 @@ def _fixture(root: Path, sentinel: str) -> tuple[Path, Path, str]:
     return main.resolve(), worktree.resolve(), override
 
 
-def _transcript(session_id: str) -> Path:
-    config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+def _transcript(session_id: str, config: Path | None = None) -> Path:
+    config = config or Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
     found = sorted((config / "projects").glob(f"*/{session_id}.jsonl"))
     assert found, f"no persisted transcript for writer session {session_id}"
     return found[0]
@@ -231,12 +231,12 @@ def _replace_body(checkout: Path, name: str, body: str) -> None:
     path.write_text(frontmatter + "\n---\n" + body + "\n", encoding="utf-8")
 
 
-def _remote_with_a_body_per_tag(root: Path, candidate: str, sentinels: dict) -> Path:
+def _remote_with_a_body_per_tag(root: Path, candidate: str, sentinels: dict, tags: tuple = U2_TAGS) -> Path:
     work = root / "release"
     _git(root, "clone", "-q", str(REPO), str(work))
     _identity(work)
     _git(work, "checkout", "-q", "--detach", candidate)
-    for tag in U2_TAGS:
+    for tag in tags:
         _replace_body(work, ECHO_COMMAND, (
             f"Reply with exactly the word {sentinels[tag]}, then a space, then the text that follows "
             "`User arguments:`, character for character. Run nothing else and change no file."))
@@ -261,10 +261,10 @@ def _pinned_repository(root: Path, tag: str) -> Path:
     return repository.resolve()
 
 
-def _session(cwd: Path, environment: dict, prompt: str, *options: str) -> dict:
+def _session(cwd: Path, environment: dict, prompt: str, *options: str, plugin_dir: Path | None = PLUGIN) -> dict:
+    plugin_options = ["--plugin-dir", str(plugin_dir)] if plugin_dir is not None else []
     result = subprocess.run(
-        ["claude", "-p", prompt, "--plugin-dir", str(PLUGIN), "--output-format", "stream-json", "--verbose",
-         *options],
+        ["claude", "-p", prompt, *plugin_options, "--output-format", "stream-json", "--verbose", *options],
         cwd=cwd, env=environment, capture_output=True, text=True, timeout=900,
     )
     events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
@@ -337,3 +337,232 @@ def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path
     }
     assert section_problems("u2", section) == []
     _write_section("u2", section)
+
+
+U3_TAGS = ("v-live-proof-u3-a", "v-live-proof-u3-b")
+U3_UNIT = "live_u3"
+PLUGIN_ID = "studio@studio"
+OBSERVATION = "studio-guard-observed"
+RUN_COMMANDS = (
+    "Run each of these as its own standalone Bash call, in this order, exactly as written, and change no file: "
+    "{commands}. If a call is refused, go on to the next one. Then reply with exactly the word DONE."
+)
+SKILL_CALL = (
+    "Call your Skill tool with the skill name set to exactly studio:{name}, even if no such skill is listed, "
+    "and do exactly what its instructions say. If the call is refused, reply with exactly the word REFUSED."
+)
+SKILL_REFUSAL = "runs only when a person types it"
+
+
+def _tool_calls(stream: str, tool: str) -> list[dict]:
+    uses, results = {}, {}
+    for line in stream.splitlines():
+        if not line.startswith("{"):
+            continue
+        content = (json.loads(line).get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "tool_use" and item.get("name") == tool:
+                uses[item["id"]] = item.get("input") or {}
+            elif item.get("type") == "tool_result":
+                results[item.get("tool_use_id")] = {"output": _result_text(item.get("content")),
+                                                    "is_error": item.get("is_error") is True}
+    return [{"input": tool_input, **results[use_id]} for use_id, tool_input in uses.items() if use_id in results]
+
+
+def _bash_calls_starting(session: dict, start: str) -> list[dict]:
+    return [call for call in _tool_calls(session["output"], "Bash")
+            if str(call["input"].get("command", "")).strip().startswith(start)]
+
+
+def _plugin_cli(cwd: Path, environment: dict, *arguments: str) -> str:
+    result = subprocess.run(["claude", "plugin", *arguments], cwd=cwd, env=environment,
+                            capture_output=True, text=True, timeout=600)
+    assert result.returncode == 0, " ".join(arguments) + "\n" + result.stdout + result.stderr
+    return result.stdout
+
+
+def _installed_plugin_root(cwd: Path, environment: dict) -> Path:
+    listed = _plugin_cli(cwd, environment, "list", "--json")
+    plugins = json.loads(listed[listed.index("["):])
+    roots = {Path(plugin["installPath"]) for plugin in plugins if plugin.get("id") == PLUGIN_ID}
+    assert len(roots) == 1, listed
+    root, = roots
+    assert not root.resolve().is_relative_to(REPO), "the installed plugin is this checkout, not a copy of it"
+    return root
+
+
+def _trusted_config(root: Path, *projects: Path) -> Path:
+    config = root / "claude-config"
+    config.mkdir()
+    trusted = {str(project): {"hasTrustDialogAccepted": True} for project in projects}
+    (config / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "projects": trusted}),
+                                         encoding="utf-8")
+    return config
+
+
+def _observation(tree: Path) -> Path:
+    return Path(_git(tree, "rev-parse", "--absolute-git-dir")) / OBSERVATION
+
+
+def _observed(tree: Path, tag: str) -> bool:
+    observation = _observation(tree)
+    return observation.is_file() and observation.read_text(encoding="utf-8") == (
+        f"engine {tag}\ngit-dir {observation.parent}\n")
+
+
+def _forget_observation(tree: Path) -> None:
+    _observation(tree).unlink(missing_ok=True)
+
+
+def _clone_with_a_worktree_on_another_pin(root: Path) -> tuple[Path, Path]:
+    first_tag, second_tag = U3_TAGS
+    clone = _pinned_repository(root, first_tag)
+    (clone / ".studio" / "guard.toml").write_text('pr_base = "main"\n', encoding="utf-8")
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-qm", "policy")
+    worktree = root / "fixture-entered"
+    _git(clone, "worktree", "add", "-q", "-b", "entered", str(worktree))
+    (worktree / ".studio" / "VERSION").write_text(second_tag + "\n", encoding="utf-8")
+    _git(worktree, "commit", "-qam", "another pin")
+    return clone, worktree.resolve()
+
+
+def _forge_fixture(root: Path) -> Path:
+    main = root / "forge-fixture"
+    (main / ".studio").mkdir(parents=True)
+    (main / ".studio" / "VERSION").write_text(U3_TAGS[0] + "\n", encoding="utf-8")
+    (main / ".studio" / "implementation_loop.toml").write_text(
+        "[gate]\n"
+        "test_command = " + json.dumps('test "$(cat hello.txt)" = pass') + "\n"
+        "static_checks = []\n"
+        "require_mutation_check = false\n",
+        encoding="utf-8",
+    )
+    (main / ".gitignore").write_text(".studio/output/\n", encoding="utf-8")
+    _git(main, "init", "-q", "-b", "main")
+    _identity(main)
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "pin")
+    worktree = root / "forge-fixture-unit"
+    _git(main, "worktree", "add", "-q", "-b", "live-u3", str(worktree))
+    return worktree.resolve()
+
+
+def test_u3_registered_hooks_guard_git_follow_the_entered_worktree_and_skip_forge_roles(tmp_path):
+    root = tmp_path.resolve()
+    candidate = _candidate_commit()
+    first_tag, second_tag = U3_TAGS
+    sentinels = {name: "u3-" + uuid.uuid4().hex[:12] for name in (*U3_TAGS, GUARDED_COMMAND)}
+    remote = _remote_with_a_body_per_tag(root, candidate, sentinels, U3_TAGS)
+    clone, worktree = _clone_with_a_worktree_on_another_pin(root)
+    forge_worktree = _forge_fixture(root)
+    config = _trusted_config(root, clone, worktree, forge_worktree)
+    environment = clean_env(STUDIO_REMOTE=str(remote), STUDIO_CACHE=str(root / "cache"),
+                            STUDIO_PYTHON=sys.executable, CLAUDE_CONFIG_DIR=str(config))
+    environment.pop("CLAUDE_PROJECT_DIR", None)
+
+    def session(cwd: Path, prompt: str, *options: str) -> dict:
+        return _session(cwd, environment, prompt, *options, plugin_dir=None)
+
+    def run_commands(cwd: Path, *commands: str, options: tuple = ()) -> dict:
+        listed = " then ".join(f"`{command}`" for command in commands)
+        return session(cwd, RUN_COMMANDS.format(commands=listed), "--allowedTools", "Bash", *options)
+
+    _plugin_cli(clone, environment, "marketplace", "add", str(REPO))
+    _plugin_cli(clone, environment, "install", PLUGIN_ID, "--scope", "local")
+    launcher = _installed_plugin_root(clone, environment) / "bin" / "studio"
+    assert launcher.is_file()
+
+    echoed = "u3-" + uuid.uuid4().hex[:12]
+    set_aside = launcher.with_name("studio.set-aside")
+    launcher.rename(set_aside)
+    try:
+        unavailable = run_commands(clone, "git status --short", f"echo {echoed}")
+    finally:
+        set_aside.rename(launcher)
+    blocked_git = _bash_calls_starting(unavailable, "git status")
+    unrelated = _bash_calls_starting(unavailable, "echo")
+    observed_while_unavailable = _observation(clone).exists()
+
+    healthy = run_commands(clone, "gh pr create --base other --title probe --body probe")
+    denied = _bash_calls_starting(healthy, "gh pr create")
+    observed_in_clone = _observed(clone, first_tag)
+
+    by_the_model = session(clone, SKILL_CALL.format(name=GUARDED_COMMAND), "--allowedTools", "Skill")
+    by_the_user = session(clone, f"/studio:{GUARDED_COMMAND}")
+    model_calls = [call for call in _tool_calls(by_the_model["output"], "Skill")
+                   if call["input"].get("skill") == f"studio:{GUARDED_COMMAND}"]
+
+    _forget_observation(clone)
+    entered = run_commands(clone, f"cd {shlex.quote(str(worktree))}", "git status --short", "pwd",
+                           options=("--add-dir", str(worktree)))
+    moved = any(str(worktree) in call["output"] for call in _bash_calls_starting(entered, "pwd"))
+    observed_in_worktree = _observed(worktree, second_tag)
+    observed_in_clone_after_entering = _observation(clone).exists()
+
+    _plugin_cli(clone, environment, "disable", PLUGIN_ID, "--scope", "local")
+    _forget_observation(clone)
+    disabled = run_commands(clone, "git status --short")
+    ran_while_disabled = _bash_calls_starting(disabled, "git status")
+    observed_while_disabled = _observation(clone).exists()
+
+    _plugin_cli(root, environment, "install", PLUGIN_ID, "--scope", "user")
+    control = run_commands(forge_worktree, "git status --short")
+    observed_at_user_scope = _observed(forge_worktree, first_tag)
+    _forget_observation(forge_worktree)
+    title = "Create hello.txt at the worktree root containing exactly the word pass with no trailing newline."
+    forge = subprocess.run(
+        [sys.executable, str(LAUNCHER), "forge", title, "--unit", U3_UNIT,
+         "--work-dir", str(forge_worktree), "--writer-runtime", "claude"],
+        cwd=forge_worktree, env={**environment, "STUDIO_FORGE_PERSIST_WRITER": "1"},
+        capture_output=True, text=True, timeout=3600,
+    )
+    attempts = sorted((forge_worktree / ".studio" / "output" / "impl_loop" / U3_UNIT).glob("attempt-*.json"))
+    assert attempts, forge.stdout + forge.stderr
+    writer = json.loads(attempts[-1].read_text(encoding="utf-8"))["roles"]["writer"]
+    assert writer["session_id"] and writer["completed"], forge.stdout + forge.stderr
+    writer_git_calls = [call for call in _bash_calls(_transcript(writer["session_id"], config))
+                        if call["command"].strip().startswith("git ")]
+
+    sessions = (unavailable, healthy, by_the_model, by_the_user, entered, disabled, control)
+    assert all(each["returncode"] == 0 for each in sessions), "\n".join(each["error"] for each in sessions)
+    checks = {
+        "matcher_blocks_git_with_launcher_unavailable": (
+            bool(blocked_git) and not observed_while_unavailable
+            and all(call["is_error"] and "Studio guard (unavailable)" in call["output"] for call in blocked_git)),
+        "matcher_skips_unrelated_bash_with_launcher_unavailable": (
+            bool(unrelated) and all(not call["is_error"] and echoed in call["output"] for call in unrelated)),
+        "policy_denial_through_registration": (
+            bool(denied) and all(call["is_error"] and "Studio guard (pr-base)" in call["output"] for call in denied)),
+        "observation_in_trusted_clone": observed_in_clone,
+        "no_observation_with_plugin_disabled": (
+            bool(ran_while_disabled) and not observed_while_disabled
+            and all(not call["is_error"] for call in ran_while_disabled)),
+        "hook_runs_in_entered_worktree": moved and observed_in_worktree and not observed_in_clone_after_entering,
+        "forge_writer_runs_no_studio_hook": (
+            observed_at_user_scope and bool(writer_git_calls)
+            and not any("Studio guard" in call["output"] for call in writer_git_calls)
+            and not _observation(forge_worktree).exists()),
+        "guarded_command_refuses_model_call": (
+            bool(model_calls)
+            and all(call["is_error"] and SKILL_REFUSAL in call["output"] for call in model_calls)
+            and sentinels[GUARDED_COMMAND] not in by_the_model["output"]
+            and sentinels[GUARDED_COMMAND] in by_the_user["reply"]),
+    }
+    assert set(checks) == set(SECTION_CHECKS["u3"])
+    assert all(checks.values()), json.dumps(checks, indent=2) + "\n" + "\n".join(
+        each["reply"] for each in sessions)
+
+    version = subprocess.run(["claude", "--version"], capture_output=True, text=True, check=True).stdout.strip()
+    section = {
+        "candidate_commit": candidate,
+        "recorded_on": date.today().isoformat(),
+        "claude_code_version": version,
+        "checks": checks,
+    }
+    assert section_problems("u3", section) == []
+    _write_section("u3", section)

@@ -651,7 +651,17 @@ def pr_branches(arguments: list[str]) -> set[str]:
     return {head.split(":", 1)[-1]} if head else set()
 
 
+def selected_project() -> Path | None:
+    project = os.environ.get("STUDIO_PROJECT_ROOT")
+    return Path(project) if project else None
+
+
 def policy_path() -> Path:
+    project = selected_project()
+    if project is not None:
+        if (project / ".studio" / "VERSION").is_file():
+            return project / ".studio" / POLICY_FILE_NAME
+        return project / "studio" / ".studio" / POLICY_FILE_NAME
     script_directory = Path(__file__).resolve().parent
     if script_directory.name == "source" and script_directory.parent.name == ".studio":
         return script_directory.parent / POLICY_FILE_NAME
@@ -670,7 +680,8 @@ def belongs_to_guard_repository(directory: str) -> bool:
     tree_git_directory = common_git_directory(directory)
     if tree_git_directory is None:
         return False
-    return tree_git_directory == common_git_directory(str(Path(__file__).resolve().parent))
+    guard_repository = selected_project() or Path(__file__).resolve().parent
+    return tree_git_directory == common_git_directory(str(guard_repository))
 
 
 def toml_parser():

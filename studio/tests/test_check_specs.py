@@ -200,8 +200,8 @@ def test_the_brief_says_nothing_about_specs_check_specs_would_pass(tmp_path, cap
 
 
 @pytest.mark.parametrize("unreadable", ["a directory", "bytes that are not utf-8"])
-def test_an_unreadable_spec_keeps_the_update_notice_and_the_unfinished_work(
-    tmp_path, capsys, monkeypatch, unreadable,
+def test_an_unreadable_spec_keeps_the_unfinished_work_and_the_other_specs_problems(
+    tmp_path, capsys, unreadable,
 ):
     target = _init_repo(tmp_path / "repo")
     _approved_with_an_unbuilt_unit(target)
@@ -210,17 +210,13 @@ def test_an_unreadable_spec_keeps_the_update_notice_and_the_unfinished_work(
         (target / "specs" / "broken.md").mkdir()
     else:
         (target / "specs" / "broken.md").write_bytes(b"---\nstatus: \xff\xfe\n---\n")
-    monkeypatch.setattr(
-        install, "compute_update_check", lambda _target: types.SimpleNamespace(should_notify=True)
-    )
 
     blocks = _brief(target, capsys).split("\n\n")
 
-    assert blocks[0] == install.UPDATE_ADDITIONAL_CONTEXT
-    assert blocks[1].startswith("Unfinished work:")
-    assert "`still_owed`" in blocks[1]
-    assert blocks[2].startswith("The spec check found")
-    assert "specs/bad.md" in blocks[2]
+    assert blocks[0].startswith("Unfinished work:")
+    assert "`still_owed`" in blocks[0]
+    assert blocks[1].startswith("The spec check found")
+    assert "specs/bad.md" in blocks[1]
 
 
 def test_a_spec_check_that_raises_keeps_every_other_sentence(tmp_path, capsys, monkeypatch):

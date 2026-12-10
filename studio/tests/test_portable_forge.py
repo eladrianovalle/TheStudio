@@ -395,15 +395,21 @@ if mode == "retry":
         send("result", subtype="success", is_error=False,
              permission_denials=[{"tool_name": "Bash", "tool_input": {"command": secret}}])
         sys.exit()
+settings = json.loads(args[args.index("--settings") + 1])
+guard_group, = settings.pop("hooks")["PreToolUse"]
+assert guard_group["matcher"] == "Bash"
+assert [handler["if"] for handler in guard_group["hooks"]] == ["Bash(git *)", "Bash(gh *)"]
+assert all("command_guard.py" in handler["command"] for handler in guard_group["hooks"])
+assert os.environ.get("STUDIO_FORGE_ROLE") == "1"
 if stage == "writer":
-    assert json.loads(args[args.index("--settings") + 1]) == {
+    assert settings == {
         "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
                     "allowUnsandboxedCommands": False, "network": {"allowLocalBinding": True}},
         "permissions": {"deny": ["WebFetch"]},
     }
-    assert "--allowedTools" not in args and not any("Bash(" in arg for arg in args)
+    assert "--allowedTools" not in args and not any(arg.startswith("Bash(") for arg in args)
 else:
-    assert "--settings" not in args
+    assert settings == {}
     assert any(re.fullmatch(r'Bash\("[^"]+" "[^"]+/gate_routes\.py" --config "[^"]+/\.studio/implementation_loop\.toml"'
                             r' --base [0-9a-f]{40}\)', a) for a in args)
     assert any(re.fullmatch(r"Bash\(git -C .+ diff [0-9a-f]+\.\.[0-9a-f]+\)", a) for a in args)

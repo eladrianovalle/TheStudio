@@ -78,6 +78,15 @@ export function commentCheckCommand(unit) {
   return `"${forgePython()}" "${checker}" --repo "${unit.work_dir}" --base HEAD --working-tree`
 }
 
+const roleGuardFailed = 'Studio guard (failed): the guard itself failed, with its error above, ' +
+  'so this command was stopped instead of going through unchecked.'
+
+export function roleGuardCommand(unit) {
+  const guard = fileURLToPath(new URL('./command_guard.py', import.meta.url))
+  const run = `STUDIO_PROJECT_ROOT=${shellQuote(unit.work_dir)} ${shellQuote(forgePython())} ${shellQuote(guard)}`
+  return `${run} || { echo ${shellQuote(roleGuardFailed)} >&2; exit 2; }`
+}
+
 function studioEntryPoint() {
   return `"${forgePython()}" "${fileURLToPath(new URL('./run_phase.py', import.meta.url))}"`
 }
@@ -583,7 +592,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         const persistSession = (replay && stage === 'editor') ||
           (stage === 'writer' && process.env.STUDIO_FORGE_PERSIST_WRITER === '1')
         reply = await adapter({cwd, model, schema: request.schema, execution: record,
-          prompt: request.prompt, commands: request.commands, ...(persistSession ? {persistSession: true} : {})})
+          prompt: request.prompt, commands: request.commands, guardCommand: roleGuardCommand(unit),
+          ...(persistSession ? {persistSession: true} : {})})
       } catch (err) {
         const stop = refusalStop(unit, stage, record)
         leftover = status().map(line => line.slice(3))

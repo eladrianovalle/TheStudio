@@ -41,26 +41,50 @@ function claudeTools(readOnly) {
   return readOnly ? 'Read,Grep,Glob,StructuredOutput' : 'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput';
 }
 
-function permissionArgs(readOnly, commands) {
-  if (readOnly) return ['--allowedTools', ...claudeTools(true).split(',')];
-  if (commands?.length) return ['--allowedTools', ...['git hash-object -- *', ...commands].map(command => `Bash(${command})`)];
-  return ['--settings', JSON.stringify(writeSettings)];
+const guardedPrograms = ['Bash(git *)', 'Bash(gh *)'];
+
+function guardHooks(guardCommand) {
+  const handlers = guardedPrograms.map(pattern => (
+    { type: 'command', command: guardCommand, if: pattern, timeout: 10, onFailure: 'block' }
+  ));
+  return { PreToolUse: [{ matcher: 'Bash', hooks: handlers }] };
 }
 
-export function claudeLaunch({ schema, model, commands, readOnly = false }) {
+function allowedToolArgs(readOnly, commands) {
+  if (readOnly) return ['--allowedTools', ...claudeTools(true).split(',')];
+  if (commands?.length) return ['--allowedTools', ...['git hash-object -- *', ...commands].map(command => `Bash(${command})`)];
+  return [];
+}
+
+function settingsArgs(sandboxed, guardCommand) {
+  if (!sandboxed && !guardCommand) return [];
+  const settings = {
+    ...(sandboxed ? writeSettings : {}),
+    ...(guardCommand ? { hooks: guardHooks(guardCommand) } : {}),
+  };
+  return ['--settings', JSON.stringify(settings)];
+}
+
+function permissionArgs(readOnly, commands, guardCommand) {
+  const allowed = allowedToolArgs(readOnly, commands);
+  const sandboxed = allowed.length === 0;
+  return [...allowed, ...settingsArgs(sandboxed, guardCommand)];
+}
+
+export function claudeLaunch({ schema, model, commands, readOnly = false, guardCommand }) {
   const args = [
     '--print', '--verbose',
     '--input-format', 'stream-json', '--output-format', 'stream-json',
     '--json-schema', JSON.stringify(schema), '--permission-mode', readOnly ? 'dontAsk' : 'acceptEdits',
     '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local',
     '--tools', claudeTools(readOnly),
-    ...permissionArgs(readOnly, commands),
+    ...permissionArgs(readOnly, commands, guardCommand),
   ];
   if (model) args.push('--model', model);
   return args;
 }
 
-export async function runClaude({ cwd, prompt, schema, model, execution, commands, readOnly = false, persistSession = false }) {
+export async function runClaude({ cwd, prompt, schema, model, execution, commands, readOnly = false, persistSession = false, guardCommand }) {
   const sessionId = randomUUID();
   const requestId = randomUUID();
   Object.assign(execution, {
@@ -69,8 +93,8 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
   });
   const tools = claudeTools(readOnly).split(',');
   const persistence = persistSession ? [] : ['--no-session-persistence'];
-  const args = [...persistence, '--session-id', sessionId, ...claudeLaunch({ schema, model, commands, readOnly })];
-  const env = { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
+  const args = [...persistence, '--session-id', sessionId, ...claudeLaunch({ schema, model, commands, readOnly, guardCommand })];
+  const env = { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', STUDIO_FORGE_ROLE: '1' };
   const child = spawn('claude', args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] });
   let launchError;
   child.once('error', error => { launchError = error.code; });

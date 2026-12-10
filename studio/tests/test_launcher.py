@@ -14,7 +14,9 @@ from types import SimpleNamespace
 import pytest
 
 import pin
-from pinned_engine_support import LAUNCHER, MARKER, clean_env, copy_engine, git, init_repository, tree_digests
+from pinned_engine_support import (
+    LAUNCHER, MARKER, REPO, clean_env, copy_engine, git, init_repository, tree_digests,
+)
 
 
 def _load_launcher():
@@ -182,8 +184,9 @@ def test_an_annotated_and_a_lightweight_tag_run_side_by_side(release, machine, t
         assert git(machine.entry(tag), "rev-parse", "HEAD") == release.commits[tag]
     assert again == reports[ANNOTATED]
     assert sorted(path.name for path in machine.engines().iterdir()) == [ANNOTATED, LIGHTWEIGHT]
-    assert not (machine.entry(ANNOTATED) / "studio" / "hook.py").exists()
-    assert (machine.entry(LIGHTWEIGHT) / "studio" / "hook.py").is_file()
+    shipped_dispatcher = (REPO / "studio" / "hook.py").read_text(encoding="utf-8")
+    assert (machine.entry(ANNOTATED) / "studio" / "hook.py").read_text(encoding="utf-8") == shipped_dispatcher
+    assert (machine.entry(LIGHTWEIGHT) / "studio" / "hook.py").read_text(encoding="utf-8") == HOOK_STUB
 
 
 def test_engine_dir_alone_is_printed_on_request(machine, tmp_path):

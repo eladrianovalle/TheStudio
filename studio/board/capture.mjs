@@ -45,7 +45,7 @@ export function saveCapture(dir, data, capturedAt) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const event = JSON.parse(readFileSync(0, 'utf8'))
-    capture(event, process.env.CLAUDE_PROJECT_DIR ?? event.cwd ?? process.cwd())
+    capture(event, process.env.STUDIO_PROJECT_ROOT ?? process.env.CLAUDE_PROJECT_DIR ?? event.cwd ?? process.cwd())
   } catch {
     process.exitCode = 0
   }
