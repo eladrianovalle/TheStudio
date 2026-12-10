@@ -4,13 +4,19 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
+from uuid import uuid4
 
+from decision_points import TOO_BROAD_THRESHOLD, open_questions
+from design_mandate import GROUNDING_FILENAME, GROUNDING_HEADING
+from question_mode import is_question_mode
 from role_overrides import apply_role_overrides
 
 
@@ -241,6 +247,139 @@ def _reviewed_proposal(run_dir, name, author):
     return record["body"]
 
 
+@contextmanager
+def _exclusive_lock(lock_path):
+    with lock_path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _append_attempt(records, identity, event, **details):
+    with _exclusive_lock(records / "attempts.lock"):
+        with (records / "attempts.jsonl").open("a", encoding="utf-8") as ledger:
+            ledger.write(json.dumps({**identity, "event": event, **details}) + "\n")
+
+
+def _attempt_outcomes(records):
+    ledger_path = records / "attempts.jsonl"
+    if not ledger_path.is_file():
+        return {}
+    with _exclusive_lock(records / "attempts.lock"):
+        lines = ledger_path.read_text(encoding="utf-8").splitlines()
+    outcomes_by_artifact = {}
+    for line in lines:
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        outcomes = outcomes_by_artifact.setdefault(entry["artifact"], {})
+        if entry["event"] == "started":
+            outcomes.setdefault(entry["attempt"], None)
+        elif entry["event"] == "ended":
+            outcomes[entry["attempt"]] = entry.get("outcome")
+    return outcomes_by_artifact
+
+
+SCOPED_ROLE_FILE = re.compile(r"(advocate|contrarian)--[\w-]+--S([0-9]+)-([0-9]+)\.md")
+
+
+def _parallel_peers(name, other, scopes):
+    first = SCOPED_ROLE_FILE.fullmatch(name)
+    second = SCOPED_ROLE_FILE.fullmatch(other)
+    if not first or not second:
+        return False
+    if first.groups() != second.groups():
+        return False
+    scope_index = int(first[2]) - 1
+    if scope_index < 0 or scope_index >= len(scopes):
+        return False
+    return scopes[scope_index].get("debate_mode") == "all_roles"
+
+
+def running_roles(run_dir, artifact, meta):
+    scopes = (meta.get("scopes") or {}).get("scopes") or []
+    running = []
+    for name, outcomes in _attempt_outcomes(run_dir / ".roles").items():
+        if name == artifact or (run_dir / name).exists():
+            continue
+        if all(outcome == "failed" for outcome in outcomes.values()):
+            continue
+        if artifact is not None and _parallel_peers(artifact, name, scopes):
+            continue
+        running.append(name)
+    return sorted(running)
+
+
+def _load_run_meta(run_dir):
+    meta_path = run_dir / "run.json"
+    if not meta_path.is_file():
+        return {}
+    return json.loads(meta_path.read_text(encoding="utf-8"))
+
+
+def gate_report(run_dir, artifact):
+    meta = _load_run_meta(run_dir)
+    question_mode = is_question_mode(meta.get("output_type"))
+    running = [] if question_mode else running_roles(run_dir, artifact, meta)
+    held, optional = open_questions(run_dir)
+    if question_mode:
+        held = []
+    return {
+        "too_broad": len(held) >= TOO_BROAD_THRESHOLD,
+        "running": running,
+        "held": [entry.to_dict() for entry in held],
+        "optional": [entry.to_dict() for entry in optional],
+    }
+
+
+def launch_refusal(run_dir, artifact):
+    report = gate_report(run_dir, artifact)
+    if report["held"] or report["running"]:
+        return report
+    return None
+
+
+def refusal_message(report, run_dir):
+    phase = _load_run_meta(run_dir).get("phase")
+    command_doc = "run-studio-phase.md" if phase == "studio" else "run-phase.md"
+    lines = []
+    if report["held"]:
+        lines.append(f"This run has {len(report['held'])} unanswered owner question(s) (P0/P1).")
+    if report["running"]:
+        lines.append("Waiting on running role(s): " + ", ".join(report["running"]) + ".")
+        lines.append("Fix: wait for active roles to publish or retry an interrupted role.")
+    if report["held"]:
+        lines.append(
+            "Fix: ask the owner every held question in one batch, save the held list with "
+            "the answers filled in as answers.json, and run:"
+        )
+    lines.append(f"See .claude/commands/{command_doc}")
+    if report["held"]:
+        lines.append(shlex.join([
+            sys.executable, str(Path(__file__).resolve().with_name("run_phase.py")), "record-decisions",
+            "--run-dir", str(run_dir), "--decisions-file", "answers.json",
+        ]))
+    return "\n".join(lines)
+
+
+def design_grounding(run_dir, meta):
+    if meta.get("phase") != "design" or is_question_mode(meta.get("output_type")):
+        return None
+    path = run_dir / GROUNDING_FILENAME
+    grounding = path.read_text(encoding="utf-8").strip("\n") if path.is_file() else ""
+    if not grounding.strip():
+        raise ValueError(
+            f"Write {path} before launching a design role: the board region or game files you read "
+            "and the excerpt, or what evidence is missing and why."
+        )
+    return grounding
+
+
 def run_debate_role(args):
     run_dir = args.run_dir.resolve()
     name = args.output
@@ -260,19 +399,37 @@ def run_debate_role(args):
             raise ValueError("Prepare a new run to add roles after finalization.")
         if path.exists():
             raise ValueError(f"Unrecorded artifact already exists: {path}")
+        grounding = design_grounding(run_dir, meta)
         prompt = sys.stdin.read().strip()
         if not prompt:
             raise ValueError("Supply the role prompt, context and deliverables on stdin.")
         prompt = (f"You are the {stance}. Objective: {meta['input']}\nRun directory: {run_dir}\n"
                   f"{prompt}\nReturn the complete Markdown artifact in the structured response. "
                   "The host writes it to disk.")
+        if grounding is not None:
+            prompt += f"\n\n## {GROUNDING_HEADING}\n\n{grounding}"
         if proposal is not None:
             prompt += "\n\nAdvocate output for this review:\n" + proposal
         host = Path(__file__).with_name("forge_host.mjs")
-        result = subprocess.run(["node", host, "debate-role", runtime], input=prompt, text=True, stdout=subprocess.PIPE)
-        if result.returncode:
-            raise ValueError(f"{runtime} {stance} failed for {name}")
-        record = json.loads(result.stdout)
+        identity = {"artifact": name, "attempt": uuid4().hex}
+        outcome = "failed"
+        usage = None
+        with _exclusive_lock(records / "launch.lock"):
+            if json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["status"] != "PENDING":
+                raise ValueError("Prepare a new run to add roles after finalization.")
+            refusal = launch_refusal(run_dir, name)
+            if refusal is not None:
+                raise ValueError(refusal_message(refusal, run_dir) + "\n" + json.dumps(refusal, indent=2))
+            _append_attempt(records, identity, "started")
+        try:
+            result = subprocess.run(["node", host, "debate-role", runtime], input=prompt, text=True, stdout=subprocess.PIPE)
+            record = json.loads(result.stdout) if result.stdout else {}
+            usage = record.get("usage")
+            if result.returncode or not record.get("body"):
+                raise ValueError(f"{runtime} {stance} failed for {name}")
+            outcome = "ok"
+        finally:
+            _append_attempt(records, identity, "ended", outcome=outcome, usage=usage)
         record.update(run_id=meta["run_id"], artifact=name)
         if proposal is not None:
             record["reviewed_sha256"] = _body_digest(proposal)
@@ -283,11 +440,12 @@ def run_debate_role(args):
     record = _read_role_record(run_dir, name, author)
     if proposal is not None and record.get("reviewed_sha256") != _body_digest(proposal):
         raise ValueError(f"Review does not match its proposal: {name}")
-    try:
-        _publish_artifact(path, record["body"])
-    except FileExistsError:
-        if path.read_bytes() != record["body"].encode("utf-8"):
-            raise ValueError(f"Artifact differs from its provider record: {path}")
+    with _exclusive_lock(records / "launch.lock"):
+        try:
+            _publish_artifact(path, record["body"])
+        except FileExistsError:
+            if path.read_bytes() != record["body"].encode("utf-8"):
+                raise ValueError(f"Artifact differs from its provider record: {path}")
     print(f"{record['runtime']} {stance} ({record['session_id']}): {path}")
 
 

@@ -1,15 +1,17 @@
 ---
-description: "Use to pressure-test one decision through a structured advocate/contrarian debate in a single discipline: market, design, or tech. Triggers include 'debate this', 'pressure-test this idea', and 'what are we missing about X'. Use /run-studio-phase when the question cuts across several disciplines, and /spec when the question is a feature's architecture, which is this machinery already aimed at producing a spec."
-argument-hint: '--phase <market|design|tech> --text "<idea>" [--max-iterations N] [--runtime <claude|codex>]'
+description: "Use to decide whether something is worth building, or what would make it fun, through a structured advocate/contrarian debate in a single discipline: market, design, or tech. Triggers include 'should we build this' and 'what makes this fun'. Use /run-studio-phase when the question cuts across several disciplines, and /spec when the question is a feature's architecture."
+argument-hint: '--phase <market|design|tech> --text "<idea>" [--depth <lite|full>] [--max-iterations N] [--runtime <claude|codex>]'
 ---
 
 # Studio Phase Run
 
-Execute a structured advocate/contrarian debate for game development decisions.
+Execute a structured advocate/contrarian debate for game development decisions. By default it runs
+lite: the alignment scope only, ending in a summary that names the next step.
 
 ## Arguments
 
 - `$ARGUMENTS`: Required. Format: `--phase <market|design|tech> --text "your idea or objective"`
+- Optional: `--depth <lite|full>`. This command runs `lite` unless you pass it. `full` adds the depth and polish scopes and an Implementer step.
 - Optional: `--max-iterations N` (default 3)
 - Optional: `--runtime <claude|codex>`: the provider that writes the proposals. It defaults to the tool you are running in. The contrarian always runs on the other provider.
 
@@ -24,24 +26,42 @@ Run the prepare command to create a run directory and instructions:
 **Studio path:** Use `.studio/source/run_phase.py` for all commands below. If that file does not exist but `studio/run_phase.py` does, use `studio/run_phase.py` instead (you are in the Studio source repo).
 
 ```bash
-python ".studio/source/run_phase.py" prepare $ARGUMENTS --json
+python ".studio/source/run_phase.py" prepare $ARGUMENTS --depth lite --json
 ```
+
+Leave out `--depth lite` when `$ARGUMENTS` already carries `--depth` or `--no-scopes`.
 
 If running from a repo that is NOT the Studio repo itself, artifacts will automatically land in the current repo under `.studio/output/`. A bridge doc will be created on first use.
 
 `--json` prints a machine-readable object as the **final line of stdout**. Parse it for
-`run_id`, `run_dir`, and `instructions` rather than scraping prose:
-`{"run_id": "...", "run_dir": "...", "instructions": "...", "phase": "...", ...}`.
+`run_id`, `run_dir`, `instructions` and `depth` rather than scraping prose:
+`{"run_id": "...", "run_dir": "...", "instructions": "...", "phase": "...", "depth": "lite", ...}`.
 
 ### Step 2: Read Instructions
 
 Read the generated `instructions.md` file in the run directory. It contains the phase-specific advocate/contrarian personas, iteration rules, and deliverable requirements. **`instructions.md` is the authority on run procedure**: follow the steps it lists, in order, even if they aren't repeated here.
 
-In particular, every deliverable run opens with **Step 0: Open-Questions Pre-Flight**, a fast pass that surfaces what is genuinely unsettled and pauses on P0 blockers before the loop begins. Do this pre-flight (record answers as instructions.md directs) before starting the advocate/contrarian loop below. (Not applicable to `--mode questions` runs, which are themselves a questions-only pass.)
+For deliverable runs, include the Decision Point Protocol from `instructions.md` in every role prompt. The first advocate opens its file with the open questions; there is no separate pre-flight pass. Question-mode runs bypass the gate below.
+
+**Design phase: ground the debate before the first launch.** Write `{run_dir}/grounding.md` from evidence about the game as it is. If this repo keeps a design board, read the region that bears on the question, following `.studio/source/docs/DESIGN_BOARD.md` (`studio/docs/DESIGN_BOARD.md` in the Studio source repo). Otherwise read the game files that bear on it. Write the region name or the file paths, then the excerpt. If there is no evidence to read, write what is missing and why. `debate-role` refuses a design launch while this file is missing or blank, and hands its text to every role.
+
+### When the gate refuses
+
+`debate-role`, `held-decisions` and `finalize` refuse while a role is still running or a P0 or P1 lacks the owner's answer. The refusal ends with JSON naming `running`, `held`, `optional` and `too_broad`. Handle it in this order:
+
+1. **Running roles.** Wait for each role in `running` to publish its file, or relaunch an interrupted one with its same `debate-role` command. Then retry.
+2. **Too broad.** When `too_broad` is true, first ask the owner one question: is the objective too broad? If they say answer them all, go to step 3. If they say narrow it, write the reason under `## Hand-off` at the end of `{run_dir}/summary.md`, run `finalize --phase {phase} --run-id {run_id} --status stopped --handoff none`, and start the narrower objective as a new run.
+3. **Held questions.** Ask the owner every `held` question in one message, with the `optional` P2s listed as optional. Fill in each entry's `answer` with the owner's own words, keep `answered_by` as `user`, add any P2 they answered, and save the list to `{run_dir}/answers.json`. Record it and retry:
+
+   ```bash
+   python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json
+   ```
+
+Only the owner's answer releases a P0 or P1. Never record an assumption, or an answer the owner did not give, as theirs.
 
 ### Step 3: Execute Advocate/Contrarian Loop
 
-Run every role with the `debate-role` command in `instructions.md`. Pass the assembled prompt on stdin and its filename to `--output`. The CLI saves each response. For each iteration (up to max_iterations):
+Run every role with the `debate-role` command in `instructions.md`. Pass the assembled prompt on stdin and its filename to `--output`. The CLI saves each response. When a scope's debate mode is all roles, launch that round's advocates together, then its contrarians together; otherwise launch one role at a time. For each iteration (up to max_iterations):
 
 **a. Advocate:** Run `debate-role --output advocate_{N}.md` with this prompt:
 
@@ -55,52 +75,9 @@ Run every role with the `debate-role` command in `instructions.md`. Pass the ass
 >
 > {If `{run_dir}/clarity.json` exists, run `python ".studio/source/run_phase.py" show-clarity` and include the output here. Tell the agent: "**Clarity context:** Topics marked Settled are constraints; do not re-litigate. For topics marked Needs work, actively surface decision points. For Settling topics, only flag genuine new gaps."}
 >
-> **Decision Point Protocol:** When you encounter a gap, ambiguity, or fork that could meaningfully change your approach, flag it inline using this exact blockquote format:
->
-> ```
-> > **DECISION [P0]:** Should the mechanic be real-time or turn-based?
-> > **Unblocks:** Core loop design — fundamentally different gameplay
-> > **Options:** (a) Real-time (b) Turn-based
-> ```
->
-> Priority levels:
-> - **P0 (Blocking):** Cannot proceed without an answer. The orchestrator will pause and ask the user.
-> - **P1 (Important):** State your assumption and continue, but flag it so the user can override.
-> - **P2 (Context):** Nice-to-know, logged for completeness.
->
-> Surface decision points as you encounter them. Prefer fewer, high-quality P0/P1 flags over many P2s. Each must name what it unblocks.
->
 > Write a thorough advocate proposal. Structure it with clear sections, concrete recommendations, and actionable details. Save your output to `{run_dir}/advocate_{N}.md`.
 
-**b. Extract decision points: MANDATORY, DO NOT SKIP**
-
-```bash
-python ".studio/source/run_phase.py" extract-decisions --run-dir {run_dir} --json
-```
-
-`--json` emits `{"count": N, "decisions": [...]}`. **If `count > 0`, you MUST pause and present
-every decision to the user before proceeding.** Do not continue to the contrarian until the user
-has responded. (Gate on `count`, not on whether stdout is empty.)
-
-Present each decision to the user:
-
-  **Decision [priority]:** [question]
-  Unblocks: [context]
-  Options: [options if present]
-
-Wait for the user to answer ALL decisions. Then record them in one batch. Write a JSON file and run:
-```bash
-python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {tmp_json_path}
-```
-JSON format: `[{"priority": "P0", "question": "...", "answer": "...", "unblocks": "...", "source_file": "advocate_{N}.md", "answered_by": "user"}, ...]`
-
-After recording, show updated clarity scores to the user:
-```bash
-python ".studio/source/run_phase.py" show-clarity
-```
-This displays per-topic confidence scores so the user can see which areas are settling and which still need work. If a topic score seems wrong, the user can override: `python ".studio/source/run_phase.py" set-clarity --topic <slug> --score <0.0-1.0>`.
-
-**c. Contrarian:** Run `debate-role --output contrarian_{N}.md` with this prompt:
+**b. Contrarian:** Run `debate-role --output contrarian_{N}.md` with this prompt:
 
 > You are the **Contrarian** for this Studio run. Your role: {contrarian role from instructions.md}.
 >
@@ -110,12 +87,6 @@ This displays per-topic confidence scores so the user can see which areas are se
 >
 > Read the advocate's proposal at `{run_dir}/advocate_{N}.md`.
 >
-> **Decision points:** If the advocate assumed something that is actually unsettled, flag it using this blockquote format:
-> `> **DECISION [P0]:** [question]`
-> `> **Unblocks:** [what this decision affects]`
-> `> **Options:** (a) ... (b) ...`
-> Your primary job is critique; decision points are secondary, only when assumptions are genuinely unsettled.
->
 > Critically evaluate the proposal. Look for fatal flaws, unrealistic assumptions, missing considerations, and risks. Be rigorous but fair.
 >
 > End your response with exactly `VERDICT: APPROVED` or `VERDICT: REJECTED`.
@@ -123,27 +94,40 @@ This displays per-topic confidence scores so the user can see which areas are se
 >
 > Save your output to `{run_dir}/contrarian_{N}.md`.
 
-**d. Extract contrarian decision points:** Run `python ".studio/source/run_phase.py" extract-decisions --run-dir {run_dir} --json` again. If `count > 0` (new decision points from the contrarian), present them to the user and record as in step (b).
+**c. Check verdict:** Read the contrarian output. If `VERDICT: APPROVED`, proceed to Step 4. If `VERDICT: REJECTED` and iterations remain, loop back to (a) with the rejection feedback. If iterations run out on a rejection, proceed to Step 4 anyway; the summary then hands off `none` with the reason, or the owner re-prepares with `--depth full`.
 
-**e. Check verdict:** Read the contrarian output. If `VERDICT: APPROVED`, proceed to Step 4. If `VERDICT: REJECTED` and iterations remain, loop back to (a) with the rejection feedback.
+### Step 4: Check held questions
 
-### Step 4: Implementation (if approved)
-
-For market/design/tech phases, after approval the instructions.md lists an Implementer role with specific deliverables. Generate the implementation and save to `{run_dir}/implementation.md`.
-
-### Step 5: Summary
-
-Write a summary of the entire run (inputs, iterations, verdict, key recommendations, next actions) and save to `{run_dir}/summary.md`.
-
-### Step 6: Finalize
+After the closing contrarian, run:
 
 ```bash
-python ".studio/source/run_phase.py" finalize --phase {phase} --run-id {run_id} --status completed
+python ".studio/source/run_phase.py" held-decisions --run-dir {run_dir}
 ```
 
-`finalize` records the verdict the last contrarian file ends with, and refuses a `--verdict` that
-differs from it. It also refuses a run with no advocate file or no contrarian file, and any run with no
-`summary.md`.
+Handle a refusal as in **When the gate refuses**. Go on only once it exits 0.
+
+### Step 5: Implementation (full runs only)
+
+A lite run has no Implementer step: go straight to Step 6. For a full deliverable run that was approved, use the Implementer checklist in `instructions.md` and save to `{run_dir}/implementation.md`.
+
+### Step 6: Summary and hand-off
+
+Write a summary of the entire run (inputs, iterations, verdict, key recommendations) and save it to `{run_dir}/summary.md`. End it with a `## Hand-off` section naming the run's next step, as exactly one of these kinds:
+
+- **`spec`**: the debate found something worth building whose architecture still needs settling. The section's first line is the objective to pass to `/spec`.
+- **`note`**: the next step belongs to a person, such as a proposal for the design board or a decision to share. The section is that note, written for them. Studio does not post the note; the person decides where it goes.
+- **`none`**: nothing here is worth building, or the run ended early. The section is the reason.
+
+### Step 7: Finalize
+
+```bash
+python ".studio/source/run_phase.py" finalize --phase {phase} --run-id {run_id} --status completed --handoff <spec|note|none>
+```
+
+Pass the kind you chose in Step 6. `finalize` records the verdict the last contrarian file ends with, and refuses a `--verdict` that
+differs from it. It also refuses a run with no advocate file or no contrarian file, any run with no
+`summary.md` or no `## Hand-off` section in it, and any run the gate would refuse, which can only
+close with `--status stopped --handoff none`.
 
 ## Key Rules
 
@@ -151,5 +135,5 @@ differs from it. It also refuses a run with no advocate file or no contrarian fi
 - The contrarian must ONLY read the advocate's written file, not share context.
 - Each iteration produces exactly one `advocate_N.md` and one `contrarian_N.md`.
 - Stop iterating when APPROVED or when max iterations are exhausted.
-- **All P0 decisions from a single agent are presented to the user at once**: do not ask one at a time.
 - **`decisions.md` accumulates across the full run**: decisions settled in iteration 1 carry forward as constraints for all subsequent iterations.
+- **Every run ends with a hand-off**: `spec`, `note` or `none`, written under `## Hand-off` in `summary.md` and passed to `finalize --handoff`.

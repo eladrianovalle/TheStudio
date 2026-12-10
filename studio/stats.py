@@ -47,14 +47,22 @@ _UNLABELLED_BUILD_PLAN_HEADING = re.compile(r"^#{2,} build plan$")
 def strip_fenced_blocks(text: str, *, fence: re.Pattern = _FENCE_LINE) -> str:
     kept = []
     open_fence = ""
+    open_depth = 0
     for line in text.splitlines():
         marker = fence.match(line)
         if open_fence:
-            if marker and marker.group(1).startswith(open_fence):
+            closes = (
+                marker
+                and marker.group(1).startswith(open_fence)
+                and line[:marker.start(1)].count(">") <= open_depth
+                and not line[marker.end():].strip()
+            )
+            if closes:
                 open_fence = ""
             kept.append("")
         elif marker:
             open_fence = marker.group(1)
+            open_depth = line[:marker.start(1)].count(">")
             kept.append("")
         else:
             kept.append(line)

@@ -36,6 +36,12 @@ export async function runCodex({cwd, prompt, schema, model, execution, readOnly 
       if (p?.threadId !== thread || (p.turnId ?? p.turn?.id) !== turn) return
       if (method === 'model/rerouted') {
         execution.reroutes.push({from: p.fromModel, to: p.toModel})
+      } else if (readOnly && method === 'thread/tokenUsage/updated') {
+        const total = p.tokenUsage?.total
+        if (Number.isSafeInteger(total?.inputTokens) && Number.isSafeInteger(total.outputTokens)) {
+          execution.usage = {input_tokens: total.inputTokens, cached_input_tokens: total.cachedInputTokens ?? 0,
+            output_tokens: total.outputTokens}
+        }
       } else if (method === 'item/completed' && p.item?.type === 'agentMessage') {
         finalText = p.item.text
       } else if (method === 'turn/completed') {
@@ -80,7 +86,7 @@ export async function runCodex({cwd, prompt, schema, model, execution, readOnly 
         } else if (turn) {
           notification(msg)
         } else if (thread && msg.params?.threadId === thread &&
-                   ['turn/completed', 'item/completed', 'model/rerouted'].includes(msg.method)) {
+                   ['turn/completed', 'item/completed', 'model/rerouted', 'thread/tokenUsage/updated'].includes(msg.method)) {
           pending.push(msg)
         }
       } catch {

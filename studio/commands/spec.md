@@ -41,9 +41,10 @@ the multi-role scoped studio debate, and it's deliberately **discovery-forward**
 advocate/contrarian pair across scopes, which happens to front-load discovery exactly the way a
 spec wants:
 
-1. **Alignment scope — surface the unknowns and answer them.** The Open-Questions Pre-Flight folds
-   in here: the architectural forks, the load-bearing assumptions, the things nobody has decided.
-   This is where most of a spec's value is. Pause on P0 blockers before going further.
+1. **Alignment scope — surface the unknowns and answer them.** The first advocate opens with the
+   open questions: the architectural forks, the load-bearing assumptions, the things nobody has
+   decided. This is where most of a spec's value is. No further agent starts until the owner has
+   answered every P0 and P1.
 2. **Depth scope — finalize the architecture.** The advocate designs it in full; the contrarian
    hunts edge cases, pushes simpler alternatives, and cuts scope. One pass that sharpens the
    proposal, not a restart. (`instructions.md` drives the exact scope pacing; follow it.)
@@ -71,6 +72,10 @@ read-only. The discipline the reads follow is `.studio/source/docs/DESIGN_BOARD.
 
 Before running anything, settle where this spec lives and what it's tied to:
 
+- **Route:** a question about whether something is worth building ("should we build this") or what
+  would make it fun ("what makes this fun") is not an architecture question. Offer
+  `/run-phase --phase design --text "<the question>"` once, in one line saying why. If the owner
+  still wants a spec, carry on here and do not offer again.
 - **Slug:** from `--id`, else a short kebab-case slug of the feature.
 - **Ticket:** from `--ticket`, else ask once. Leave blank if there genuinely isn't one.
 - **Spec path:** specs are **tracked source-of-truth docs, meant to be committed** (unlike the
@@ -100,16 +105,36 @@ Parse the final stdout line for `run_id`, `run_dir`, and `instructions`. Then **
 `instructions.md` in the run dir and follow it as the authority on procedure** — it encodes the
 scope pacing and the pieces this run needs, and you execute them in order:
 
-- **Step 0: Open-Questions Pre-Flight (the heart of this command).** In the scoped tech run this
-  folds into the start of the alignment scope. Surface what is genuinely unsettled about the
-  architecture — the forks, the load-bearing assumptions, the integration points. Present P0
-  blockers and **pause for the user's answers** before finalizing; record them as `instructions.md`
-  directs. Do not paper over an unknown with a silent assumption.
-- Dispatch both sides through `debate-role` as shown in the run instructions. Use `advocate_N.md` and `contrarian_N.md` with the same iteration number. Wait for the provider-produced review before synthesis.
+- **The open questions (the heart of this command).** The first advocate opens its file with what
+  is genuinely unsettled about the architecture — the forks, the load-bearing assumptions, the
+  integration points — as decision points. There is no separate pre-flight pass: `debate-role`
+  holds those questions until the owner answers them.
+- Dispatch both sides through `debate-role` as shown in the run instructions. Use `advocate_N.md` and `contrarian_N.md` with the same iteration number. When a scope's debate mode is all roles, launch that round's advocates together, then its contrarians together; with one pair here, that is one of each. Wait for the provider-produced review before synthesis.
 - **The advocate/contrarian scopes** (alignment → depth), within the `--max-iterations` budget
   (default 2). The advocate designs the architecture; the contrarian pressure-tests it (edge cases,
-  simpler alternatives, scope to cut) and votes `APPROVED`/`REJECTED`. Surface every decision point
-  and pause on P0s exactly as `instructions.md` describes.
+  simpler alternatives, scope to cut) and votes `APPROVED`/`REJECTED`.
+
+**When the gate refuses.** `debate-role`, `held-decisions` and `finalize` refuse while a role is
+still running or a P0 or P1 lacks the owner's answer. The refusal ends with JSON naming `running`,
+`held`, `optional` and `too_broad`. Handle it in this order:
+
+1. **Running roles.** Wait for each role in `running` to publish its file, or relaunch an
+   interrupted one with its same `debate-role` command. Then retry.
+2. **Too broad.** When `too_broad` is true, first ask the owner one question: is the feature too
+   broad for one spec? If they say answer them all, go to step 3. If they say narrow it, cancel this
+   run as Step 5 describes and start the narrower feature as a new `/spec`.
+3. **Held questions.** Ask the owner every `held` question in one message, with the `optional` P2s
+   listed as optional. Fill in each entry's `answer` with the owner's own words, keep `answered_by`
+   as `user`, add any P2 they answered, save the list to `{run_dir}/answers.json`, record it with
+   `python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json`,
+   and retry.
+
+Only the owner's answer releases a P0 or P1. Never record an assumption, or an answer the owner did
+not give, as theirs.
+
+**After the last contrarian**, run
+`python ".studio/source/run_phase.py" held-decisions --run-dir {run_dir}` and handle a refusal the
+same way. Do not start Step 3 until it exits 0.
 
 Skip `instructions.md`'s implementation/deliverable step — the deliverable for `/spec` is the spec
 document in Step 3, not an implementation.
@@ -180,7 +205,7 @@ The precise detail an engineer builds from:
 
 ## Key Decisions
 The architectural choices and *why*, pulled from the debate — including alternatives that were
-weighed and rejected. Fold in the settled decisions from the pre-flight and the loop. This is the
+weighed and rejected. Fold in the owner's answers and the settled decisions from the loop. This is the
 record that stops the choices being re-litigated mid-build.
 
 ## Non-Goals / Cut Scope
@@ -369,24 +394,35 @@ Summarize the same things in chat, in plain words, so the user can decide withou
 
 ### Step 5: Finalize the debate record
 
-Close out the underlying run so its decisions are captured in the cross-run dashboard:
+As soon as the PR is open, close out the underlying run so its decisions are captured in the
+cross-run dashboard. Write `{run_dir}/summary.md`: a few lines on what the spec settled, ending with
+a `## Hand-off` section that holds the PR's URL and the line `Review this draft PR.`:
+
+```markdown
+## Hand-off
+<the PR's URL>
+Review this draft PR.
+```
 
 ```bash
 python ".studio/source/run_phase.py" finalize --phase tech --run-id {run_id} \
-  --status completed
+  --status completed --handoff note
 ```
 
-`finalize` records the verdict the last contrarian file ends with.
+`finalize` records the verdict the last contrarian file ends with, and prints the hand-off note once
+for the owner. Studio does not post the note.
 
-If the pre-flight stopped the run before any debate (the baseline never failed, say, and the user
-agreed to drop it), write `summary.md` saying why and finalize with `--status stopped --verdict N/A`.
-`finalize` accepts that run without advocate or contrarian files.
+**If the run is cancelled** before a spec is written (the owner drops the feature, or narrows it at
+the breadth question), write `summary.md` with the reason under `## Hand-off` and finalize with
+`--status stopped --verdict N/A --handoff none`. `finalize` accepts that run without advocate or
+contrarian files, and it is the only way to close a run that still has a held question or a running
+role.
 
 ## Key Rules
 
-- **Discovery first.** The pre-flight is where a spec earns its keep — surface the architectural
-  unknowns and get them answered before finalizing. Never paper over an open fork with a silent
-  assumption.
+- **Discovery first.** The first advocate's open questions are where a spec earns its keep —
+  surface the architectural unknowns and get every P0 and P1 answered by the owner before the next
+  agent starts. Never paper over an open fork with an assumption.
 - **Single-pair, not multi-role.** One advocate, one contrarian (the `tech` phase, scope-paced
   discovery → depth). This is a focused architecture pass, not the multi-role studio debate.
 - **Two readers, one doc.** Every spec explains the feature in plain language *and* in build-ready

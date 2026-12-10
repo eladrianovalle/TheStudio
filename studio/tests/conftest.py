@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +10,23 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+@pytest.fixture
+def installed_project(tmp_path, monkeypatch):
+    from install import SOURCE_FILES
+
+    studio = Path(__file__).resolve().parents[1]
+    source = tmp_path / ".studio/source"
+    for name in SOURCE_FILES:
+        dest = source / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(studio / name, dest)
+    shutil.copytree(studio / "role_packs", source / "role_packs")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("STUDIO_ROOT", raising=False)
+    monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
+    return tmp_path
 
 
 @pytest.fixture
@@ -133,6 +151,7 @@ def make_finalize_args(**overrides) -> SimpleNamespace:
         "summary": None,
         "verdict": "APPROVED",
         "iterations_run": None,
+        "handoff": "note",
     }
     defaults.update(overrides)
     return SimpleNamespace(**defaults)

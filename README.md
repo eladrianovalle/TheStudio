@@ -16,10 +16,10 @@ git clone <repo-url> && cd TheGameStudio
 python studio/run_phase.py prepare --phase market --text "A cozy farming sim with time travel"
 
 # 3. Hand the generated instructions.md to your AI assistant
-#    It will produce advocate_1.md, contrarian_1.md, summary.md
+#    It will produce advocate_1.md, contrarian_1.md, summary.md (ending in a ## Hand-off section)
 
-# 4. Finalize the run
-python studio/run_phase.py finalize --phase market --run-id <run_id> --status completed
+# 4. Finalize the run, naming its next step: spec, note or none
+python studio/run_phase.py finalize --phase market --run-id <run_id> --status completed --handoff note
 ```
 
 **With Claude Code**, use slash commands instead:
@@ -185,7 +185,7 @@ python studio/run_phase.py prepare --phase studio --text "..." \
 
 # Finalize a completed run
 python studio/run_phase.py finalize --phase <phase> --run-id <run_id> \
-  --status completed
+  --status completed --handoff note
 
 # Validate document quality and code
 python studio/run_phase.py validate --phase <phase> --run-id <run_id>
@@ -382,7 +382,7 @@ studio/
   role_overrides.py         # Project-local role customization (.studio/roles/*.json)
   persona_overrides.py      # Project-local phase persona overrides (.studio/personas.toml)
   scopes.py                 # Three-tier scope allocation + CONTRARIAN_MANDATE (contrarian editor/evidence-gate)
-  design_mandate.py         # Design-phase critique guide: AI-slop blacklist + Goodwill Reservoir (design phase only)
+  design_mandate.py         # Design-phase critique guide: AI-slop blacklist + Goodwill Reservoir, grounding and novelty text (design phase only)
   decision_points.py        # Inline decision point parsing, formatting, persistence
   findings.py               # Contrarian FINDING-block parsing → findings.json (sibling of decision_points)
   verifier.py               # Independent finding verifier: re-check Medium findings from only the quote, write back

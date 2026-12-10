@@ -165,8 +165,8 @@ TheGameStudio is an **instruction generator** for structured advocate/contrarian
 ## Running a Studio Phase (Claude Code)
 
 **Before running or changing a phase debate** (`/run-phase`, `/run-studio-phase`), read
-`studio/docs/CLAUDE_CODE_USAGE.md` for the scope tiers, decision points, the Open-Questions
-Pre-Flight and the contrarian's editor mandate. A run driven from memory skips steps it depends on.
+`studio/docs/CLAUDE_CODE_USAGE.md` for the scope tiers, decision points, the launch gate on
+unanswered questions and the contrarian's editor mandate. A run driven from memory skips steps it depends on.
 
 ## Implementation Loop (Claude Code)
 

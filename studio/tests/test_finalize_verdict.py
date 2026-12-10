@@ -43,7 +43,7 @@ def tech_run(root: Path, *contrarian_texts: str) -> Path:
     for number, text in enumerate(contrarian_texts, start=1):
         (run_dir / f"advocate_{number}.md").write_text(f"# Advocate {number}\nProposal")
         (run_dir / f"contrarian_{number}.md").write_text(text)
-    (run_dir / "summary.md").write_text("# Summary\nDone")
+    (run_dir / "summary.md").write_text("# Summary\nDone\n\n## Hand-off\nReview the plan.\n")
     record_fixture_roles(run_dir)
     return run_dir
 
@@ -55,13 +55,13 @@ def studio_run(root: Path, integrator_text: str) -> Path:
     (run_dir / "integrator.md").write_text("Fused plan\n\n" + integrator_text)
     (run_dir / "integrator-advocate_1.md").write_text("Fused plan")
     (run_dir / "integrator-contrarian_1.md").write_text(integrator_text)
-    (run_dir / "summary.md").write_text("# Summary\nDone")
+    (run_dir / "summary.md").write_text("# Summary\nDone\n\n## Hand-off\nReview the plan.\n")
     record_fixture_roles(run_dir)
     return run_dir
 
 
 def finalize(root: Path, run_dir: Path, *extra: str) -> subprocess.CompletedProcess:
-    return run_cli(root, "finalize", "--run-id", run_dir.name, *extra)
+    return run_cli(root, "finalize", "--run-id", run_dir.name, "--handoff", "note", *extra)
 
 
 def recorded_verdict(run_dir: Path) -> str:

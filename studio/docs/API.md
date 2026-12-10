@@ -16,14 +16,15 @@ Supported commands:
 | --- | --- |
 | `prepare` | Creates a new run directory, instructions.md, and updates the active output index. |
 | `forge` | Build with opposite runtimes. `--runtime` selects the writer. `--writer-runtime` and `--editor-runtime` select individual roles, which must differ. Use `--writer-model` and `--editor-model` for pins. Select an approved unit with `--spec` and `--unit`. Preview with `--plan`. Claude writers use `--permission-mode acceptEdits` and inline `--settings` with `sandbox.enabled`, `failIfUnavailable`, `autoAllowBashIfSandboxed` and `network.allowLocalBinding` set to true, `allowUnsandboxedCommands` set to false, and `WebFetch` in `permissions.deny`. Claude editors use `acceptEdits` with an exact `--allowedTools` list of `Bash(...)` commands. The role record stores each denial in `refused_commands` as `{tool, path, kind}`. It records recognized role tools and lexical worktree-relative Edit or Write paths, using `null` for other values. |
-| `debate-role` | Read a role prompt from stdin. Pass `--run-dir DIR --output FILENAME` from the prepared instructions. The host writes Markdown and records the runtime, session and reviewed proposal digest. Repeat a failed invocation to resume. |
-| `finalize` | Validates artifacts, updates `run.json`, refreshes the active index, and appends to the active run log. |
+| `debate-role` | Read a role prompt from stdin. Pass `--run-dir DIR --output FILENAME` from the prepared instructions. The host writes Markdown and records the runtime, session and reviewed proposal digest. The gate exits 1 for unanswered P0s or P1s or a running role. A gate refusal makes no provider call and may create only empty lock files. In an `all_roles` scope, advocates of one `S{n}-{k}` round may run together, followed by its contrarians. Retry an interrupted role with the same command. A saved record is republished without the gate check. Question-mode runs bypass the gate. In a design deliverable run it exits 1 before any provider call while the run directory's `grounding.md` is missing or blank, and otherwise appends that file to the prompt under `Game evidence supplied by the orchestrator`. |
+| `finalize` | Validates artifacts, updates `run.json`, refreshes the active index, and appends to the active run log. Requires `--handoff` and a `## Hand-off` section in `summary.md`. While `held-decisions` would refuse, only `--status stopped --handoff none` is accepted; anything else is refused before anything is written. |
 | `cleanup` | Manually enforces run retention budgets (age + total size). |
 | `validate` | Runs validators for a prepared/finalized run using validation config. |
 | `record-decisions` | Records answered decisions into a run's `decisions.json`. |
 | `check-decisions` | Parses decision points from a single agent output file. |
 | `extract-decisions` | Extracts decision points from all agent files in a run directory. |
-| `inject-context` | Generates the context block for the next agent in a scoped run. |
+| `held-decisions` | Lists a run's P0/P1 questions that the owner has not answered, merged by identical question text, as JSON (`too_broad`, `running`, `held`, `optional`). Only a `decisions.json` row with the same question, a non-blank answer and `answered_by: user` releases one; an assumption does not. Reads role files outside code fences (not the assembled `integrator.md`) and `decisions.json`. `running` names every role with an attempt in `.roles/attempts.jsonl` that has not failed and whose file is not yet published. Exits 1 while any is held or running; a question-mode run reports neither. The `held` list, answers filled in, records as is with `record-decisions --decisions-file`. |
+| `inject-context` | Generates the context block for the next agent in a scoped run. When `run.json` includes a scope list, it refuses scopes outside that list. |
 | `show-clarity` | Displays current project clarity scores. |
 | `set-clarity` | Overrides a topic's clarity score. |
 | `recompute-clarity` | Recomputes clarity from a run's decisions. |
@@ -65,6 +66,7 @@ Branch movement or a refused reset prints `not resumed` and skips the launch.
 | `--roles [+role|-role ...]` | ❌ | `None` | Studio-only: include/exclude roles relative to the selected pack. Supports `--roles +product +engineering +qa` and repeated flags (`--roles=+product --roles=+engineering --roles=+qa`). Use `-role` only when you explicitly need to remove a role. |
 | `--scopes PATH` | ❌ | `.studio/scopes.toml` if present | Optional scopes config for iteration budget allocation. |
 | `--no-scopes` | ❌ | `False` | Disable scope-based allocation for this run. |
+| `--depth {lite,full}` | ❌ | `full` | `lite` keeps only the first configured scope (alignment), capped at the smaller of its `max_iterations` and `--max-iterations`, and ends without the depth and polish scopes or a single-discipline Implementer step. Cannot be combined with `--no-scopes`. |
 | `--skip-cleanup` | ❌ | `False` | Skip automatic retention cleanup before preparing the run. |
 | `--runtime {claude,codex}` | ❌ | Current host, otherwise Claude | Advocate runtime for the entire run. The other runtime reviews. |
 | `--mode` | ❌ | `deliverables` | Output mode: `deliverables` (default) produces specs; `questions` surfaces open questions. |
@@ -80,7 +82,7 @@ Inside each run directory:
 - `instructions.md`
 - `run.json` (see schema below)
 - Empty placeholders for artifacts:
-  - Non-studio phases → `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md` (plus `implementation.md` for tech phase)
+  - Non-studio phases → `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md` (plus `implementation.md` for full tech deliverable runs)
   - Studio phase → `advocate--<role>--<n>.md`, `contrarian--<role>--<n>.md`, `integrator.md`, `summary.md`
 
 `prepare` also regenerates `<active_output_root>/index.md` so downstream repos can discover pending runs immediately.
@@ -93,9 +95,10 @@ Inside each run directory:
 | --- | --- | --- | --- |
 | `--phase {market,design,tech,studio}` | ❌ | derived from `--run-id` | Phase associated with the run. Redundant with `--run-id`, which already encodes it, so it's optional. |
 | `--run-id run_<phase>_<timestamp>` | ✅ | - | Identifier printed by `prepare`. |
-| `--status STATUS` | ❌ | `COMPLETED` | Free-form label (“completed”, “abandoned”, etc.). `stopped` is special: it marks a run its pre-flight ended before any debate, and `finalize` then requires only `summary.md`. |
+| `--status STATUS` | ❌ | `COMPLETED` | Free-form label (“completed”, “abandoned”, etc.). `stopped` is special: it marks a run that ended early, and `finalize` then requires only `summary.md` and records the iterations its role files show (0 with none). |
+| `--handoff {spec,note,none}` | ✅ | - | The run's next step for every status. A non-blank `## Hand-off` section in `summary.md` supplies the text. `spec` prints `Next: /spec "<first line of the section>"` and the summary's absolute path. `note` prints the section for the person who acts next. `none` means the run ends here and the section says why. While `held-decisions` would refuse for an unanswered P0/P1 or a running role, only `--status stopped --handoff none` is accepted. |
 | `--verdict VERDICT` | ❌ | the debate's | Omit it on a completed run: `finalize` records the verdict the last contrarian file ends with (`integrator.md` for `studio`) and refuses a different one. Used as given when the run is `stopped` or its debate has no verdict line. |
-| `--iterations-run N` | ❌ | auto-count | Override if the assistant ran extra loops or skipped iterations. |
+| `--iterations-run N` | ❌ | auto-count | Override the iteration count for statuses other than `stopped`. |
 | `--summary PATH` | ❌ | auto-detected | Provide a custom summary path if you store it elsewhere. |
 | `--artifact-root` | ❌ | None | Override where artifacts are written. Defaults to cwd (external repo) or Studio root. |
 
@@ -175,8 +178,8 @@ No API keys or third-party credentials are required.
 | Phase | Required files |
 | --- | --- |
 | `market`, `design` | `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md` |
-| `tech` | `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md`, `implementation.md` (with tests) |
-| `studio` | `integrator.md` (with duel sections), `summary.md`, plus per-role agent files. In the default scoped mode those are `advocate--<role>--S1-<nn>.md` / `S2-` / `S3-` (alignment / depth / polish) and the matching `contrarian--` files; with `--no-scopes` they are `advocate--<role>--<n>.md` and `contrarian--<role>--<n>.md`. |
+| `tech` | `advocate_<n>.md`, `contrarian_<n>.md`, `summary.md`. Full deliverable instructions also call for `implementation.md` with tests. |
+| `studio` | `integrator.md` (with duel sections), `summary.md`, plus per-role agent files. In the default scoped mode those are `advocate--<role>--S1-<nn>.md` / `S2-` / `S3-` (alignment / depth / polish) and the matching `contrarian--` files. Lite uses only the S1 files. With `--no-scopes` they are `advocate--<role>--<n>.md` and `contrarian--<role>--<n>.md`. |
 
 `finalize` ensures these files exist inside the run directory. The one exception is a run finalized with `--status stopped`, which owes only its `summary.md`. You can add extra context (screenshots, spreadsheets, etc.) so long as they live in the same folder.
 
@@ -199,7 +202,9 @@ Every run directory contains a `run.json` created by `prepare` and updated by `f
 | `summary_path` | string | Absolute path to `summary.md`. Auto-filled if blank. |
 | `verdict` | string | Populated during finalize. |
 | `iterations_run` | int or null | Auto-counted from artifacts unless overridden. |
+| `handoff` | object (optional) | Added by finalize: `{ "kind": "spec" \| "note" \| "none", "text": str }`, the text being the `## Hand-off` section of `summary.md`. |
 | `output_type` | string | `"deliverables"` or `"questions"` (from `--mode`). |
+| `depth` | string | `"lite"` or `"full"` (from `--depth`). Absent on older runs, which read as full. |
 | `studio_roles` | object or null | Studio-only metadata: `{ "pack": str, "overrides": list[str], "invited": list[str], "completed": list[str], "missing": list[str] }`. |
 | `scopes` | object or null | Scope config snapshot: `{ "config_path": str, "scopes": [...], "total_iterations": int }`. |
 | `storage` | object | Storage stats at prepare time: `{ "total_size_mb": float, "file_count": int, "oldest_artifact_days": float, "cleanup_suggested": bool }`. |
@@ -315,6 +320,7 @@ module.finalize_run(module.SimpleNamespace(
     summary=None,
     verdict="APPROVED",
     iterations_run=None,
+    handoff="note",
 ))
 ```
 

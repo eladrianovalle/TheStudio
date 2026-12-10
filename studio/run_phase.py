@@ -5,6 +5,7 @@ import argparse
 import dataclasses
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -26,8 +27,12 @@ from role_overrides import load_role_overrides
 from persona_overrides import load_persona_overrides, apply_persona_overrides
 from run_phase_roles import (
     RUNTIMES,
+    _exclusive_lock,
     add_debate_parser,
+    gate_report,
+    launch_refusal,
     opposite_runtime,
+    refusal_message,
     run_debate_role,
     starting_runtime,
     verify_roles,
@@ -44,9 +49,10 @@ from run_phase_roles import (
     parse_iteration_from_filename,
     resolve_role_list,
 )
-from design_mandate import DESIGN_CRITIQUE_GUIDE
+from design_mandate import DESIGN_CRITIQUE_GUIDE, DESIGN_GROUNDING, DESIGN_NOVELTY, GROUNDING_FILENAME
 from scopes import (
     CONTRARIAN_MANDATE,
+    ScopesConfig,
     allocate_iterations,
     generate_scope_instructions,
     generate_scope_prompt,
@@ -231,7 +237,7 @@ ARTIFACT_ROOT_ENV = "STUDIO_ARTIFACT_ROOT"
 SUBCOMMANDS = {
     "prepare", "finalize", "cleanup", "validate",
     "record-decisions", "check-decisions",
-    "extract-decisions", "inject-context",
+    "extract-decisions", "held-decisions", "inject-context",
     "init", "check-install", "check-updates", "update",
     "show-clarity", "set-clarity", "recompute-clarity",
     "offload", "setup",
@@ -431,6 +437,10 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _run_depth(args: argparse.Namespace) -> str:
+    return getattr(args, "depth", None) or "full"
+
+
 def _log_cleanup_report(report) -> None:
     if report.total_runs == 0:
         print("Cleanup: no prior runs detected.")
@@ -512,6 +522,44 @@ def _objective_changed(
 
 
 STOPPED_STATUS = "STOPPED"
+HANDOFF_KINDS = ("spec", "note", "none")
+HANDOFF_HEADING = "## Hand-off"
+
+
+def _iterations_shown(phase: str, run_dir: Path) -> int:
+    if phase == "studio":
+        role_files = list(run_dir.glob("advocate--*--*.md")) + list(run_dir.glob("contrarian--*--*.md"))
+        return max((parse_iteration_from_filename(path.name) for path in role_files), default=0)
+    return len(list(run_dir.glob("advocate_*.md")))
+
+
+def _handoff_section(summary_path: Path) -> str:
+    section: List[str] = []
+    in_handoff = False
+    fence = ""
+    for line in summary_path.read_text(encoding="utf-8").splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            delimiter, rest = marker.groups()
+            if not fence:
+                fence = delimiter
+            elif delimiter.startswith(fence) and not rest.strip():
+                fence = ""
+        elif not fence and re.match(r"^ {0,3}#{1,2}(?:[ \t]|$)", line):
+            if in_handoff:
+                break
+            heading = re.sub(r"[ \t]+#+$", "", line.strip())
+            in_handoff = " ".join(heading.split()).lower() == HANDOFF_HEADING.lower()
+            continue
+        if in_handoff:
+            section.append(line)
+    text = "\n".join(section).strip()
+    if not text:
+        raise ValueError(
+            f"{summary_path} has no {HANDOFF_HEADING} section, or it is blank. Nothing was written.\n"
+            f"  Fix: add {HANDOFF_HEADING} with the next step (for --handoff none, the reason the run ends here)."
+        )
+    return text
 
 
 def _ensure_summary_path(meta: Dict, run_dir: Path) -> Path:
@@ -525,15 +573,12 @@ def _ensure_summary_path(meta: Dict, run_dir: Path) -> Path:
 
 def _validate_artifacts(
     phase: str, run_dir: Path, summary_path: Path, meta: Dict | None = None
-) -> Tuple[int, List[str], List[str], List[str]]:
+) -> Tuple[int, List[str], List[str], str]:
     errors: List[str] = []
     completed_roles: List[str] = []
     missing_roles: List[str] = []
-    stopped_before_debate = (meta or {}).get("status") == STOPPED_STATUS
-
-    if stopped_before_debate:
-        advocate_files: List[Path] = []
-        iterations_value = 0
+    if (meta or {}).get("status") == STOPPED_STATUS:
+        iterations_value = _iterations_shown(phase, run_dir)
     elif phase == "studio":
         studio_meta = (meta or {}).get("studio_roles") or {}
         invited_roles = studio_meta.get("invited") or []
@@ -585,9 +630,7 @@ def _validate_artifacts(
             "Finalize aborted due to missing artifacts:\n- " + "\n- ".join(errors)
         )
 
-    advocate_names = []
-    if phase != "studio":
-        advocate_names = [file.name for file in advocate_files]  # type: ignore[name-defined]
+    handoff_text = _handoff_section(summary_path)
 
     quality_warnings: List[str] = []
     quality_errors: List[str] = []
@@ -661,7 +704,7 @@ def _validate_artifacts(
             stats["avg_words"] = round(stats["total_words"] / max(stats["files"], 1))
         meta["scope_stats"] = scope_stats
 
-    return iterations_value, advocate_names, completed_roles, missing_roles
+    return iterations_value, completed_roles, missing_roles, handoff_text
 
 
 def _append_run_log(meta: Dict) -> None:
@@ -696,14 +739,20 @@ def build_instruction_doc(
     phase = meta["phase"]
     info = (phase_details or PHASE_DETAILS)[phase]
     rel_dir = run_dir.as_posix()
+    is_lite = meta.get("depth") == "lite"
+    lite_studio = is_lite and phase == "studio"
+    studio_suffix = "--<role>--S1-<nn>.md" if lite_studio else "--<role>--<iteration>.md"
+    integrator_timing = "after alignment" if lite_studio else "after approval"
+    run_dir_arg = shlex.quote(rel_dir)
     base_section = [
         f"# Studio Instructions — {meta['run_id']}",
         "",
         f"- **Phase:** {phase.title()}",
         f"- **Run directory:** `{rel_dir}`",
-        f"- **Max iterations:** {meta['max_iterations']}",
-        f"- **Input:** {meta['input']}",
     ]
+    if not is_lite:
+        base_section.append(f"- **Max iterations:** {meta['max_iterations']}")
+    base_section.append(f"- **Input:** {meta['input']}")
     if phase == "studio":
         base_section.append(f"- **Budget Cap:** {meta['budget_cap']}")
         studio_info = meta.get("studio_roles") or {}
@@ -720,38 +769,46 @@ def build_instruction_doc(
     if phase == "studio":
         base_section.append(
             "  - Advocate outputs → per-role files like "
-            f"`{rel_dir}/advocate--marketing--<iteration>.md` (see Role Menu)"
+            f"`{rel_dir}/advocate{studio_suffix}` (see Role Menu)"
         )
         base_section.append(
             "  - Contrarian outputs → per-role files like "
-            f"`{rel_dir}/contrarian--marketing--<iteration>.md`"
+            f"`{rel_dir}/contrarian{studio_suffix}`"
         )
     else:
         base_section.append(f"  - Advocate outputs → `{rel_dir}/advocate_<iteration>.md`")
         base_section.append(f"  - Contrarian outputs → `{rel_dir}/contrarian_<iteration>.md`")
     if phase != "studio":
-        base_section.append(f"  - Implementation → `{rel_dir}/implementation.md` (after approval)")
+        if not is_lite:
+            base_section.append(f"  - Implementation → `{rel_dir}/implementation.md` (after approval)")
     else:
         base_section.append(
             "  - Integrator/Roadmap → "
-            f"`{rel_dir}/integrator.md` (after approval; include integrator duel sections)"
+            f"`{rel_dir}/integrator.md` ({integrator_timing}; include integrator duel sections)"
         )
     base_section.append(f"  - Summary → `{rel_dir}/summary.md`")
 
     if meta.get("advocate_runtime"):
         author = meta["advocate_runtime"]
+        if is_lite:
+            reviewers = "Contrarians run"
+        else:
+            reviewers = "Contrarians and the consolidated polish reviewer run"
         base_section.extend([
             "",
             "## Dispatch every debate role",
-            f"Advocates run on {author}. Contrarians and the consolidated polish reviewer run on {opposite_runtime(author)}.",
+            f"Advocates run on {author}. {reviewers} on {opposite_runtime(author)}.",
             "From the project root, supply the assembled role prompt on stdin. Include the scope context, "
             "settled decisions and relevant file paths. The host saves the returned Markdown and execution record.",
             f'`python "{Path(__file__).resolve()}" debate-role --run-dir "{run_dir.resolve()}" --output <role-filename> < prompt.txt`',
             "Run each matching advocate before its contrarian. The host supplies the exact proposal to the reviewer. "
             "Use a new iteration number for revisions. Stop on a provider error.",
-            "For the integrator duel use integrator-advocate_1.md and integrator-contrarian_1.md "
-            "(increment together on revision). Include their text verbatim in integrator.md before the integrated plan.",
         ])
+        if phase == "studio" or not is_lite:
+            base_section.append(
+                "For the integrator duel use integrator-advocate_1.md and integrator-contrarian_1.md "
+                "(increment together on revision). Include their text verbatim in integrator.md before the integrated plan."
+            )
 
     scope_section: List[str] = []
     if scopes_config and scopes_allocations:
@@ -769,7 +826,7 @@ def build_instruction_doc(
             "",
             "This writes `context--<role>--<scope>--<stance>.md` into the run directory. Read that file and prepend its contents to the agent prompt.",
             "",
-            "Or extract decisions between agents with:",
+            "To review the run's decision history, use:",
             "",
             "```bash",
             f'python "{get_studio_root()}/run_phase.py" extract-decisions --run-dir {{run_dir}}',
@@ -821,7 +878,17 @@ def build_instruction_doc(
         roles_section.extend(CONTRARIAN_MANDATE)
         roles_section.append("")
         if phase == "design":
+            roles_section.extend([
+                f"Before launching the first role, write `{GROUNDING_FILENAME}` in the run directory with the board "
+                "region or game files you read and an excerpt. If evidence is missing, record what is missing and why. "
+                "Include the design critique guide and the matching design role guidance below in each role prompt.",
+                "",
+            ])
             roles_section.extend(DESIGN_CRITIQUE_GUIDE)
+            roles_section.append("")
+            roles_section.extend(DESIGN_GROUNDING)
+            roles_section.append("")
+            roles_section.extend(DESIGN_NOVELTY)
             roles_section.append("")
     if phase != "studio":
         if is_qmode:
@@ -835,7 +902,7 @@ def build_instruction_doc(
                 "",
                 "**Do NOT produce deliverables, specs, or recommendations — only questions.**",
             ])
-        else:
+        elif not is_lite:
             impl = info["implementer"]
             roles_section.extend(
                 [
@@ -854,32 +921,10 @@ def build_instruction_doc(
             )
         else:
             roles_section.append(
-                "- Integrator runs its own capped duel (Advocate vs. Contrarian) inside `integrator.md` once the pods approve."
+                f"- Integrator runs its own capped duel (Advocate vs. Contrarian) inside `integrator.md` {integrator_timing}."
             )
 
-    preflight_section: List[str] = []
-    if not is_qmode:
-        preflight_section.extend([
-            "",
-            "## Step 0: Open-Questions Pre-Flight (required before the loop)",
-            "",
-            "Before anyone produces deliverables, run a fast reconnaissance pass to surface what is genuinely unsettled. The point is to stop building on silent assumptions — not to gate progress. Keep it lean.",
-            "",
-            "1. Across the participating role(s), surface the **open questions** that must be answered to build the *simplest system that actually solves the problem*. Tag each P0/P1/P2 using the Decision Point format (defined under **Decision Point Protocol** below).",
-            "2. **Pause on every P0** and ask the user — batch all P0s into a single message. For P1s, state your assumption and proceed but flag it for override. Log P2s only.",
-            "3. Record the answers so every later pass treats them as settled:",
-            "",
-            "```bash",
-            f'python "{get_studio_root()}/run_phase.py" record-decisions --run-dir {rel_dir} --decisions-file <answers.json>',
-            "```",
-            "",
-            "4. If nothing is genuinely open, say so in one line and proceed. Then begin the Iteration Loop.",
-            "5. If the pre-flight shows the run should not go ahead at all (and the user agrees), write `summary.md` saying why and finalize with `--status stopped`: that is the one status `finalize` accepts without advocate or contrarian files.",
-            "",
-            "In scoped studio runs, fold this into the start of the **Alignment** scope (S1). This pre-flight front-loads the obvious questions; it does **not** replace ongoing flagging — every later pass must keep raising new questions as they surface.",
-        ])
-
-    artifact_suffix = "_<n>.md" if phase != "studio" else "--<role>--<iteration>.md"
+    artifact_suffix = studio_suffix if phase == "studio" else "_<n>.md"
     loop_section = [
         "",
         "## Iteration Loop",
@@ -894,25 +939,41 @@ def build_instruction_doc(
         ]
     )
     if phase != "studio":
-        if is_qmode:
+        if is_qmode and not is_lite:
             loop_section.append(
                 "5. As soon as a contrarian returns `VERDICT: APPROVED`, write `summary.md` with the consolidated question set."
             )
         else:
-            loop_section.append(
-                "5. As soon as a contrarian returns `VERDICT: APPROVED`, move to the Implementer checklist."
-            )
+            held_decisions_command = f'python "{get_studio_root()}/run_phase.py" held-decisions --run-dir {run_dir_arg}'
+            if is_lite:
+                closing = "After the closing contrarian (approval or alignment budget exhausted)"
+                next_step = "write `summary.md`"
+                if is_qmode:
+                    next_step += " with the consolidated question set"
+            else:
+                closing = "As soon as a contrarian returns `VERDICT: APPROVED`"
+                next_step = "move to the Implementer checklist"
+            refusal = "" if is_qmode else " and handle a refusal as in the Decision Point Protocol"
+            loop_section.extend([
+                f"5. {closing}, run `{held_decisions_command}`{refusal}.",
+                f"6. Once `held-decisions` exits 0, {next_step}.",
+            ])
     else:
         if is_qmode:
             loop_section.append(
                 "5. Once all contrarians return `VERDICT: APPROVED`, the Integrator consolidates all questions into `integrator.md`."
             )
+        elif is_lite:
+            loop_section.append(
+                "5. After the alignment round closes (all roles approved or its iteration budget exhausted), "
+                "run the Integrator Duel using the S1 files."
+            )
         else:
             loop_section.append(
                 "5. Once the contrarian returns `VERDICT: APPROVED`, operate as the Integrator to merge inspiration + constraints into a roadmap (`integrator.md`)."
             )
-    loop_section.append("")
-    loop_section.append(f"**Notes:** {info['notes']}")
+    if not is_lite:
+        loop_section.extend(["", f"**Notes:** {info['notes']}"])
 
     decision_point_section: List[str] = []
     if not is_qmode:
@@ -920,7 +981,20 @@ def build_instruction_doc(
             "",
             "## Decision Point Protocol",
             "",
-            "When you encounter a gap, ambiguity, or fork that could meaningfully change your approach, flag it as a decision point. Do NOT silently assume — surface it. This applies to **every pass** — the pre-flight front-loads the obvious questions, but each later pass must keep raising new ones as they surface.",
+            "When you encounter a gap, ambiguity, or fork that could meaningfully change your approach, flag it as a decision point. Do NOT silently assume — surface it. This applies to **every pass**.",
+            "",
+            "- **The first advocate opens with its open questions.** Before any deliverable content, the run's first advocate lists the open questions that must be answered to build the *simplest system that actually solves the problem*, each as a decision point.",
+            "- **Do not raise what is already answered.** A question that `decisions.md` in the run directory or the repository already answers is not a decision point.",
+            "",
+            "### When the decision gate refuses",
+            "",
+            "`debate-role` starts no agent while a P0 or P1 lacks the owner's answer, or while another role is still running. Advocates of one parallel round can run together, and its contrarians can run together once the advocates finish. The refusal lists running roles, held questions and optional P2s as JSON. Wait for active roles to publish or retry an interrupted role. If there are held questions, ask the owner all of them in one batch. Offer the P2s as optional, save the answered entries, and record them:",
+            "",
+            "```bash",
+            f'python "{get_studio_root()}/run_phase.py" record-decisions --run-dir {run_dir_arg} --decisions-file <answers.json>',
+            "```",
+            "",
+            "Then retry the command. Only an answer recorded as the owner's releases a question; an assumption does not.",
             "",
             "> **Known failure mode — do not repeat.** An earlier version let agents hold their decisions and present them in a batch at the end (or leave them for the integrator). By then the run had already built on top of the unasked question, so the answer arrived too late to matter. Surface each decision the moment you hit it, per agent, inline — never collect them into a closing section and never defer them downstream.",
             "",
@@ -934,15 +1008,15 @@ def build_instruction_doc(
             "",
             "### Priority Levels",
             "",
-            "- **P0 (Blocking):** Cannot proceed without an answer. The orchestrator will pause and ask the user.",
-            "- **P1 (Important):** Shapes the approach significantly. State your assumption and continue, but flag it so the user can override.",
-            "- **P2 (Context):** Nice-to-know. Log it for completeness but do not pause.",
+            "- **P0 (Blocking):** Cannot proceed without an answer. No further agent starts until the owner answers.",
+            "- **P1 (Important):** Shapes the approach significantly. Held like a P0: no further agent starts until the owner answers.",
+            "- **P2 (Context):** Nice-to-know. Shown to the owner as optional; it never holds the run.",
             "",
             "### For Advocates",
-            "You MUST surface at least 1 decision point (P0 or P1) per output. If nothing is genuinely unsettled, state that explicitly rather than omitting the section. Prefer fewer, high-quality P0/P1 flags over many P2s. Each decision point must name what it unblocks — if you can't articulate the impact, it's not worth flagging.",
+            "Flag only what is genuinely unsettled; if nothing is, say so in one line. Prefer fewer, high-quality P0/P1 flags over many P2s. Each decision point must name what it unblocks — if you can't articulate the impact, it's not worth flagging.",
             "",
             "### Think-First Checkpoint (Advocates)",
-            "Before producing any analysis, state in 2-3 sentences: (1) what you understand the objective to be, (2) what constraints you are treating as fixed, and (3) what you are unsure about. This goes at the top of your output before any deliverable content.",
+            "After any opening decision points and before producing analysis, state in 2-3 sentences: (1) what you understand the objective to be, (2) what constraints you are treating as fixed, and (3) what you are unsure about.",
             "",
             "### For Contrarians",
             "If the advocate assumed something that is actually unsettled, you MUST flag it as a decision point. Decision points are required output when assumptions are unsettled — do not let unexamined assumptions pass.",
@@ -969,13 +1043,14 @@ def build_instruction_doc(
                 "| --- | --- | --- | --- | --- | --- |",
             ]
         )
+        role_scope = "S1" if lite_studio else None
         for details in studio_roles:
             slug = details.name.replace(" ", "-")
             deliverables_text = "<br>".join(details.deliverables) or "-"
             files_text = "<br>".join(
                 [
-                    f"`{normalize_role_filename(details.name, 1, 'advocate')}`",
-                    f"`{normalize_role_filename(details.name, 1, 'contrarian')}`",
+                    f"`{normalize_role_filename(details.name, 1, 'advocate', scope=role_scope)}`",
+                    f"`{normalize_role_filename(details.name, 1, 'contrarian', scope=role_scope)}`",
                 ]
             )
             prompt_link = details.prompt_doc or "-"
@@ -1038,7 +1113,7 @@ def build_instruction_doc(
             integrator_duel_section.extend(
                 [
                     "",
-                    "## Integrator Duel (after approval)",
+                    f"## Integrator Duel ({integrator_timing})",
                     "",
                     "1. Inside `integrator.md`, add `### Integrator Advocate` summarizing the fused plan.",
                     "2. Add `### Integrator Contrarian` critiquing feasibility, ops risk, and sequencing. End with `VERDICT: APPROVED/REJECTED`.",
@@ -1047,11 +1122,18 @@ def build_instruction_doc(
                     "   **Lone-critical override:** a single serious finding from one role's contrarian must not be dropped just because it wasn't the consensus or another role disagreed. Carry it into the plan — either resolved, or explicitly logged as an accepted risk with the reason. Synthesis reconciles findings; it never quietly buries the inconvenient one.",
                 ]
             )
+            if is_lite:
+                integrator_duel_section.extend([
+                    "",
+                    "**Lite run:** the integrator pair follows the alignment scope directly. "
+                    "Give both `integrator-advocate_<n>.md` and `integrator-contrarian_<n>.md` every S1 file "
+                    f"(`{rel_dir}/advocate{studio_suffix}` and `{rel_dir}/contrarian{studio_suffix}`) as their input.",
+                ])
 
     finalize_snippet = textwrap.dedent(
         f"""
         ```
-        python "{get_studio_root()}/run_phase.py" finalize --phase {phase} --run-id {meta['run_id']} --status completed
+        python "{get_studio_root()}/run_phase.py" finalize --phase {phase} --run-id {meta['run_id']} --status completed --handoff note
         ```
         """
     ).strip()
@@ -1061,7 +1143,8 @@ def build_instruction_doc(
         "## Summary & Packaging",
         "",
         "- Summarize the entire run (inputs, iterations, verdict, key recommendations, next actions) in `summary.md`.",
-        "- When finished, finalize the index entry:",
+        "- End `summary.md` with a `## Hand-off` section stating the run's next step: for `spec`, its first line is the `/spec` objective; for `note`, the note for the person who acts next; for `none`, the reason the run ends here.",
+        "- Finalize with the matching `--handoff`. The example uses `note`. While a question is held or a role is running, use `--status stopped --handoff none` to close the run.",
         finalize_snippet,
         "- `finalize` will update `output/index.md` so other projects can discover this run.",
     ]
@@ -1074,7 +1157,6 @@ def build_instruction_doc(
                 + scope_section
                 + rerun_section
                 + roles_section
-                + preflight_section
                 + loop_section
                 + decision_point_section
                 + clarity_section
@@ -1133,15 +1215,23 @@ def _resolve_scopes(args: argparse.Namespace):
             scopes_path = shipped_scopes if shipped_scopes.exists() else None
 
     if not scopes_path:
+        if _run_depth(args) == "lite":
+            raise ValueError("--depth lite needs a scopes configuration. Pass --scopes or use --depth full.")
         return None, None, None
 
     try:
         config = load_scopes_config(scopes_path)
-        allocations = allocate_iterations(config, args.max_iterations)
+        if _run_depth(args) == "lite":
+            alignment = config.scopes[0]
+            config = ScopesConfig(scopes=[alignment])
+            allocations = {alignment.name: min(alignment.max_iterations, args.max_iterations)}
+        else:
+            allocations = allocate_iterations(config, args.max_iterations)
         meta: Dict = {
             "config_path": scopes_path.as_posix(),
             "scopes": [
-                {"name": s.name, "focus": s.focus, "allocated_iterations": allocations[s.name]}
+                {"name": s.name, "focus": s.focus, "allocated_iterations": allocations[s.name],
+                 "debate_mode": s.debate_mode}
                 for s in config.scopes
             ],
             "total_iterations": sum(allocations.values()),
@@ -1192,6 +1282,7 @@ def _build_run_meta(
         "verdict": "",
         "iterations_run": None,
         "output_type": getattr(args, "mode", "deliverables"),
+        "depth": _run_depth(args),
     }
     if studio_role_meta:
         meta["studio_roles"] = studio_role_meta
@@ -1244,6 +1335,12 @@ def prepare_run(args: argparse.Namespace) -> str:
     text = args.text.strip()
     if not text:
         raise ValueError("Input text cannot be empty.")
+    depth = _run_depth(args)
+    if depth == "lite" and args.no_scopes:
+        raise ValueError(
+            "--depth lite runs only the alignment scope, so it cannot be combined with --no-scopes. "
+            "Drop --no-scopes, or pass --depth full."
+        )
 
     artifact_root = get_artifact_root()
     effective_details = apply_persona_overrides(
@@ -1258,6 +1355,7 @@ def prepare_run(args: argparse.Namespace) -> str:
     if not skip_cleanup:
         _maybe_run_cleanup(dry_run=cleanup_dry)
 
+    scopes_config, scopes_allocations, scopes_meta = _resolve_scopes(args)
     now = utc_now()
     timestamp_slug = now.strftime("%Y%m%d_%H%M%S")
     run_id = f"run_{phase}_{timestamp_slug}"
@@ -1274,7 +1372,6 @@ def prepare_run(args: argparse.Namespace) -> str:
     run_dir_abs = run_dir.resolve()
 
     studio_role_meta, studio_role_details = _resolve_studio_roles(args)
-    scopes_config, scopes_allocations, scopes_meta = _resolve_scopes(args)
     meta = _build_run_meta(phase, text, now, run_id, args, studio_role_meta, scopes_meta)
 
     project_clarity = clarity.load_project_clarity(artifact_root)
@@ -1309,6 +1406,7 @@ def prepare_run(args: argparse.Namespace) -> str:
             "advocate_runtime": meta["advocate_runtime"],
             "contrarian_runtime": opposite_runtime(meta["advocate_runtime"]),
             "objective_changed": bool(objective_changed),
+            "depth": depth,
         }))
     else:
         print(f"Prepared {run_id} ({phase})")
@@ -1316,6 +1414,10 @@ def prepare_run(args: argparse.Namespace) -> str:
         print(f"- Advocate: {author}. Contrarian: {opposite_runtime(author)}.")
         print(f"- Run directory: {run_dir_abs}")
         print(f"- Instructions: {instructions_abs_path}")
+        if depth == "lite":
+            print("- Depth: lite (alignment only; pass --depth full for depth and polish)")
+        else:
+            print("- Depth: full")
         if objective_changed:
             print("- Fresh run: cleared stale clarity from previous objective")
 
@@ -1329,11 +1431,8 @@ def prepare_run(args: argparse.Namespace) -> str:
         mode = getattr(args, "mode", "deliverables")
         roles_str = ",".join(r.name for r in (studio_role_details or []))
         scoped = "true" if scopes_meta else "false"
-        log_line = f"{now.isoformat(timespec='seconds')} | prepare | {phase} | {mode} | roles={roles_str} | scoped={scoped}\n"
-        usage_log = artifact_root / ".studio" / "usage.log"
-        usage_log.parent.mkdir(parents=True, exist_ok=True)
-        with open(usage_log, "a", encoding="utf-8") as f:
-            f.write(log_line)
+        log_line = f"{now.isoformat(timespec='seconds')} | prepare | {phase} | {mode} | roles={roles_str} | scoped={scoped} | depth={depth}\n"
+        _append_usage_line(artifact_root, log_line)
     except Exception:
         pass
 
@@ -1345,6 +1444,52 @@ def prepare_run(args: argparse.Namespace) -> str:
         print(f"   {_entrypoint()} cleanup           # Execute cleanup")
 
     return run_id
+
+
+def _main_checkout_usage_log(artifact_root: Path) -> Optional[Path]:
+    try:
+        top_level = _git(artifact_root, "rev-parse", "--show-toplevel")
+        if top_level is None:
+            return None
+        worktrees = _git(artifact_root, "worktree", "list", "--porcelain", "-z")
+        if not worktrees:
+            return None
+        main_record = worktrees.split("\0\0", 1)[0]
+        main_worktree, *attributes = main_record.split("\0")
+        if not main_worktree.startswith("worktree ") or "bare" in attributes:
+            return None
+        main_checkout = Path(main_worktree.removeprefix("worktree ")).resolve()
+        top_level_path = Path(top_level).resolve()
+        if main_checkout == top_level_path:
+            return None
+        relative_artifact_root = artifact_root.resolve().relative_to(top_level_path)
+        matching_directory = main_checkout / relative_artifact_root
+        if matching_directory.is_dir():
+            return matching_directory / ".studio" / "usage.log"
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return None
+
+
+def _append_usage_line(artifact_root: Path, log_line: str) -> None:
+    main_log = _main_checkout_usage_log(artifact_root)
+    if main_log is not None:
+        try:
+            main_log.parent.mkdir(parents=True, exist_ok=True)
+            main_log_file = open(main_log, "a", encoding="utf-8")
+        except OSError:
+            pass
+        else:
+            try:
+                with main_log_file:
+                    main_log_file.write(log_line)
+            except OSError as error:
+                print(f"Warning: could not write the usage log at {main_log}: {error}", file=sys.stderr)
+            return
+    local_log = artifact_root / ".studio" / "usage.log"
+    local_log.parent.mkdir(parents=True, exist_ok=True)
+    with open(local_log, "a", encoding="utf-8") as local_log_file:
+        local_log_file.write(log_line)
 
 
 def _ordered_agent_files(run_dir: Path, phase: str, kind: str) -> List[Path]:
@@ -1453,33 +1598,54 @@ def finalize_run(args: argparse.Namespace) -> None:
     if not meta_path.exists():
         raise FileNotFoundError(f"Could not find metadata for {run_id} at {meta_path}")
 
+    handoff_kind = getattr(args, "handoff", None)
+    if handoff_kind not in HANDOFF_KINDS:
+        raise ValueError(
+            f"finalize needs --handoff spec, note or none, with the next step under {HANDOFF_HEADING} in summary.md. Nothing was written."
+        )
+
     meta = load_json(meta_path)
     meta["status"] = args.status.upper()
-    final_verdict = _final_verdict(run_dir, phase, meta["status"], args.verdict)
-    if args.summary:
-        meta["summary_path"] = args.summary
-    summary_path = _ensure_summary_path(meta, run_dir)
+    stopped = meta["status"] == STOPPED_STATUS
+    records = run_dir / ".roles"
+    records.mkdir(exist_ok=True)
+    with _exclusive_lock(records / "launch.lock"):
+        refusal = launch_refusal(run_dir, None)
+        held_run_may_stop = stopped and handoff_kind == "none"
+        if refusal is not None and not held_run_may_stop:
+            raise ValueError(
+                refusal_message(refusal, run_dir)
+                + "\nWhile this holds, the run can only stop: finalize --status stopped --handoff none."
+                + "\n" + json.dumps(refusal, indent=2)
+            )
+        final_verdict = _final_verdict(run_dir, phase, meta["status"], args.verdict)
+        if args.summary:
+            meta["summary_path"] = args.summary
+        summary_path = _ensure_summary_path(meta, run_dir)
 
-    (
-        iterations_count,
-        advocate_files,
-        completed_roles,
-        missing_roles,
-    ) = _validate_artifacts(phase, run_dir, summary_path, meta)
+        (
+            iterations_count,
+            completed_roles,
+            missing_roles,
+            handoff_text,
+        ) = _validate_artifacts(phase, run_dir, summary_path, meta)
 
-    if meta.get("advocate_runtime") and meta["status"] != STOPPED_STATUS:
-        verify_roles(run_dir, meta)
+        if meta.get("advocate_runtime") and not stopped:
+            verify_roles(run_dir, meta)
 
-    if final_verdict:
-        meta["verdict"] = final_verdict
-    meta["iterations_run"] = args.iterations_run if args.iterations_run is not None else iterations_count
-    if phase == "studio":
-        studio_meta = meta.setdefault("studio_roles", {})
-        studio_meta["completed"] = completed_roles
-        studio_meta["missing"] = missing_roles
-    meta["updated_iso"] = utc_now().isoformat(timespec="seconds")
+        meta["handoff"] = {"kind": handoff_kind, "text": handoff_text}
+        if final_verdict:
+            meta["verdict"] = final_verdict
+        if not stopped and args.iterations_run is not None:
+            iterations_count = args.iterations_run
+        meta["iterations_run"] = iterations_count
+        if phase == "studio":
+            studio_meta = meta.setdefault("studio_roles", {})
+            studio_meta["completed"] = completed_roles
+            studio_meta["missing"] = missing_roles
+        meta["updated_iso"] = utc_now().isoformat(timespec="seconds")
 
-    write_json(meta_path, meta)
+        write_json(meta_path, meta)
     rebuild_index()
     _append_run_log(meta)
     _maybe_notify(run_dir)
@@ -1538,18 +1704,26 @@ def finalize_run(args: argparse.Namespace) -> None:
     )
 
     print(f"Finalized {run_id} ({phase}) → {meta['status']}")
+    _print_handoff(meta["handoff"], summary_path)
 
-    if meta['status'] == 'COMPLETED' and meta.get('verdict') == 'APPROVED':
-        print("\n💡 Next steps:")
-        print(f"   1. Validate outputs: {_entrypoint()} validate --phase {phase} --run-id {run_id}")
-        print(f"   2. Review summary: {run_dir}/summary.md")
-        if phase != 'studio':
-            print("   3. Implement recommendations from the run")
-    elif meta['status'] == 'COMPLETED' and meta.get('verdict') == 'REJECTED':
+    if meta['status'] == 'COMPLETED' and meta.get('verdict') == 'REJECTED':
         print("\n💡 Run was rejected. Consider:")
         print("   1. Review rejection reasons in contrarian files")
         print("   2. Prepare a rerun with revised approach")
         print("   3. Rerun will automatically inject failure context")
+
+
+def _print_handoff(handoff: Dict, summary_path: Path) -> None:
+    if handoff["kind"] == "spec":
+        first_line = handoff["text"].split("\n", 1)[0].rstrip()
+        objective = json.dumps(first_line, ensure_ascii=False)
+        print(f"\nNext: /spec {objective}")
+        print(f"   Full hand-off: {summary_path.resolve()}")
+    elif handoff["kind"] == "note":
+        print("\nHand-off note:")
+        print(handoff["text"])
+    else:
+        print(f"\nHand-off: none. The reason is recorded under {HANDOFF_HEADING} in summary.md.")
 
 
 def _report_unverified_findings(findings_path: Path, run_dir: Path) -> None:
@@ -1717,6 +1891,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable scope-based iteration (skip default .studio/scopes.toml).",
     )
     prepare_parser.add_argument(
+        "--depth",
+        choices=["lite", "full"],
+        default="full",
+        help="'lite' runs only the first configured scope (alignment); 'full' runs every scope.",
+    )
+    prepare_parser.add_argument(
         "--skip-cleanup",
         action="store_true",
         help="Skip the automatic cleanup pass that enforces age/size budgets.",
@@ -1761,9 +1941,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Final verdict (APPROVED/REJECTED/N/A).",
     )
     finalize_parser.add_argument(
+        "--handoff",
+        required=True,
+        choices=HANDOFF_KINDS,
+        help="The run's next step: spec, note or none. Its text is the ## Hand-off section of summary.md.",
+    )
+    finalize_parser.add_argument(
         "--iterations-run",
         type=int,
-        help="Number of iterations executed.",
+        help="Override the iteration count. Stopped runs always count their role artifacts.",
     )
     _add_artifact_root_arg(finalize_parser)
 
@@ -1881,6 +2067,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         help="Emit machine-readable JSON {count, decisions:[...]} instead of markdown (gate on count, not empty stdout).",
+    )
+
+    held_parser = subparsers.add_parser(
+        "held-decisions",
+        help="List the run's P0/P1 questions that have no owner answer; exit 1 while any is held.",
+    )
+    held_parser.add_argument(
+        "--run-dir",
+        type=Path,
+        required=True,
+        help="Path to the run directory.",
     )
 
     inject_parser = subparsers.add_parser(
@@ -2366,6 +2563,19 @@ def extract_decisions(args: argparse.Namespace) -> None:
     print(format_decisions_log(all_decisions))
 
 
+def report_held_decisions(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir)
+    if not run_dir.is_dir():
+        raise FileNotFoundError(f"Run directory not found: {run_dir}")
+
+    report = gate_report(run_dir, None)
+    print(json.dumps(report, indent=2))
+    if not report["held"] and not report["running"]:
+        return 0
+    print(refusal_message(report, run_dir), file=sys.stderr)
+    return 1
+
+
 def _load_session(run_dir: Path) -> Optional[Dict]:
     try:
         return json.loads((run_dir / "session.json").read_text(encoding="utf-8"))
@@ -2596,6 +2806,12 @@ def inject_context(args: argparse.Namespace) -> None:
                 f"Warning: scopes config {scopes_path} (from run.json) not found; "
                 "emitting context without scope guidance.",
                 file=sys.stderr,
+            )
+        listed_scopes = [entry.get("name") for entry in scopes_meta.get("scopes", [])]
+        resolved_name = scope.name if scope else scope_name
+        if resolved_name not in listed_scopes:
+            raise ValueError(
+                f"Scope '{scope_name}' is not part of this run. run.json lists: {', '.join(listed_scopes)}."
             )
 
     manifest = load_manifest(studio_root)
@@ -3287,6 +3503,8 @@ def _dispatch(args: argparse.Namespace) -> None:
         check_decisions(args)
     elif args.command == "extract-decisions":
         extract_decisions(args)
+    elif args.command == "held-decisions":
+        sys.exit(report_held_decisions(args))
     elif args.command == "inject-context":
         inject_context(args)
     elif args.command == "init":

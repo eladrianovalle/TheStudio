@@ -10,12 +10,11 @@ Run Studio phase debates natively in Claude Code using slash commands.
 
 This triggers the full advocate/contrarian loop:
 1. Prepares a run directory with instructions
-2. Runs the **Open-Questions Pre-Flight** (Step 0): surfaces what is genuinely unsettled, pauses on P0 blockers, records the answers
-3. Spawns an Advocate agent to build the case
-4. Spawns a separate Contrarian agent to stress-test it
-5. Iterates until APPROVED or max iterations exhausted
-6. Generates implementation deliverables (if approved)
-7. Writes summary and finalizes the run
+2. Runs the first advocate, who opens its proposal with any open questions
+3. Runs a separate contrarian after the advocate finishes and the owner answers any held P0s and P1s
+4. Iterates until APPROVED or max iterations exhausted
+5. With `--depth full` only: generates implementation deliverables (if approved). The default lite run skips this step
+6. Writes the summary, ending in a hand-off that names the next step, and finalizes the run
 
 The **Contrarian is an editor by default**: alongside flaws and edge cases it carries an always-on mandate to cut, merge, and simplify. The advocate adds, the contrarian carves out the essence. (This mandate is off in `--mode questions`, where the contrarian instead judges whether each surfaced question is *relevant* and must not drop genuinely-open questions.)
 
@@ -41,7 +40,7 @@ The **Contrarian is an editor by default**: alongside flaws and edge cases it ca
 
 ## How It Works
 
-Claude and Codex take opposite sides in every pair. `prepare` records the starting host for all iterations. Pass an assembled prompt to `debate-role --run-dir <dir> --output <role-filename>` on stdin. Each reviewer receives the proposal saved by its matching advocate. A provider failure leaves the role pending. Repeat the same command after access returns. Completed roles can be replayed from their saved response without another provider call.
+Claude and Codex take opposite sides in every pair. `prepare` records the starting host for all iterations. Pass an assembled prompt to `debate-role --run-dir <dir> --output <role-filename>` on stdin. Each reviewer receives the proposal saved by its matching advocate. A provider failure leaves the role pending. Repeat the same command after access returns. Completed roles can be replayed from their saved response without another provider call. In a design deliverable run, write `grounding.md` in the run directory before the first launch: the board region or game files you read and the excerpt, or what evidence is missing and why. `debate-role` refuses a design role without it and adds it to every design role's prompt.
 
 Run `STUDIO_LIVE_DEBATE=1 python -m pytest studio/tests/test_debate.py -k test_live_debate` from the Studio source checkout to exercise both directions using the signed-in CLIs in temporary projects.
 
@@ -83,8 +82,8 @@ All runs (except question mode) now include inline decision point surfacing. As 
 | Priority | Meaning | Agent behavior |
 |----------|---------|----------------|
 | **P0** | Blocking | Orchestrator pauses for human input before continuing |
-| **P1** | Important | Agent states an assumption and continues; human can override later |
-| **P2** | Context | Logged only; useful for future reference but not blocking |
+| **P1** | Important | The owner answers before agents continue |
+| **P2** | Context | Optional for the owner to answer |
 
 Decision points are automatically injected into `instructions.md` during `prepare`. After a run completes, you can extract all surfaced decisions from agent output files using `decision_points.extract_decisions_from_run()`, which produces a consolidated `decisions.md` grouped by priority.
 
@@ -133,15 +132,11 @@ Contrarians must challenge at least 30% of questions on priority level, surface 
 
 Question-mode runs set `"output_type": "questions"` in `run.json`. The `DocumentValidator.validate_question_mode()` method validates question-mode artifacts (checks for >= 3 question-form lines, no verdict tokens, non-empty content).
 
-Usage is logged to `.studio/usage.log` with the mode field for observability.
+Usage is logged to `.studio/usage.log` with the mode and depth fields for observability.
 
 ### Pause-and-Ask (Collaborative Decisions)
 
-During any run, agents may flag decision points, questions where your input changes the outcome. The orchestrator detects these and pauses to ask you:
-
-- **P0 (Blocking):** The run pauses and presents the decision with options. You answer before agents continue. Your answers become hard constraints for all subsequent agents.
-- **P1 (Important):** Shown as "FYI: agent assumes X for: [question]." You can override or accept the assumption.
-- **P2 (Context):** Logged silently to `decisions.md`, no interruption.
+In deliverable runs, `debate-role` and `finalize` refuse while a P0 or P1 awaits the owner's answer; the one way to close such a run is `finalize --status stopped --handoff none`. Follow the recovery steps in `instructions.md` to record the answers. Optional P2s can be offered in the same batch.
 
 All your decisions accumulate in `{run_dir}/decisions.md` throughout the run. Later agents read this file and treat settled decisions as constraints they cannot re-litigate.
 
@@ -153,8 +148,8 @@ All your decisions accumulate in `{run_dir}/decisions.md` throughout the run. La
 5. Subsequent iterations build on your decision
 
 This works in both single-phase (`/run-phase`) and multi-role (`/run-studio-phase`) runs. In scoped runs:
-- **S1 (Alignment):** Decisions checked after each agent (advocate/contrarian), surfaced immediately
-- **S2 (Depth):** Decisions checked per-role (sequential), earlier role decisions inform later roles
+- **S1 (Alignment):** Run advocates in parallel, then run their contrarians in parallel after the advocates finish and the owner answers any held questions.
+- **S2 (Depth):** Run one role at a time so later roles can use the earlier answers.
 - **S3 (Polish) + Integrator:** Receive all accumulated decisions as constraints
 
 ### Clarity Scores (Adaptive Question Density)
@@ -448,8 +443,8 @@ python "$STUDIO_ROOT/run_phase.py" prepare --phase market --text "your idea"
 
 # 2. Use the debate-role command in instructions.md for each advocate and contrarian
 
-# 3. Finalize
-python "$STUDIO_ROOT/run_phase.py" finalize --phase market --run-id run_market_... --status completed
+# 3. End summary.md with a ## Hand-off section, then finalize with the matching kind (spec, note or none)
+python "$STUDIO_ROOT/run_phase.py" finalize --phase market --run-id run_market_... --status completed --handoff note
 ```
 
 ## Studio Phase (Multi-Role)
@@ -560,7 +555,7 @@ In addition to phase runners, these slash commands are available:
 
 | Command | Purpose |
 |---------|---------|
-| `/spec` | Maps a feature's architecture into an approved, source-of-truth spec before you build it. Runs a discovery-forward, single advocate/contrarian `tech`-phase pass — scope-paced as an alignment scope (Open-Questions Pre-Flight surfaces and answers the architectural unknowns) then a depth scope (pressure-tests and finalizes the design) — then synthesizes one document that explains the feature in plain language *and* build-ready technical detail with a Mermaid diagram. The run **ends by pushing the spec as a pull request** at `status: draft` — that PR is the review, merging it is the approval, and the status flip is a follow-up commit so a document never claims approval in the change that requests it. The PR body carries what the debate *rejected* and why, which is the part that keeps a settled question from reopening later. Once merged it lives (tracked) under `specs/` (or `.studio/specs/` in a consuming repo), linked to its ticket. Its **Build Plan is a contract, not a summary**: every unit gets a snake_case `unit_id` and three-to-six checkable acceptance criteria, which is what `/forge --spec <slug> --unit <id>` reads and grades the built unit against. If the feature is **prompt-shaped** — its behavior lives in an agent's prompt, where no failing test can tell you it broke — the spec also carries a `## Verification` section naming the pass criterion up front, and approval creates a `<slug>-eval-results.md` sibling for the evidence. Until that file is filled in, the spec stays `approved` and nobody may call the feature working; flipping it to `shipped` with placeholders left in — or with one of that file's headings dropped or left unanswered — fails CI. Approval also writes a `verification_due` date 30 days out, and once that date passes with the evidence still blank CI fails too — until you record what you found or move the date. Args: feature text, `--ticket`, `--id`, `--max-iterations` (default 2), `--plan`. |
+| `/spec` | Maps a feature's architecture into an approved, source-of-truth spec before you build it. Runs a discovery-forward, single advocate/contrarian `tech`-phase pass — scope-paced as an alignment scope (the first advocate opens with the architectural unknowns, and the owner answers them before anyone else launches) then a depth scope (pressure-tests and finalizes the design) — then synthesizes one document that explains the feature in plain language *and* build-ready technical detail with a Mermaid diagram. The run **ends by pushing the spec as a pull request** at `status: draft` — that PR is the review, merging it is the approval, and the status flip is a follow-up commit so a document never claims approval in the change that requests it. The PR body carries what the debate *rejected* and why, which is the part that keeps a settled question from reopening later. Once merged it lives (tracked) under `specs/` (or `.studio/specs/` in a consuming repo), linked to its ticket. Its **Build Plan is a contract, not a summary**: every unit gets a snake_case `unit_id` and three-to-six checkable acceptance criteria, which is what `/forge --spec <slug> --unit <id>` reads and grades the built unit against. If the feature is **prompt-shaped** — its behavior lives in an agent's prompt, where no failing test can tell you it broke — the spec also carries a `## Verification` section naming the pass criterion up front, and approval creates a `<slug>-eval-results.md` sibling for the evidence. Until that file is filled in, the spec stays `approved` and nobody may call the feature working; flipping it to `shipped` with placeholders left in — or with one of that file's headings dropped or left unanswered — fails CI. Approval also writes a `verification_due` date 30 days out, and once that date passes with the evidence still blank CI fails too — until you record what you found or move the date. Args: feature text, `--ticket`, `--id`, `--max-iterations` (default 2), `--plan`. |
 | `/smoke` | Stands up a live, running version of whatever the repo builds so you can hand-test it (web app on a URL, game in Play mode, service on a port, CLI). Stack-agnostic: self-detects how to run the project, or reads `.studio/smoke.toml` to pin the exact setup/build/launch, readiness check, and golden path. |
 | `/create-verification-skill` | Run once in a repo whose running product agents can't yet drive, typically when `/forge` editors grade player-visible criteria `unverifiable`. It studies the repo, seeding read-only from `.studio/smoke.toml` and `[gate] observe_command --help`, and writes a verification skill (Launch, Doctor, Drive, Evidence, Cleanup, Helpers) plus a feature map of 3-5 features into `.claude/skills/verify-<app>/`. It adds one line to your `CLAUDE.md`, outside Studio's block, naming the files agents should Read before verifying anything a user sees, hears or runs. It proves the skill once in a fresh `git worktree`, with evidence kept outside the checkout, and replies with a fixed hand-off saying what it proved. Nothing is committed: you review the files and land them as one PR. It refuses when a `verify-*` skill already exists. Only you can start it (`disable-model-invocation: true`). Adapted from Lauren Tan's pstack (MIT); the notice travels inside the command file. |
 | `/maintain-verification-skill` | Keeps a verification skill and its feature map honest as the product changes. From a fresh worktree of `origin/main`, it reads every feature from source with read-only agents, drives every feature live, and fixes doc drift and harness gaps inside the skill's own directory, never product code. Broken product behavior is reported, not fixed. It ends `clean` (nothing to ship), `changed` (one ready-for-review PR on a `verify/maintain-<date>` branch) or `blocked` (it says why, including when an earlier maintenance PR is still open), and its last line is always `OUTCOME: clean|changed|blocked — <one line>`. Run it by hand or daily; see [Keeping a verification skill current](#keeping-a-verification-skill-current). Only you can start it (`disable-model-invocation: true`). Adapted from Lauren Tan's pstack (MIT); the notice travels inside the command file. |

@@ -3,10 +3,13 @@ from __future__ import annotations
 import itertools
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
+
+from stats import strip_fenced_blocks
 
 
 _PRIORITY_ORDER = {"P0": 0, "P1": 1, "P2": 2}
@@ -27,14 +30,13 @@ DECISION_LINE_RE = re.compile(
     r"^>\s*\*\*DECISION\s*\[P[012]\]:", re.MULTILINE | re.IGNORECASE
 )
 
+_BLOCK_BODY = r"((?:> (?!\*\*DECISION \[P[012]\]:).+\n?)*)"
 _BLOCK_RE = re.compile(
-    r"^> \*\*DECISION \[(P[012])\]:\*\*\s*(.+)\n"
-    r"((?:> .+\n?)*)",
+    r"^> \*\*DECISION \[(P[012])\]:\*\*\s*(.+)(?:\n|$)" + _BLOCK_BODY,
     re.MULTILINE | re.IGNORECASE,
 )
 _BLOCK_RE_ALT = re.compile(
-    r"^> \*\*DECISION \[(P[012])\]:\s*(.+?)\*\*\s*\n"
-    r"((?:> .+\n?)*)",
+    r"^> \*\*DECISION \[(P[012])\]:\s*(.+?)\*\*\s*(?:\n|$)" + _BLOCK_BODY,
     re.MULTILINE | re.IGNORECASE,
 )
 
@@ -180,15 +182,110 @@ def merge_decisions(
     return existing
 
 
+def is_owner_answer(dp: DecisionPoint) -> bool:
+    has_answer = isinstance(dp.answer, str) and dp.answer.strip() != ""
+    return has_answer and dp.answered_by == "user"
+
+
 def filter_unsettled(
     extracted: list[DecisionPoint], settled: list[DecisionPoint]
 ) -> list[DecisionPoint]:
-    answered_qs = {dp.question for dp in settled if dp.answer is not None}
+    answered_qs = {dp.question for dp in settled if is_owner_answer(dp)}
     return [dp for dp in extracted if dp.question not in answered_qs]
 
 
+HELD_ROLE_FILE_PATTERNS = (
+    "advocate*.md",
+    "contrarian*.md",
+    "integrator-advocate_*.md",
+    "integrator-contrarian_*.md",
+    "polish--consolidated--S3-01.md",
+)
+
+DECISIONS_JSON_SOURCE = "decisions.json"
+
+TOO_BROAD_THRESHOLD = 9
+
+_CODE_FENCE = re.compile(r"^\s*(?:>\s*)*(`{3,}|~{3,})")
+
+
+@dataclass
+class OpenQuestion:
+    priority: str
+    question: str
+    unblocks: str
+    options: Optional[List[str]]
+    source_files: List[str]
+
+    def to_dict(self) -> dict:
+        return {
+            "priority": self.priority,
+            "question": self.question,
+            "unblocks": self.unblocks,
+            "options": self.options,
+            "source_file": self.source_files[0],
+            "source_files": list(self.source_files),
+            "answer": "",
+            "answered_by": "user",
+        }
+
+
+def _role_file_decisions(run_dir: Path) -> Iterator[tuple[DecisionPoint, str]]:
+    role_files: set[Path] = set()
+    for pattern in HELD_ROLE_FILE_PATTERNS:
+        role_files.update(path for path in run_dir.glob(pattern) if path.is_file())
+
+    for role_file in sorted(role_files):
+        text = role_file.read_text(encoding="utf-8")
+        text_outside_fences = strip_fenced_blocks(text, fence=_CODE_FENCE)
+        for dp in parse_decision_points(text_outside_fences, source_file=role_file.name):
+            yield dp, role_file.name
+
+
+def open_questions(run_dir: Path) -> tuple[list[OpenQuestion], list[OpenQuestion]]:
+    run_path = Path(run_dir)
+    rows = load_decisions_json(run_path)
+    released = {row.question for row in rows if is_owner_answer(row)}
+    candidates = itertools.chain(
+        _role_file_decisions(run_path),
+        ((row, DECISIONS_JSON_SOURCE) for row in rows),
+    )
+
+    merged: dict[str, OpenQuestion] = {}
+    for dp, source in candidates:
+        if dp.priority not in _PRIORITY_ORDER or dp.question in released:
+            continue
+        entry = merged.get(dp.question)
+        if entry is None:
+            merged[dp.question] = OpenQuestion(
+                priority=dp.priority,
+                question=dp.question,
+                unblocks=dp.unblocks,
+                options=dp.options,
+                source_files=[source],
+            )
+            continue
+        if _PRIORITY_ORDER[dp.priority] < _PRIORITY_ORDER[entry.priority]:
+            entry.priority = dp.priority
+        if source not in entry.source_files:
+            entry.source_files.append(source)
+        if not entry.unblocks and dp.unblocks:
+            entry.unblocks = dp.unblocks
+        if not entry.options and dp.options:
+            entry.options = dp.options
+    ordered = sorted(merged.values(), key=lambda entry: _PRIORITY_ORDER[entry.priority])
+    held = [entry for entry in ordered if entry.priority in ("P0", "P1")]
+    optional = [entry for entry in ordered if entry.priority == "P2"]
+    return held, optional
+
+
+def held_decisions(run_dir: Path) -> list[OpenQuestion]:
+    held, _ = open_questions(run_dir)
+    return held
+
+
 def format_settled_decisions(decisions: list[DecisionPoint]) -> str:
-    answered = [dp for dp in decisions if dp.answer is not None]
+    answered = [dp for dp in decisions if is_owner_answer(dp)]
 
     if not answered:
         return "# Settled Decisions\n\n_No decisions have been answered yet._\n"

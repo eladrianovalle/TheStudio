@@ -714,8 +714,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   return state
 }
 
-async function debateRole(runtime, prompt) {
-  const record = execution({runtime, model: null})
+async function debateRole(runtime, prompt, record) {
   const schema = {type: 'object', additionalProperties: false, required: ['markdown'],
     properties: {markdown: {type: 'string'}}}
   const reply = await adapters[runtime]({cwd: process.cwd(), prompt, schema, model: null, execution: record, readOnly: true})
@@ -723,14 +722,22 @@ async function debateRole(runtime, prompt) {
   if (!record.session_id || typeof reply?.markdown !== 'string' || !reply.markdown.trim()) {
     throw Error('Incomplete role response')
   }
-  return {runtime, session_id: record.session_id, models: record.observed_models, body: reply.markdown.trim() + '\n'}
+  return {runtime, session_id: record.session_id, models: record.observed_models, body: reply.markdown.trim() + '\n',
+    usage: record.usage ?? null}
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const input = readFileSync(0, 'utf8')
     if (process.argv[2] === 'debate-role') {
-      console.log(JSON.stringify(await debateRole(process.argv[3], input)))
+      const runtime = process.argv[3]
+      const record = execution({runtime, model: null})
+      try {
+        console.log(JSON.stringify(await debateRole(runtime, input, record)))
+      } catch (err) {
+        console.log(JSON.stringify({usage: record.usage ?? null}))
+        throw err
+      }
     } else if (process.argv[2] === 'replay-editor') {
       const {unit, writer} = JSON.parse(input)
       const state = await forge(unit, adapters, {writer})

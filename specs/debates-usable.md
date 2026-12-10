@@ -3,11 +3,11 @@ feature: Make Studio's debate commands usable again
 slug: debates-usable
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: draft
+status: approved
 studio_run: studio/output/tech/run_tech_20261205_162653
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
-verification_due:
+verification_due: 2027-01-04
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
 # `shipped_changed` has no vocabulary check to catch it — so a spec could otherwise
@@ -39,7 +39,7 @@ the existing game that the orchestrating session hands them, and the reviewer ju
 is new. Runs started in a worktree are counted in the main checkout.
 
 The commands are offered narrowly: only for "should we build this" and "what makes this fun"
-questions. Success is measured by replaying three past design questions against their original runs.
+questions. Success is measured by running four past design questions twice, before and after the build.
 
 ## Architecture at a Glance
 
@@ -330,10 +330,12 @@ No migration. A run in flight on update day is gated like any other; finalizing 
    threshold of 9.
 2. **`finalize` refuses until the run chooses `spec`, `note` or `none`.** No default, for any status.
 3. **Offer debates narrowly**: only for "should we build this" and "what makes this fun".
-4. **Evidence is a replay of three past design questions**, with live runs as extra evidence; public
-   files never name the repositories they came from.
+4. **Evidence is four past design questions, each run on both sides of the build**, with live runs as
+   extra evidence; public files never name the repositories they came from. The original runs left no
+   role transcripts, so a fresh baseline arm stands in for them (owner, 2026-12-05). A scripted
+   owner stand-in answers both arms' questions, so the replays run unattended (owner, 2026-12-09).
 5. **The replay passes iff** median tokens and median distinct questions both fall and a reviewer can
-   act on all three conclusions; a justified "none" counts.
+   act on all four conclusions; a justified "none" counts.
 6. **Lite shrinks scopes, not roles.** A lite studio run keeps its role pack.
 7. **`/spec` finalizes with `note`**, carrying the PR URL and "Review this draft PR." The kinds stay
    three.
@@ -390,44 +392,51 @@ reference or rejection quota.
 - **A killed role stalls the run** until it is relaunched or the run is stopped.
 - **Gate strictness on `/spec`.** Its P1s now pause too: the owner's premise, but more stops in the
   command that is still in use.
-- **The replay is three questions.** A pass shows the defaults are cheaper and actionable on those
-  three; it does not show adoption returns.
+- **The replay is four questions.** A pass shows the defaults are cheaper and actionable on those
+  four; it does not show adoption returns.
 - **Triggers and routing are prompt text.** No test fails if Claude stops offering a debate.
 
 ## Verification
 
 Partly prompt-shaped: routing, triggers and creative quality have no test that fails when they break.
 
-- **Pass criterion.** Across the three replays, median tokens and median distinct questions asked
-  both fall versus the originals, and a reviewer can act on all three conclusions; a justified
-  'none' counts.
-- **Baseline.** The three original runs, as recorded: past design questions from consuming
-  repositories, pinned in the owner's private notes. For each original, a reader examines its
-  `summary.md` and the later history (a spec, a note posted, work started) and records the observed
-  hand-off as `spec`, `note`, `none` or `unknown`.
-- **Frozen inputs.** After unit 1 is built and before unit 2 starts, the owner freezes Q1–Q3 in
+- **Pass criterion.** Across the four replays, median tokens and median distinct questions asked
+  both fall versus the baseline arm, and a reviewer can act on all four treatment conclusions; a
+  justified 'none' counts.
+- **Baseline.** Each question re-run on this build's branch as it stands after unit 1, which adds the
+  token ledger and changes no debate behavior. The original runs cannot serve: Claude Code kept no role
+  transcripts that old, so their token use is unrecoverable. For each arm, an independent Claude
+  reviewer, told neither which arm it reads nor what the build changes, examines its `summary.md` and
+  records the hand-off it supports as `spec`, `note`, `none` or `unknown`.
+- **Frozen inputs.** After unit 1 is built and before unit 2 starts, the owner freezes Q1–Q4 in
   `.private/debates-usable-replay/` (gitignored): the anonymized prompt, the game evidence the
-  original had (the replay's `grounding.md`), the owner answers the original gave to blocking
-  questions, the original and treatment Studio revisions, models and effort settings. One complete
-  measurement is demonstrated on each provider route before the build continues.
+  original had (each arm's `grounding.md`), the owner answers the original gave to blocking
+  questions, the baseline and treatment Studio revisions, models and effort settings. Each arm runs
+  headless: a fresh Claude Code orchestrator per question, in a copy of the game's repository as it
+  stood just before the original run (no remote, no later history) with that arm's Studio installed,
+  reaching the owner only through a scripted stand-in kept in the pack. A run whose transcript shows a
+  read outside that copy is inconclusive. The stand-in
+  gives the original's answer where an owner row there settles the question (rows the original only
+  assumed do not count), gives a saved answer where an earlier ask in either arm settled it, looks a
+  fact about the game up read-only in that copy, and otherwise answers once as the owner
+  would from the prompt and those answers. It saves every answer it did not copy. Both arms
+  therefore get the same answer to the same question. The baseline arms run before unit 2 starts, and
+  they demonstrate one complete measurement on each provider route.
 - **Measures.** Tokens: input (cached included, counted once) plus output, per provider attempt,
-  orchestrator session excluded in both arms. Treatment: the sum over every `ended` entry in
-  `.roles/attempts.jsonl`, failed and concurrent attempts included. Original: every role session
-  transcript of the original run, failed ones included, each at its final cumulative value, with the
-  same cached-input convention. Distinct questions: distinct question texts actually presented to the
-  owner, counted from the orchestrator exchange in both arms. New questions in a replay are answered
-  live by the owner and noted.
-- **Inconclusive.** A `started` entry with no matching `ended`, a `null` usage, a session without a
-  usage total, or an unrecoverable question count in either arm makes that pair, and the replay,
-  inconclusive. No question is replaced after results are seen.
+  orchestrator session excluded. In each arm, the sum over every `ended` entry in that run's
+  `.roles/attempts.jsonl`, failed and concurrent attempts included. Distinct questions: distinct
+  question texts the stand-in received in each arm, counted from its log.
+- **Inconclusive.** A `started` entry with no matching `ended`, a `null` usage, or an unrecoverable
+  question count in either arm makes that pair, and the replay, inconclusive. No question is replaced
+  after results are seen.
 - **Where the evidence goes.** `specs/debates-usable-eval-results.md`, created from the skeleton when
-  this spec is approved. Public results carry only Q1–Q3, the measures, verdicts, observed hand-offs
+  this spec is approved. Public results carry only Q1–Q4, the measures, verdicts, observed hand-offs
   and the reviewer's judgments; private references stay in the pack.
 - **Stop condition.** While that file still says `FILL_ME`, nobody may call this feature working and
   this spec stays `status: approved`.
 
-This is complete when a second reader can recompute both medians from the six private measurements,
-trace each question count to an actual ask, and reach the same verdict from the three recorded
+This is complete when a second reader can recompute both medians from the eight private measurements,
+trace each question count to an actual ask, and reach the same verdict from the four recorded
 judgments, or name the missing evidence that makes it inconclusive.
 
 ## Build Plan

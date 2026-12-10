@@ -371,6 +371,29 @@ class TestFormatSettledDecisions:
                       if line.startswith("| ") and line[2:3].isdigit()]
         assert len(table_rows) == 2
 
+    def test_table_lists_only_owner_answered_rows(self):
+        decisions = [
+            self._make_dp(question="Owner row", answer="A1", answered_by="user"),
+            self._make_dp(question="Assumed row", answer="A2", answered_by="assumption"),
+            self._make_dp(question="Unattributed row", answer="A3"),
+            self._make_dp(question="Unknown row", answer="A4", answered_by="someone"),
+            self._make_dp(question="Blank owner row", answer=" ", answered_by="user"),
+        ]
+        result = format_settled_decisions(decisions)
+        table_rows = [line for line in result.splitlines()
+                      if line.startswith("| ") and line[2:3].isdigit()]
+
+        assert table_rows == ["| 1 | Owner row | A1 | P0 |  |"]
+        assert "Assumed row" not in result
+        assert "Unattributed row" not in result
+        assert "Unknown row" not in result
+        assert "Blank owner row" not in result
+
+    def test_only_assumed_rows_means_nothing_is_settled(self):
+        decisions = [self._make_dp(question="Assumed", answer="A", answered_by="assumption")]
+
+        assert "No decisions have been answered yet" in format_settled_decisions(decisions)
+
     def test_format_settled_includes_metadata(self):
         dp = self._make_dp(
             question="Real-time or turn-based?",
@@ -502,8 +525,20 @@ class TestFilterUnsettled:
         ]
         result = filter_unsettled(extracted, settled)
 
-        assert len(result) == 1
-        assert result[0].question == "Q2?"
+        assert [dp.question for dp in result] == ["Q2?", "Q3?"]
+
+    @pytest.mark.parametrize("answered_by", ["assumption", "orchestrator", None])
+    def test_only_an_owner_answer_settles(self, answered_by):
+        extracted = [self._make_dp("Q?")]
+        settled = [self._make_dp("Q?", answer="A", answered_by=answered_by)]
+
+        assert filter_unsettled(extracted, settled) == extracted
+
+    def test_a_blank_owner_answer_does_not_settle(self):
+        extracted = [self._make_dp("Q?")]
+        settled = [self._make_dp("Q?", answer="  ", answered_by="user")]
+
+        assert filter_unsettled(extracted, settled) == extracted
 
 
 def test_canonical_example_parses():

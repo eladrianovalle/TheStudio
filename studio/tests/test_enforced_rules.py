@@ -17,7 +17,16 @@ class EnforcedRule(NamedTuple):
     stated_in: str
     enforcer: str
     proof: str
-    retired_prose: str | None = None
+    retired_prose: str | tuple[str, ...] | None = None
+
+
+PAUSE_PROSE = (
+    "Log P2s only",
+    "do not pause",
+    "State your assumption and continue",
+    "state your assumption and proceed",
+    "MUST surface at least 1 decision point",
+)
 
 
 ENFORCED: list[EnforcedRule] = [
@@ -291,6 +300,20 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_command_guard.py::test_pr_base_denies_a_pull_request_aimed_at_another_branch",
     ),
     EnforcedRule(
+        rule="A run is not finalized, and a scoped run does not start its next agent, while a raised P0 or P1 lacks the owner's answer or another role is still running.",
+        stated_in=".claude/commands/run-studio-phase.md",
+        enforcer="studio/run_phase_roles.py::launch_refusal",
+        proof="studio/tests/test_launch_gate.py::test_a_failed_attempt_does_not_hide_one_still_in_flight",
+        retired_prose=PAUSE_PROSE,
+    ),
+    EnforcedRule(
+        rule="An unscoped run does not start its next agent while a raised P0 or P1 lacks the owner's answer.",
+        stated_in=".claude/commands/run-phase.md",
+        enforcer="studio/run_phase_roles.py::launch_refusal",
+        proof="studio/tests/test_launch_gate.py::test_unscoped_run_does_not_start_its_next_agent_while_a_p1_is_unanswered",
+        retired_prose=PAUSE_PROSE,
+    ),
+    EnforcedRule(
         rule="The suite runs in CI on the oldest Python Studio supports, as `studio/pyproject.toml` states it.",
         stated_in="CLAUDE.md",
         enforcer="studio/tests/test_ci_python.py::test_ci_runs_the_suite_on_the_oldest_python_studio_supports",
@@ -301,8 +324,6 @@ ENFORCED: list[EnforcedRule] = [
 
 NOT_YET_ENFORCED: list[str] = [
     "A push to a branch whose pull request already merged.",
-    "A run is not finalized, and a scoped run does not brief its next agent, while a raised decision is unanswered.",
-    "An unscoped run pauses before its next agent while a raised decision is unanswered.",
     "A `/spec` run commits only the spec and opens its pull request at `status: draft`.",
     "A `unit_id` is not renamed after approval.",
     "A unit carries three to six criteria.",
@@ -346,7 +367,7 @@ NOT_YET_ENFORCED: list[str] = [
     "A pull request that changes a command file or a CLI subcommand also changes the usage docs.",
 ]
 
-NOT_YET_ENFORCED_COUNT = 44
+NOT_YET_ENFORCED_COUNT = 42
 
 
 class JudgedRule(NamedTuple):
@@ -436,11 +457,14 @@ def unretired_prose_problems(rows: list[EnforcedRule], root: Path) -> list[str]:
         stated_in_file = root / row.stated_in
         if not stated_in_file.is_file():
             continue
-        if row.retired_prose in stated_in_file.read_text(encoding="utf-8"):
-            problems.append(
-                f"{row.rule!r}: {row.stated_in} still says {row.retired_prose!r}. "
-                f"Code enforces this rule now, so delete the prose step it replaced."
-            )
+        phrases = (row.retired_prose,) if isinstance(row.retired_prose, str) else row.retired_prose
+        stated_text = stated_in_file.read_text(encoding="utf-8")
+        for phrase in phrases:
+            if phrase in stated_text:
+                problems.append(
+                    f"{row.rule!r}: {row.stated_in} still says {phrase!r}. "
+                    f"Code enforces this rule now, so delete the prose step it replaced."
+                )
     return problems
 
 
