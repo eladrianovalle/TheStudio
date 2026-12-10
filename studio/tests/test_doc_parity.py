@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from impl_loop import LoopConfig
-from run_phase import build_parser, get_artifact_root
+from impl_loop import LoopConfig, project_root
+from run_phase import build_parser
 from scopes import ScopeConfig
 
 _DOCS = Path(__file__).resolve().parent.parent / "docs"
@@ -195,15 +195,19 @@ def _doc_section(doc_name: str, heading: str) -> str:
 
 _ARTIFACT_ROOT_BRANCHES = [
     (
-        "if cwd == studio_root or _is_within(cwd, studio_root):",
+        "configured = os.environ.get(PROJECT_ROOT_ENV)",
+        "**`STUDIO_PROJECT_ROOT` is set**",
+    ),
+    (
+        "if _is_within(cwd, studio_root):",
         "**cwd is inside `studio/` itself**",
     ),
     (
-        "if installed_root is None and _is_within(cwd, studio_root.parent):",
+        "if snapshot_repo is None and _is_within(cwd, studio_root.parent):",
         "**cwd is elsewhere in the source repo**",
     ),
     (
-        "found = _find_installed_root_upwards(cwd)",
+        "for directory in [cwd, *cwd.parents]:",
         "**A `.studio/VERSION` above cwd**",
     ),
     (
@@ -215,7 +219,7 @@ _ARTIFACT_ROOT_BRANCHES = [
 
 class TestArtifactRootChainParity:
     def test_doc_lists_every_branch_in_code_order(self):
-        code = inspect.getsource(get_artifact_root)
+        code = inspect.getsource(project_root)
         doc = _doc_section("ARCHITECTURE.md", "### Where Artifacts Land")
         assert doc, "no 'Where Artifacts Land' section found in ARCHITECTURE.md"
 
@@ -223,7 +227,7 @@ class TestArtifactRootChainParity:
         doc_positions = []
         for code_line, doc_phrase in _ARTIFACT_ROOT_BRANCHES:
             assert code_line in code, (
-                f"get_artifact_root() no longer contains this branch: {code_line}"
+                f"project_root() no longer contains this branch: {code_line}"
             )
             assert doc_phrase in doc, (
                 "ARCHITECTURE.md's artifact-root section never describes the branch "
@@ -233,12 +237,12 @@ class TestArtifactRootChainParity:
             doc_positions.append(doc.index(doc_phrase))
 
         assert code_positions == sorted(code_positions), (
-            "get_artifact_root() runs its branches in a different order than this "
+            "project_root() runs its branches in a different order than this "
             "test lists them; fix the list, then the doc"
         )
         assert doc_positions == sorted(doc_positions), (
             "ARCHITECTURE.md describes the artifact-root branches out of the order "
-            "get_artifact_root() actually tries them"
+            "project_root() actually tries them"
         )
 
 

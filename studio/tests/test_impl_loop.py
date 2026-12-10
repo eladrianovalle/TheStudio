@@ -47,8 +47,10 @@ from impl_loop import (
 
 
 @pytest.fixture(autouse=True)
-def _ignore_ambient_artifact_root(monkeypatch):
+def _ignore_ambient_artifact_root(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
+    monkeypatch.delenv("STUDIO_PROJECT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path_factory.mktemp("neutral-cwd"))
 
 
 _GATE = '[gate]\ntest_command = "make test"\n\n'

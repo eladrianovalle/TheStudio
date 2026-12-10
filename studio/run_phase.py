@@ -96,6 +96,7 @@ from integrations.slack_digest import (
 
 import spec_rules
 from config_loading import tomllib
+from impl_loop import artifact_root_of, project_root
 from obligations import (
     EVIDENCE_FOLLOW_UP,
     Evidence,
@@ -250,13 +251,6 @@ def _resolve_env_path(value: str) -> Path:
     return path if path.is_absolute() else (Path.cwd() / path).resolve()
 
 
-def _is_within(path: Path, parent: Path) -> bool:
-    try:
-        path.relative_to(parent)
-        return True
-    except ValueError:
-        return False
-
 def get_studio_root() -> Path:
     env_override = os.environ.get("STUDIO_ROOT")
     if env_override:
@@ -265,8 +259,7 @@ def get_studio_root() -> Path:
 
 
 def _entrypoint() -> str:
-    argv0 = sys.argv[0] if sys.argv and sys.argv[0] else "run_phase.py"
-    return f"python {argv0}"
+    return shlex.join([sys.executable, str(Path(__file__).resolve())])
 
 
 def _phase_from_run_id(run_id: str) -> str:
@@ -287,19 +280,6 @@ def set_artifact_root(path: Path | None) -> None:
     _artifact_root_override = path
 
 
-def _installed_repo_root(studio_root: Path) -> Path | None:
-    if studio_root.name == "source" and studio_root.parent.name == ".studio":
-        return studio_root.parent.parent
-    return None
-
-
-def _find_installed_root_upwards(start: Path) -> Path | None:
-    for d in [start, *start.parents]:
-        if (d / ".studio" / "VERSION").is_file():
-            return d
-    return None
-
-
 def get_artifact_root() -> Path:
     if _artifact_root_override is not None:
         return _artifact_root_override.resolve()
@@ -309,21 +289,11 @@ def get_artifact_root() -> Path:
         return _resolve_env_path(env_override)
 
     studio_root = get_studio_root().resolve()
+    project = project_root(studio_root)
+    if project is not None:
+        return artifact_root_of(project, studio_root)
+
     cwd = Path.cwd().resolve()
-    installed_root = _installed_repo_root(studio_root)
-
-    if cwd == studio_root or _is_within(cwd, studio_root):
-        return installed_root if installed_root is not None else studio_root
-
-    if installed_root is None and _is_within(cwd, studio_root.parent):
-        return studio_root
-
-    found = _find_installed_root_upwards(cwd)
-    if found is not None:
-        return found
-    if (cwd / ".studio").is_dir():
-        return cwd
-
     global _artifact_root_warned
     if not _artifact_root_warned:
         print(

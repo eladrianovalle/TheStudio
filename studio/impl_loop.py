@@ -404,13 +404,62 @@ class LoopConfig:
         return self.mandate != "off"
 
 
+PROJECT_ROOT_ENV = "STUDIO_PROJECT_ROOT"
+
+
+def _is_within(path: Path, parent: Path) -> bool:
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def _snapshot_repo(studio_root: Path) -> Path | None:
+    if studio_root.name == "source" and studio_root.parent.name == ".studio":
+        return studio_root.parent.parent
+    return None
+
+
+def project_root(studio_root: Path) -> Path | None:
+    configured = os.environ.get(PROJECT_ROOT_ENV)
+    if configured:
+        return Path(configured).expanduser().resolve()
+    studio_root = studio_root.resolve()
+    cwd = Path.cwd().resolve()
+    snapshot_repo = _snapshot_repo(studio_root)
+
+    if _is_within(cwd, studio_root):
+        return snapshot_repo if snapshot_repo is not None else studio_root.parent
+
+    if snapshot_repo is None and _is_within(cwd, studio_root.parent):
+        return studio_root.parent
+
+    for directory in [cwd, *cwd.parents]:
+        if (directory / ".studio" / "VERSION").is_file():
+            return directory
+
+    if (cwd / ".studio").is_dir():
+        return cwd
+
+    return snapshot_repo
+
+
+def artifact_root_of(project: Path, studio_root: Path) -> Path:
+    studio_root = studio_root.resolve()
+    if project.resolve() == studio_root.parent:
+        return studio_root
+    return project.resolve()
+
+
 def project_artifact_root(studio_root: Path) -> Path:
     env = os.environ.get("STUDIO_ARTIFACT_ROOT")
     if env:
         return Path(env).expanduser().resolve()
-    if studio_root.name == "source" and studio_root.parent.name == ".studio":
-        return studio_root.parent.parent
-    return studio_root
+    project = project_root(studio_root)
+    if project is None:
+        return studio_root
+    return artifact_root_of(project, studio_root)
 
 
 def project_config_root(repo_root: Path) -> Path:

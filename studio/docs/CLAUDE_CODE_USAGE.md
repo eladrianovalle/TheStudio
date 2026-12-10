@@ -281,7 +281,7 @@ python "$STUDIO_ROOT/run_phase.py" prepare --phase market --text "..." --artifac
 
 Or set `STUDIO_ARTIFACT_ROOT` as an environment variable.
 
-Priority: `--artifact-root` flag > `STUDIO_ARTIFACT_ROOT` env > cwd-based detection.
+Priority: `--artifact-root` flag > `STUDIO_ARTIFACT_ROOT` env > `STUDIO_PROJECT_ROOT` env > cwd-based detection.
 
 ### The session brief (automatic, at session start)
 

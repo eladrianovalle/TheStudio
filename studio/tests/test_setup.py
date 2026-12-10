@@ -853,8 +853,12 @@ class TestFormatLoopToml:
 
 class TestApplyImplementationLoopConfig:
     @pytest.fixture(autouse=True)
-    def _no_artifact_root_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _no_artifact_root_env(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
         monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
+        monkeypatch.delenv("STUDIO_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path_factory.mktemp("neutral-cwd"))
 
     def test_node_repo_gets_its_own_commands(
         self, node_project: Path, capsys: pytest.CaptureFixture
@@ -1148,8 +1152,12 @@ class TestApplyImplementationLoopConfig:
 
 class TestIsWizardTemplate:
     @pytest.fixture(autouse=True)
-    def _no_artifact_root_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _no_artifact_root_env(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
         monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
+        monkeypatch.delenv("STUDIO_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path_factory.mktemp("neutral-cwd"))
 
     def test_true_for_the_template_the_wizard_just_wrote(self, project: Path) -> None:
         _install_shipped_loop_config(project)

@@ -69,10 +69,17 @@ function handoffValue(value, schema) {
 const changesSchema = {type: 'array', items: {type: 'object', additionalProperties: false,
   required: ['path', 'blob'], properties: {path: {type: 'string'}, blob: {anyOf: [{type: 'string'}, {type: 'null'}]}}}}
 
+function forgePython() {
+  return process.env.STUDIO_FORGE_PYTHON || 'python3'
+}
+
 export function commentCheckCommand(unit) {
-  const python = process.env.STUDIO_FORGE_PYTHON || 'python3'
   const checker = process.env.STUDIO_FORGE_COMMENT_CHECKER || fileURLToPath(new URL('./code_comments.py', import.meta.url))
-  return `"${python}" "${checker}" --repo "${unit.work_dir}" --base HEAD --working-tree`
+  return `"${forgePython()}" "${checker}" --repo "${unit.work_dir}" --base HEAD --working-tree`
+}
+
+export function studioEntryPoint() {
+  return `"${forgePython()}" "${fileURLToPath(new URL('./run_phase.py', import.meta.url))}"`
 }
 
 function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
@@ -81,6 +88,7 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
     prompt += '\nUse the full current base SHA for BOTH base_sha and writer_sha: ' + checkpoint
     prompt += '\nDo not edit files under .claude/. When one is a link, edit the file it points to and list that path.'
+    prompt += '\nTo run Studio itself, run ' + studioEntryPoint() + ' followed by its arguments.'
   } else {
     prompt = prompt.slice(0, prompt.indexOf('Deliver: if you KEPT'))
       .replace(/- If an edit breaks tests[\s\S]*?Never deliver red code from an edit\./,
@@ -572,8 +580,10 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       }
       let reply
       try {
+        const persistSession = (replay && stage === 'editor') ||
+          (stage === 'writer' && process.env.STUDIO_FORGE_PERSIST_WRITER === '1')
         reply = await adapter({cwd, model, schema: request.schema, execution: record,
-          prompt: request.prompt, commands: request.commands, ...(replay && stage === 'editor' ? {persistSession: true} : {})})
+          prompt: request.prompt, commands: request.commands, ...(persistSession ? {persistSession: true} : {})})
       } catch (err) {
         const stop = refusalStop(unit, stage, record)
         leftover = status().map(line => line.slice(3))
