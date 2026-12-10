@@ -59,6 +59,7 @@ else:
             send({"id": 1, "result": {}})
         if msg.get("id") == 2:
             assert msg["params"]["sandbox"] == "read-only"
+            assert "config" not in msg["params"]
             send({"id": 2, "result": {"thread": {"id": thread}, "model": "test-model"}})
         if msg.get("id") == 3:
             body = reply(msg["params"]["input"][0]["text"])

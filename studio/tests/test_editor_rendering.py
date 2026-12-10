@@ -29,6 +29,7 @@ PROVIDER_CHANGES = {
     "codex": [
         ("forge_codex.mjs", "approvalPolicy: 'never'", "approvalPolicy: 'on-request'"),
         ("forge_codex.mjs", "'workspace-write'", "'danger-full-access'"),
+        ("forge_codex.mjs", "network_access: true", "network_access: false"),
     ],
 }
 
