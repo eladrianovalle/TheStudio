@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import filecmp
+import fnmatch
 import json
 import os
 import re
@@ -47,6 +48,9 @@ PR_TITLE_OPTIONS = {"-t", "--title"}
 PR_BODY_OPTIONS = {"-b", "--body"}
 PR_BODY_FILE_OPTIONS = {"-F", "--body-file"}
 PULL_REQUEST_REFERENCE = re.compile(r"(?i)\b(?:PRs?|pull requests?)\s*#\d+|/pull/\d+")
+EMBEDDED_PICTURE = re.compile(r"(?i)!\[[^\]]*\]\([^)\s]+[^)]*\)|<img\b")
+FENCED_CODE = re.compile(r"(?ms)^[ \t]*(([`~])\2{2,}).*?(?:^[ \t]*\1\2*[ \t]*\r?$|\Z)")
+PICTURES_A_REVIEWER_NEEDS = 2
 POLICY_FILE_NAME = "guard.toml"
 PR_VALUE_OPTIONS = PR_HEAD_OPTIONS | PR_BASE_OPTIONS | {
     "-a", "--assignee", "-b", "--body", "-F", "--body-file",
@@ -694,6 +698,9 @@ def read_policy(path: Path) -> dict:
         raise ValueError("its ask_before_merge is not true or false")
     if "pr_base" in policy and not isinstance(policy["pr_base"], str):
         raise ValueError("its pr_base is not text")
+    visible_paths = policy.get("visible_paths", [])
+    if not isinstance(visible_paths, list) or not all(isinstance(pattern, str) for pattern in visible_paths):
+        raise ValueError("its visible_paths is not a list of text")
     return policy
 
 
@@ -724,14 +731,18 @@ def policy_decision(
         )
     expected_base = policy.get("pr_base")
     base = pr_option_value(arguments, PR_BASE_OPTIONS)
-    if expected_base is None or base is None or base == expected_base:
-        return None
-    return Decision(
-        "deny",
-        f"Studio guard (pr-base): Pull requests in this repository target {expected_base}; this one targets "
-        f"{base}. A fix to an open pull request is a commit on that pull request's branch, not a second pull "
-        "request aimed at it.",
-    )
+    if expected_base is not None and base is not None and base != expected_base:
+        return Decision(
+            "deny",
+            f"Studio guard (pr-base): Pull requests in this repository target {expected_base}; this one targets "
+            f"{base}. A fix to an open pull request is a commit on that pull request's branch, not a second pull "
+            "request aimed at it.",
+        )
+    if verb == "create":
+        return screenshots_decision(
+            directory, arguments, base or expected_base, policy.get("visible_paths", []), permission_mode
+        )
+    return None
 
 
 def body_file_text(directory: str, path: str | None) -> str | None:
@@ -743,9 +754,9 @@ def body_file_text(directory: str, path: str | None) -> str | None:
     except RuntimeError:
         pass
     texts = []
-    for candidate in candidates:
+    for candidate in dict.fromkeys(Path(directory) / candidate for candidate in candidates):
         try:
-            texts.append((Path(directory) / candidate).read_text(encoding="utf-8"))
+            texts.append(candidate.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             continue
     return "\n".join(texts) if texts else None
@@ -771,6 +782,59 @@ def pr_reference_decision(directory: str, arguments: list[str], permission_mode:
             "out, or keep it only if this change cannot be understood without it. See CLAUDE.md. Send it anyway?",
         )
     return None
+
+
+def changed_paths(directory: str, base_branch: str | None, head: str) -> list[str]:
+    bases = [f"origin/{base_branch}", base_branch] if base_branch else ["origin/HEAD"]
+    for base in bases:
+        try:
+            listing = git_output(
+                GitLocation(directory),
+                "diff", "--name-only", "--no-renames", "-z", "--end-of-options", f"{base}...{head}",
+            )
+        except subprocess.CalledProcessError:
+            continue
+        return [path for path in listing.split("\0") if path]
+    return []
+
+
+def screenshots_decision(
+    directory: str,
+    arguments: list[str],
+    base_branch: str | None,
+    visible_paths: list[str],
+    permission_mode: str | None,
+) -> Decision | None:
+    if not visible_paths:
+        return None
+    named_head = pr_option_value(arguments, PR_HEAD_OPTIONS)
+    head = named_head.split(":", 1)[-1] if named_head else "HEAD"
+    visible_changes = [
+        path
+        for path in changed_paths(directory, base_branch, head)
+        if any(fnmatch.fnmatchcase(path, pattern) for pattern in visible_paths)
+    ]
+    if not visible_changes:
+        return None
+    descriptions = [
+        pr_option_value(arguments, PR_BODY_OPTIONS),
+        body_file_text(directory, pr_option_value(arguments, PR_BODY_FILE_OPTIONS)),
+    ]
+    pictures = sum(
+        len(EMBEDDED_PICTURE.findall(FENCED_CODE.sub("", text))) for text in descriptions if text is not None
+    )
+    if pictures >= PICTURES_A_REVIEWER_NEEDS:
+        return None
+    return asking(
+        permission_mode,
+        f"Studio guard (before-after-screenshots): This pull request changes {visible_changes[0]}, which this "
+        f"repository lists as something a person sees, and its description embeds {pictures} of the "
+        f"{PICTURES_A_REVIEWER_NEEDS} pictures a reviewer needs. A reviewer should be able to check a visible "
+        "change at a glance, without checking out or running anything. Fix: capture the same view before this "
+        "change and after it, commit the images to a records/pr-screenshots branch, never to this pull request's "
+        "branch, and embed both in the description as "
+        "![before](https://github.com/<owner>/<repo>/raw/<commit>/<path>). See CLAUDE.md. Open it anyway?",
+    )
 
 
 def gh_decisions(directory: str, verb_and_arguments: list[str], permission_mode: str | None) -> list:

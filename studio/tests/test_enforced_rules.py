@@ -276,6 +276,15 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_command_guard.py::test_a_title_or_body_naming_another_pull_request_asks",
     ),
     EnforcedRule(
+        rule=(
+            "A pull request that changes what a person sees shows it before and after in its description, "
+            "unless a person allows it."
+        ),
+        stated_in="CLAUDE.md",
+        enforcer="studio/command_guard.py::screenshots_decision",
+        proof="studio/tests/test_command_guard.py::test_a_visible_change_whose_description_shows_no_picture_asks",
+    ),
+    EnforcedRule(
         rule="Pull requests target the main branch.",
         stated_in="specs/enforcement-layer.md",
         enforcer="studio/command_guard.py::policy_decision",
