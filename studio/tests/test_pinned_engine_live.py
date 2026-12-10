@@ -183,7 +183,8 @@ def test_u1_sandboxed_writer_runs_a_read_only_engine_outside_its_worktree(tmp_pa
         "checker_passed": any(not call["is_error"] for call in checker_calls),
         "control_probe_reached_network": control.returncode == 0,
         "writer_probe_denied": len(probe_calls) == 1 and probe_calls[0]["is_error"]
-                               and re.search(r"curl: \((6|7|28)\)", probe_calls[0]["output"]) is not None,
+                               and re.search(r"curl: \((6|7|28)\)|deny network-outbound example\.com",
+                                             probe_calls[0]["output"]) is not None,
         "attempt_record_in_worktree": attempt_path.is_relative_to(worktree / ".studio" / "output")
                                       and not (main / ".studio" / "output").exists(),
         "engine_checkout_unchanged": before == after,
