@@ -3,7 +3,7 @@ feature: Purge code comments and keep them out
 slug: purge-code-comments
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20261202_143224
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -14,8 +14,8 @@ verification_due:
 # satisfy the gate having edited nothing.
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
-shipped_impact:
-shipped_changed:
+shipped_impact: minor
+shipped_changed: Studio's code holds no comments, and a test fails on any new comment in tracked code.
 ---
 
 # Purge Code Comments and Keep Them Out — Architecture Spec

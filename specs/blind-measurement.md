@@ -3,7 +3,7 @@ feature: Blind measurement, so the /forge editor cannot tell it is being measure
 slug: blind-measurement
 ticket: https://github.com/eladrianovalle/TheStudio/issues/276
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20261130_220622
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -14,8 +14,8 @@ verification_due:
 # satisfy the gate having edited nothing.
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
-shipped_impact:
-shipped_changed:
+shipped_impact: minor
+shipped_changed: The /forge editor is measured on prepared cases with the same prompt, permissions and model it uses on real work, per provider, and the suite fails when a provider's editor drifts past its mark.
 ---
 
 # Blind Measurement — Architecture Spec
