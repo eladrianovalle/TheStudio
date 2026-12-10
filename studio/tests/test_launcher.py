@@ -462,6 +462,14 @@ def test_a_malformed_tag_in_to_exits_75(machine, tmp_path):
     assert not (project / ".studio").exists()
 
 
+@pytest.mark.parametrize("malformed", [["--to="], ["--to", "--loud"]])
+def test_a_malformed_tag_for_prompt_without_a_pin_is_a_launcher_error(machine, tmp_path, malformed):
+    project = tmp_path / "fresh"
+    project.mkdir()
+    init_repository(project)
+    _assert_launcher_error(machine.run(project, "prompt", "forge", *malformed), 75, "bad_pin")
+
+
 def test_an_inherited_studio_root_does_not_change_engine_dir_under_a_pin(release, machine, tmp_path):
     project = _pinned(tmp_path / "game", ANNOTATED)
     report = _where(machine, project, STUDIO_ROOT=str(release.source / "studio"))
