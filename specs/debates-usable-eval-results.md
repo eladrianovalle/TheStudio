@@ -40,7 +40,7 @@ suite once this spec says `status: shipped` — every heading here needs an answ
 
 ## Verdict
 
-Pass. Median role tokens fell from 2,398,776 to 1,108,330 and median distinct owner questions from
+Criterion met. Median role tokens fell from 2,398,776 to 1,108,330 and median distinct owner questions from
 31.5 to 6.5, and a blind reviewer could act on all four treatment conclusions. The evidence covers
 cost and owner load on four past questions; routing and conclusion quality beyond "still actionable"
 need real use to judge.
