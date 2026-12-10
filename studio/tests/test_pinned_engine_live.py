@@ -271,8 +271,19 @@ def _session(cwd: Path, environment: dict, prompt: str, *options: str) -> dict:
     listed = [name for event in events if event.get("type") == "system" and event.get("subtype") == "init"
               for name in event.get("slash_commands", [])]
     replies = [event.get("result") or "" for event in events if event.get("type") == "result"]
+    session_ids = [event["session_id"] for event in events if event.get("session_id")]
     return {"returncode": result.returncode, "output": result.stdout, "error": result.stderr,
-            "listed": [name.lstrip("/") for name in listed], "reply": replies[-1] if replies else ""}
+            "listed": [name.lstrip("/") for name in listed], "reply": replies[-1] if replies else "",
+            "session_id": session_ids[0] if session_ids else ""}
+
+
+def _skills_shown_to_the_model(session_id: str) -> set[str]:
+    shown = set()
+    for line in _transcript(session_id).read_text(encoding="utf-8").splitlines():
+        attachment = json.loads(line).get("attachment")
+        if isinstance(attachment, dict) and attachment.get("type") == "skill_listing":
+            shown.update(attachment.get("names", []))
+    return shown
 
 
 def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path):
@@ -291,13 +302,12 @@ def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path
     by_the_user = _session(first, environment, f"/studio:{GUARDED_COMMAND}")
     by_the_model = _session(first, environment, MODEL_INVOCATION.format(name=ECHO_COMMAND),
                             "--allowedTools", "Skill")
-    guarded_by_the_model = _session(first, environment, MODEL_INVOCATION.format(name=GUARDED_COMMAND),
-                                    "--allowedTools", "Skill")
 
-    sessions = (with_literal, other_pin, by_the_user, by_the_model, guarded_by_the_model)
+    sessions = (with_literal, other_pin, by_the_user, by_the_model)
     assert all(session["returncode"] == 0 for session in sessions), "\n".join(
         session["error"] for session in sessions)
     first_tag, second_tag = U2_TAGS
+    shown_to_the_model = _skills_shown_to_the_model(by_the_model["session_id"])
     checks = {
         "each_pin_gets_its_own_body": (
             sentinels[first_tag] in with_literal["reply"] and sentinels[second_tag] not in with_literal["output"]
@@ -306,10 +316,11 @@ def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path
             all(part in with_literal["reply"] for part in (
                 f"; touch {ran_by_semicolon}", f"$(touch {ran_by_substitution})", '"double"', "'single'"))
             and not ran_by_semicolon.exists() and not ran_by_substitution.exists()),
-        "correct_refuses_model_invocation": (
+        "correct_hidden_from_model": (
             sentinels[GUARDED_COMMAND] in by_the_user["reply"]
             and sentinels[first_tag] in by_the_model["reply"]
-            and sentinels[GUARDED_COMMAND] not in guarded_by_the_model["output"]),
+            and f"studio:{ECHO_COMMAND}" in shown_to_the_model
+            and f"studio:{GUARDED_COMMAND}" not in shown_to_the_model),
         "finding_verifier_listed": LISTED_COMMAND in with_literal["listed"],
     }
     assert set(checks) == set(SECTION_CHECKS["u2"])

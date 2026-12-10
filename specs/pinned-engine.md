@@ -106,8 +106,8 @@ observation file into the worktree's git directory each time the plugin guard re
 | # | Unknown | Proven in | If it fails |
 |---|---|---|---|
 | U1 | A sandboxed `/forge` writer with no outbound network can run Python from a read-only engine checkout outside its worktree, both the entry point and the comment checker. The engine resolves the selected worktree's `.studio/` overrides and output. | Unit 1, recorded live by the host before unit 2 | Stop every later unit. Evaluate adding the cache root to the sandbox's read allowlist in `forge_claude.mjs`. Copying only the checker into the worktree does not close U1. |
-| U2 | A plugin command body runs `` !`"${CLAUDE_PLUGIN_ROOT}/bin/studio" prompt <name>` `` under its `allowed-tools`. The qualified name takes literal arguments. `disable-model-invocation` holds. | Unit 3, recorded live by the host before unit 4 | The command body becomes "Run `studio prompt <name>` and follow what it prints." That costs one round trip per command and changes nothing else. The record says which form shipped. |
-| U3 | The plugin's `hooks.json` honors `if: Bash(git *)` with the launcher unavailable, so a git command is blocked and an unrelated command runs. Exit 2 blocks. A `/forge` role started with `--setting-sources project,local` runs no Studio hook. A hook in a session that has entered a linked worktree runs with that worktree as its working directory. | Unit 4, recorded live by the host before unit 5 | If the matcher fails, or a hook does not run in the entered worktree, the plugin guard does not ship on that Claude Code version. Role isolation is enforced by `STUDIO_FORGE_ROLE` either way. |
+| U2 | A plugin command body runs `` !`"${CLAUDE_PLUGIN_ROOT}/bin/studio" prompt <name>` `` under its `allowed-tools`. The qualified name takes literal arguments. `disable-model-invocation` keeps the command out of the skill listing the model is shown, while a person can still run it. | Unit 3, recorded live by the host before unit 4 | The command body becomes "Run `studio prompt <name>` and follow what it prints." That costs one round trip per command and changes nothing else. The record says which form shipped. |
+| U3 | The plugin's `hooks.json` honors `if: Bash(git *)` with the launcher unavailable, so a git command is blocked and an unrelated command runs. Exit 2 blocks. A `/forge` role started with `--setting-sources project,local` runs no Studio hook. A hook in a session that has entered a linked worktree runs with that worktree as its working directory. A `PreToolUse` hook with matcher `Skill` blocks a model's call to a guarded command and leaves a person's typed command alone. | Unit 4, recorded live by the host before unit 5 | If the matcher fails, or a hook does not run in the entered worktree, the plugin guard does not ship on that Claude Code version. Role isolation is enforced by `STUDIO_FORGE_ROLE` either way. If the `Skill` hook fails, guarded commands stay hidden from the model's listing only, as the `u2` record shows. |
 
 ### Components
 
@@ -376,10 +376,12 @@ and the demote rules. `finalize` prints `/studio:finding-verifier <run_dir>`.
 | `Stop` | `finish_check.py`, reading `P/.studio/finish-check.txt` and `P/.studio/finish-check.off`. A source checkout keeps its current location. | those two files | exit 0 |
 | `PreToolUse`, matcher `Bash`, one handler each for `if: Bash(git *)` and `if: Bash(gh *)`, `timeout: 10`, `onFailure: block` | `command_guard.py`. Policy comes from `P/.studio/guard.toml`, or `P/studio/.studio/guard.toml` in a source checkout. Repository identity comes from the git common directory of `P`. | none | exit 2 |
 | `PostToolUse`, matcher `mcp__.*` | `node E/board/capture.mjs` when `P/.studio/board.json` exists | delete `board.json` | exit 0 |
+| `PreToolUse`, matcher `Skill` | `hook.py` reads `tool_input.skill`. When it is `studio:<name>` and `E/commands/<name>.md` carries `disable-model-invocation: true`, it prints `Studio: /studio:<name> runs only when a person types it.` on stderr and exits 2, which blocks the call. Every other skill exits 0 in silence. A command a person types never passes through the Skill tool, so it still runs. | none | exit 0 |
 
 Each non-guard handler's command is
 `command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/studio" hook <event>`,
-with `<event>` one of `session-start`, `stop` and `post-tool-use`.
+with `<event>` one of `session-start`, `stop`, `post-tool-use` and `pre-skill`. The `Skill` handler
+may fail open: when the engine cannot run, the command's own `studio prompt` call cannot run either.
 
 The guard handler's command checks for a Studio project before it depends on any plugin file. It
 walks up from the hook's working directory, as the launcher does, and hands the directory it finds
@@ -563,12 +565,14 @@ home-relative path, no repository name other than the test's own fixture names. 
   `writer_probe_denied`, `attempt_record_in_worktree` and `engine_checkout_unchanged` (sha256 of
   every checkout file, before and after).
 - **`u2`**: `each_pin_gets_its_own_body`, `literal_arguments` (arguments with `;`, `$(...)` and
-  quotes arrive as text and run nothing), `correct_refuses_model_invocation` and
-  `finding_verifier_listed`. `command_form` is `bang-line` or `fallback`.
+  quotes arrive as text and run nothing), `correct_hidden_from_model` (a person's `/studio:correct`
+  runs, and the skill listing the model is shown names an unguarded command and not
+  `studio:correct`) and `finding_verifier_listed`. `command_form` is `bang-line` or `fallback`.
 - **`u3`**: `matcher_blocks_git_with_launcher_unavailable`,
   `matcher_skips_unrelated_bash_with_launcher_unavailable`, `policy_denial_through_registration`,
   `observation_in_trusted_clone`, `no_observation_with_plugin_disabled`,
-  `hook_runs_in_entered_worktree` and `forge_writer_runs_no_studio_hook`.
+  `hook_runs_in_entered_worktree`, `forge_writer_runs_no_studio_hook` and
+  `guarded_command_refuses_model_call`.
 
 A section passes when every listed check is present and true.
 
@@ -690,6 +694,13 @@ unused. Nothing tracked in a consuming repository names a machine path.
   the ordinary gate skips the live test. The next unit grades the host's record.
 - **The last installer release is the legacy distribution boundary.** Legacy repositories stay on
   it until they migrate. No pinned release carries a second command set.
+
+**Decided during the build, 2026-12-10.** The `u2` live run on Claude Code 2.1.341 showed that
+`disable-model-invocation` keeps a command out of the skill listing the model is shown, and does not
+stop the Skill tool launching it when the model is given its name. A control showed the same for an
+ordinary project command, so the installer's `/correct` has the same gap. The owner chose to grade
+`u2` on the listing and to make the refusal real with a `PreToolUse` hook on `Skill` in unit 4. A
+control with such a hook blocked the model's call and left a typed command running.
 
 **Rejected in the debate:** probing uv inside the sandbox; copying only the comment checker into the
 worktree; accepting a transcript mention as proof; asking the plan preview for the attempt path;
@@ -829,8 +840,8 @@ the bridge template; first-setup discovery; `findings select` and `findings appl
 ### 4. `hooks_through_engine` — Registered plugin hooks act on the selected project, and the guard fails closed and leaves an observation only through its registration
 
 What gets built: `hook.py`; `hooks.json` and `guard.sh`; `finish_check.py`, `command_guard.py` and
-`check-updates` reading `STUDIO_PROJECT_ROOT`; `STUDIO_FORGE_ROLE` in the role launchers; the `u3`
-live section.
+`check-updates` reading `STUDIO_PROJECT_ROOT`; `STUDIO_FORGE_ROLE` in the role launchers; the
+`pre-skill` refusal for guarded commands; the `u3` live section.
 
 **Acceptance criteria:**
 - [ ] Entry: `specs/pinned-engine-live-proofs.json` has a `u2` section that passes the validator, its `candidate_commit` is an ancestor of `HEAD`, `git diff --quiet <candidate_commit> <this unit's base commit> -- studio` succeeds, and this unit's diff does not touch the file.
@@ -839,7 +850,8 @@ live section.
 - [ ] The registered guard command exits 2 with its message, in a pinned project and in the source checkout, when the launcher is missing, when `python3` is absent from `PATH`, and when the engine fails; it exits 0 outside a Studio project, in a legacy fixture, and whenever `STUDIO_FORGE_ROLE` is set; the `/forge` host sets `STUDIO_FORGE_ROLE=1` in every role's environment and not in its own or the gate's, and the launcher's `hook` exits 0 with no output when it is set; and each Claude role's `--settings` written by the host carries a PreToolUse guard entry that, with `STUDIO_FORGE_ROLE=1` set, still denies a fixture `pr_base` violation and, while a `/forge` loop record is live, a `git switch` in that loop's worktree (the forge branch lock).
 - [ ] After a guard verdict through the registered command, the worktree's `studio-guard-observed` holds exactly `engine <tag>` (or `engine source-checkout`) and `git-dir <absolute git dir>`; no file appears after an "unavailable" exit, in a legacy fixture, or from a direct `studio hook pre-tool-use` call.
 - [ ] With `CLAUDE_PROJECT_DIR` set to checkout A and every registered command run from a subdirectory of linked worktree B, where A and B pin different tags and carry different `finish-check.txt` and `guard.toml`: every event runs B's pinned engine, Stop prints B's message, the guard applies B's policy, and the observation is written only in B's git directory, naming B's tag.
-- [ ] The live test gains a `u3` section, skipped unless `STUDIO_LIVE_PROOF=1`, that installs the plugin from this repository's marketplace into a trusted fixture clone and derives each `u3` check from real Claude Code sessions: one with the launcher made unavailable, one with a healthy policy, one with the plugin disabled, one that starts in the clone and enters a linked worktree pinned to another tag before running a git command, and one real `/forge` writer with the plugin installed at user scope.
+- [ ] Through the launcher, `hook pre-skill` exits 2 with the one stderr line naming the command when the payload's `tool_input.skill` is `studio:correct`, and exits 0 with empty output for a served command without the flag, for a skill outside `studio:`, for an unknown `studio:` name, and outside a pinned project; the guarded set is read from the pinned engine's command frontmatter, so two fixtures pinned to tags that differ in the flag on one command give different answers; and `hooks.json` registers the handler on `PreToolUse` with matcher `Skill`.
+- [ ] The live test gains a `u3` section, skipped unless `STUDIO_LIVE_PROOF=1`, that installs the plugin from this repository's marketplace into a trusted fixture clone and derives each `u3` check from real Claude Code sessions: one with the launcher made unavailable, one with a healthy policy, one with the plugin disabled, one that starts in the clone and enters a linked worktree pinned to another tag before running a git command, one real `/forge` writer with the plugin installed at user scope, and a pair for a guarded command: a session told to invoke `/studio:correct` through its Skill tool is refused and never shows the body, while a session where a person types `/studio:correct` runs it.
 
 **Out of scope:** retiring any old handler; migration.
 
