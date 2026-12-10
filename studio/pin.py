@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -14,7 +15,10 @@ REFUSED_EXIT = 2
 
 
 def _git(directory: Path, *arguments: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True, text=True)
+    environment = os.environ.copy()
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        environment.pop(name, None)
+    return subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True, text=True, env=environment)
 
 
 def _read_json_object(path: Path) -> dict | None:
@@ -58,10 +62,7 @@ def is_source_checkout(top_level: Path) -> bool:
 
 
 def pin_eligibility(project_root: Path) -> str | None:
-    pin = PIN_FILE.as_posix()
-    if _git(project_root, "ls-files", "--error-unmatch", "--", pin).returncode == 0:
-        return None
-    if _git(project_root, "check-ignore", "--quiet", "--", pin).returncode == 0:
+    if _git(project_root, "check-ignore", "--quiet", "--", PIN_FILE.as_posix()).returncode == 0:
         return "pin_ignored"
     return None
 

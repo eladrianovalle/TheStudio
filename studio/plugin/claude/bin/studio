@@ -167,6 +167,21 @@ def checked_git(directory, *arguments):
     return result.stdout.strip()
 
 
+def init_refusal():
+    top_level = git(os.getcwd(), "rev-parse", "--show-toplevel")
+    if top_level.returncode != 0:
+        return "not_a_git_repository"
+    project = top_level.stdout.strip()
+    pin = ".studio/VERSION"
+    if os.path.exists(os.path.join(project, pin)):
+        return "already_pinned"
+    if is_source_checkout(project):
+        return "source_checkout"
+    if git(project, "check-ignore", "--quiet", "--", pin).returncode == 0:
+        return "pin_ignored"
+    return None
+
+
 def read_marker(entry):
     marker = read_json(os.path.join(entry, ".git", "studio-engine.json"))
     if not isinstance(marker, dict):
@@ -224,19 +239,17 @@ def fill(entry, tag, remote):
     os.mkdir(temporary)
     try:
         fetch_tag(temporary, tag, remote)
-    except BaseException:
+        try:
+            os.rename(temporary, entry)
+        except OSError:
+            winner = checked_marker(entry, tag)
+            head = git(entry, "rev-parse", "HEAD")
+            if head.returncode != 0 or head.stdout.strip() != winner["commit"]:
+                raise cache_invalid(entry)
+        else:
+            print("studio: cached %s at %s" % (tag, entry), file=sys.stderr)
+    finally:
         shutil.rmtree(temporary, ignore_errors=True)
-        raise
-    try:
-        os.rename(temporary, entry)
-    except OSError:
-        shutil.rmtree(temporary, ignore_errors=True)
-        winner = checked_marker(entry, tag)
-        head = git(entry, "rev-parse", "HEAD")
-        if head.returncode != 0 or head.stdout.strip() != winner["commit"]:
-            raise cache_invalid(entry)
-        return
-    print("studio: cached %s at %s" % (tag, entry), file=sys.stderr)
 
 
 def cached_engine(tag):
@@ -296,6 +309,13 @@ def main(arguments):
     if is_hook and os.environ.get("STUDIO_FORGE_ROLE"):
         return 0
     try:
+        if command == "init":
+            options = {argument.split("=", 1)[0] for argument in arguments[1:]}
+            if not options.intersection(("--target", "-h", "--help")):
+                reason = init_refusal()
+                if reason is not None:
+                    print(json.dumps({"schema": 1, "status": "refused", "refused_because": reason}))
+                    return 2
         python, engine = prepare_engine(command, arguments)
         if is_hook and engine is not None and not os.path.isfile(os.path.join(engine, "hook.py")):
             raise LauncherError(BAD_PIN, "bad_pin", "this engine has no hook dispatcher")

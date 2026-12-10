@@ -163,7 +163,8 @@ def test_an_annotated_and_a_lightweight_tag_run_side_by_side(release, machine, t
     second = _pinned(tmp_path / "second-game", LIGHTWEIGHT)
 
     reports = {ANNOTATED: _where(machine, first / "src" / "deep"), LIGHTWEIGHT: _where(machine, second)}
-    again = _where(machine, first)
+    again = _where(machine, first, GIT_DIR=str(second / ".git"), GIT_WORK_TREE=str(second),
+                   GIT_INDEX_FILE=str(second / ".git" / "index"))
 
     assert release.tag_objects[ANNOTATED] != release.commits[ANNOTATED]
     assert release.tag_objects[LIGHTWEIGHT] == release.commits[LIGHTWEIGHT]
@@ -524,6 +525,7 @@ def test_init_refuses_when_already_pinned(machine, tmp_path):
 
     _assert_refused(result, "already_pinned")
     assert _everything(project) == before
+    assert not machine.cache.exists()
 
 
 def test_init_refuses_outside_git(machine, tmp_path):
@@ -534,6 +536,7 @@ def test_init_refuses_outside_git(machine, tmp_path):
 
     _assert_refused(result, "not_a_git_repository")
     assert _everything(outside) == {".": "directory"}
+    assert not machine.cache.exists()
 
 
 def test_init_refuses_in_the_source_checkout(release, machine, tmp_path):
@@ -559,6 +562,7 @@ def test_init_refuses_when_git_would_ignore_the_pin(machine, tmp_path):
 
     _assert_refused(result, "pin_ignored")
     assert _everything(project) == before
+    assert not machine.cache.exists()
 
 
 def test_a_tracked_pin_is_eligible_even_when_an_ignore_rule_matches_it(tmp_path):
