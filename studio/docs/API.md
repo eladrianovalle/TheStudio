@@ -167,7 +167,8 @@ touches no cache.
 A cached tag is never fetched again and needs no network and no git. Before it runs the engine, the
 launcher sets `STUDIO_PROJECT_ROOT`, `STUDIO_ENGINE_SOURCE`, `STUDIO_PIN_TAG`, `STUDIO_ENGINE_COMMIT` and
 `PYTHONDONTWRITEBYTECODE=1`, and under a pin it removes `STUDIO_ROOT`. Without a pin, `init` and `prompt`
-run the tag in `--to`, or the launcher's recommended tag, and so does `migrate` on a legacy pin. If
+run the tag in `--to`, or the launcher's recommended tag, and so does `migrate` on a legacy pin;
+`lint-message` runs the recommended tag. If
 `migrate` would fill a cache inside the project, it uses a temporary engine outside the project instead.
 A malformed `--to` for `migrate` exits 75 under a tag pin too. When it cannot run the engine it prints one line,
 `motora: <reason>: <fix>`, on stderr and nothing on stdout:
