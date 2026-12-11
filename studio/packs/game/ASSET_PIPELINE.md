@@ -65,7 +65,7 @@ to stderr, because anything else on stdout makes the report unreadable.
 ## Running the check
 
 ```bash
-studio check-packs
+motora check-packs
 ```
 
 It runs from the top of the git repository, reads `.studio/implementation_loop.toml` (or the file

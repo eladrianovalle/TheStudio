@@ -13,7 +13,7 @@ const criterion = 'The lens works if and only if both hold:\n  - it shines blue\
 const verification = '## Verification\n- **Pass criterion.** ' + criterion + '\n- **Baseline.** An unpolished lens.\n'
 const draft = template.replace('<human title>', 'Lens').replace('<slug>', 'board-m-ready') +
   small.slice(small.indexOf('## Build Plan')).replace('## Play line', '### 2. `lens_rim` — Show its rim\n- [ ] Rim appears.\n## Play line')
-const forge = '/forge --spec board-m-ready --unit '
+const forge = '/motora:forge --spec board-m-ready --unit '
 const evidencePath = path.replace('.md', '-eval-results.md')
 
 async function feature(t, spec) {

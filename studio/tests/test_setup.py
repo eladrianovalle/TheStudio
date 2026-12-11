@@ -916,14 +916,14 @@ class TestApplyImplementationLoopConfig:
 
         content = config_path.read_text(encoding="utf-8")
         first_line = content.splitlines()[0]
-        assert first_line.startswith("# Written by /studio-setup on ")
+        assert first_line.startswith("# Written by /motora:studio-setup on ")
         assert first_line.endswith(". Edit freely — setup never overwrites this file.")
         assert "[gate]" in content
         assert 'test_command = ""' in content
         assert "static_checks = []" in content
         assert "require_mutation_check = false" in content
         assert 'mutation_command = ""' in content
-        assert "Writing test_command is what makes /forge work in this repo" in (
+        assert "Writing test_command is what makes /motora:forge work in this repo" in (
             _comment_prose(content)
         )
 
@@ -1056,7 +1056,7 @@ class TestApplyImplementationLoopConfig:
         setup.apply_implementation_loop_config(node_project)
 
         printed = capsys.readouterr().out
-        assert f"STUDIO_ARTIFACT_ROOT points /forge at {elsewhere}" in printed
+        assert f"STUDIO_ARTIFACT_ROOT points /motora:forge at {elsewhere}" in printed
         assert str(node_project) in printed
 
     def test_no_note_when_the_artifact_root_is_the_target(
@@ -1085,7 +1085,7 @@ class TestApplyImplementationLoopConfig:
         setup.apply_implementation_loop_config(node_project)
 
         printed = capsys.readouterr().out
-        assert f"/forge gates {pinned}, not {node_project}" in printed
+        assert f"/motora:forge gates {pinned}, not {node_project}" in printed
         assert "STUDIO_ARTIFACT_ROOT" not in printed
 
     def test_no_note_from_a_source_checkout_that_is_installed_nowhere(
@@ -1100,7 +1100,7 @@ class TestApplyImplementationLoopConfig:
 
         setup.apply_implementation_loop_config(node_project)
 
-        assert "/forge gates" not in capsys.readouterr().out
+        assert "/motora:forge gates" not in capsys.readouterr().out
 
     def test_runs_from_an_answers_payload(self, node_project: Path) -> None:
         state = setup.apply_from_answers(node_project, {"implementation_loop_config": {}})
@@ -1183,6 +1183,16 @@ class TestIsWizardTemplate:
         config_path = project / ".studio" / "implementation_loop.toml"
         config_path.write_text(
             setup.WIZARD_STAMP.format(date="2024-01-31")
+            + '\n\n[gate]\ntest_command = ""\n',
+            encoding="utf-8",
+        )
+
+        assert setup.is_wizard_template(config_path)
+
+    def test_a_stamp_written_before_the_plugin_was_renamed_still_counts(self, project: Path) -> None:
+        config_path = project / ".studio" / "implementation_loop.toml"
+        config_path.write_text(
+            "# Written by /studio-setup on 2026-11-02. Edit freely — setup never overwrites this file."
             + '\n\n[gate]\ntest_command = ""\n',
             encoding="utf-8",
         )

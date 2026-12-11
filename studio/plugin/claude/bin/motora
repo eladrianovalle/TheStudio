@@ -297,10 +297,10 @@ def set_or_remove(name, value):
 
 def unpinned_tag(kind, command, arguments):
     if kind == "pin" and command != "migrate":
-        raise LauncherError(LEGACY_PIN, "legacy_pin", "run studio migrate --to %s" % RECOMMENDED_TAG)
+        raise LauncherError(LEGACY_PIN, "legacy_pin", "run motora migrate --to %s" % RECOMMENDED_TAG)
     if kind is None and command not in UNPINNED_COMMANDS:
         raise LauncherError(NO_PROJECT, "no_project",
-                            "no .studio/VERSION above %s; run studio init in the repository" % os.getcwd())
+                            "no .studio/VERSION above %s; run motora init in the repository" % os.getcwd())
     return requested_tag(arguments)
 
 
@@ -351,7 +351,7 @@ def main(arguments, cleanup):
             raise LauncherError(BAD_PIN, "bad_pin", "this engine has no hook dispatcher")
     except LauncherError as error:
         if is_guard:
-            print("Studio guard (unavailable): %s: %s. Run studio where." % (error.reason, error.fix),
+            print("Studio guard (unavailable): %s: %s. Run motora where." % (error.reason, error.fix),
                   file=sys.stderr)
             return 2
         if is_hook:

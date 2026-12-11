@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 LIVE_PROOFS = REPO / "specs" / "pinned-engine-live-proofs.json"
-LAUNCHER = REPO / "studio" / "plugin" / "claude" / "bin" / "studio"
+LAUNCHER = REPO / "studio" / "plugin" / "claude" / "bin" / "motora"
 MARKER = Path(".git") / "studio-engine.json"
 
 SECTION_CHECKS = {

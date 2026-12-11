@@ -9,11 +9,11 @@
 # holds them to it.)
 #
 # There is deliberately no [gate] table here. Your repo's own
-# .studio/implementation_loop.toml is the only thing that says how /forge gates it — a
+# .studio/implementation_loop.toml is the only thing that says how /motora:forge gates it — a
 # [gate] key you leave out of that file is empty, not a default, so setting only
 # test_command means no lint command and no mutation check rather than another language's
-# tools. Without that file, or with a blank test_command in it, /forge refuses to start
-# and says which of the two it is and what to write. /studio-setup writes the file for you.
+# tools. Without that file, or with a blank test_command in it, /motora:forge refuses to start
+# and says which of the two it is and what to write. /motora:studio-setup writes the file for you.
 
 [loop]
 # if the writer can't reach green, deliver flagged (uncommitted) rather than spin. One exception: a

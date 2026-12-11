@@ -286,9 +286,9 @@ def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path
     ran_by_semicolon, ran_by_substitution = root / "ran-by-semicolon", root / "ran-by-substitution"
     literal = f"first; touch {ran_by_semicolon} $(touch {ran_by_substitution}) \"double\" 'single'"
 
-    with_literal = _session(first, environment, f"/studio:{ECHO_COMMAND} {literal}")
-    other_pin = _session(second, environment, f"/studio:{ECHO_COMMAND} plain")
-    by_the_user = _session(first, environment, f"/studio:{GUARDED_COMMAND}")
+    with_literal = _session(first, environment, f"/motora:{ECHO_COMMAND} {literal}")
+    other_pin = _session(second, environment, f"/motora:{ECHO_COMMAND} plain")
+    by_the_user = _session(first, environment, f"/motora:{GUARDED_COMMAND}")
     by_the_model = _session(first, environment, MODEL_INVOCATION.format(name=ECHO_COMMAND),
                             "--allowedTools", "Skill")
     guarded_by_the_model = _session(first, environment, MODEL_INVOCATION.format(name=GUARDED_COMMAND),
@@ -333,7 +333,7 @@ def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path
 
 U3_TAGS = ("v-live-proof-u3-a", "v-live-proof-u3-b")
 U3_UNIT = "live_u3"
-PLUGIN_ID = "studio@studio"
+PLUGIN_ID = "motora@motora"
 OBSERVATION = "studio-guard-observed"
 RUN_COMMANDS = (
     "Run each of these as its own standalone Bash call, in this order, exactly as written, and change no file: "
@@ -468,7 +468,7 @@ def test_u3_registered_hooks_guard_git_follow_the_entered_worktree_and_skip_forg
     _plugin_cli(clone, environment, "marketplace", "add", str(marketplace))
     _plugin_cli(clone, environment, "install", PLUGIN_ID, "--scope", "local")
     plugin_roots = (_installed_plugin_root(clone, environment), marketplace / "studio" / "plugin" / "claude")
-    launchers = [plugin_root / "bin" / "studio" for plugin_root in plugin_roots]
+    launchers = [plugin_root / "bin" / "motora" for plugin_root in plugin_roots]
     assert all(launcher.is_file() for launcher in launchers)
 
     echoed = "u3-" + uuid.uuid4().hex[:12]

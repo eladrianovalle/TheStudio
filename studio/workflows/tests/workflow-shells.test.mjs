@@ -164,7 +164,7 @@ test('an empty list still skips the check, exactly as it did', () => {
   assert.equal(runLine(writerPrompt({ ...UNIT, static_checks: 'ruff' })), skipped)
 })
 
-test('no singular static_check identifier survives in the loop or in /forge', () => {
+test('no singular static_check identifier survives in the loop or in /motora:forge', () => {
   for (const rel of ['../../forge_loop.mjs', '../../commands/forge.md']) {
     const src = readFileSync(new URL(rel, import.meta.url), 'utf8')
     assert.deepEqual([...src.matchAll(/static_check(?!s)/g)].map((m) => src.slice(Math.max(0, m.index - 30), m.index + 20)), [], rel)

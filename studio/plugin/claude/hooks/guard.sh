@@ -4,7 +4,7 @@ if [ "${STUDIO_FORGE_ROLE+x}" = x ]; then
 fi
 
 project=$STUDIO_HOOK_PROJECT
-launcher="${CLAUDE_PLUGIN_ROOT}/bin/studio"
+launcher="${CLAUDE_PLUGIN_ROOT}/bin/motora"
 pin="$project/.studio/VERSION"
 identity=source-checkout
 legacy=

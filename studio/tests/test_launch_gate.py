@@ -152,7 +152,7 @@ def test_one_unanswered_p1_holds_the_next_launch_until_the_owner_answers(project
     assert "record-decisions" in refusal
     assert "Fix:" in refusal
     command_name = "run-studio-phase" if phase == "studio" else "run-phase"
-    assert f"See studio/commands/{command_name}.md (`studio prompt {command_name}` prints it)" in refusal
+    assert f"See studio/commands/{command_name}.md (`motora prompt {command_name}` prints it)" in refusal
     record_answers(directory, [{"priority": "P1", "question": "Ship on mobile?", "answer": "No"}])
     role(directory, contrarian)
     assert (directory / contrarian).is_file()

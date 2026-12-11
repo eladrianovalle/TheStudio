@@ -1,7 +1,7 @@
 export const meta = {
   name: 'implementation-loop',
-  description: 'Studio Forge prompt definitions. Run /forge for the cross-provider writer/editor loop.',
-  whenToUse: 'Use /forge for builds. This workflow retains the prompt definitions for Studio editor evaluations.',
+  description: 'Studio Forge prompt definitions. Run /motora:forge for the cross-provider writer/editor loop.',
+  whenToUse: 'Use /motora:forge for builds. This workflow retains the prompt definitions for Studio editor evaluations.',
   phases: [
     { title: 'Writer', detail: 'build one complete MVI unit; commit passing state; declare done' },
     { title: 'Edit', detail: 'fresh editor cuts/refines against writer_sha; revert if it breaks green' },
@@ -415,7 +415,7 @@ export async function runLoop(args, {agent, phase, log}) {
   }
   const overrides = (parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)) ? parsedArgs : {}
   if (!wasLaunched(overrides)) {
-    log('No launched_at in args: /forge launches this loop with impl_loop.py --branch, which prints it. Starting no agent.')
+    log('No launched_at in args: /motora:forge launches this loop with impl_loop.py --branch, which prints it. Starting no agent.')
     return { delivered: false, reason: 'not_launched' }
   }
   const unit = { ...DEFAULT_UNIT, ...overrides }

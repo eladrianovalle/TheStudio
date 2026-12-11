@@ -493,10 +493,10 @@ def apply_smoke_config(
         save_setup_state(target, state)
 
 
-WIZARD_STAMP = "# Written by /studio-setup on {date}. Edit freely — setup never overwrites this file."
+WIZARD_STAMP = "# Written by /motora:studio-setup on {date}. Edit freely — setup never overwrites this file."
 
 _WIZARD_STAMP_PATTERN = re.compile(
-    r"^# Written by /studio-setup on \d{4}-\d{2}-\d{2}\. "
+    r"^# Written by /(?:motora:)?studio-setup on \d{4}-\d{2}-\d{2}\. "
     r"Edit freely — setup never overwrites this file\.$"
 )
 
@@ -512,7 +512,7 @@ def _format_loop_toml(profile: Any, root: Path) -> str:
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if profile.test_command:
         found = [
-            f"# /forge gate commands, detected from this repo's stack "
+            f"# /motora:forge gate commands, detected from this repo's stack "
             f"({', '.join(profile.stacks)}) by the setup wizard."
         ]
     else:
@@ -521,12 +521,12 @@ def _format_loop_toml(profile: Any, root: Path) -> str:
         WIZARD_STAMP.format(date=today),
         *found,
         "#",
-        "# Edit anything here. /forge reads this file *instead of* Studio's shipped",
+        "# Edit anything here. /motora:forge reads this file *instead of* Studio's shipped",
         "# config/implementation_loop.toml: a [gate] key you delete is empty, not a guess — this",
-        "# file is the only thing that says how /forge gates this repo — while [loop]/[editor]",
+        "# file is the only thing that says how /motora:forge gates this repo — while [loop]/[editor]",
         "# keys you leave out fall back to Studio's built-in defaults.",
         "#",
-        "# static_checks holds commands: /forge replaces {paths} with the files this unit is",
+        "# static_checks holds commands: /motora:forge replaces {paths} with the files this unit is",
         "# scoped to, and a command with no {paths} in it runs exactly as written.",
     ]
     if not profile.test_command:
@@ -534,8 +534,8 @@ def _format_loop_toml(profile: Any, root: Path) -> str:
             "#",
             *_comment_lines(
                 "Nothing below is filled in, because Studio has no command it can honestly "
-                "run here. Writing test_command is what makes /forge work in this repo: "
-                "until it is set, /forge refuses to start."
+                "run here. Writing test_command is what makes /motora:forge work in this repo: "
+                "until it is set, /motora:forge refuses to start."
             ),
         ]
         fill_in = "  # ← the command that runs this repo's tests"
@@ -589,10 +589,10 @@ def apply_implementation_loop_config(
     gated = impl_loop.project_artifact_root(impl_loop.STUDIO_ROOT)
     knows_what_forge_gates = bool(redirect) or gated != impl_loop.STUDIO_ROOT
     if knows_what_forge_gates and gated != target:
-        pointed_by = "STUDIO_ARTIFACT_ROOT points /forge at" if redirect else "/forge gates"
+        pointed_by = "STUDIO_ARTIFACT_ROOT points /motora:forge at" if redirect else "/motora:forge gates"
         print(
             f"Note: {pointed_by} {gated}, not {target}. "
-            f"This step detects and writes for {target}, so /forge will gate a different repo."
+            f"This step detects and writes for {target}, so /motora:forge will gate a different repo."
         )
 
     if config_path.exists():
@@ -608,7 +608,7 @@ def apply_implementation_loop_config(
         else:
             print(
                 f"Wrote {config_path} as a blank template: Studio has no command it can "
-                "run here. Fill in gate.test_command — /forge refuses until you do."
+                "run here. Fill in gate.test_command — /motora:forge refuses until you do."
             )
             outcome = {"status": "template"}
 
@@ -947,8 +947,8 @@ def show_status(target: Path) -> str:
         lines.append(f"  {len(pend)} step(s) pending: {', '.join(s['label'] for s in pend)}")
         lines.append("")
         lines.append(
-            "Run /studio-setup to answer them, or accept defaults for the pending ones "
-            "with: studio setup --target . --defaults"
+            "Run /motora:studio-setup to answer them, or accept defaults for the pending ones "
+            "with: motora setup --target . --defaults"
         )
         return "\n".join(lines)
 
@@ -1024,7 +1024,7 @@ def show_status(target: Path) -> str:
     if pend:
         lines.append("")
         lines.append(f"  Pending: {', '.join(s['label'] for s in pend)}")
-        lines.append("  Run /studio-setup to configure new features.")
+        lines.append("  Run /motora:studio-setup to configure new features.")
     else:
         lines.append("")
         lines.append("  All steps configured.")

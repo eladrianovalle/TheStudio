@@ -7,12 +7,12 @@ from pin import PIN_PATTERN
 
 UNKNOWN_NAME_EXIT = 3
 BAD_USAGE_EXIT = 64
-PROMPT_PERMISSION = "Bash(${CLAUDE_PLUGIN_ROOT}/bin/studio prompt:*)"
+PROMPT_PERMISSION = "Bash(${CLAUDE_PLUGIN_ROOT}/bin/motora prompt:*)"
 BANG_LINE = "bang-line"
 FALLBACK = "fallback"
 PROMPT_CALLS = {
-    BANG_LINE: '!`"${{CLAUDE_PLUGIN_ROOT}}/bin/studio" prompt {name}`',
-    FALLBACK: "Run `studio prompt {name}` and follow what it prints.",
+    BANG_LINE: '!`"${{CLAUDE_PLUGIN_ROOT}}/bin/motora" prompt {name}`',
+    FALLBACK: "Run `motora prompt {name}` and follow what it prints.",
 }
 ARGUMENTS_LINE = "User arguments: $ARGUMENTS"
 ALLOWED_TOOLS_KEY = "allowed-tools:"
@@ -74,11 +74,11 @@ def _name_from(arguments: list[str]) -> str | None:
 def run(engine_dir: Path, arguments: list[str]) -> int:
     name = _name_from(arguments)
     if name is None:
-        print("usage: studio prompt <name> [--to <tag>]", file=sys.stderr)
+        print("usage: motora prompt <name> [--to <tag>]", file=sys.stderr)
         return BAD_USAGE_EXIT
     served = served_names(engine_dir)
     if name not in served:
-        print(f"studio prompt: this release serves no '{name}'. It serves: {', '.join(served)}", file=sys.stderr)
+        print(f"motora prompt: this release serves no '{name}'. It serves: {', '.join(served)}", file=sys.stderr)
         return UNKNOWN_NAME_EXIT
     sys.stdout.write(served_body(engine_dir, name))
     return 0

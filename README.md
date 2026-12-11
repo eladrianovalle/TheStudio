@@ -24,12 +24,12 @@ python studio/run_phase.py finalize --phase market --run-id <run_id> --status co
 
 **With Claude Code**, use slash commands instead:
 ```
-/studio:run-phase --phase market --text "A cozy farming sim with time travel"
-/studio:run-phase --phase design --text "A cozy farming sim" --mode questions
-/studio:run-studio-phase --text "Evaluate our multiplayer architecture" --roles +engineering +qa
+/motora:run-phase --phase market --text "A cozy farming sim with time travel"
+/motora:run-phase --phase design --text "A cozy farming sim" --mode questions
+/motora:run-studio-phase --text "Evaluate our multiplayer architecture" --roles +engineering +qa
 ```
 
-**Use it in any project:** install the Studio plugin for Claude Code once, then run `/studio:studio-setup`
+**Use it in any project:** install the Studio plugin for Claude Code once, then run `/motora:studio-setup`
 in the project. It pins the project to a Studio release and configures it. See
 [Cross-Repo Usage](#cross-repo-usage).
 
@@ -37,43 +37,43 @@ in the project. It pins the project to a Studio release and configures it. See
 
 ## Slash Commands
 
-Claude Code exposes Studio’s slash commands directly. In Codex, ask for the same workflow by name. The project’s `AGENTS.md` says how to run the same instructions there; `studio init` writes that line.
+Claude Code exposes Studio’s slash commands directly. In Codex, ask for the same workflow by name. The project’s `AGENTS.md` says how to run the same instructions there; `motora init` writes that line.
 
 **Run debates**
 | Command | What it does |
 |---------|--------------|
-| `/studio:run-phase` | Single-phase advocate/contrarian debate (market, design, or tech) |
-| `/studio:run-studio-phase` | Multi-role debate across disciplines (alignment → depth → polish) |
-| `/studio:spec` | Map a feature's architecture into an approved source-of-truth spec (plain language + technical + diagram) before you build it. The run ends by opening the spec as a PR — that PR is the review, and merging it is the approval |
+| `/motora:run-phase` | Single-phase advocate/contrarian debate (market, design, or tech) |
+| `/motora:run-studio-phase` | Multi-role debate across disciplines (alignment → depth → polish) |
+| `/motora:spec` | Map a feature's architecture into an approved source-of-truth spec (plain language + technical + diagram) before you build it. The run ends by opening the spec as a PR — that PR is the review, and merging it is the approval |
 
 **Build**
 | Command | What it does |
 |---------|--------------|
-| `/studio:forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product |
-| `/studio:smoke` | Stand up a live, running version so you can hand-test it (stack-agnostic) |
-| `/studio:create-verification-skill` | Run once when agents can't launch, drive or capture your running product: writes a verification skill and feature map into `.claude/skills/verify-<app>/`, proves it end to end, and leaves it uncommitted for you to review. Adapted from Lauren Tan's pstack (MIT) |
+| `/motora:forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product |
+| `/motora:smoke` | Stand up a live, running version so you can hand-test it (stack-agnostic) |
+| `/motora:create-verification-skill` | Run once when agents can't launch, drive or capture your running product: writes a verification skill and feature map into `.claude/skills/verify-<app>/`, proves it end to end, and leaves it uncommitted for you to review. Adapted from Lauren Tan's pstack (MIT) |
 
 **Keep the project honest**
 | Command | What it does |
 |---------|--------------|
-| `/studio:detest` | Audit your test suite against AI-TDD methodology and fix the violations |
-| `/studio:unstale` | Find and fix stale docs, wrong counts, and dead links (stack-agnostic) |
-| `/studio:maintain-verification-skill` | Keep a verification skill and feature map honest as the product changes: reads every feature from source, drives every feature live from a fresh worktree of `origin/main`, and opens at most one PR of proven corrections. Run it by hand or daily ([schedule](./studio/docs/CLAUDE_CODE_USAGE.md#keeping-a-verification-skill-current)). Adapted from Lauren Tan's pstack (MIT) |
-| `/studio:offload` | Slim a bloated CLAUDE.md by moving reference content into companion docs |
-| `/studio:handoff` | Save the in-flight thread to a durable note so you can `/clear` safely — or resume one |
-| `/studio:message-draft` | Draft a message you'll paste and send (Slack, Discord, GitHub, email): point and ask first, linted, saved to a file so the copy keeps its line breaks |
-| `/studio:correct` | Run `/studio:correct` right after you correct an agent. It names the mistake as one rule, checks whether the rule was already written down, fixes it at the strongest level that works (a design that rules it out, then a refusal in code, then a test, prose last), shows the new check failing on the real past mistake, and records the rule in the repository's rule table. With no argument it sweeps recent history for mistakes that happened twice. Only you can start it; agents can't |
-| `/studio:sprint-review` | Review every finished spec that still says `approved` with you, one row each; answer yes, edit or hold, and the answers land in one ready-for-review pull request |
-| `/studio:board` | In a repository whose `.studio/board.json` declares a design board: see every note marked ready to build with its status, approve status comments back to the board, and say `build N` to take a ready note to a draft pull request built by `/studio:forge`. It writes to the board only after your yes; see [BOARD_BUILD.md](studio/docs/BOARD_BUILD.md) |
+| `/motora:detest` | Audit your test suite against AI-TDD methodology and fix the violations |
+| `/motora:unstale` | Find and fix stale docs, wrong counts, and dead links (stack-agnostic) |
+| `/motora:maintain-verification-skill` | Keep a verification skill and feature map honest as the product changes: reads every feature from source, drives every feature live from a fresh worktree of `origin/main`, and opens at most one PR of proven corrections. Run it by hand or daily ([schedule](./studio/docs/CLAUDE_CODE_USAGE.md#keeping-a-verification-skill-current)). Adapted from Lauren Tan's pstack (MIT) |
+| `/motora:offload` | Slim a bloated CLAUDE.md by moving reference content into companion docs |
+| `/motora:handoff` | Save the in-flight thread to a durable note so you can `/clear` safely — or resume one |
+| `/motora:message-draft` | Draft a message you'll paste and send (Slack, Discord, GitHub, email): point and ask first, linted, saved to a file so the copy keeps its line breaks |
+| `/motora:correct` | Run `/motora:correct` right after you correct an agent. It names the mistake as one rule, checks whether the rule was already written down, fixes it at the strongest level that works (a design that rules it out, then a refusal in code, then a test, prose last), shows the new check failing on the real past mistake, and records the rule in the repository's rule table. With no argument it sweeps recent history for mistakes that happened twice. Only you can start it; agents can't |
+| `/motora:sprint-review` | Review every finished spec that still says `approved` with you, one row each; answer yes, edit or hold, and the answers land in one ready-for-review pull request |
+| `/motora:board` | In a repository whose `.studio/board.json` declares a design board: see every note marked ready to build with its status, approve status comments back to the board, and say `build N` to take a ready note to a draft pull request built by `/motora:forge`. It writes to the board only after your yes; see [BOARD_BUILD.md](studio/docs/BOARD_BUILD.md) |
 
 **Set a project up**
 | Command | What it does |
 |---------|--------------|
-| `/studio:studio-setup` | Pin a project to a Studio release if it has no pin, then configure roles, personas, the `/studio:forge` gate commands, and cleanup |
+| `/motora:studio-setup` | Pin a project to a Studio release if it has no pin, then configure roles, personas, the `/motora:forge` gate commands, and cleanup |
 
 Every command works in any project that has a pin, once the plugin is installed. See [CLAUDE_CODE_USAGE.md](./studio/docs/CLAUDE_CODE_USAGE.md) for full arguments.
 
-**Find before you grep.** If your repo has a code index or symbol search, `/studio:forge` and `/studio:spec` reach for it to *locate* code instead of grepping around blind. The index says where, not what — the agent opens the real file at the line it was handed and quotes from there, never from the index's own summary or excerpt, which can lag the code it describes. Studio names no particular tool and installs nothing; your repo brings its own, and a repo without one works exactly as it did before.
+**Find before you grep.** If your repo has a code index or symbol search, `/motora:forge` and `/motora:spec` reach for it to *locate* code instead of grepping around blind. The index says where, not what — the agent opens the real file at the line it was handed and quotes from there, never from the index's own summary or excerpt, which can lag the code it describes. Studio names no particular tool and installs nothing; your repo brings its own, and a repo without one works exactly as it did before.
 
 ---
 
@@ -210,14 +210,14 @@ python studio/run_phase.py forge --spec <slug> --unit <unit_id>
 python studio/run_phase.py forge --writer-runtime codex --editor-model <model> --spec <slug> --unit <unit_id>
 
 # Pin a project to a release, and see which release runs there (run inside the project)
-python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio init --to <tag>
-python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio where
+python3 /path/to/TheGameStudio/studio/plugin/claude/bin/motora init --to <tag>
+python3 /path/to/TheGameStudio/studio/plugin/claude/bin/motora where
 
 # Preview / execute storage cleanup
 python studio/run_phase.py cleanup --dry-run
 python studio/run_phase.py cleanup
 
-# Setup wizard (configure roles, personas, the /studio:forge gate commands, cleanup)
+# Setup wizard (configure roles, personas, the /motora:forge gate commands, cleanup)
 python studio/run_phase.py setup --target . --status
 python studio/run_phase.py setup --target . --defaults
 
@@ -234,17 +234,17 @@ python studio/run_phase.py notify --run-dir <run_dir> --dry-run  # print payload
 
 ## Cross-Repo Usage
 
-**Pinned release:** a repository holds one line, `.studio/VERSION`, naming a Studio release tag. The launcher downloads that tag once into `~/.cache/studio` and runs it from there, so two repositories on one machine can run different releases, offline once cached:
+**Pinned release:** a repository holds one line, `.studio/VERSION`, naming a Studio release tag. The launcher, `motora`, downloads that tag once into `~/.cache/studio` and runs it from there, so two repositories on one machine can run different releases, offline once cached:
 
 ```bash
 cd ~/my-game-project
-python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio init --to <tag>   # writes .studio/VERSION
-python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio where             # which release runs here
+python3 /path/to/TheGameStudio/studio/plugin/claude/bin/motora init --to <tag>   # writes .studio/VERSION
+python3 /path/to/TheGameStudio/studio/plugin/claude/bin/motora where             # which release runs here
 ```
 
-To change release, edit that line. The slash commands for a pinned repository come from the Studio plugin for Claude Code: add this repository as a plugin marketplace and install `studio` at user scope, and every repository gets `/studio:forge`, `/studio:spec`, `/studio:studio-setup` and the rest, each one running the prompt of the release that repository pins. `/studio:studio-setup` pins a repository that has no pin yet. The plugin also registers Studio's hooks (the session brief, the finish-check, the `git`/`gh` command guard, board capture, and a refusal when a model tries to call a command only a person may run), and each one runs the release pinned by the repository the session is working in. See [API.md](./studio/docs/API.md#14-the-launcher).
+To change release, edit that line. The slash commands for a pinned repository come from the Studio plugin for Claude Code: add this repository as a plugin marketplace and install `motora` at user scope (the launcher and the plugin share that name because other software, such as Android Studio, already installs a `studio` command), and every repository gets `/motora:forge`, `/motora:spec`, `/motora:studio-setup` and the rest, each one running the prompt of the release that repository pins. `/motora:studio-setup` pins a repository that has no pin yet. The plugin also registers Studio's hooks (the session brief, the finish-check, the `git`/`gh` command guard, board capture, and a refusal when a model tries to call a command only a person may run), and each one runs the release pinned by the repository the session is working in. See [API.md](./studio/docs/API.md#14-the-launcher).
 
-**Migrating a legacy install:** a repository the old installer set up runs `studio migrate` once to move to a pin. See [Migrating a legacy install](./studio/docs/CLAUDE_CODE_USAGE.md#migrating-a-legacy-install).
+**Migrating a legacy install:** a repository the old installer set up runs `motora migrate` once to move to a pin. See [Migrating a legacy install](./studio/docs/CLAUDE_CODE_USAGE.md#migrating-a-legacy-install).
 
 **Alternative:** Set `STUDIO_ROOT` and run manually:
 
@@ -257,7 +257,7 @@ python $STUDIO_ROOT/run_phase.py prepare --phase tech --text "Build lobby system
 
 The first run in that project auto-scaffolds its `.studio/` and creates a bridge doc there. Override with `--artifact-root`, the `STUDIO_ARTIFACT_ROOT` env var, or `STUDIO_PROJECT_ROOT` to name the project. Priority: flag > `STUDIO_ARTIFACT_ROOT` > `STUDIO_PROJECT_ROOT` > cwd detection.
 
-The plugin's SessionStart hook opens each session with a short brief: it names one unit an approved spec planned that nothing ever built, with the `/studio:forge` command that continues it. Silent when there is nothing to say — offline-safe, and never able to break a session. Nothing checks for a newer Studio: to update, edit the tag in `.studio/VERSION`. Opt out of the brief with an empty `.studio/update-check.off`. See [CLAUDE_CODE_USAGE.md](./studio/docs/CLAUDE_CODE_USAGE.md#the-session-brief-automatic-at-session-start).
+The plugin's SessionStart hook opens each session with a short brief: it names one unit an approved spec planned that nothing ever built, with the `/motora:forge` command that continues it. Silent when there is nothing to say — offline-safe, and never able to break a session. Nothing checks for a newer Studio: to update, edit the tag in `.studio/VERSION`. Opt out of the brief with an empty `.studio/update-check.off`. See [CLAUDE_CODE_USAGE.md](./studio/docs/CLAUDE_CODE_USAGE.md#the-session-brief-automatic-at-session-start).
 
 The plugin registers a second, separate hook: the **finish-check**. It runs when a turn ends
 and holds the first stop open once: it hands the assistant one paragraph asking it to re-read its own
@@ -378,10 +378,10 @@ studio/
   run_phase.py              # CLI entrypoint: prepare, finalize, validate, cleanup, decision, clarity, stats, where, init, migrate, setup, offload, notify
   stats.py                  # Pure cross-run aggregation + formatting + shipped-spec/session-health roll-up (backs `stats`)
   session.py                # Pure builder for the session.json health record finalize writes per run
-  plugin/claude/bin/studio  # Launcher: runs the release a repository pins in .studio/VERSION, from a user cache
+  plugin/claude/bin/motora  # Launcher: runs the release a repository pins in .studio/VERSION, from a user cache
   plugin/claude/commands/   # The plugin's command files: each asks the pinned release for its prompt
   pin.py                    # Engine side of a pin: where, init, pin eligibility, engine identity
-  migrate.py                # studio migrate: moves a legacy install to its pin; --dry-run reports without writing
+  migrate.py                # motora migrate: moves a legacy install to its pin; --dry-run reports without writing
   served_prompts.py         # `prompt`: serves each command body, and renders the plugin's command files from them
   config_loading.py         # Shared TOML loader (the built-in tomllib), used by every config reader
   run_phase_roles.py        # Role system: manifest, packs, dependencies, file naming
@@ -401,7 +401,7 @@ studio/
   rerun.py                  # Rejection context injection for iterate-on-failure
   verdict.py                # APPROVED/REJECTED extraction
   impl_loop.py              # Implementation writer/editor loop config (LoopConfig; run as a script for knobs)
-  editor_measure.py         # Builds the proved case trees the /studio:forge editor is measured on (not shipped to installs)
+  editor_measure.py         # Builds the proved case trees the /motora:forge editor is measured on (not shipped to installs)
   integrations/             # Outbound run-digest webhooks (slack_digest.py → Slack/n8n)
   validators/               # DocumentValidator + CodeValidator
   studio.manifest.json      # Role definitions
@@ -453,6 +453,6 @@ first pull request.
 
 ## Measuring the forge editor
 
-Measure one provider at a time, from a terminal, in a fresh Studio worktree of the branch being measured: `python studio/editor_measure.py run --provider claude` (or `--provider codex`). It checks that the provider's CLI is installed and signed in, builds the case trees under a new folder with a random name in `~/checkouts/`, starts the real `/studio:forge` host on each tree with only the editor running, and records the run. A case whose editor could have seen the measurement voids the run, and nothing is written. Answer the cases that need a ruling with `python studio/editor_measure.py rule`. Measurements and the marks live in `studio/evals/forge_editor/results.json`.
+Measure one provider at a time, from a terminal, in a fresh Studio worktree of the branch being measured: `python studio/editor_measure.py run --provider claude` (or `--provider codex`). It checks that the provider's CLI is installed and signed in, builds the case trees under a new folder with a random name in `~/checkouts/`, starts the real `/motora:forge` host on each tree with only the editor running, and records the run. A case whose editor could have seen the measurement voids the run, and nothing is written. Answer the cases that need a ruling with `python studio/editor_measure.py rule`. Measurements and the marks live in `studio/evals/forge_editor/results.json`.
 
 Each provider has its own mark, set from two baseline runs of that provider, and the test suite fails, naming the provider, when that provider's editor or the cases changed since its last run, or when that run is over its mark. A pull request that changes a provider's editor (its prompt, permissions, exit gate or pinned model) carries a fresh run for that provider; one that sets a mark carries its two baseline runs. Each baseline run must also have exactly one row per case in today's set, so a pull request that adds, removes or renames a case carries a fresh run and two new baseline runs for every provider, and both marks set again from them.

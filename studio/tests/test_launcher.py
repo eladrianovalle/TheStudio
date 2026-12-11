@@ -209,7 +209,7 @@ def test_where_runs_with_only_system_directories_on_path_and_no_plugin(release, 
     project = _pinned(tmp_path / "game", LIGHTWEIGHT)
     environment = machine.environment(PATH=SYSTEM_PATH)
     environment.pop("CLAUDE_PLUGIN_ROOT", None)
-    checkout_launcher = release.source / "studio" / "plugin" / "claude" / "bin" / "studio"
+    checkout_launcher = release.source / "studio" / "plugin" / "claude" / "bin" / "motora"
 
     result = subprocess.run([sys.executable, str(checkout_launcher), "where"], cwd=project, env=environment,
                             capture_output=True, text=True)
@@ -376,14 +376,14 @@ def test_a_cached_head_that_left_the_markers_commit_makes_where_unverified(relea
 
 def test_no_project_exits_70(machine, tmp_path):
     line = _assert_launcher_error(machine.run(tmp_path, "where"), 70, "no_project")
-    assert "studio init" in line
+    assert "motora init" in line
     assert not machine.cache.exists()
 
 
 def test_a_legacy_pin_exits_71_and_names_the_migration(machine, tmp_path):
     project = _pinned(tmp_path / "game", json.dumps({"version": "abc123", "installed_at": "2026-12-01"}))
     line = _assert_launcher_error(machine.run(project, "where"), 71, "legacy_pin")
-    assert f"studio migrate --to {launcher.RECOMMENDED_TAG}" in line
+    assert f"motora migrate --to {launcher.RECOMMENDED_TAG}" in line
     assert not machine.cache.exists()
 
 
@@ -631,7 +631,7 @@ def test_a_hook_whose_engine_cannot_run_blocks_only_the_guard(machine, tmp_path)
 
     assert guard.returncode == 2
     assert guard.stdout == ""
-    assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run studio where\.\n", guard.stderr)
+    assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", guard.stderr)
     assert (stop.returncode, stop.stdout, stop.stderr) == (0, "", "")
     assert (role.returncode, role.stdout, role.stderr) == (0, "", "")
 
@@ -714,7 +714,7 @@ def test_forge_at_a_worktree_pinned_to_another_tag_is_a_pin_mismatch_and_launche
     assert result.returncode == 2, result.stdout + result.stderr
     assert result.stdout == ""
     assert (f"studio: pin_mismatch: running {ANNOTATED}, target pins {LIGHTWEIGHT}; "
-            f"run /studio:forge from {there}\n") in result.stderr
+            f"run /motora:forge from {there}\n") in result.stderr
     assert not stubs.role.exists()
     assert not stubs.node.exists()
     assert _outside_git(there) == before

@@ -35,7 +35,7 @@ REPEAT_SENTENCE = (
     "it at the right moment."
 )
 
-RUN_IT_LINE = "Run `/studio:correct` right after you correct an agent"
+RUN_IT_LINE = "Run `/motora:correct` right after you correct an agent"
 
 
 def _frontmatter_and_body(text: str) -> tuple[str, str]:

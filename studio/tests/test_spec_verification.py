@@ -697,7 +697,7 @@ class TestSyntheticSpecs:
         assert f"`{_DUE_FIELD}: {yesterday}`" in problems[0]
         assert "fill in synthetic-eval-results.md" in problems[0]
         assert "move the date" in problems[0]
-        assert "/sprint-review" in problems[0]
+        assert "/motora:sprint-review" in problems[0]
         assert "status: shipped" not in problems[0]
 
     def test_the_deadline_fires_even_when_the_evidence_is_filled_in(self):

@@ -41,14 +41,14 @@ test('the status and write steps run in order, one write per call', () => {
 test('build N runs select to publish, then the small or feature path, and resume N picks a feature back up', () => {
   assertInOrder(section('Build N'), ['`board select N`', '`board unit`', 'numbered questions', 'build-spec.md',
     'Wait for a yes', '`board approve --build`', '`board record`', 'Commit what', '`board publish`',
-    '**Small unit:** run `board forge-plan`', '**Feature:** run `/spec --id board-<id>`',
+    '**Small unit:** run `board forge-plan`', '**Feature:** run `/motora:spec --id board-<id>`',
     '`gh pr edit board/<id>`', '`spec-pr: <number>`', 'Then stop'])
   assertInOrder(section('Resume N'), ['`board begin`', 'status loop', '`board select N`', '`git fetch origin main`',
     'switch to `board/<id>` and merge `origin/main`', '`board forge-plan --approve`', '`board forge-plan`'])
 })
 
-test('each /forge line is followed by a push and a verdict comment, and a failed unit stops the run', () => {
-  assertInOrder(section('Run the units'), ['Run the `/forge` line', '`git push origin HEAD:board/<id>`', '`gh pr comment`',
+test('each /motora:forge line is followed by a push and a verdict comment, and a failed unit stops the run', () => {
+  assertInOrder(section('Run the units'), ['Run the `/motora:forge` line', '`git push origin HEAD:board/<id>`', '`gh pr comment`',
     'exited non-zero', 'and stop'])
 })
 
@@ -60,7 +60,7 @@ test('the command says what happens with no board, that a build writes nothing t
 })
 
 test('every board step the command names parses as the board tool expects', async t => {
-  const template = body.match(/`node "\$\(studio where --engine-dir\)\/board\/cli\.mjs" (<step> --session \$\{CLAUDE_SESSION_ID\} \[arguments\])`/)
+  const template = body.match(/`node "\$\(motora where --engine-dir\)\/board\/cli\.mjs" (<step> --session \$\{CLAUDE_SESSION_ID\} \[arguments\])`/)
   assert.ok(template, 'the command defines how a board step expands')
   const steps = [...body.matchAll(/`board ([a-z-]+)((?: [^`<]*| <keys>)?)`/g)]
   assert.ok(steps.length >= 12)
@@ -75,5 +75,5 @@ test('every board step the command names parses as the board tool expects', asyn
 })
 
 test('a read the hook did not save stops the run instead of looping', () => {
-  assertInOrder(body, ['asks again for a read you already made', 'Write nothing and stop', 'run `/board` again', 'the Studio plugin is installed and enabled'])
+  assertInOrder(body, ['asks again for a read you already made', 'Write nothing and stop', 'run `/motora:board` again', 'the Studio plugin is installed and enabled'])
 })

@@ -128,7 +128,7 @@ def test_brief_names_one_obligation_its_spec_and_the_forge_command(tmp_path, cap
     assert "`also_owed`" in context
     assert "specs/a-feature.md" in context
     assert "the one after that" in context
-    assert "/forge --spec specs/a-feature.md --unit also_owed" in context
+    assert "/motora:forge --spec specs/a-feature.md --unit also_owed" in context
     assert "open a PR adding `- **Dropped:** YYYY-MM-DD — <reason>`" in context
     assert "all branches including unmerged ones" in context
     assert "still_owed" not in context
@@ -207,7 +207,7 @@ def test_dropping_a_unit_moves_the_brief_on_and_then_to_the_frontmatter(tmp_path
     _do_check_updates(types.SimpleNamespace(target=str(target)))
     context = _context(capsys)
     assert "this repository owes 1 obligation" in context
-    assert "/forge --spec specs/a-feature.md --unit still_owed" in context
+    assert "/motora:forge --spec specs/a-feature.md --unit still_owed" in context
     assert "also_owed" not in context
 
     spec_path.write_text(
@@ -224,10 +224,10 @@ def test_dropping_a_unit_moves_the_brief_on_and_then_to_the_frontmatter(tmp_path
     _do_check_updates(types.SimpleNamespace(target=str(target)))
     context = _context(capsys)
     assert "this repository owes 1 obligation" in context
-    assert "Tell the user they can discharge it with: /sprint-review" in context
+    assert "Tell the user they can discharge it with: /motora:sprint-review" in context
     assert "status: shipped" not in context
     assert "an edit to the spec" not in context
-    assert "/forge" not in context
+    assert "/motora:forge" not in context
 
     spec_path.write_text(
         _spec_text(
@@ -259,7 +259,7 @@ def test_specs_are_read_from_the_target_not_the_working_directory(tmp_path):
 
     assert proc.returncode == 0
     context = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
-    assert "/forge --spec specs/a-feature.md --unit also_owed" in context
+    assert "/motora:forge --spec specs/a-feature.md --unit also_owed" in context
     assert "someone_elses_unit" not in context
 
 
@@ -315,7 +315,7 @@ def test_an_installed_repo_reads_its_studio_specs_directory(tmp_path, capsys):
     _do_check_updates(types.SimpleNamespace(target=str(target)))
     context = _context(capsys)
 
-    assert "/forge --spec .studio/specs/a-feature.md --unit the_installed_unit" in context
+    assert "/motora:forge --spec .studio/specs/a-feature.md --unit the_installed_unit" in context
     assert ".studio/specs/a-feature.md" in context
     assert "not_a_studio_spec" not in context
 
@@ -334,5 +334,5 @@ def test_a_specs_dir_outside_the_project_still_hands_over_a_path_that_opens(tmp_
     context = _context(capsys)
 
     handed_over = (target / "specs" / "a-feature.md").as_posix()
-    assert f"/forge --spec {handed_over} --unit still_owed" in context
+    assert f"/motora:forge --spec {handed_over} --unit still_owed" in context
     assert Path(handed_over).is_file()

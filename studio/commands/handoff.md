@@ -3,16 +3,16 @@ description: "Use when a session is running out of room or has just been cleared
 argument-hint: "[a note to add] | resume <slug>"
 ---
 
-A session is about to run out of room, or has already been cleared. `/handoff` writes the *state* of the work in flight to a small note in this repo, so the thread survives the conversation and can be picked back up from something precise instead of a long auto-summary.
+A session is about to run out of room, or has already been cleared. `/motora:handoff` writes the *state* of the work in flight to a small note in this repo, so the thread survives the conversation and can be picked back up from something precise instead of a long auto-summary.
 
 The command lives in Studio; the note it writes belongs to whatever repo you are working in.
 
 Pick the mode from the first word of the user's arguments. There is nothing to look up:
 
-- **Resume:** `/handoff resume <slug>` reads that thread's note and picks the work back up. With no slug, list the open threads with their goal line and updated date, and ask which one.
-- **Save:** anything else. `/handoff`, or `/handoff <a note to fold in>`, writes (or overwrites) the handoff note for the thread in flight. It then says in plain words that it is safe to `/clear`, and gives the exact command to resume.
+- **Resume:** `/motora:handoff resume <slug>` reads that thread's note and picks the work back up. With no slug, list the open threads with their goal line and updated date, and ask which one.
+- **Save:** anything else. `/motora:handoff`, or `/motora:handoff <a note to fold in>`, writes (or overwrites) the handoff note for the thread in flight. It then says in plain words that it is safe to `/clear`, and gives the exact command to resume.
 
-Because the first word decides, a note can't start with the word `resume`: `/handoff resume CI once the runner is back` is read as a resume of a thread called `CI`. Reword the note.
+Because the first word decides, a note can't start with the word `resume`: `/motora:handoff resume CI once the runner is back` is read as a resume of a thread called `CI`. Reword the note.
 
 ## Where the note goes
 

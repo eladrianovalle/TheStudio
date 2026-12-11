@@ -257,17 +257,17 @@ function policyFiles(cwd) {
 
 function protectedPath(unit, path, listed) {
   if (path === '.claude/settings.json' || path === '.claude/settings.local.json' || path.startsWith('.claude/hooks/')) {
-    return '/forge roles may not change settings or hooks; make this change yourself'
+    return '/motora:forge roles may not change settings or hooks; make this change yourself'
   }
   const target = resolvedTarget(unit.work_dir, path)
   if (target && insideRepo(target) && target !== '.claude' && !target.startsWith('.claude/')) {
     return listed ? 'edit and list the file it points to: `' + target + '`' : null
   }
-  if (unit.studio_owned?.includes(path)) return 'this file was installed by Studio; fix it in Studio, and run studio migrate to retire the installed copy'
+  if (unit.studio_owned?.includes(path)) return 'this file was installed by Studio; fix it in Studio, and run motora migrate to retire the installed copy'
   if (path.startsWith('.claude/commands/') || path.startsWith('.claude/skills/')) {
-    return 'run /studio:studio-setup and accept moving your commands and skills out of .claude/, then run /studio:forge again'
+    return 'run /motora:studio-setup and accept moving your commands and skills out of .claude/, then run /motora:forge again'
   }
-  return '/forge roles cannot edit files under .claude/; make this change yourself'
+  return '/motora:forge roles cannot edit files under .claude/; make this change yourself'
 }
 
 function refusalStop(unit, stage, record, changes) {
@@ -314,7 +314,7 @@ function retryNote(stage, first, checkpoint) {
     if (kind === 'policy') lines.push(first.policy_files.length
       ? "this repository's settings can refuse actions: " + first.policy_files.join(', ')
       : "the rule is outside the repository's settings files")
-    if (kind === 'boundary') lines.push('outside the work directory or the network, which /forge roles cannot reach')
+    if (kind === 'boundary') lines.push('outside the work directory or the network, which /motora:forge roles cannot reach')
   }
   if (first.stashed_as) lines.push(`Your files from that attempt are stashed as "${first.stashed_as}"; the tree is back at ${checkpoint}.`)
   lines.push('Do not repeat a refused action. ' + (stage === 'writer'
@@ -523,11 +523,11 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       optionalTextFields.every(name => name in record && (record[name] === null || typeof record[name] === 'string')) &&
       Array.isArray(record.problems)
     if (!readable) {
-      throw Error('unreadable-record: ' + loopRecord + ' is there but cannot be read as a /forge loop record. ' +
-        'A /forge run may still be holding this tree, so nothing was launched. Once no /forge run is using it, remove it and run Forge again.')
+      throw Error('unreadable-record: ' + loopRecord + ' is there but cannot be read as a /motora:forge loop record. ' +
+        'A /motora:forge run may still be holding this tree, so nothing was launched. Once no /motora:forge run is using it, remove it and run Forge again.')
     }
     if (record.checked_at === null && !isThisLaunch(record)) {
-      throw Error('unchecked-loop: the /forge run of ' + record.unit_id + ' on ' + record.branch + ', started ' +
+      throw Error('unchecked-loop: the /motora:forge run of ' + record.unit_id + ' on ' + record.branch + ', started ' +
         record.started_at + ', was never checked. Check it before launching another:\n\n    ' + unit.check_command)
     }
   }
@@ -721,7 +721,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         state.resume = resumeRecipe(unit, state, tip, commits, leftover)
       }
       if (recordPath) saveJson(recordPath, state)
-      if (state.resume) console.error('/forge stopped. Fix the cause above, then start the unit again:\n' + state.resume.join('\n'))
+      if (state.resume) console.error('/motora:forge stopped. Fix the cause above, then start the unit again:\n' + state.resume.join('\n'))
     } finally {
       try {
         if (!dispatched) dropUndispatchedRecord()

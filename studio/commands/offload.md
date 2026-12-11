@@ -1,5 +1,5 @@
 ---
-description: "Use when CLAUDE.md has grown too long to read in one sitting. Finds content that belongs in companion documents, writes pointer stubs in its place, and can apply the move with a backup and a rollback. Triggers include 'CLAUDE.md is too long' and 'move this into a doc'. Read-only unless asked to apply. Use /unstale instead when the instructions are wrong rather than bloated."
+description: "Use when CLAUDE.md has grown too long to read in one sitting. Finds content that belongs in companion documents, writes pointer stubs in its place, and can apply the move with a backup and a rollback. Triggers include 'CLAUDE.md is too long' and 'move this into a doc'. Read-only unless asked to apply. Use /motora:unstale instead when the instructions are wrong rather than bloated."
 argument-hint: "[--apply] [--dry-run] [--verify] [--rollback]"
 ---
 
@@ -10,7 +10,7 @@ Analyze CLAUDE.md for content that can be safely offloaded to companion document
 ## Arguments
 
 - The user's arguments: Optional flags:
-  - `--apply`: After generating the report, prompt for approval and apply changes. Without this flag, /offload is read-only (report only).
+  - `--apply`: After generating the report, prompt for approval and apply changes. Without this flag, /motora:offload is read-only (report only).
   - `--rollback`: Restore from the most recent pre-apply backup.
   - `--verify`: Run canary verification on all offloaded docs (M3+).
   - `--dry-run`: (Default) Generate classification report without applying.
@@ -79,7 +79,7 @@ For each offloadable section, generate:
 Aggregate findings from all three agents. Generate a structured report:
 
 ```
-## /offload Classification Report
+## /motora:offload Classification Report
 VALIDATION STATUS: PRE-RELEASE
 
 ### Summary

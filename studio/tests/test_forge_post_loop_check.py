@@ -189,7 +189,7 @@ def test_branch_without_a_unit_id_is_a_usage_error_and_writes_no_record(workspac
     assert completed.returncode != 0
     assert completed.stdout == ""
     assert "--branch needs a unit id" in completed.stderr
-    assert "If /forge sent this, the session is running an older copy of the command: restart it." in completed.stderr
+    assert "If /motora:forge sent this, the session is running an older copy of the command: restart it." in completed.stderr
     assert not record_path(workspace["repo"]).exists()
 
 

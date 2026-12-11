@@ -15,7 +15,7 @@ STOP_MESSAGES_BY_STEP = [
     (1, "Opening the batch needs the GitHub CLI signed in. Run `gh auth login` and try again."),
     (
         1,
-        "Batch #N (<url>) is still open. Merge or close it, then run /sprint-review again — "
+        "Batch #N (<url>) is still open. Merge or close it, then run /motora:sprint-review again — "
         "a second batch now would flip the same specs twice.",
     ),
     (
@@ -39,12 +39,12 @@ STOP_MESSAGES_BY_STEP = [
     (
         5,
         "`<slug>` changed on `<default>` during the meeting, so your answer was about an older "
-        "version; left out. Run /sprint-review again to review it as it is now.",
+        "version; left out. Run /motora:sprint-review again to review it as it is now.",
     ),
     (
         5,
         "Every answered spec changed on `<default>` during the meeting — nothing to commit, no "
-        "pull request. Run /sprint-review again to review them as they are now.",
+        "pull request. Run /motora:sprint-review again to review them as they are now.",
     ),
 ]
 
@@ -174,7 +174,7 @@ def test_a_hold_sets_verification_due_thirty_days_out():
 
 def test_a_hold_points_at_the_spec_command_skeleton_instead_of_copying_it():
     hold = collapse_whitespace(hold_writes())
-    assert "the evidence skeleton that `studio prompt spec` prints" in hold
+    assert "the evidence skeleton that `motora prompt spec` prints" in hold
     spec_command_lines = SPEC_COMMAND_FILE.read_text(encoding="utf-8").splitlines()
     assert any(
         line.strip().startswith("# ") and "Verification Results" in line
@@ -186,7 +186,7 @@ def test_a_hold_points_at_the_spec_command_skeleton_instead_of_copying_it():
 @pytest.mark.parametrize("doc", ["README.md", "studio/docs/CLAUDE_CODE_USAGE.md"])
 def test_the_command_tables_list_sprint_review(doc):
     text = (REPO_ROOT / doc).read_text(encoding="utf-8")
-    assert re.search(r"^\| `/studio:sprint-review` \|", text, re.MULTILINE)
+    assert re.search(r"^\| `/motora:sprint-review` \|", text, re.MULTILINE)
 
 
 @pytest.mark.parametrize(
@@ -195,32 +195,32 @@ def test_the_command_tables_list_sprint_review(doc):
         (
             "studio/docs/CLAUDE_CODE_USAGE.md",
             "is silenced by the edit it is asking for",
-            "A spec left at `approved` with all its work done points at `/studio:sprint-review`",
+            "A spec left at `approved` with all its work done points at `/motora:sprint-review`",
         ),
         (
             "studio/docs/CLAUDE_CODE_USAGE.md",
             "When you flip a spec to `status: shipped`",
-            "`/studio:sprint-review` goes through it with you and flips it to `status: shipped`",
+            "`/motora:sprint-review` goes through it with you and flips it to `status: shipped`",
         ),
         (
             "studio/docs/API.md",
             "A completed spec can flip to `status: shipped`",
-            "waits for `/studio:sprint-review`",
+            "waits for `/motora:sprint-review`",
         ),
         (
             "studio/docs/API.md",
             "for a spec whose frontmatter or evidence file is what is owed",
-            "`/studio:sprint-review` for a finished spec still at `approved`",
+            "`/motora:sprint-review` for a finished spec still at `approved`",
         ),
         (
             "studio/docs/ARCHITECTURE.md",
             "completed specs ready for a status flip",
-            "completed specs still at `approved`, which point at `/studio:sprint-review`",
+            "completed specs still at `approved`, which point at `/motora:sprint-review`",
         ),
         (
             "studio/commands/spec.md",
             "You set it to `shipped` when you fill the file in",
-            "`/sprint-review` flips it to `shipped` with the human",
+            "`/motora:sprint-review` flips it to `shipped` with the human",
         ),
     ],
 )

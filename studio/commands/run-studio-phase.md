@@ -1,5 +1,5 @@
 ---
-description: "Use to decide whether something is worth building, or what would make it fun, when the question cuts across the whole studio rather than one specialty: runs a multi-role advocate/contrarian debate, by default one alignment round across every role followed by an integrator duel. Triggers include 'should we build this' and 'what makes this fun'. Heavier than /run-phase, so reach for that one when a single discipline owns the question."
+description: "Use to decide whether something is worth building, or what would make it fun, when the question cuts across the whole studio rather than one specialty: runs a multi-role advocate/contrarian debate, by default one alignment round across every role followed by an integrator duel. Triggers include 'should we build this' and 'what makes this fun'. Heavier than /motora:run-phase, so reach for that one when a single discipline owns the question."
 argument-hint: '--text "<idea>" [--depth <lite|full>] [--roles +role -role] [--role-pack <name>] [--max-iterations N] [--no-scopes] [--runtime <claude|codex>]'
 ---
 
@@ -22,7 +22,7 @@ Read the prepared run's `instructions.md`. Dispatch every advocate, contrarian, 
 ### Step 1: Prepare
 
 ```bash
-studio prepare --phase studio <the user's arguments> --depth lite
+motora prepare --phase studio <the user's arguments> --depth lite
 ```
 
 Leave out `--depth lite` when the user's arguments already carry `--depth` or `--no-scopes`.
@@ -49,7 +49,7 @@ For deliverable runs, the first advocates open their files with the open questio
 3. **Held questions.** Ask the owner every `held` question in one message, with the `optional` P2s listed as optional. Fill in each entry's `answer` with the owner's own words, keep `answered_by` as `user`, add any P2 they answered, and save the list to `{run_dir}/answers.json`. Record it and retry:
 
    ```bash
-   studio record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json
+   motora record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json
    ```
 
 Only the owner's answer releases a P0 or P1. Never record an assumption, or an answer the owner did not give, as theirs.
@@ -73,7 +73,7 @@ Launch the advocates for all roles in parallel. Once they finish and any held de
 
 **Before each agent**, generate its context:
 ```bash
-studio inject-context --run-dir {run_dir} --scope alignment --role {role} --stance advocate
+motora inject-context --run-dir {run_dir} --scope alignment --role {role} --stance advocate
 ```
 
 **Advocate prompt:**
@@ -94,7 +94,7 @@ studio inject-context --run-dir {run_dir} --scope alignment --role {role} --stan
 > Save to `{run_dir}/contrarian--{role}--S1-01.md`.
 
 **After all S1 roles complete (before proceeding to S2):**
-1. Recompute clarity: `studio recompute-clarity --phase studio --run-id {run_id}`
+1. Recompute clarity: `motora recompute-clarity --phase studio --run-id {run_id}`
 
 **Read all contrarian verdicts.**
 - If `max_iterations` for alignment scope allows iteration 2, loop rejected roles only (still with 500-word cap)
@@ -127,7 +127,7 @@ Adjust based on the specific proposal. If a role clearly depends on another's ou
 
 **Before each S2 agent**, generate its context:
 ```bash
-studio inject-context --run-dir {run_dir} --scope depth --role {role} --stance advocate
+motora inject-context --run-dir {run_dir} --scope depth --role {role} --stance advocate
 ```
 
 **Advocate prompt:**
@@ -166,10 +166,10 @@ studio inject-context --run-dir {run_dir} --scope depth --role {role} --stance a
 > Save to `{run_dir}/contrarian--{role}--S2-{NN}.md`.
 
 **Brief update cadence (MANDATORY):** After every 2-3 roles complete:
-1. Run `studio extract-decisions --run-dir {run_dir}` to gather all decisions
+1. Run `motora extract-decisions --run-dir {run_dir}` to gather all decisions
 2. Write/update `{run_dir}/S2-brief.md` with key decisions and conditions from completed roles
 3. Include a "Settled Decisions" summary referencing `decisions.md`. Keep under 1 page.
-4. Run `studio recompute-clarity --phase studio --run-id {run_id}` to update clarity scores
+4. Run `motora recompute-clarity --phase studio --run-id {run_id}` to update clarity scores
 
 **Loop:** If REJECTED and iterations remain (up to 3), feed rejection back to advocate. If APPROVED, move to next role.
 
@@ -241,7 +241,7 @@ Run the duel as `integrator-advocate_1.md` then `integrator-contrarian_1.md`. As
 The integrator contrarian is the last agent. Run:
 
 ```bash
-studio held-decisions --run-dir {run_dir}
+motora held-decisions --run-dir {run_dir}
 ```
 
 Handle a refusal as in **Decision Point Handling**. Go on only once it exits 0.
@@ -260,14 +260,14 @@ Write `{run_dir}/summary.md` covering:
 
 End it with a `## Hand-off` section naming the run's next step, as exactly one of these kinds:
 
-- **`spec`**: the debate found something worth building whose architecture still needs settling. The section's first line is the objective to pass to `/spec`.
+- **`spec`**: the debate found something worth building whose architecture still needs settling. The section's first line is the objective to pass to `/motora:spec`.
 - **`note`**: the next step belongs to a person, such as a proposal for the design board or a decision to share. The section is that note, written for them. Studio does not post the note; the person decides where it goes.
 - **`none`**: nothing here is worth building, or the run ended early. The section is the reason.
 
 ### Step 6: Finalize
 
 ```bash
-studio finalize --phase studio --run-id {run_id} --status completed --handoff <spec|note|none>
+motora finalize --phase studio --run-id {run_id} --status completed --handoff <spec|note|none>
 ```
 
 Pass the kind you chose in Step 5. `finalize` records the verdict `integrator.md` ends with, and refuses a `--verdict` that differs

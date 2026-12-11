@@ -1,5 +1,5 @@
 ---
-description: "Use to see where every design-board note marked ready to build stands, to approve status comments and the document mirror back to the board, and to take a ready note to a draft PR built by /forge. Triggers include 'show the board', 'what is ready to build', 'build 3', 'resume 3' and 'post the statuses'. It reads the board only through calls the board tool prints, and writes nothing without a yes."
+description: "Use to see where every design-board note marked ready to build stands, to approve status comments and the document mirror back to the board, and to take a ready note to a draft PR built by /motora:forge. Triggers include 'show the board', 'what is ready to build', 'build 3', 'resume 3' and 'post the statuses'. It reads the board only through calls the board tool prints, and writes nothing without a yes."
 argument-hint: '[build N | resume N]'
 ---
 
@@ -8,7 +8,7 @@ argument-hint: '[build N | resume N]'
 This command runs only in Claude Code, where the capture hook Studio installs saves each board tool result for the board tool to check.
 
 Every step below runs the board tool. `board <step> [arguments]` here means
-`node "$(studio where --engine-dir)/board/cli.mjs" <step> --session ${CLAUDE_SESSION_ID} [arguments]`: the session always comes
+`node "$(motora where --engine-dir)/board/cli.mjs" <step> --session ${CLAUDE_SESSION_ID} [arguments]`: the session always comes
 right after the step, and any arguments after the session. The session id is the one the hook files the results under, so never
 change it within a run. The board tool decides every board call. You make only the calls it prints,
 exactly as printed, and nothing else on the board.
@@ -19,7 +19,7 @@ and reason to the person first, then make each call exactly as printed, then run
 A file board needs no calls: its reads are made by the board tool itself.
 
 **When the same reads come back.** If a step asks again for a read you already made since its last
-request, the hook did not save it. Write nothing and stop. Tell the person to run `/board` again, and
+request, the hook did not save it. Write nothing and stop. Tell the person to run `/motora:board` again, and
 first to check that the Studio plugin is installed and enabled here: the plugin's capture hook is what
 saves each read.
 
@@ -54,7 +54,7 @@ saves each read.
 
 ## Build N
 
-The build path makes no board write. Status comments come from a later `/board` run.
+The build path makes no board write. Status comments come from a later `/motora:board` run.
 
 If `board status` has not run in this conversation, first run `board begin` and the status loop and
 show the table, so N refers to the table the person sees.
@@ -68,7 +68,7 @@ show the table, so N refers to the table the person sees.
 4. Size the unit. It is feature-sized when it needs more than one independently verifiable unit, or
    touches a path in `feature_paths`; otherwise it is small. Write it to
    `.studio/board-state/${CLAUDE_SESSION_ID}/build-spec.md`:
-   - **Small:** the unit spec in `/spec`'s shape with one `Build Plan` unit and its acceptance
+   - **Small:** the unit spec in `/motora:spec`'s shape with one `Build Plan` unit and its acceptance
      criteria. Add a `## Play line` section when the repository configures `play`, and a `## Gate`
      line only when the unit needs its own test command.
    - **Feature:** a first line `size: feature`, then the proposed list of units, one line each.
@@ -82,8 +82,8 @@ show the table, so N refers to the table the person sees.
 
 **Small unit:** run `board forge-plan` and run the units as described below.
 
-**Feature:** run `/spec --id board-<id>` from a detached `origin/main`, describing the feature with the
-approved list of units from `build-spec.md`. Right after `/spec` opens its PR, read the draft's body
+**Feature:** run `/motora:spec --id board-<id>` from a detached `origin/main`, describing the feature with the
+approved list of units from `build-spec.md`. Right after `/motora:spec` opens its PR, read the draft's body
 with `gh pr view board/<id> --json body` and run `gh pr edit board/<id>` with that body plus a line
 `spec-pr: <number>` naming the spec PR. Name the draft by its branch: the checkout is now on the
 spec's branch, and a bare `gh pr edit` would change the spec PR. Then stop and tell the person to say "resume N" once the spec PR has merged.
@@ -102,13 +102,13 @@ marker id, which the draft PR's branch `board/<id>` carries; prefer the id.
 
 ## Run the units
 
-`board forge-plan` prints one `/forge` line per unit, in order. Run them one at a time, each exactly
+`board forge-plan` prints one `/motora:forge` line per unit, in order. Run them one at a time, each exactly
 as printed:
 
-1. Run the `/forge` line.
+1. Run the `/motora:forge` line.
 2. Push the new commits to the draft as a fast-forward `git push origin HEAD:board/<id>`.
 3. Post that unit's verdict as a PR comment with `gh pr comment`.
-4. If `/forge` exited non-zero (flagged, not delivered, an error, or a changed gate config), push what
+4. If `/motora:forge` exited non-zero (flagged, not delivered, an error, or a changed gate config), push what
    it committed, post the verdict or the interruption, and stop. A later unit may depend on the
    criterion that failed.
 

@@ -341,14 +341,48 @@ def test_no_doc_names_the_legacy_install_outside_its_migration_section(relative_
     problems = legacy_mentions((REPO / relative_path).read_text(encoding="utf-8"))
 
     assert problems == [], (
-        f"{relative_path}: " + "; ".join(problems) + ". Fix: write the command as /studio:<name>, and move "
+        f"{relative_path}: " + "; ".join(problems) + ". Fix: write the command as /motora:<name>, and move "
         "anything about the old installer under a heading that says Migrating. See specs/pinned-engine.md"
     )
 
 
+
+KEEPS_THE_OLD_NAMES = {
+    "studio/migrate.py": "it must recognize the AGENTS.md line old installs wrote, word for word",
+    "studio/editor_results.py": "it matches phrases in measurement records written before the plugin",
+}
+
+
+def engine_text_files() -> list[Path]:
+    patterns = [":(glob)studio/*.py", ":(glob)studio/*.mjs", ":(glob)studio/board/*.mjs",
+                ":(glob)studio/config/*.toml", ":(glob)studio/commands/*.md",
+                ":(glob)studio/plugin/claude/commands/*.md"]
+    found = [path for pattern in patterns for path in tracked_files(pattern)]
+    return sorted(path for path in found if path.relative_to(REPO).as_posix() not in KEEPS_THE_OLD_NAMES)
+
+
+def test_no_engine_message_or_command_body_names_a_bare_command():
+    problems = [
+        f"{path.relative_to(REPO).as_posix()}:{number} names /{bare}"
+        for path in engine_text_files()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        for bare in BARE_COMMAND.findall(line)
+    ]
+
+    assert engine_text_files()
+    assert problems == [], (
+        "; ".join(problems) + ". Fix: write the command as /motora:<name>; with the plugin a bare name does not "
+        "resolve. See specs/pinned-engine.md"
+    )
+
+
+def test_the_files_that_keep_the_old_names_still_exist_and_still_use_them():
+    for relative_path in KEEPS_THE_OLD_NAMES:
+        assert BARE_COMMAND.search((REPO / relative_path).read_text(encoding="utf-8")), relative_path
+
 PLANTED_DOC = """# Guide
 
-Run `/studio:forge --spec demo` or `studio forge`.
+Run `/motora:forge --spec demo` or `motora forge`.
 The path studio/commands/forge.md and the URL https://example.test/forge are fine.
 
 ## Migrating a legacy install

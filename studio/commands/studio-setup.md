@@ -1,11 +1,11 @@
 ---
-description: "Use to configure this project's Studio installation: role packs, personas, the /forge gate commands for tests, linting and mutation, and the unstale and smoke profiles. Triggers include 'configure Studio', 'set up the forge gates', and /forge refusing to run because this repo has no gate configuration. Run it after installing Studio somewhere new, and again whenever the wizard's version changes."
+description: "Use to configure this project's Studio installation: role packs, personas, the /motora:forge gate commands for tests, linting and mutation, and the unstale and smoke profiles. Triggers include 'configure Studio', 'set up the forge gates', and /motora:forge refusing to run because this repo has no gate configuration. Run it after installing Studio somewhere new, and again whenever the wizard's version changes."
 argument-hint: "[--status] [--defaults]"
 ---
 
 # Studio Setup Wizard
 
-Configure this project's Studio installation: role packs, role/phase-persona customization, unstale and smoke profiles, the `/forge` gate commands, cleanup settings.
+Configure this project's Studio installation: role packs, role/phase-persona customization, unstale and smoke profiles, the `/motora:forge` gate commands, cleanup settings.
 
 ## Arguments
 
@@ -20,15 +20,15 @@ You are running the Studio setup wizard. This walks the user through configuring
 Run these commands from the Git repository root. Find out whether the repository is set up before running `setup`:
 
 ```bash
-studio where
+motora where
 ```
 
 - **Exit 0:** continue. This repository has a pin, or it is Studio's own source checkout.
-- **Exit 70 and the user passed `--status`:** tell the user that Studio is not set up in this repository and that `/studio:studio-setup` sets it up. Stop. Write nothing.
+- **Exit 70 and the user passed `--status`:** tell the user that Studio is not set up in this repository and that `/motora:studio-setup` sets it up. Stop. Write nothing.
 - **Exit 70 otherwise:** pin this repository to the release that is running:
 
   ```bash
-  studio init
+  motora init
   ```
 
   On exit 2, report the `refused_because` it printed and stop. On exit 0, continue.
@@ -37,7 +37,7 @@ studio where
 If the user passed `--defaults`, apply defaults and stop:
 
 ```bash
-studio setup --target . --defaults
+motora setup --target . --defaults
 ```
 
 Report what was applied and stop.
@@ -45,13 +45,13 @@ Report what was applied and stop.
 If the user passed `--status`, show status and stop:
 
 ```bash
-studio setup --target . --status
+motora setup --target . --status
 ```
 
 ### Step 2: Check Current Setup Status
 
 ```bash
-studio setup --target . --status
+motora setup --target . --status
 ```
 
 If all steps are already configured, tell the user their setup is complete. Ask if they want to reconfigure anything. If not, stop.
@@ -63,7 +63,7 @@ If steps are pending, tell the user which ones need configuration and proceed.
 Read the available role packs:
 
 ```bash
-ls "$(studio where --engine-dir)/role_packs/"
+ls "$(motora where --engine-dir)/role_packs/"
 ```
 
 Read each pack file to get names, descriptions, and roles. Present them as a numbered list:
@@ -79,7 +79,7 @@ Ask the user: **"Which role pack fits your project? (pick a number, or type a pa
 After they choose, read the full role catalog from the manifest:
 
 ```bash
-python3 -c "import json, sys; m=json.load(open(sys.argv[1] + '/studio.manifest.json')); [print(f'  {k}: {v[\"title\"]}') for k,v in m['roles'].items()]" "$(studio where --engine-dir)"
+python3 -c "import json, sys; m=json.load(open(sys.argv[1] + '/studio.manifest.json')); [print(f'  {k}: {v[\"title\"]}') for k,v in m['roles'].items()]" "$(motora where --engine-dir)"
 ```
 
 Ask: **"Want to add (+) or remove (-) any individual roles? (e.g., '+ml -art', or 'none')"**
@@ -87,7 +87,7 @@ Ask: **"Want to add (+) or remove (-) any individual roles? (e.g., '+ml -art', o
 Apply the choice:
 
 ```bash
-studio setup --target . --role-pack <name> --roles <overrides>
+motora setup --target . --role-pack <name> --roles <overrides>
 ```
 
 ### Step 4: Role Customization (Optional)
@@ -97,7 +97,7 @@ Ask: **"Do you want to customize any role's focus areas or deliverables? Most us
 If the user says no/skip, apply empty customization to mark the step complete:
 
 ```bash
-studio setup --target . --answers '{"role_customizations": {}}'
+motora setup --target . --answers '{"role_customizations": {}}'
 ```
 
 If yes, for each role the user wants to customize:
@@ -114,7 +114,7 @@ If yes, for each role the user wants to customize:
 3. Build a JSON answers file with the customizations and apply:
 
 ```bash
-studio setup --target . --answers '<json with role_customizations>'
+motora setup --target . --answers '<json with role_customizations>'
 ```
 
 ### Step 5: Phase Persona Customization (Optional)
@@ -129,7 +129,7 @@ Ask: **"Do you want to tailor the phase personas to your tech stack? Most users 
 If the user says no/skip, apply empty customization to mark the step complete (no file written, neutral defaults stand):
 
 ```bash
-studio setup --target . --answers '{"persona_customizations": {}}'
+motora setup --target . --answers '{"persona_customizations": {}}'
 ```
 
 If yes, for each phase the user wants to customize (`market`, `design`, `tech`, `studio`):
@@ -139,60 +139,60 @@ If yes, for each phase the user wants to customize (`market`, `design`, `tech`, 
 2. Build a JSON answers file with the customizations and apply:
 
 ```bash
-studio setup --target . --answers '<json with persona_customizations>'
+motora setup --target . --answers '<json with persona_customizations>'
 ```
 
 ### Step 6: Unstale Audit Configuration (Optional)
 
-The `/unstale` staleness audit self-detects your stack (Rust / Unity / Node / Python / Go) from marker files at run time, so this step is optional. Pin exact commands and file globs only when detection isn't precise enough. It writes `.studio/unstale.toml`.
+The `/motora:unstale` staleness audit self-detects your stack (Rust / Unity / Node / Python / Go) from marker files at run time, so this step is optional. Pin exact commands and file globs only when detection isn't precise enough. It writes `.studio/unstale.toml`.
 
-Ask: **"Want to pin the `/unstale` audit's commands and file globs for this repo? Most users skip this; `/unstale` auto-detects the stack."**
+Ask: **"Want to pin the `/motora:unstale` audit's commands and file globs for this repo? Most users skip this; `/motora:unstale` auto-detects the stack."**
 
 If the user says no/skip, mark the step complete (no file written, self-detection stands):
 
 ```bash
-studio setup --target . --answers '{"unstale_config": {}}'
+motora setup --target . --answers '{"unstale_config": {}}'
 ```
 
 If yes, sniff the stack to get a starting point and show it:
 
 ```bash
-python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import json, setup; print(json.dumps(setup.suggest_unstale_from_stack('.'), indent=2))" "$(studio where --engine-dir)"
+python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import json, setup; print(json.dumps(setup.suggest_unstale_from_stack('.'), indent=2))" "$(motora where --engine-dir)"
 ```
 
 Present the suggested `snapshot` commands and `audit` globs. Let the user edit any of: `snapshot.test_count`, `snapshot.module_inventory`, `snapshot.cli_help`, `audit.doc_globs`, `audit.source_globs`, `audit.cross_refs`. If the sniff returns `{}` (unknown stack), ask the user for the test command and source globs directly, or let them skip. Then apply:
 
 ```bash
-studio setup --target . --answers '<json with unstale_config>'
+motora setup --target . --answers '<json with unstale_config>'
 ```
 
 ### Step 6.5: Smoke Test Configuration (Optional)
 
-`/smoke` stands up a live, running version of what this repo builds so the user can hand-test it (a web app on a URL, a game in Play mode, a service on a port, a CLI). It self-detects the stack from marker files, so this step is optional. Pin exactly what "live" means for the repo only when detection isn't precise enough. It writes `.studio/smoke.toml`.
+`/motora:smoke` stands up a live, running version of what this repo builds so the user can hand-test it (a web app on a URL, a game in Play mode, a service on a port, a CLI). It self-detects the stack from marker files, so this step is optional. Pin exactly what "live" means for the repo only when detection isn't precise enough. It writes `.studio/smoke.toml`.
 
-Ask: **"Want to pin how `/smoke` stands up a live version of this project? Most users skip this; `/smoke` auto-detects how to run it."**
+Ask: **"Want to pin how `/motora:smoke` stands up a live version of this project? Most users skip this; `/motora:smoke` auto-detects how to run it."**
 
 If the user says no/skip, mark the step complete (no file written, self-detection stands):
 
 ```bash
-studio setup --target . --answers '{"smoke_config": {}}'
+motora setup --target . --answers '{"smoke_config": {}}'
 ```
 
 If yes, sniff the stack to get a starting point and show it:
 
 ```bash
-python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import json, setup; print(json.dumps(setup.suggest_smoke_from_stack('.'), indent=2))" "$(studio where --engine-dir)"
+python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import json, setup; print(json.dumps(setup.suggest_smoke_from_stack('.'), indent=2))" "$(motora where --engine-dir)"
 ```
 
 Present the suggested profile. Let the user edit any of: `kind` (`web`/`game`/`service`/`cli`/`desktop`/`library`/`custom`), `setup`, `build`, `launch`, `url`, `ready_probe`, `ready_log`, `golden_path`, `teardown`. If the sniff returns `{}` (unknown stack), ask the user how they normally run the project, or let them skip. Then apply:
 
 ```bash
-studio setup --target . --answers '<json with smoke_config>'
+motora setup --target . --answers '<json with smoke_config>'
 ```
 
 ### Step 6.75: Forge Gate Commands (no questions)
 
-`/forge` checks every unit it builds by running this repo's tests, its linter and its mutation
+`/motora:forge` checks every unit it builds by running this repo's tests, its linter and its mutation
 tool. This step always leaves `.studio/implementation_loop.toml` behind, so those commands are in a
 file you can read and edit instead of being invisible. It guesses a starting point from the marker
 files at the repo root: when it recognises the stack the file arrives filled in, and when it does
@@ -202,7 +202,7 @@ first line says setup wrote it, and setup never touches a file that is already t
 Ask nothing here. Just run it:
 
 ```bash
-studio setup --target . --answers '{"implementation_loop_config": {}}'
+motora setup --target . --answers '{"implementation_loop_config": {}}'
 ```
 
 Then relay what it printed:
@@ -212,7 +212,7 @@ Then relay what it printed:
 - **It wrote a blank template** ("Wrote … as a blank template"). Studio recognised nothing at this
   root, or two stacks at once, so it wrote the file with every key empty. The file itself says what
   was found and why it is no help. Offer to fill in `gate.test_command` once the user says what
-  runs this repo's tests; `/forge` refuses to start until that line has a command in it.
+  runs this repo's tests; `/motora:forge` refuses to start until that line has a command in it.
 - **It kept an existing file.** The user already has an override; setup never overwrites one.
 
 ### Step 7: Cleanup Settings
@@ -230,7 +230,7 @@ Ask: **"Want to change artifact retention settings? (yes/no)"**
 If no, apply defaults:
 
 ```bash
-studio setup --target . --answers '{"cleanup": {"ttl_days": 30, "size_limit_mb": 900}}'
+motora setup --target . --answers '{"cleanup": {"ttl_days": 30, "size_limit_mb": 900}}'
 ```
 
 If yes, ask for TTL (days) and size limit (MB), then apply.
@@ -240,7 +240,7 @@ If yes, ask for TTL (days) and size limit (MB), then apply.
 Run the preview and show the user the paths it lists.
 
 ```bash
-studio setup --target . --list-claude-sources
+motora setup --target . --list-claude-sources
 ```
 
 Show the candidates and excluded paths. Explain that project commands and skill directories move to `claude-sources/` and relative links keep them available under `.claude/`. If the preview lists temporary links, explain that conversion also checks them for an interrupted move.
@@ -248,13 +248,13 @@ Show the candidates and excluded paths. Explain that project commands and skill 
 Ask **"Move these project commands and skills to claude-sources/?"** Wait for the user's answer. For yes, run
 
 ```bash
-studio setup --target . --answers '{"claude_sources": {"convert": true}}'
+motora setup --target . --answers '{"claude_sources": {"convert": true}}'
 ```
 
 For no or skip, record the default choice with
 
 ```bash
-studio setup --target . --answers '{"claude_sources": {"convert": false}}'
+motora setup --target . --answers '{"claude_sources": {"convert": false}}'
 ```
 
 Relay the result. If conversion fails, show the reported paths, explain that the step is pending, and stop there.
@@ -264,12 +264,12 @@ Relay the result. If conversion fails, show the reported paths, explain that the
 Show the final configuration:
 
 ```bash
-studio setup --target . --status
+motora setup --target . --status
 ```
 
 Tell the user:
 
-> Setup complete! Use `/studio:studio-setup` to reconfigure, or `studio setup --target . --status` to check the current configuration.
+> Setup complete! Use `/motora:studio-setup` to reconfigure, or `motora setup --target . --status` to check the current configuration.
 
 ## Key Rules
 

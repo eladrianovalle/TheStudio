@@ -243,7 +243,7 @@ function stashedHello({cwd, git, unit}, state) {
 }
 
 const ownCommand = '.claude/commands/foo.md'
-const setupRemedy = 'run /studio:studio-setup and accept moving your commands and skills out of .claude/, then run /studio:forge again'
+const setupRemedy = 'run /motora:studio-setup and accept moving your commands and skills out of .claude/, then run /motora:forge again'
 
 for (const scenario of ['clean reply', 'reply with files', 'unusable handoff']) {
   test('protected writer refusal: ' + scenario, async () => {
@@ -294,12 +294,12 @@ test('protected refusals name settings, hooks, installed files and other files b
   git('commit', '-qm', 'link settings')
   unit.base_sha = git('rev-parse', 'HEAD')
   unit.studio_owned = ['.claude/commands/forge.md']
-  const settings = '/forge roles may not change settings or hooks; make this change yourself'
+  const settings = '/motora:forge roles may not change settings or hooks; make this change yourself'
   const remedies = [
     ['.claude/settings.local.json', settings], ['.claude/settings.json', settings],
-    ['.claude/hooks/check', settings], [unit.studio_owned[0], 'this file was installed by Studio; fix it in Studio, and run studio migrate to retire the installed copy'],
+    ['.claude/hooks/check', settings], [unit.studio_owned[0], 'this file was installed by Studio; fix it in Studio, and run motora migrate to retire the installed copy'],
     [ownCommand, setupRemedy],
-    ['.claude/agents/demo.md', '/forge roles cannot edit files under .claude/; make this change yourself'],
+    ['.claude/agents/demo.md', '/motora:forge roles cannot edit files under .claude/; make this change yourself'],
   ]
   const state = await forge(unit, {codex: ({execution}) => {
     execution.refused_commands = remedies.map(([path]) => ({tool: 'Write', path}))

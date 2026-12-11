@@ -34,7 +34,7 @@ OBSERVATION = "studio-guard-observed"
 LAUNCHER_MISSING = "Studio guard (unavailable): the plugin launcher is missing; reinstall the studio plugin.\n"
 PYTHON_MISSING = "Studio guard (unavailable): python3 not found.\n"
 DIRECTORY_UNRESOLVED = "Studio guard (unavailable): the working directory cannot be resolved.\n"
-BAD_PIN = r"Studio guard \(unavailable\): bad_pin: .*%s.*\. Run studio where\.\n"
+BAD_PIN = r"Studio guard \(unavailable\): bad_pin: .*%s.*\. Run motora where\.\n"
 GUARD_FAILED = "Studio guard (failed): see the error above.\n"
 OLD_HANDLER = 'python3 "$CLAUDE_PROJECT_DIR/.studio/source/finish_check.py"'
 BOARD_TOOL = "mcp__miro__canvas_search"
@@ -203,7 +203,7 @@ def test_the_dispatcher_imports_no_studio_module():
 
 
 def test_the_registration_matches_the_spec():
-    silent = 'command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/studio" hook '
+    silent = 'command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook '
     for event in ("session-start", "stop", "post-tool-use"):
         assert REGISTERED[event] == silent + event
     guard_line = _spec_section("to the wrapper:\n\n```sh\n", "\n```")
@@ -267,7 +267,7 @@ def test_session_start_keeps_its_context_and_names_migrate_only_beside_an_old_ha
     assert "update is available" not in with_handler
     assert "/studio-update" not in with_handler
     assert with_handler.split("\n\n") == [unfinished, spec_check, pack, pin.OLD_HANDLER_CONTEXT]
-    assert "`studio migrate`" in pin.OLD_HANDLER_CONTEXT
+    assert "`motora migrate`" in pin.OLD_HANDLER_CONTEXT
 
 
 def test_session_start_is_silent_behind_the_projects_off_switch(machine, tmp_path):
@@ -486,7 +486,7 @@ def test_the_registered_guard_blocks_when_the_pinned_engine_cannot_be_fetched(ma
 
     assert result.returncode == 2
     assert result.stdout == ""
-    assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run studio where\.\n", result.stderr)
+    assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", result.stderr)
     assert not _observation(project_root).exists()
 
 

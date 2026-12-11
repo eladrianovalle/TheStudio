@@ -358,7 +358,7 @@ def refusal_message(report, run_dir):
             "Fix: ask the owner every held question in one batch, save the held list with "
             "the answers filled in as answers.json, and run:"
         )
-    lines.append(f"See studio/commands/{command_name}.md (`studio prompt {command_name}` prints it)")
+    lines.append(f"See studio/commands/{command_name}.md (`motora prompt {command_name}` prints it)")
     if report["held"]:
         lines.append(shlex.join([
             sys.executable, str(Path(__file__).resolve().with_name("run_phase.py")), "record-decisions",

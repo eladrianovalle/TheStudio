@@ -24,16 +24,17 @@ PLUGIN_COMMANDS = PLUGIN / "commands"
 SPEC = REPO / "specs" / "pinned-engine.md"
 ONE = "v1.0.0"
 TWO = "v2.0.0"
-PROMPT_PERMISSION = "Bash(${CLAUDE_PLUGIN_ROOT}/bin/studio prompt:*)"
-ENGINE_DIR_CALL = '"$(studio where --engine-dir)/'
+PROMPT_PERMISSION = "Bash(${CLAUDE_PLUGIN_ROOT}/bin/motora prompt:*)"
+ENGINE_DIR_CALL = '"$(motora where --engine-dir)/'
 SERVED = sorted(path.stem for path in COMMANDS.glob("*.md"))
 SUBCOMMANDS = set(run_phase.build_parser()._subparsers._group_actions[0].choices)
 ENGINE_NODE_HELPERS = sorted(path.relative_to(STUDIO).as_posix() for path in STUDIO.rglob("*.mjs")
                              if "tests" not in path.parts)
-STUDIO_COMMAND = re.compile(r"(?<![\w./-])studio ([a-z][a-z-]*)")
+LAUNCHER_CALL = re.compile(r"(?<![\w./-])motora ([a-z][a-z-]*)")
+OLD_LAUNCHER_CALL = re.compile(r"(?<![\w./-])studio ([a-z][a-z-]*)")
 ENTRY_POINT_CALL = re.compile(r"(\S*run_phase\.py)[\"'`]?\s+(--[a-z][a-z-]*|[a-z][a-z-]*)")
 NODE_HELPER = re.compile(r"""node\s+("[^"\n]+\.mjs"|\S+\.mjs)""")
-FENCED_COMMANDS = re.compile(r"```bash\n\s*(studio [^\n]*)\n\s*```")
+FENCED_COMMANDS = re.compile(r"```bash\n\s*(motora [^\n]*)\n\s*```")
 
 
 def _body_of(text: str) -> str:
@@ -126,7 +127,7 @@ def test_prompt_exits_64_on_bad_usage(arguments):
 
     assert result.returncode == 64
     assert result.stdout == ""
-    assert result.stderr.startswith("usage: studio prompt <name>")
+    assert result.stderr.startswith("usage: motora prompt <name>")
 
 
 @pytest.mark.parametrize("arguments", [["forge", "--to", "v9.9.9"], ["--to=v9.9.9", "forge"]])
@@ -143,9 +144,9 @@ def _prompt_call(plugin_file: Path, name: str) -> str:
         call = re.fullmatch(r"!`(.+)`", lines[0])
         assert call, lines[0]
         return call.group(1)
-    call = re.fullmatch(r"Run `(studio prompt \S+)` and follow what it prints\.", lines[0])
+    call = re.fullmatch(r"Run `(motora prompt \S+)` and follow what it prints\.", lines[0])
     assert call, lines[0]
-    assert call.group(1) == f"studio prompt {name}"
+    assert call.group(1) == f"motora prompt {name}"
     return call.group(1)
 
 
@@ -181,8 +182,8 @@ def test_each_plugin_file_equals_the_template_for_the_recorded_form(name):
     frontmatter = _frontmatter_of(engine_text)
     assert not any(line.startswith("allowed-tools:") for line in frontmatter)
     prompt_call = {
-        "bang-line": f'!`"${{CLAUDE_PLUGIN_ROOT}}/bin/studio" prompt {name}`',
-        "fallback": f"Run `studio prompt {name}` and follow what it prints.",
+        "bang-line": f'!`"${{CLAUDE_PLUGIN_ROOT}}/bin/motora" prompt {name}`',
+        "fallback": f"Run `motora prompt {name}` and follow what it prints.",
     }[_command_form()]
     expected = "\n".join(["---", *frontmatter, f"allowed-tools: {PROMPT_PERMISSION}", "---", prompt_call, "",
                           "User arguments: $ARGUMENTS", ""])
@@ -209,8 +210,8 @@ def test_the_fallback_form_replaces_only_the_prompt_line():
 
     changed = [index for index, (left, right) in enumerate(zip(bang_line, fallback)) if left != right]
     assert len(bang_line) == len(fallback)
-    assert changed == [bang_line.index('!`"${CLAUDE_PLUGIN_ROOT}/bin/studio" prompt forge`')]
-    assert fallback[changed[0]] == "Run `studio prompt forge` and follow what it prints."
+    assert changed == [bang_line.index('!`"${CLAUDE_PLUGIN_ROOT}/bin/motora" prompt forge`')]
+    assert fallback[changed[0]] == "Run `motora prompt forge` and follow what it prints."
 
 
 def test_an_engine_body_that_already_allows_tools_gains_the_prompt_call_on_that_line():
@@ -232,11 +233,12 @@ def test_the_plugin_manifest_and_the_marketplace_parse_and_point_at_the_plugin()
     plugin = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     marketplace = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
 
-    assert plugin["name"] == "studio"
+    assert plugin["name"] == "motora"
+    assert sorted(path.name for path in (PLUGIN / "bin").iterdir() if path.is_file()) == [plugin["name"]]
     assert isinstance(marketplace["name"], str) and marketplace["name"]
     assert isinstance(marketplace["owner"]["name"], str) and marketplace["owner"]["name"]
     assert [(entry["name"], entry["source"]) for entry in marketplace["plugins"]] == [
-        ("studio", "./studio/plugin/claude")]
+        ("motora", "./studio/plugin/claude")]
     assert (REPO / marketplace["plugins"][0]["source"] / ".claude-plugin" / "plugin.json").is_file()
 
 
@@ -249,13 +251,16 @@ def _convention_problems(text: str) -> list[str]:
             continue
         if not path.lstrip("\"'`(").startswith("/"):
             problems.append(f"relative call to {path} {following}")
-    for subcommand in STUDIO_COMMAND.findall(text):
+    for subcommand in LAUNCHER_CALL.findall(text):
         if subcommand not in SUBCOMMANDS:
-            problems.append(f"studio {subcommand} is not a subcommand")
+            problems.append(f"motora {subcommand} is not a subcommand")
+    for subcommand in OLD_LAUNCHER_CALL.findall(text):
+        if subcommand in SUBCOMMANDS:
+            problems.append(f"studio {subcommand} calls the launcher by its old name")
     for helper in NODE_HELPER.findall(text):
         ships_with_studio = any(helper.strip('"').endswith(name) for name in ENGINE_NODE_HELPERS)
         if ships_with_studio and not helper.startswith(ENGINE_DIR_CALL):
-            problems.append(f"node helper {helper} is not reached through studio where --engine-dir")
+            problems.append(f"node helper {helper} is not reached through motora where --engine-dir")
     return problems
 
 
@@ -268,8 +273,9 @@ def _string_constants(module: Path) -> list[str]:
     ("Run `python .studio/source/run_phase.py prepare`", "names .studio/source"),
     ("Run `python studio/run_phase.py finalize --phase tech`", "relative call to studio/run_phase.py finalize"),
     ('python "run_phase.py" --help', 'relative call to "run_phase.py --help'),
-    ("Run `studio teleport --now`", "studio teleport is not a subcommand"),
-    ("`node board/cli.mjs status`", "node helper board/cli.mjs is not reached through studio where --engine-dir"),
+    ("Run `motora teleport --now`", "motora teleport is not a subcommand"),
+    ("Run `studio forge --plan`", "studio forge calls the launcher by its old name"),
+    ("`node board/cli.mjs status`", "node helper board/cli.mjs is not reached through motora where --engine-dir"),
 ])
 def test_the_convention_check_catches_each_legacy_form(sample, problem):
     assert problem in _convention_problems(sample)
@@ -277,7 +283,7 @@ def test_the_convention_check_catches_each_legacy_form(sample, problem):
 
 def test_the_convention_check_accepts_the_forms_served_bodies_use():
     accepted = (
-        "Run `studio prepare --phase tech`, then `node \"$(studio where --engine-dir)/board/cli.mjs\" status`.\n"
+        "Run `motora prepare --phase tech`, then `node \"$(motora where --engine-dir)/board/cli.mjs\" status`.\n"
         "/usr/bin/python3 /cache/engines/key/v1/studio/run_phase.py finalize --phase tech\n"
         "what `run_phase.py` writes\n"
         "node tools/measure-assets.mjs\n"
@@ -286,16 +292,16 @@ def test_the_convention_check_accepts_the_forms_served_bodies_use():
 
 
 @pytest.mark.parametrize("name", SERVED)
-def test_each_served_body_follows_the_studio_convention(name):
+def test_each_served_body_follows_the_motora_convention(name):
     assert _convention_problems(_body_of((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))) == []
 
 
 def test_the_board_body_reaches_its_node_helper_through_the_engine_directory():
     body = _body_of((COMMANDS / "board.md").read_text(encoding="utf-8"))
-    assert NODE_HELPER.findall(body) == ['"$(studio where --engine-dir)/board/cli.mjs"']
+    assert NODE_HELPER.findall(body) == ['"$(motora where --engine-dir)/board/cli.mjs"']
 
 
-def test_pack_docs_follow_the_studio_convention():
+def test_pack_docs_follow_the_motora_convention():
     docs = sorted((STUDIO / "packs").glob("*/*.md"))
     assert docs
     for doc in docs:
@@ -303,7 +309,7 @@ def test_pack_docs_follow_the_studio_convention():
 
 
 @pytest.mark.parametrize("module", ["offload.py", "run_phase.py"])
-def test_engine_strings_follow_the_studio_convention(module):
+def test_engine_strings_follow_the_motora_convention(module):
     problems = [problem for text in _string_constants(STUDIO / module) for problem in _convention_problems(text)]
     assert problems == []
 
@@ -368,7 +374,7 @@ def test_a_session_with_no_plugin_follows_the_convention_from_the_prompt_to_the_
     environment.pop("XDG_CACHE_HOME", None)
     run_as_written, clone = re.findall(r"`((?:python3|git clone) [^`]+)`", guide)
     assert run_as_written.endswith(" <arguments>")
-    launcher_file = home / ".cache" / "studio" / "launcher" / "studio" / "plugin" / "claude" / "bin" / "studio"
+    launcher_file = home / ".cache" / "studio" / "launcher" / "studio" / "plugin" / "claude" / "bin" / "motora"
 
     def studio(arguments: str) -> subprocess.CompletedProcess:
         command = run_as_written.replace("<arguments>", arguments)
@@ -385,7 +391,7 @@ def test_a_session_with_no_plugin_follows_the_convention_from_the_prompt_to_the_
 
     assert printed.returncode == 0, printed.stderr
     assert printed.stdout == _tagged_body(release, TWO, "forge")
-    previews = re.findall(r"`studio (forge [^`]*--plan)`", printed.stdout)
+    previews = re.findall(r"`motora (forge [^`]*--plan)`", printed.stdout)
     assert previews == ["forge <the user's arguments> --plan"]
     preview = studio(previews[0].replace("<the user's arguments>", shlex.quote("Write hello")))
 
@@ -404,7 +410,7 @@ def _setup_discovery_commands() -> list[str]:
 
 
 def _run_written(machine: Machine, cwd: Path, written: str) -> subprocess.CompletedProcess:
-    assert written.startswith("studio ")
+    assert written.startswith("motora ")
     return machine.run(cwd, *shlex.split(written)[1:])
 
 
@@ -428,11 +434,11 @@ def test_the_setup_body_writes_discovery_before_its_first_setup_call():
     body = _body_of((COMMANDS / "studio-setup.md").read_text(encoding="utf-8"))
 
     assert _setup_discovery_commands() == [
-        "studio where", "studio init", "studio setup --target . --defaults", "studio setup --target . --status"]
-    assert body.index("studio where") < body.index("studio setup")
+        "motora where", "motora init", "motora setup --target . --defaults", "motora setup --target . --status"]
+    assert body.index("motora where") < body.index("motora setup")
     discovery = body[body.index("### Step 0"):body.index("If the user passed `--defaults`")]
     for rule in ("**Exit 0:** continue", "**Exit 70 and the user passed `--status`:**",
-                 "Studio is not set up in this repository", "`/studio:studio-setup` sets it up", "Write nothing",
+                 "Studio is not set up in this repository", "`/motora:studio-setup` sets it up", "Write nothing",
                  "**Exit 70 otherwise:**", "On exit 2, report the `refused_because`", "**Exit 71:**"):
         assert rule in discovery, rule
 
@@ -443,7 +449,7 @@ def test_setup_discovery_with_defaults_pins_a_fresh_repository_and_applies_setup
     ran = _follow_setup_discovery(machine, project, "--defaults")
 
     assert [written for written, _result in ran] == [
-        "studio where", "studio init", "studio setup --target . --defaults"]
+        "motora where", "motora init", "motora setup --target . --defaults"]
     assert [result.returncode for _written, result in ran] == [70, 0, 0], ran[-1][1].stderr
     assert (project / ".studio" / "VERSION").read_text(encoding="utf-8") == launcher.RECOMMENDED_TAG + "\n"
     assert "Applied default configuration" in ran[-1][1].stdout
@@ -461,7 +467,7 @@ def test_setup_discovery_with_status_in_an_uninitialized_repository_writes_nothi
 
     ran = _follow_setup_discovery(machine, project, "--status")
 
-    assert [written for written, _result in ran] == ["studio where"]
+    assert [written for written, _result in ran] == ["motora where"]
     assert ran[0][1].returncode == 70
     assert ran[0][1].stdout == ""
     assert "no .studio/VERSION" in ran[0][1].stderr
@@ -478,7 +484,7 @@ def test_setup_discovery_in_a_fresh_clone_of_a_committed_pin_reports_status_with
 
     ran = _follow_setup_discovery(machine, clone, "--status")
 
-    assert [written for written, _result in ran] == ["studio where", "studio setup --target . --status"]
+    assert [written for written, _result in ran] == ["motora where", "motora setup --target . --status"]
     assert [result.returncode for _written, result in ran] == [0, 0], ran[-1][1].stderr
     assert json.loads(ran[0][1].stdout)["tag"] == launcher.RECOMMENDED_TAG
     assert "Studio setup status:" in ran[-1][1].stdout
@@ -492,7 +498,7 @@ def test_setup_discovery_in_the_source_checkout_reaches_setup_without_init(relea
 
     ran = _follow_setup_discovery(machine, checkout, flag)
 
-    assert [written for written, _result in ran] == ["studio where", f"studio setup --target . {flag}"]
+    assert [written for written, _result in ran] == ["motora where", f"motora setup --target . {flag}"]
     assert [result.returncode for _written, result in ran] == [0, 0], ran[-1][1].stderr
     assert json.loads(ran[0][1].stdout)["source"] == "source-checkout"
     assert not (checkout / ".studio" / "VERSION").exists()
@@ -562,7 +568,7 @@ def test_the_finding_verifier_body_gives_each_fresh_subagent_only_its_quote_and_
     assert "**one fresh subagent per finding**" in body
     assert "**only its quote and the demote rules below**" in body
     assert FENCED_COMMANDS.findall(body) == [
-        "studio findings select <run_dir>", "studio findings apply <run_dir> <run_dir>/verdicts.json"]
+        "motora findings select <run_dir>", "motora findings apply <run_dir> <run_dir>/verdicts.json"]
     assert "QUOTE: <quote>" in prompt
     for verdict, effect in (("confirmed", "promoted to high confidence"), ("unconfirmed", "demoted to low confidence"),
                             ("uncertain", "keeps its confidence")):

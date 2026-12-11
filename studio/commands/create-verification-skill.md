@@ -1,17 +1,17 @@
 ---
-description: "Use when a repo that installed Studio has no scripted way for an agent to launch, drive and capture its running product. Studies the repo, writes a verification skill and a feature map into .claude/skills/verify-<app>/, proves them once end to end, and leaves them uncommitted for review. Triggers include 'make a verify skill for this repo', 'teach agents to drive the app', and /forge editors grading criteria unverifiable because they could not run the product."
+description: "Use when a repo that installed Studio has no scripted way for an agent to launch, drive and capture its running product. Studies the repo, writes a verification skill and a feature map into .claude/skills/verify-<app>/, proves them once end to end, and leaves them uncommitted for review. Triggers include 'make a verify skill for this repo', 'teach agents to drive the app', and /motora:forge editors grading criteria unverifiable because they could not run the product."
 disable-model-invocation: true
 ---
 
 # Create a verification skill
 
-Every serious project needs a scripted way to drive the real app and prove behavior: launch it, exercise a feature the way a user would, and capture evidence. This command generates that as a project-local skill (`.claude/skills/verify-<app>/`) tailored to the repo. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app. One such reader is a `/forge` editor grading a unit from a fresh worktree.
+Every serious project needs a scripted way to drive the real app and prove behavior: launch it, exercise a feature the way a user would, and capture evidence. This command generates that as a project-local skill (`.claude/skills/verify-<app>/`) tailored to the repo. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app. One such reader is a `/motora:forge` editor grading a unit from a fresh worktree.
 
 The steps are pstack's. Steps and paragraphs marked **[Studio]** are Studio's additions. When a step says to ask the user, use `AskUserQuestion`; in `-p` mode it is absent, so ask in plain text.
 
 ## 0. Locate [Studio]
 
-Look for `.claude/skills/verify-*/`. If one exists, stop and write nothing. Tell the user the repo already has a verification skill at that path and that `/maintain-verification-skill` keeps it current. A second run must never overwrite a map someone has maintained.
+Look for `.claude/skills/verify-*/`. If one exists, stop and write nothing. Tell the user the repo already has a verification skill at that path and that `/motora:maintain-verification-skill` keeps it current. A second run must never overwrite a map someone has maintained.
 
 ## 1. Interview the repo, not the user
 
@@ -28,7 +28,7 @@ If the checkout doesn't build or start as-is, fix that first (or report it preci
 **[Studio] Seeds, read only.** Read these before looking anywhere else, and change none of them:
 
 - `.studio/smoke.toml`, table `[smoke]`. Its `setup`, `build`, `launch`, `ready_probe` or `ready_log`, and `teardown` are candidates for Launch, readiness and Cleanup. Each `golden_path` entry is a candidate feature.
-- `[gate] observe_command` in `.studio/implementation_loop.toml`. Run it with `--help`. Wherever it covers a feature, it is the preferred entry for Drive and Evidence, because the `/forge` prompts already tell both agents to run it.
+- `[gate] observe_command` in `.studio/implementation_loop.toml`. Run it with `--help`. Wherever it covers a feature, it is the preferred entry for Drive and Evidence, because the `/motora:forge` prompts already tell both agents to run it.
 - Any driver script that `CLAUDE.md` or the package scripts name.
 
 This is pstack's "existing harnesses first", pointed at Studio's config. There are no stack special cases: a repo that cannot drive itself fails the proof in step 5, honestly.
@@ -47,7 +47,7 @@ Write `.claude/skills/verify-<app>/SKILL.md` with YAML frontmatter (`name: verif
 **[Studio] Additions to those sections:**
 
 - **Evidence** goes outside the checkout, for example under `$TMPDIR/<app>-verify/<short sha>-<time>/`, and the skill prints every capture as an absolute path. That is the `[gate] observe_command` contract, and anything inside the checkout would be committed or vanish with a worktree.
-- **Launch** must work from a fresh `git worktree`, dependency install included, because that is where a `/forge --work-dir` editor stands.
+- **Launch** must work from a fresh `git worktree`, dependency install included, because that is where a `/motora:forge --work-dir` editor stands.
 - **Doctor** rejects a software renderer when the product needs a GPU, so a headless browser that fell back to one is never driven as if it were the real thing.
 
 ## 3. Seed the feature map
@@ -79,7 +79,7 @@ Add one line to the project's own part of `CLAUDE.md` (`AGENTS.md` when there is
 - Before verifying anything a user sees, hears or runs, Read `.claude/skills/verify-<app>/SKILL.md` and `.claude/skills/verify-<app>/features/README.md`, then the feature file that covers it.
 ```
 
-The line names files to Read, never a skill to invoke: `/forge`'s headless roles run with slash commands disabled and never see a project skill, but a checkout's `CLAUDE.md` still reaches them. Write the line once. If a line already points at this skill, leave it as it is.
+The line names files to Read, never a skill to invoke: `/motora:forge`'s headless roles run with slash commands disabled and never see a project skill, but a checkout's `CLAUDE.md` still reaches them. Write the line once. If a line already points at this skill, leave it as it is.
 
 ## 5. Prove the generated skill before handing it over
 
@@ -91,7 +91,7 @@ Run its own instructions end to end once: launch, doctor, drive ONE mapped featu
 git worktree add --detach <scratch>/verify-proof HEAD
 ```
 
-Copy `.claude/skills/verify-<app>/` into that worktree, since the new files are uncommitted and `HEAD` lacks them, and run every step from there, dependency install included. A fresh worktree is what a `/forge --work-dir` editor gets, so it is the real target, not a stand-in. When the proof is done, run `git worktree remove --force <scratch>/verify-proof`, then `ls -l` on every evidence path the proof printed. Those lines go into the hand-off reply. An evidence path `ls -l` cannot find fails this step.
+Copy `.claude/skills/verify-<app>/` into that worktree, since the new files are uncommitted and `HEAD` lacks them, and run every step from there, dependency install included. A fresh worktree is what a `/motora:forge --work-dir` editor gets, so it is the real target, not a stand-in. When the proof is done, run `git worktree remove --force <scratch>/verify-proof`, then `ls -l` on every evidence path the proof printed. Those lines go into the hand-off reply. An evidence path `ls -l` cannot find fails this step.
 
 ## 6. Do not commit [Studio]
 
@@ -109,7 +109,7 @@ Evidence after cleanup: <absolute path>  <bytes>   (one line per file, from ls -
 Stand-in gaps: none | <setup steps the proof's stand-in did that the real target will not>
 Map: <n> features (<names>); not yet driven: <names>
 Wired: CLAUDE.md line <n> | not wired: <why>
-Next: review and land as one PR; keep it honest with /maintain-verification-skill (schedule: CLAUDE_CODE_USAGE.md).
+Next: review and land as one PR; keep it honest with /motora:maintain-verification-skill (schedule: CLAUDE_CODE_USAGE.md).
 ```
 
 A failed proof opens with `Proved: NO` and the files stay a draft. A repo that can't drive itself (an engine with no licence or headless driver, a docs-only repo) ends there, with the reason.

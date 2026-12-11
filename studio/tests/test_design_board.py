@@ -474,7 +474,7 @@ class TestSpecBoardCitationClause:
 
     def test_says_spec_never_writes_to_the_board(self):
         clause = _flat(_spec_command_paragraph(_BOARD_CLAUSE_LABEL))
-        assert "`/spec` never writes to the board" in clause
+        assert "`/motora:spec` never writes to the board" in clause
         assert "read-only" in clause
 
     def test_is_conditional_on_the_repo_having_a_board(self):
@@ -489,18 +489,18 @@ class TestSpecBoardCitationClause:
         lowered = clause.lower()
         for noun in _VENDOR_UI_NOUNS:
             assert not re.search(rf"\b{noun}\b", lowered), (
-                f"the /spec board clause uses {noun!r}, a noun from one board "
+                f"the /motora:spec board clause uses {noun!r}, a noun from one board "
                 "product's model"
             )
         assert not _mid_sentence_capitalized_words(clause), (
-            "the /spec board clause carries a proper noun mid-sentence, which is how "
+            "the /motora:spec board clause carries a proper noun mid-sentence, which is how "
             f"a product name gets in: {_mid_sentence_capitalized_words(clause)}"
         )
 
     def test_points_at_the_discipline_instead_of_restating_it(self):
         clause = _spec_command_paragraph(_BOARD_CLAUSE_LABEL)
-        assert '`"$(studio where --engine-dir)/docs/DESIGN_BOARD.md"`' in clause
+        assert '`"$(motora where --engine-dir)/docs/DESIGN_BOARD.md"`' in clause
         assert len(clause.split()) <= 110, (
-            f"the /spec board clause is {len(clause.split())} words; the discipline "
+            f"the /motora:spec board clause is {len(clause.split())} words; the discipline "
             "belongs in DESIGN_BOARD.md, not in the command"
         )

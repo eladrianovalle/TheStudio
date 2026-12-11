@@ -20,10 +20,10 @@ class TestSlashCommand:
         self.content = COMMAND_FILE.read_text()
 
     def test_command_references_prepare(self):
-        assert "studio prepare " in self.content
+        assert "motora prepare " in self.content
 
     def test_command_references_finalize(self):
-        assert "studio finalize " in self.content
+        assert "motora finalize " in self.content
 
     def test_command_references_agent_separation(self):
         assert "debate-role" in self.content

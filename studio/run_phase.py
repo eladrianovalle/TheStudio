@@ -1113,7 +1113,7 @@ def build_instruction_doc(
         "## Summary & Packaging",
         "",
         "- Summarize the entire run (inputs, iterations, verdict, key recommendations, next actions) in `summary.md`.",
-        "- End `summary.md` with a `## Hand-off` section stating the run's next step: for `spec`, its first line is the `/spec` objective; for `note`, the note for the person who acts next; for `none`, the reason the run ends here.",
+        "- End `summary.md` with a `## Hand-off` section stating the run's next step: for `spec`, its first line is the `/motora:spec` objective; for `note`, the note for the person who acts next; for `none`, the reason the run ends here.",
         "- Finalize with the matching `--handoff`. The example uses `note`. While a question is held or a role is running, use `--status stopped --handoff none` to close the run.",
         finalize_snippet,
         "- `finalize` will update `output/index.md` so other projects can discover this run.",
@@ -1550,7 +1550,7 @@ def _final_verdict(
         raise ValueError(
             f"--verdict {requested} does not match the debate's verdict, {debate_verdict}. Nothing was written.\n"
             f"  Fix: drop --verdict to record {debate_verdict}, or finalize with --status stopped.\n"
-            f"  See studio/commands/run-phase.md (`studio prompt run-phase` prints it)"
+            f"  See studio/commands/run-phase.md (`motora prompt run-phase` prints it)"
         )
     return debate_verdict
 
@@ -1682,7 +1682,7 @@ def _print_handoff(handoff: Dict, summary_path: Path) -> None:
     if handoff["kind"] == "spec":
         first_line = handoff["text"].split("\n", 1)[0].rstrip()
         objective = json.dumps(first_line, ensure_ascii=False)
-        print(f"\nNext: /spec {objective}")
+        print(f"\nNext: /motora:spec {objective}")
         print(f"   Full hand-off: {summary_path.resolve()}")
     elif handoff["kind"] == "note":
         print("\nHand-off note:")
@@ -1711,7 +1711,7 @@ def _report_unverified_findings(findings_path: Path, run_dir: Path) -> None:
     )
     print("   A fresh agent re-checks each one from its quote alone, never the")
     print("   contrarian's reasoning, and writes an adjusted confidence back:")
-    print(f"\n     /studio:finding-verifier {run_dir}\n")
+    print(f"\n     /motora:finding-verifier {run_dir}\n")
 
 
 def _maybe_notify(run_dir: Path) -> None:
@@ -2890,7 +2890,7 @@ def _do_findings(args: argparse.Namespace) -> int:
     import verifier
     run_dir = args.run_dir
     if not (run_dir / "findings.json").is_file():
-        print(f"studio findings: no findings.json in {run_dir}", file=sys.stderr)
+        print(f"motora findings: no findings.json in {run_dir}", file=sys.stderr)
         return 2
     if args.findings_step == "select":
         print(json.dumps(verifier.select_rows_for_run(run_dir)))

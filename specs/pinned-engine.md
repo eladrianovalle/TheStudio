@@ -33,10 +33,10 @@ the user's home directory, and runs it from there. Two repositories on one machi
 releases, and each one runs its own. To move to a new release, you edit that one line.
 
 A Claude Code plugin supplies the slash commands and the hooks. A plugin is an add-on that a user
-installs once for every repository. Its commands are now named `/studio:forge`, `/studio:spec` and
+installs once for every repository. Its commands are now named `/motora:forge`, `/motora:spec` and
 so on. Each command asks the pinned release for its text, so the commands always match the pinned
 version. Repositories keep their config, overrides, specs, threads and outputs under `.studio/`,
-where they are today. A `studio migrate` command moves an existing install to a pin. It deletes only
+where they are today. A `motora migrate` command moves an existing install to a pin. It deletes only
 files it can prove Studio shipped unchanged. It keeps the repository's old safety guard until the
 plugin's guard has been seen working in that clone.
 
@@ -49,17 +49,17 @@ flowchart LR
     DATA[".studio/: overrides, specs, threads, output"]
     OBS["git dir: studio-guard-observed"]
   end
-  subgraph Plugin["Claude Code plugin 'studio', user scope"]
+  subgraph Plugin["Claude Code plugin 'motora', user scope"]
     CMD["commands/NAME.md: one prompt line"]
     HOOKS["hooks.json and the guard wrapper"]
   end
-  LAUNCH["Launcher bin/studio: in the plugin and in every Studio checkout"]
+  LAUNCH["Launcher bin/motora: in the plugin and in every Studio checkout"]
   subgraph Cache["User cache"]
     ENGINE["engines/KEY/TAG: read-only engine checkout"]
   end
   TERM["Terminal, CI, Codex"] -->|"python3 launcher"| LAUNCH
-  CMD -->|"studio prompt NAME"| LAUNCH
-  HOOKS -->|"studio hook EVENT"| LAUNCH
+  CMD -->|"motora prompt NAME"| LAUNCH
+  HOOKS -->|"motora hook EVENT"| LAUNCH
   HOOKS -->|"writes after a guard verdict"| OBS
   LAUNCH -->|"reads the pin"| PIN
   LAUNCH -->|"fills once per tag, then runs"| ENGINE
@@ -67,7 +67,7 @@ flowchart LR
   ENGINE --> FORGE["/forge host, outside the sandbox"]
   FORGE -->|"absolute engine paths, project root is --work-dir"| ROLES["Sandboxed writer and editor"]
   ROLES -->|"run the engine read-only"| ENGINE
-  MIG["studio migrate"] -->|"matches the observation"| OBS
+  MIG["motora migrate"] -->|"matches the observation"| OBS
 ```
 
 Everything runs through the launcher. A slash command asks the launcher for its prompt text. A hook
@@ -79,7 +79,7 @@ outputs into the repository, never into the cache.
 `/forge` starts outside any sandbox. It finds the engine once and passes absolute paths to its
 writer and editor roles, so the roles never need the plugin. The guard wrapper writes an
 observation file into the worktree's git directory each time the plugin guard returns a verdict.
-`studio migrate` reads that file before it retires the old guard.
+`motora migrate` reads that file before it retires the old guard.
 
 ## How It Works (Technical)
 
@@ -88,10 +88,10 @@ observation file into the worktree's git directory each time the plugin guard re
 - **Engine.** Studio's `studio/` directory at one release tag. It holds the code, the prompt bodies
   and the shipped defaults.
 - **Pin.** The file `.studio/VERSION`, holding one release tag. It is tracked in git.
-- **Launcher.** One stdlib Python file, `studio/plugin/claude/bin/studio`. It finds the project,
+- **Launcher.** One stdlib Python file, `studio/plugin/claude/bin/motora`. It finds the project,
   reads the pin, fills the cache and runs the engine. It holds no Studio logic.
 - **Cache entry.** One read-only checkout of one tag, under the user's cache directory.
-- **Served body.** A command's prompt text, which the engine prints with `studio prompt <name>`.
+- **Served body.** A command's prompt text, which the engine prints with `motora prompt <name>`.
 - **Guard.** The `PreToolUse` hook that checks `git` and `gh` commands against the repository's
   policy, implemented by `command_guard.py`.
 - **Observation.** The file `studio-guard-observed` in a worktree's git directory. The plugin's
@@ -106,7 +106,7 @@ observation file into the worktree's git directory each time the plugin guard re
 | # | Unknown | Proven in | If it fails |
 |---|---|---|---|
 | U1 | A sandboxed `/forge` writer with no outbound network can run Python from a read-only engine checkout outside its worktree, both the entry point and the comment checker. The engine resolves the selected worktree's `.studio/` overrides and output. | Unit 1, recorded live by the host before unit 2 | Stop every later unit. Evaluate adding the cache root to the sandbox's read allowlist in `forge_claude.mjs`. Copying only the checker into the worktree does not close U1. |
-| U2 | A plugin command body runs `` !`"${CLAUDE_PLUGIN_ROOT}/bin/studio" prompt <name>` `` under its `allowed-tools`. The qualified name takes literal arguments. `disable-model-invocation` holds. | Unit 3, recorded live by the host before unit 4 | The command body becomes "Run `studio prompt <name>` and follow what it prints." That costs one round trip per command and changes nothing else. The record says which form shipped. |
+| U2 | A plugin command body runs `` !`"${CLAUDE_PLUGIN_ROOT}/bin/motora" prompt <name>` `` under its `allowed-tools`. The qualified name takes literal arguments. `disable-model-invocation` holds. | Unit 3, recorded live by the host before unit 4 | The command body becomes "Run `motora prompt <name>` and follow what it prints." That costs one round trip per command and changes nothing else. The record says which form shipped. |
 | U3 | The plugin's `hooks.json` honors `if: Bash(git *)` with the launcher unavailable, so a git command is blocked and an unrelated command runs. Exit 2 blocks. A `/forge` role started with `--setting-sources project,local` runs no Studio hook. A hook in a session that has entered a linked worktree runs with that worktree as its working directory. | Unit 4, recorded live by the host before unit 5 | If the matcher fails, or a hook does not run in the entered worktree, the plugin guard does not ship on that Claude Code version. Role isolation is enforced by `STUDIO_FORGE_ROLE` either way. |
 
 ### Components
@@ -117,16 +117,16 @@ observation file into the worktree's git directory each time the plugin guard re
 | `studio/forge_host.mjs`, `studio/forge_claude.mjs`, `studio/forge_codex.mjs` | Opt-in writer session persistence; `STUDIO_FORGE_ROLE=1` in role environments | 1, 4 |
 | `studio/tests/test_pinned_engine_live.py` | The live proof test, skipped unless `STUDIO_LIVE_PROOF=1` | 1, 3, 4 |
 | `specs/pinned-engine-live-proofs.json` | The host's sanitized live records | host checkpoints |
-| `studio/plugin/claude/bin/studio` | The launcher | 2 |
+| `studio/plugin/claude/bin/motora` | The launcher | 2 |
 | `studio/run_phase.py` (`where`, `init`, `prompt`, `findings`) | New subcommands | 2, 3 |
 | `studio/forge.py` | `pin_mismatch`; binds the host and roles to `--work-dir` | 2 |
 | `studio/config_loading.py` and the standalone readers, `studio/pyproject.toml`, `.github/workflows/ci.yml` | Python 3.11 and `tomllib` only; CI on 3.11 | 2 |
-| `studio/commands/*.md` | Served bodies, written to the `studio` convention | 3 |
+| `studio/commands/*.md` | Served bodies, written to the `motora` convention | 3 |
 | `studio/plugin/claude/.claude-plugin/plugin.json`, `studio/plugin/claude/commands/*.md`, `.claude-plugin/marketplace.json` | The plugin and its marketplace entry | 3 |
 | `studio/hook.py` | Stdlib event dispatcher that imports no Studio module | 4 |
 | `studio/plugin/claude/hooks/hooks.json`, `studio/plugin/claude/hooks/guard.sh` | Hook registration, the fail-closed guard wrapper, the observation | 4 |
 | `studio/finish_check.py`, `studio/command_guard.py`, `run_phase.py check-updates` | Read the project from `STUDIO_PROJECT_ROOT`; no update nudge | 4 |
-| `studio/migrate.py` | `studio migrate` | 5, 6 |
+| `studio/migrate.py` | `motora migrate` | 5, 6 |
 | `studio/setup.py` | Shipped inputs come from the running engine | 6, 7 |
 | `studio/install.py`, `studio/generate_forge.py`, `studio/workflows/*.js`, `studio/commands/studio-update.md` | Removed | 7 |
 
@@ -152,12 +152,12 @@ and the separate resolver in `impl_loop.project_artifact_root`.
 
 ### Data flow
 
-**Interactive `/studio:forge`.**
+**Interactive `/motora:forge`.**
 
 1. Claude Code expands the plugin command's `!` line.
 2. The launcher finds the cache entry on its fast path and runs `prompt forge`.
-3. The model runs `studio forge --spec <slug> --unit <id> --plan`, then the same command without
-   `--plan`. The plugin's `bin/` directory is on `PATH`, so `studio` resolves.
+3. The model runs `motora forge --spec <slug> --unit <id> --plan`, then the same command without
+   `--plan`. The plugin's `bin/` directory is on `PATH`, so `motora` resolves.
 4. The engine resolves `P`, reads `P/.studio/implementation_loop.toml` and compares its own pin with
    the pin of `--work-dir`.
 5. `forge.py` starts `node E/forge_host.mjs` with a Python 3.11+ interpreter and
@@ -176,8 +176,8 @@ uses its own plugin through its own marketplace.
 **A clone without the plugin.** It has no slash commands and no plugin hooks. `/forge` roles still
 work, because they never load the plugin. The plugin-free invocation below still works.
 
-**Terminal, CI and Codex.** These run `python3 <launcher checkout>/studio/plugin/claude/bin/studio
-<args>`, as the `studio` convention below says. Any checkout works, because the launcher follows the
+**Terminal, CI and Codex.** These run `python3 <launcher checkout>/studio/plugin/claude/bin/motora
+<args>`, as the `motora` convention below says. Any checkout works, because the launcher follows the
 pin and not the version of the checkout it sits in. CI clones it with
 `git clone --depth 1 <remote> "$RUNNER_TEMP/studio-launcher"`.
 
@@ -185,7 +185,7 @@ pin and not the version of the checkout it sits in. CI clones it with
 
 #### Launcher
 
-`studio <engine-args...>`. The launcher has no flags of its own. It runs on any `python3` from 3.8.
+`motora <engine-args...>`. The launcher has no flags of its own. It runs on any `python3` from 3.8.
 
 | Variable | Effect |
 |---|---|
@@ -225,9 +225,9 @@ launcher error prints one stderr line, `studio: <reason>: <fix>`, and nothing on
 | Exit | Meaning |
 |---|---|
 | 0 | `hook` with no project, a legacy pin, `STUDIO_FORGE_ROLE` set, or a non-guard event whose engine failed. |
-| 2 | `hook pre-tool-use` in a pinned project whose engine cannot run: `Studio guard (unavailable): <reason>. Run studio where.` |
+| 2 | `hook pre-tool-use` in a pinned project whose engine cannot run: `Studio guard (unavailable): <reason>. Run motora where.` |
 | 70 | `no_project`: no `.studio/VERSION` above the start directory. |
-| 71 | `legacy_pin`: run `studio migrate --to <RECOMMENDED_TAG>`. |
+| 71 | `legacy_pin`: run `motora migrate --to <RECOMMENDED_TAG>`. |
 | 72 | `tag_not_found` (the fetch reports that the remote has no such ref) or `fetch_failed: <git's last stderr line>`. |
 | 73 | `no_python`: no Python 3.11 or newer; set `STUDIO_PYTHON`. |
 | 74 | `cache_invalid`: the cache entry fails the fast check, or the winner of a concurrent fill fails validation; delete `<path>`. |
@@ -261,7 +261,7 @@ tags are published once and never moved.
 - It must be tracked. A pin that git would ignore is refused by `init` and by `migrate`. Both call
   one function, `pin_eligibility(project_root)`, which returns the refusal reason or none.
 
-#### `studio where [--engine-dir]`
+#### `motora where [--engine-dir]`
 
 ```json
 {"schema":1,"source":"pin","tag":"v2026.12.10","commit":"<40 hex>",
@@ -276,9 +276,9 @@ tags are published once and never moved.
 - In a source checkout, `tag` is null, `commit` is the checkout's `HEAD`, `verified` is null, and
   the exit is 0.
 - `--engine-dir` prints only `engine_dir`. Served bodies use it to reach node helpers, for example
-  `node "$(studio where --engine-dir)/board/cli.mjs"`.
+  `node "$(motora where --engine-dir)/board/cli.mjs"`.
 
-#### `studio prompt <name>` and the plugin command file
+#### `motora prompt <name>` and the plugin command file
 
 - The served set is every `E/commands/*.md` except `studio-update`.
 - stdout is the body without its frontmatter. Exit 0.
@@ -290,26 +290,26 @@ Each plugin command file has this shape:
 
 ```markdown
 ---
-<the engine body's frontmatter, verbatim; allowed-tools gains Bash(${CLAUDE_PLUGIN_ROOT}/bin/studio prompt:*)>
+<the engine body's frontmatter, verbatim; allowed-tools gains Bash(${CLAUDE_PLUGIN_ROOT}/bin/motora prompt:*)>
 ---
-!`"${CLAUDE_PLUGIN_ROOT}/bin/studio" prompt <name>`
+!`"${CLAUDE_PLUGIN_ROOT}/bin/motora" prompt <name>`
 
 User arguments: $ARGUMENTS
 ```
 
 If the `u2` record says `command_form` is `fallback`, the `!` line is replaced by
-``Run `studio prompt <name>` and follow what it prints.`` and nothing else changes. A test renders
+``Run `motora prompt <name>` and follow what it prints.`` and nothing else changes. A test renders
 every file from the template for the recorded form, the bang-line form while no `u2` record exists,
 and the engine body, and fails on any difference.
 
-#### The `studio` convention
+#### The `motora` convention
 
-A served body writes every Studio command as `studio <arguments>`. One rule says how to run that,
+A served body writes every Studio command as `motora <arguments>`. One rule says how to run that,
 on any host:
 
-> Studio's instructions write every Studio command as `studio <arguments>`. Run it as written when
-> `studio` is on your PATH. Otherwise run
-> `python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/studio" <arguments>`.
+> Studio's instructions write every Studio command as `motora <arguments>`. Run it as written when
+> `motora` is on your PATH. Otherwise run
+> `python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/motora" <arguments>`.
 > If that file is missing, first run
 > `git clone --depth 1 <remote> "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.
 
@@ -321,15 +321,15 @@ The convention appears in two places:
 - **The bridge template**, which new repositories get.
 - **The Studio line in `AGENTS.md`**, which `migrate` writes. An older bridge may be edited by its
   owner and is left alone, so the `AGENTS.md` line carries the convention by itself. The line is:
-  "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/studio:spec`,
-  `/studio:forge`, `/studio:run-phase` and `/studio:run-studio-phase`, run `studio prompt <name>`
+  "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/motora:spec`,
+  `/motora:forge`, `/motora:run-phase` and `/motora:run-studio-phase`, run `motora prompt <name>`
   and follow what it prints." followed by the convention text above.
 
 Instructions that the engine generates for an orchestrating session name the absolute interpreter
 and the absolute `run_phase.py` of `E`. They work in any shell and live only in untracked run
 directories.
 
-#### `studio init [--to <tag>]`
+#### `motora init [--to <tag>]`
 
 - Resolves the git top level of the current directory and writes `<top>/.studio/VERSION`.
 - Creates `<top>/.studio/output/`.
@@ -344,20 +344,20 @@ directories.
 The served `studio-setup` body discovers the project before its first `setup` call, including the
 `--defaults` and `--status` branches:
 
-1. Run `studio where`.
+1. Run `motora where`.
 2. On exit 0, continue. This covers a pin and a source checkout.
 3. On exit 70 with `--status`, report that Studio is not set up in this repository and that
-   `/studio:studio-setup` sets it up. Stop. Nothing is written.
-4. On exit 70 otherwise, run `studio init`. On exit 2, report `refused_because` and stop. On exit 0,
+   `/motora:studio-setup` sets it up. Stop. Nothing is written.
+4. On exit 70 otherwise, run `motora init`. On exit 2, report `refused_because` and stop. On exit 0,
    continue.
-5. On exit 71, tell the user to run `studio migrate --to <tag>` and stop.
-6. Then `--defaults` runs `studio setup --target . --defaults`, `--status` runs
-   `studio setup --target . --status`, and the wizard continues as today.
+5. On exit 71, tell the user to run `motora migrate --to <tag>` and stop.
+6. Then `--defaults` runs `motora setup --target . --defaults`, `--status` runs
+   `motora setup --target . --status`, and the wizard continues as today.
 
 Under a pin, `setup` reads shipped inputs (manifest, role packs) from `E` and project overrides from
 `P`. A `.studio/source` left by a pending migration is never read.
 
-#### `studio findings select <run_dir>` and `studio findings apply <run_dir> <verdicts.json>`
+#### `motora findings select <run_dir>` and `motora findings apply <run_dir> <verdicts.json>`
 
 These wrap `verifier.select_rows_for_run` and `verifier.apply_verdicts_to_run`.
 
@@ -366,19 +366,19 @@ These wrap `verifier.select_rows_for_run` and `verifier.apply_verdicts_to_run`.
 - Both exit 2 when `findings.json` is missing.
 
 The served body `finding-verifier` spawns one fresh subagent per finding and gives it only the quote
-and the demote rules. `finalize` prints `/studio:finding-verifier <run_dir>`.
+and the demote rules. `finalize` prints `/motora:finding-verifier <run_dir>`.
 
 #### Hooks
 
 | Event | Engine runs | Project control | On engine failure |
 |---|---|---|---|
-| `SessionStart` | `run_phase.py check-updates --target P`: unfinished work, spec check, pack note, and one line naming `studio migrate` when an old Studio handler remains in `settings.local.json`. No update nudge. | `.studio/update-check.off` | exit 0 |
+| `SessionStart` | `run_phase.py check-updates --target P`: unfinished work, spec check, pack note, and one line naming `motora migrate` when an old Studio handler remains in `settings.local.json`. No update nudge. | `.studio/update-check.off` | exit 0 |
 | `Stop` | `finish_check.py`, reading `P/.studio/finish-check.txt` and `P/.studio/finish-check.off`. A source checkout keeps its current location. | those two files | exit 0 |
 | `PreToolUse`, matcher `Bash`, one handler each for `if: Bash(git *)` and `if: Bash(gh *)`, `timeout: 10`, `onFailure: block` | `command_guard.py`. Policy comes from `P/.studio/guard.toml`, or `P/studio/.studio/guard.toml` in a source checkout. Repository identity comes from the git common directory of `P`. | none | exit 2 |
 | `PostToolUse`, matcher `mcp__.*` | `node E/board/capture.mjs` when `P/.studio/board.json` exists | delete `board.json` | exit 0 |
 
 Each non-guard handler's command is
-`command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/studio" hook <event>`,
+`command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>`,
 with `<event>` one of `session-start`, `stop` and `post-tool-use`.
 
 The guard handler's command checks for a Studio project before it depends on any plugin file. It
@@ -409,10 +409,10 @@ d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavail
    (unavailable): the plugin launcher is missing; reinstall the studio plugin.` and exit 2.
 4. If `python3` is not on `PATH`: on a legacy pin exit 0; otherwise print `Studio guard
    (unavailable): python3 not found.` and exit 2.
-5. Run `python3 "${CLAUDE_PLUGIN_ROOT}/bin/studio" hook pre-tool-use`. Its stdout is the guard's
+5. Run `python3 "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook pre-tool-use`. Its stdout is the guard's
    decision JSON and passes through. On a legacy pin the launcher exits 0 with no output. On a pin
    it cannot read as one tag it prints `Studio guard (unavailable): bad_pin: <what to fix>. Run
-   studio where.` and exits 2. On a non-zero status, print `Studio guard (failed): see the error
+   motora where.` and exits 2. On a non-zero status, print `Studio guard (failed): see the error
    above.` unless the status was 2, and exit 2.
 6. On a legacy pin exit 0. Otherwise write the observation, then exit 0.
 
@@ -425,7 +425,7 @@ git-dir <absolute git directory>
 ```
 
 The git directory is per worktree and never tracked. Only the registered wrapper writes the file. A
-direct `studio hook pre-tool-use` call writes nothing. The file matches a worktree when `engine`
+direct `motora hook pre-tool-use` call writes nothing. The file matches a worktree when `engine`
 equals that worktree's identity and `git-dir` equals that worktree's absolute git directory. It is
 the only evidence `migrate` accepts that the plugin guard works there.
 
@@ -443,7 +443,7 @@ It keeps the forge branch lock, which stops a role from switching branches while
 `source-checkout` when `E` has no marker. If the target's identity differs from the running engine's,
 `forge` exits 2 before it launches anything:
 
-`studio: pin_mismatch: running <a>, target pins <b>; run /studio:forge from <target>`
+`studio: pin_mismatch: running <a>, target pins <b>; run /motora:forge from <target>`
 
 When the identities match, `forge.py` starts the host with `cwd` and `STUDIO_PROJECT_ROOT` both set
 to the validated `--work-dir`, and with `STUDIO_ARTIFACT_ROOT` and `STUDIO_ROOT` removed. The host's
@@ -451,7 +451,7 @@ children, the roles included, inherit that binding. A role command therefore rea
 gate, role and persona overrides and writes only into the target. The gate inherits it too, so tests
 that exercise discovery remove the `STUDIO_*` variables from the environments they build.
 
-#### `studio migrate [--to <tag>] [--dry-run]`
+#### `motora migrate [--to <tag>] [--dry-run]`
 
 `migrate` runs in the engine of the target tag. For a legacy pin, `--to` defaults to
 `RECOMMENDED_TAG`. Under a tag pin, `--to` is optional and must equal the pin. A different value is
@@ -548,7 +548,7 @@ runs the same steps from S1, using whatever manifest and settings survive locall
 
 If a tracked `.studio/source` deletion reaches a clone whose old guard is still registered, that
 guard fails closed with "missing". The plugin guard still runs there and writes its observation, and
-the next `studio migrate` retires the old handler. No state has zero guards.
+the next `motora migrate` retires the old handler. No state has zero guards.
 
 #### Live proof records
 
@@ -663,7 +663,7 @@ unused. Nothing tracked in a consuming repository names a machine path.
    Python 3.10 with the `tomli` fallback. On a clean 3.10 host the engine cannot read its TOML with
    the standard library alone, and 3.10 reached end of life in October 2026. Owning a TOML reader was
    the other way to keep 3.10.
-6. **Commands use the plugin's prefixed names**, `/studio:forge` and the rest. Migration reports any
+6. **Commands use the plugin's prefixed names**, `/motora:forge` and the rest. Migration reports any
    customized bare command and keeps what it depends on until the owner ports it. Rejected: bare
    names such as `/forge`. They exist only as per-repository command files, which is the copy this
    feature removes.
@@ -691,7 +691,7 @@ unused. Nothing tracked in a consuming repository names a machine path.
   and they keep the command guard through the host-written entry in their own settings.
 - **`/forge` binds the host and its children to the validated `--work-dir`.** A matching tag alone
   would let a role read the caller's overrides.
-- **One executable convention for `studio ...`**, carried by the bridge template and by the
+- **One executable convention for `motora ...`**, carried by the bridge template and by the
   `AGENTS.md` line, so an older owner-edited bridge does not strand Codex.
 - **Migration classifies before it deletes.** It deletes only files whose bytes equal their own
   manifest entry, only inside the command, workflow and source roots, and never through a symlink.
@@ -705,6 +705,23 @@ unused. Nothing tracked in a consuming repository names a machine path.
   the ordinary gate skips the live test. The next unit grades the host's record.
 - **The last installer release is the legacy distribution boundary.** Legacy repositories stay on
   it until they migrate. No pinned release carries a second command set.
+
+**Decided after the build** (owner, 2026-12-11):
+
+- **The launcher and the plugin are both named `motora`.** A trial on a copy of a real repository
+  found that `studio` can already be another program on a developer's machine (Android Studio
+  installs one), and Claude Code puts a plugin's `bin/` last on `PATH`, so a `studio ...` call in a
+  command body ran that program instead of the launcher. The live proofs missed it because command
+  files and hooks call the launcher by its full path. The plugin takes the same name, so
+  `/motora:forge` and `motora forge` read as one tool, and a test keeps the two names equal and
+  refuses a call by the old one. The same trial found that a typed `/forge` does not resolve with
+  the plugin installed, so every engine message and command body names commands as
+  `/motora:<name>`, and a test holds that too. Rejected: keeping `studio` and having the plugin's
+  session-start hook put its `bin/` first on `PATH`, which works inside Claude Code but leaves
+  terminals and Codex on the other program; and having each command file hand the model the
+  launcher's full path, which depends on the model rewriting every call. The `.studio/` folder, the
+  `STUDIO_*` variables, the cache folder and the product name Studio keep their names; renaming them
+  is a separate decision.
 
 **Rejected in the debate:** probing uv inside the sandbox; copying only the comment checker into the
 worktree; accepting a transcript mention as proof; asking the plan preview for the attempt path;
@@ -766,11 +783,11 @@ mode, a separate `engine.json`, a separate `session-brief` command, automatic
   the clone stays `pending`, with both its commands and its old guard.
 - **Tags must never move.** A re-pointed tag gives machines that cache it at different times
   different code. `where` reports the commit, and the marker records it. Nothing enforces the rule.
-- **Checkouts between unit 3 and unit 7 cannot install consumers.** Their bodies call `studio`, which
+- **Checkouts between unit 3 and unit 7 cannot install consumers.** Their bodies call `motora`, which
   a legacy install does not provide. Legacy consumers stay on the last installer release until they
   migrate.
 - **A pending clone runs two engines.** Its customized bare commands use `.studio/source`, while
-  `/studio:*` uses the pin. The SessionStart line keeps the unfinished migration visible.
+  `/motora:*` uses the pin. The SessionStart line keeps the unfinished migration visible.
 - **`migrate.py` carries the last installer release's handler templates.** A handler written by an
   older installer that differs from those templates is kept and listed in `settings_unrecognized`.
 - **No owner decision is open.**
@@ -797,8 +814,8 @@ without it. Do not start the next unit until the record is committed. If a secti
 follow the unknowns table.
 
 **From unit 3 on**, the maintainer installs the plugin from this repository's marketplace at user
-scope, so `studio` is on `PATH` here. The `.claude/commands` links in this checkout point at bodies
-that now call `studio`.
+scope, so `motora` is on `PATH` here. The `.claude/commands` links in this checkout point at bodies
+that now call `motora`.
 
 **Maintainer step before unit 7.** Forge roles cannot edit `.claude/`, so a person does this:
 
@@ -833,7 +850,7 @@ What gets built: the launcher, the cache fill and fast path, `where`, `init` wit
 
 **Acceptance criteria:**
 - [ ] Entry: `specs/pinned-engine-live-proofs.json` has a `u1` section that passes the validator, its `candidate_commit` is an ancestor of `HEAD`, `git diff --quiet <candidate_commit> <this unit's base commit> -- studio` succeeds, and this unit's diff does not touch the file.
-- [ ] Against a local bare `STUDIO_REMOTE`, an annotated tag and a lightweight tag each resolve to their `^{commit}` and run side by side from two fixture repositories; `where` reports each one's own `tag`, `commit` and every documented field; the marker holds exactly `tag`, `commit`, `remote` and `engine_api`; and `python3 <checkout>/studio/plugin/claude/bin/studio where` succeeds in a pinned fixture with only system directories on `PATH` and no plugin.
+- [ ] Against a local bare `STUDIO_REMOTE`, an annotated tag and a lightweight tag each resolve to their `^{commit}` and run side by side from two fixture repositories; `where` reports each one's own `tag`, `commit` and every documented field; the marker holds exactly `tag`, `commit`, `remote` and `engine_api`; and `python3 <checkout>/studio/plugin/claude/bin/motora where` succeeds in a pinned fixture with only system directories on `PATH` and no plugin.
 - [ ] With the fixture remote reachable, a tag it lacks exits 72 `tag_not_found`; after the remote is deleted, a cached tag runs with no git process started and an uncached tag exits 72 `fetch_failed`; two concurrent fills of one tag both succeed and leave one entry; an abandoned `.tmp-*` directory does not affect the next fill; and a modified cached file makes `where` exit 4 with `verified:false`.
 - [ ] Tests trigger exits 70, 71, 73 (through a fake `STUDIO_PYTHON`), 74 and 75, each with one `studio: <reason>: <fix>` stderr line and empty stdout; under a pin an inherited `STUDIO_ROOT` does not change `engine_dir`; `init` from a nested directory writes the pin at the git top level, and refuses with exit 2 and zero writes when already pinned, outside git, in the source checkout, or when git would ignore the pin.
 - [ ] `forge --work-dir` at a worktree pinned to another tag exits 2 with `pin_mismatch` and launches nothing; with two worktrees pinned to the same tag and different `.studio/implementation_loop.toml` and persona overrides, a forge run from A targeting B with a stub role runtime gives the host and the role `STUDIO_PROJECT_ROOT` equal to B, a `run_phase.py` command run by the role reads B's gate and persona overrides and writes only under B, and A's tree is byte-identical afterwards; the source checkout reports `source:"source-checkout"` and creates no cache entry.
@@ -841,20 +858,20 @@ What gets built: the launcher, the cache fill and fast path, `where`, `init` wit
 
 **Out of scope:** served bodies, the plugin, hooks and migration.
 
-### 3. `served_prompts_and_plugin` — A clone with the plugin runs every /studio:* command from its own pin, including first setup and the finding verifier
+### 3. `served_prompts_and_plugin` — A clone with the plugin runs every /motora:* command from its own pin, including first setup and the finding verifier
 
 What gets built: `prompt`; the plugin's command files, `plugin.json` and the root
-`marketplace.json`; served bodies rewritten to the `studio` convention; the `AGENTS.md` line text and
+`marketplace.json`; served bodies rewritten to the `motora` convention; the `AGENTS.md` line text and
 the bridge template; first-setup discovery; `findings select` and `findings apply` with a new
 `studio/commands/finding-verifier.md` body; the `u2` live section.
 
 **Acceptance criteria:**
-- [ ] `studio prompt <name>` prints the engine body without frontmatter or `$ARGUMENTS`, exits 3 listing this tag's served names for an unknown name and for `studio-update`, and exits 64 on bad usage; running each plugin file's prompt call (its `!` line, or under the fallback form the `studio prompt <name>` it names) with `CLAUDE_PLUGIN_ROOT` set, in two fixtures pinned to different tags, prints each tag's own body.
+- [ ] `motora prompt <name>` prints the engine body without frontmatter or `$ARGUMENTS`, exits 3 listing this tag's served names for an unknown name and for `studio-update`, and exits 64 on bad usage; running each plugin file's prompt call (its `!` line, or under the fallback form the `motora prompt <name>` it names) with `CLAUDE_PLUGIN_ROOT` set, in two fixtures pinned to different tags, prints each tag's own body.
 - [ ] The plugin has exactly one command file per served body, and the served set is every `studio/commands/*.md` except `studio-update`; each file equals the template for the `command_form` in the `u2` record (the bang-line form while no record exists), with frontmatter equal to the engine body's (including `disable-model-invocation` on `correct`) except that `allowed-tools` gains the prompt call; `plugin.json` and the root `marketplace.json` parse and the marketplace points at `./studio/plugin/claude`; `studio-update.md` stays in `studio/commands/`, every name in `install.py`'s command list resolves to an existing body, and `test_install.py` passes with only its assertions on legacy body wording removed.
-- [ ] Every served body, and the instructions the engine generates in a pinned fixture with no `.studio/source`, contain no `.studio/source` and no relative-path call to `run_phase.py`; every `studio <sub>` they name is an existing subcommand; node helpers are reached through `studio where --engine-dir`; the check covers `studio/commands`, pack docs, `offload.py` and `run_phase.py` strings, and skips `install.py`.
-- [ ] The generated `AGENTS.md` line and the bridge template both carry the `studio` convention text exactly as this spec gives it; in a pinned fixture with only system directories on `PATH` and no plugin, a test follows that convention: it runs the launcher file with `python3` to print `prompt forge`, takes the preview command from the printed body, runs it through the launcher the same way, and gets exit 0 with the plan JSON.
+- [ ] Every served body, and the instructions the engine generates in a pinned fixture with no `.studio/source`, contain no `.studio/source` and no relative-path call to `run_phase.py`; every `studio <sub>` they name is an existing subcommand; node helpers are reached through `motora where --engine-dir`; the check covers `studio/commands`, pack docs, `offload.py` and `run_phase.py` strings, and skips `install.py`.
+- [ ] The generated `AGENTS.md` line and the bridge template both carry the `motora` convention text exactly as this spec gives it; in a pinned fixture with only system directories on `PATH` and no plugin, a test follows that convention: it runs the launcher file with `python3` to print `prompt forge`, takes the preview command from the printed body, runs it through the launcher the same way, and gets exit 0 with the plan JSON.
 - [ ] A pytest runs the discovery commands written in the served `studio-setup` body, in order, in three fixtures: a fresh git repository with `--defaults` ends pinned with setup applied; `--status` in an uninitialized repository reports that Studio is not set up and writes nothing; and a fresh clone of a committed pin reports its status without running `init`; in the source checkout, discovery reaches `setup` without `init`.
-- [ ] On a fixture `findings.json`, `studio findings select` prints only the Medium-confidence findings as `[{index, quote}]`, `apply` writes adjusted confidences back and prints `{"schema":1,"updated":N}`, and both exit 2 without `findings.json`; the `finding-verifier` body directs one fresh subagent per finding, given only its quote and the demote rules; `finalize` prints `/studio:finding-verifier`; and the live test gains a `u2` section, skipped unless `STUDIO_LIVE_PROOF=1`, that derives each `u2` check from a real Claude Code session with the plugin installed.
+- [ ] On a fixture `findings.json`, `motora findings select` prints only the Medium-confidence findings as `[{index, quote}]`, `apply` writes adjusted confidences back and prints `{"schema":1,"updated":N}`, and both exit 2 without `findings.json`; the `finding-verifier` body directs one fresh subagent per finding, given only its quote and the demote rules; `finalize` prints `/motora:finding-verifier`; and the live test gains a `u2` section, skipped unless `STUDIO_LIVE_PROOF=1`, that derives each `u2` check from a real Claude Code session with the plugin installed.
 
 **Out of scope:** hooks; migration; deleting `studio-update.md` or any `.claude/` link.
 
@@ -866,10 +883,10 @@ live section.
 
 **Acceptance criteria:**
 - [ ] Entry: `specs/pinned-engine-live-proofs.json` has a `u2` section that passes the validator, its `candidate_commit` is an ancestor of `HEAD`, `git diff --quiet <candidate_commit> <this unit's base commit> -- studio` succeeds, and this unit's diff does not touch the file.
-- [ ] Through the launcher, with the engine in a shared cache: repository A's `.studio/finish-check.txt` message is used and repository B's `.studio/finish-check.off` silences Stop; SessionStart keeps the unfinished-work, spec-check and pack context, never prints an update nudge, and adds the `studio migrate` line when an old Studio handler remains; board capture runs only when `P/.studio/board.json` exists; and in a non-project and in a legacy fixture every event exits 0 with empty output.
+- [ ] Through the launcher, with the engine in a shared cache: repository A's `.studio/finish-check.txt` message is used and repository B's `.studio/finish-check.off` silences Stop; SessionStart keeps the unfinished-work, spec-check and pack context, never prints an update nudge, and adds the `motora migrate` line when an old Studio handler remains; board capture runs only when `P/.studio/board.json` exists; and in a non-project and in a legacy fixture every event exits 0 with empty output.
 - [ ] With the engine in a separate cache clone, a `pr_base` policy in `P/.studio/guard.toml` denies `gh pr create --base other` invoked from a linked worktree and from a subdirectory, and for every payload in the guard's test fixtures the launcher's stdout and exit status equal those of `command_guard.py` run directly on the same bytes.
 - [ ] The registered guard command exits 2 with its message, in a pinned project and in the source checkout, when the launcher is missing, when `python3` is absent from `PATH`, and when the engine fails, and in a pinned project whose pin is not one tag; it exits 0 outside a Studio project, in a legacy fixture, and whenever `STUDIO_FORGE_ROLE` is set; the `/forge` host sets `STUDIO_FORGE_ROLE=1` in every role's environment and not in its own or the gate's, and the launcher's `hook` exits 0 with no output when it is set; and each Claude role's `--settings` written by the host carries a PreToolUse guard entry that, with `STUDIO_FORGE_ROLE=1` set, still denies a fixture `pr_base` violation and, while a `/forge` loop record is live, a `git switch` in that loop's worktree (the forge branch lock).
-- [ ] After a guard verdict through the registered command, the worktree's `studio-guard-observed` holds exactly `engine <tag>` (or `engine source-checkout`) and `git-dir <absolute git dir>`; no file appears after an "unavailable" exit, in a legacy fixture, or from a direct `studio hook pre-tool-use` call.
+- [ ] After a guard verdict through the registered command, the worktree's `studio-guard-observed` holds exactly `engine <tag>` (or `engine source-checkout`) and `git-dir <absolute git dir>`; no file appears after an "unavailable" exit, in a legacy fixture, or from a direct `motora hook pre-tool-use` call.
 - [ ] With `CLAUDE_PROJECT_DIR` set to checkout A and every registered command run from a subdirectory of linked worktree B, where A and B pin different tags and carry different `finish-check.txt` and `guard.toml`: every event runs B's pinned engine, Stop prints B's message, the guard applies B's policy, and the observation is written only in B's git directory, naming B's tag.
 - [ ] The live test gains a `u3` section, skipped unless `STUDIO_LIVE_PROOF=1`, that installs the plugin from this repository's marketplace into a trusted fixture clone and derives each `u3` check from real Claude Code sessions: one with the launcher made unavailable, one with a healthy policy, one with the plugin disabled, one that starts in the clone and enters a linked worktree pinned to another tag before running a git command, and one real `/forge` writer with the plugin installed at user scope.
 
@@ -891,7 +908,7 @@ settings matching and the output contract; `--dry-run`.
 
 ### 6. `migrate_legacy_install` — An existing clone switches to its pin without losing data, customizations or guard coverage, and recovers from any interruption
 
-What gets built: steps A through Q of `studio migrate`; setup's shipped inputs from `E` under a pin.
+What gets built: steps A through Q of `motora migrate`; setup's shipped inputs from `E` under a pin.
 
 **Acceptance criteria:**
 - [ ] The pin is written first and non-guard handlers are removed next; old guard handlers are removed only when the observation matches the target tag and this worktree's git directory; fault injection after every step leaves at least one guard registered, and a re-run from each interrupted state reaches the same final tree.
@@ -899,7 +916,7 @@ What gets built: steps A through Q of `studio migrate`; setup's shipped inputs f
 - [ ] A customized command that calls an unchanged legacy workflow, and separately an unknown user command whose only Studio reference is `node .claude/workflows/implementation-loop.js`, each leave every legacy command, workflow and `.studio/source` file in place with `status:"pending"`, and the workflow called still exists; after the unknown command is deleted and the customized one is deleted or restored to its shipped bytes, a re-run completes cleanup, and it rewrites the `AGENTS.md` line only when that line equals the last installer release's generated text.
 - [ ] A user handler containing `check-updates`, placed in the same group as a Studio handler, survives with its position, and the settings file's unrelated keys are unchanged.
 - [ ] Specs, threads, outputs, TOML overrides, roles, `update.toml` and `CLAUDE.md` are byte-identical after migration, and a forced change to a preserved file during the run yields exit 1 with `post-check-failed`.
-- [ ] A fresh clone of the committed migration resolves its pin with `studio where`; an older clone with untracked remnants and old handlers re-runs idempotently from its surviving manifest; and in a pending fixture whose `.studio/source` and cache entry carry distinguishable role packs, `studio setup` saves roles resolved from the cache entry's pack.
+- [ ] A fresh clone of the committed migration resolves its pin with `motora where`; an older clone with untracked remnants and old handlers re-runs idempotently from its surviving manifest; and in a pending fixture whose `.studio/source` and cache entry carry distinguishable role packs, `motora setup` saves roles resolved from the cache entry's pack.
 
 **Out of scope:** this repository's own `.claude/` links and handler, which the maintainer step
 handles.
@@ -916,4 +933,4 @@ module; documentation tests.
 - [ ] A doc test fails if `README.md`, `CLAUDE_CODE_USAGE.md`, `ARCHITECTURE.md`, `API.md`, the bridge template, this repository's `CLAUDE.md` or its `AGENTS.md` mentions `.studio/source`, `/studio-update` or a bare Studio command name outside its migration section, and the bridge template states the `studio` convention.
 - [ ] The tree has no `.claude/commands` or `.claude/workflows` link into `studio/`; no Node test reads a deleted file, because tests of deleted code go with it and the rest load from the modules that now hold the code; `cd studio && python -m pytest tests/ -q` passes on Python 3.11; and the Node tests pass from `studio/workflows/tests/`.
 
-**Out of scope:** consuming repositories, which migrate on their own schedule with `studio migrate`.
+**Out of scope:** consuming repositories, which migrate on their own schedule with `motora migrate`.

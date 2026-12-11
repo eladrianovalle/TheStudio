@@ -818,7 +818,7 @@ PREFLIGHT = {
     "not on PATH": (None, "{provider} is not on PATH"),
     "no status command": ((False, 0), "{provider} is unsupported: it has no status command `{status}`"),
     "signed out": ((True, 1), "{provider} is signed out: `{status}` exits 1"),
-    "pin drift": ((True, 0), "the measured pin for {provider} is 'drifted-model', but a real /forge editor on {provider} runs"),
+    "pin drift": ((True, 0), "the measured pin for {provider} is 'drifted-model', but a real /motora:forge editor on {provider} runs"),
 }
 
 

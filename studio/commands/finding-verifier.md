@@ -17,7 +17,7 @@ finding by the argument that produced it.
 ### Step 1: Select
 
 ```bash
-studio findings select <run_dir>
+motora findings select <run_dir>
 ```
 
 It prints a JSON array of `{"index": <int>, "quote": "<text>"}`, one entry per Medium-confidence
@@ -62,7 +62,7 @@ with the `index` that Step 1 printed:
 Then apply them:
 
 ```bash
-studio findings apply <run_dir> <run_dir>/verdicts.json
+motora findings apply <run_dir> <run_dir>/verdicts.json
 ```
 
 It writes each finding's verdict and adjusted confidence into `findings.json` and prints
