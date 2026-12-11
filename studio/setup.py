@@ -91,7 +91,7 @@ ENGINE_DIR = Path(__file__).resolve().parent
 
 def get_manifest_roles(studio_dir: Optional[Path] = None) -> Dict[str, Dict]:
     if studio_dir is None:
-        studio_dir = Path(__file__).resolve().parent
+        studio_dir = ENGINE_DIR
     from run_phase_roles import load_manifest
     manifest = load_manifest(studio_dir)
     return manifest.get("roles", {})
@@ -99,7 +99,7 @@ def get_manifest_roles(studio_dir: Optional[Path] = None) -> Dict[str, Dict]:
 
 def get_available_packs(studio_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
     if studio_dir is None:
-        studio_dir = Path(__file__).resolve().parent
+        studio_dir = ENGINE_DIR
     packs_dir = studio_dir / "role_packs"
     if not packs_dir.is_dir():
         return []
@@ -119,7 +119,7 @@ def get_available_packs(studio_dir: Optional[Path] = None) -> List[Dict[str, Any
 
 def get_default_pack_name(studio_dir: Optional[Path] = None) -> str:
     if studio_dir is None:
-        studio_dir = Path(__file__).resolve().parent
+        studio_dir = ENGINE_DIR
     from run_phase_roles import load_manifest, default_role_pack_name
     manifest = load_manifest(studio_dir)
     try:
@@ -138,10 +138,9 @@ def apply_role_pack(
     from run_phase_roles import load_manifest, load_role_pack, resolve_role_list
 
     target = Path(target).resolve()
-    studio_dir = ENGINE_DIR
-    manifest = load_manifest(studio_dir)
+    manifest = load_manifest(ENGINE_DIR)
 
-    pack_data = load_role_pack(studio_dir, pack_name)
+    pack_data = load_role_pack(ENGINE_DIR, pack_name)
     roles = resolve_role_list(manifest, pack_data, overrides)
 
     if state is None:
@@ -855,12 +854,11 @@ def _answer_claude_sources(target: Path, state: dict, answer: dict) -> None:
 def apply_defaults(target: Path) -> Dict[str, Any]:
     target = Path(target).resolve()
     state = load_setup_state(target)
-    studio_dir = ENGINE_DIR
 
     pending = {step["name"] for step in pending_steps(state)}
 
     if "role_pack" in pending:
-        apply_role_pack(target, get_default_pack_name(studio_dir), state=state, _save=False)
+        apply_role_pack(target, get_default_pack_name(), state=state, _save=False)
     if "role_customization" in pending:
         apply_role_customization(target, {}, state=state, _save=False)
     if "persona_customization" in pending:

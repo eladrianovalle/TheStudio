@@ -14,7 +14,7 @@ from gate_routes import file_digest
 from claude_paths import studio_owned_claude_paths
 from impl_loop import (CheckError, check_command, check_loop, gate_command, load_knobs, load_loop_config,
                        no_grader_message, open_loop_record, pack_check_command, project_config_root, runtime_knobs,
-                       validate_work_dir)
+                       validate_work_dir, PROJECT_ROOT_ENV)
 import pin
 import spec_rules
 from stats import parse_frontmatter
@@ -87,7 +87,7 @@ def editor_model(runtime, override, config_path=None, test_command_fallback=None
 
 def host_environment(work_dir):
     environment = {name: value for name, value in os.environ.items() if name not in UNBOUND_IN_THE_HOST}
-    environment["STUDIO_PROJECT_ROOT"] = str(work_dir)
+    environment[PROJECT_ROOT_ENV] = str(work_dir)
     environment["STUDIO_FORGE_PYTHON"] = sys.executable
     return environment
 
