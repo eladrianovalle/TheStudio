@@ -73,7 +73,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## 4. Wire it up [Studio]
 
-Add one line to the project's own part of `CLAUDE.md` (`AGENTS.md` when there is no `CLAUDE.md`). Put it outside the `<!-- STUDIO:CODING_PRINCIPLES:BEGIN -->` and `<!-- STUDIO:CODING_PRINCIPLES:END -->` block, because Studio's `update` rewrites everything between those markers. When the file has a commands block, the line goes there. Write it with the real app name:
+Add one line to the project's own part of `CLAUDE.md` (`AGENTS.md` when there is no `CLAUDE.md`). Put it outside the `<!-- STUDIO:CODING_PRINCIPLES:BEGIN -->` and `<!-- STUDIO:CODING_PRINCIPLES:END -->` block if the file has one, because an older Studio install rewrites everything between those markers when it updates. When the file has a commands block, the line goes there. Write it with the real app name:
 
 ```
 - Before verifying anything a user sees, hears or runs, Read `.claude/skills/verify-<app>/SKILL.md` and `.claude/skills/verify-<app>/features/README.md`, then the feature file that covers it.
