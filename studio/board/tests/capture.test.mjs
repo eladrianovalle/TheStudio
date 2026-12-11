@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
@@ -91,3 +91,24 @@ test('session replay takes freshness from the capture filename and identifies a 
   save(14, response(call))
   assert.match((await status()).stdout, /matches/)
 })
+
+for (const [script, argv, saved] of [
+  ['capture.mjs', [], '.studio/board-reads/session'],
+  ['cli.mjs', ['begin', '--session', 'session'], '.studio/board-state/session']
+]) {
+  test(script + ' runs when the engine path crosses a symlink', t => {
+    const cwd = repository(t)
+    writeFileSync(join(cwd, '.studio/board.json'), JSON.stringify(miroConfig))
+    const linkedEngine = join(cwd, 'linked-engine')
+    symlinkSync(fileURLToPath(new URL('..', import.meta.url)), linkedEngine)
+    const event = {
+      session_id: 'session', tool_name: search, tool_input: { miro_url: board, result_mode: 'overview' },
+      tool_use_id: 'call-one', tool_response: { structuredContent: {} }
+    }
+    const result = spawnSync(process.execPath, [join(linkedEngine, script), ...argv], {
+      cwd, env: { CLAUDE_PROJECT_DIR: cwd }, input: JSON.stringify(event)
+    })
+    assert.equal(result.status, 0, String(result.stderr))
+    assert.ok(existsSync(join(cwd, saved)), 'nothing ran through ' + linkedEngine)
+  })
+}

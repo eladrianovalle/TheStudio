@@ -1,5 +1,5 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { adapterFor, parseConfig } from './config.mjs'
 
@@ -42,7 +42,7 @@ export function saveCapture(dir, data, capturedAt) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const event = JSON.parse(readFileSync(0, 'utf8'))
     capture(event, process.env.STUDIO_PROJECT_ROOT ?? process.env.CLAUDE_PROJECT_DIR ?? event.cwd ?? process.cwd())
