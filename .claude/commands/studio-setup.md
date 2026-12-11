@@ -1,1 +1,0 @@
-../../studio/commands/studio-setup.md
