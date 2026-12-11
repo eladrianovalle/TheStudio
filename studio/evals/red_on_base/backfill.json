@@ -64,7 +64,7 @@
           "path": "studio/tests/test_impl_loop.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The removed test_runtime_knobs_off_mandate_disables_editor is covered by test_runtime_knobs_reflects_loaded_override, which loads mandate = 'off' and asserts that runtime_knobs gives editor_enabled False. test_loop_config_off_mandate_disables_editor also covers the config side."
         }
       ]
     },
@@ -353,7 +353,7 @@
           "path": "studio/tests/test_pull_source.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The local _advance_origin helper lost its unused commits/clone_name parameters; its only caller in test_pull_source.py, at both pin and tip, uses the defaults (one commit). No assertion changed."
         }
       ]
     },
@@ -398,7 +398,7 @@
           "path": "studio/tests/test_pull_source.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "_update_args lost its unused **overrides parameter; at pin all three callers pass only the target, so the namespace they get is identical."
         }
       ]
     },
@@ -497,8 +497,8 @@
           "kind": "pin",
           "path": "studio/tests/test_workflow_shells.py",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "test_editor_off_says_criteria_were_not_graded was deleted. The 'criteria ungraded (editor off)' log clause is still in .claude/workflows/implementation-loop.js:278 at tip, but no test asserts it any more."
         }
       ]
     },
@@ -538,7 +538,7 @@
           "path": "studio/tests/test_workflow_shells.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Addition only: TestWriterEscalationChannel now also asserts the writer prompt contains '--allow-empty'. Nothing was removed."
         }
       ]
     },
@@ -575,7 +575,7 @@
           "path": ".claude/workflows/tests/workflow-shells.test.mjs",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Comment-only change: a header comment was reworded and a comment added above the existing null and no-tests assertions. No assertion changed."
         }
       ]
     },
@@ -763,7 +763,7 @@
           "path": "studio/tests/test_spec_verification.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "_printed_lines now takes the block that _skeleton_block already found instead of re-parsing the command text, and _PRINTED_LINES is built from _SKELETON_LINES; the inputs are identical, so it is a refactor with no assertion changed."
         }
       ]
     },
@@ -855,8 +855,8 @@
           "kind": "pin",
           "path": "studio/tests/test_run_phase.py",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "_make_source_repo no longer writes .studio/update.toml, so the source-repo artifact-root tests (test_artifact_root_is_studio_dir_when_run_from_source_repo_root and the others using the fixture) no longer check resolution with the update.toml the real source repo carries. No other test at tip builds a source-repo layout with .studio/update.toml. The gap is narrow, since get_artifact_root at tip never reads update.toml."
         }
       ]
     },
@@ -904,8 +904,8 @@
           "kind": "pin",
           "path": ".claude/workflows/tests/workflow-shells.test.mjs",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "The deleted 'with no work dir nothing is pinned' test is covered by the byte-identical baseline test (the fixture has no 'git -C' or 'ALL WORK HAPPENS IN' and contains both commands). The deleted gitIn(null) and gitIn(undefined) === 'git' assertions are not covered anywhere at tip; the editor also removed the null guard from gitIn and workDirPreamble, so that behavior is gone, though every caller already dereferences the unit."
         }
       ]
     },
@@ -944,8 +944,8 @@
           "kind": "pin",
           "path": "studio/tests/test_doc_parity.py",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "The editor deleted test_doc_names_where_each_kind_of_repo_files_its_runs, which checked that ARCHITECTURE.md's 'Where Artifacts Land' section names `studio/output/`, `<repo>/.studio/output/` and docs/studio-bridge.md. The only remaining test on that section, test_doc_lists_every_branch_in_code_order, checks the branch phrases and none of those three strings."
         }
       ]
     },
@@ -991,7 +991,7 @@
           "path": "studio/tests/test_impl_loop.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "validate_work_dir's API changed at tip from returning a message to raising WorkDirError and returning the resolved path. Each rejection test still asserts its reason constant and the path in the error, and the happy path now asserts the returned path instead of None."
         }
       ]
     },
@@ -1083,7 +1083,7 @@
           "path": "studio/tests/test_run_phase.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "_session_health_lines dropped the `or line.startswith('===')` break condition, which was redundant: a line starting with '===' never starts with two spaces, so the remaining condition already stops there."
         }
       ]
     },
@@ -1164,7 +1164,7 @@
           "path": "studio/tests/test_cli_e2e.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The legacy metrics.total_tokens key was dropped from TestCLIOutcomes' seeded run.json, but no outcomes test asserted anything about it, production code no longer reads it, and test_run_phase.py's _outcome_record_from_run test still feeds the legacy key. test_finalize_rejects_the_retired_flags now matches the exact 'unrecognized arguments: --cost 5 --hours 2', which is stricter."
         }
       ]
     },
@@ -1209,8 +1209,8 @@
           "kind": "pin",
           "path": "studio/tests/test_setup.py",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "The editor deleted test_scopes_is_not_a_setup_step ('scopes' not in setup.SETUP_STEPS names), and nothing replaces it at tip. test_stale_scopes_step_in_saved_state_is_inert would still pass with a scopes step at introduced_at 1, and the other SETUP_STEPS checks compare the list against itself."
         }
       ]
     },
@@ -1263,7 +1263,7 @@
           "path": "studio/tests/test_spec_verification.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The _violations helper drops its own .strip() on shipped_impact/shipped_changed because stats.parse_frontmatter at tip already strips every value. The rest is a docstring trim and a reflow of the same missing-field message."
         }
       ]
     },
@@ -1332,7 +1332,7 @@
           "path": "studio/tests/test_cli_e2e.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor deleted test_shipped_specs_show_before_a_repo_has_any_runs; test_a_consuming_repos_specs_are_found_under_dot_studio still shows a shipped spec line on a dashboard with no runs. test_empty_state_survives_a_repo_with_no_runs_at_all still asserts 'No local runs found yet' together with the shipped-features block."
         }
       ]
     },
@@ -1404,7 +1404,7 @@
           "path": "studio/tests/test_hook_install.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "TestInitHookIntent was removed. Its --no-hook test moved unchanged to TestHookOptOut.test_install_hook_false_installs_no_hook, and its default-install-has-one-hook check is still covered by test_install_drops_single_check_updates_hook (install_studio, then exactly one of our entries). _make_out_of_date just lost an unused parameter."
         }
       ]
     },
@@ -1441,7 +1441,7 @@
           "path": "studio/tests/test_impl_loop.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The removed eslint, setup.py, requirements.txt and conftest checks return as parametrize cases in test_node_static_check_follows_the_signs_of_a_linter and test_any_one_python_marker_is_enough_on_its_own; for conftest, test_command == 'pytest -q' implies exactly one python stack, because two stacks are refused. The deleted test_resolve_profile_reports_an_unidentified_repo_as_no_stacks is covered by test_load_loop_config_no_config_and_no_stack_refuses ('Detected:   nothing') and test_an_override_can_supply_a_command_for_an_unrecognised_repo (static_checks == [])."
         }
       ]
     },
@@ -1478,7 +1478,7 @@
           "path": "studio/tests/test_setup.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "TestPendingStepsAtV4's test moved unchanged into TestPendingSteps. The 'undetected' and 'kept' choice records dropped test_command: '' because setup.py at tip no longer writes that key, and both tests still assert the whole dict exactly."
         }
       ]
     },
@@ -1527,7 +1527,7 @@
           "path": ".claude/workflows/tests/workflow-shells.test.mjs",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor folded 'the find-then-quote rule reaches the editor with or without acceptance criteria' into the preceding test: that test already asserts the code-index rule on editorPrompt(UNIT) (no criteria), and the added lines check the graded unit with criteria, so both shapes stay covered."
         }
       ]
     },
@@ -1594,7 +1594,7 @@
           "path": "studio/tests/test_impl_loop.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The ruff-only refusal test and test_every_name_studio_shipped_is_refused_with_its_own_replacement merged into one parametrized test. It asserts the file path, the bad entry and the replacement line for all three names, but in a Python repo instead of a Node one. _require_gate_commands never branches on the detected stack, so dropping the Node fixture leaves no behavior unchecked."
         }
       ]
     },
@@ -1631,7 +1631,7 @@
           "path": "studio/tests/test_setup.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The removed TestFormatLoopToml checks are still covered. The ruff command is covered by test_the_written_file_loads_back_with_the_same_static_checks[python_project], which writes via apply_implementation_loop_config and reads back ['ruff check {paths}']. 'npm run lint' is covered by test_node_repo_gets_its_own_commands and the [node_project] case. The dropped '{paths}' in explanation is implied by the two remaining assertions that contain {paths}."
         }
       ]
     },
@@ -1678,7 +1678,7 @@
           "path": "studio/tests/test_spec_verification.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Only the module docstring, a _violations docstring paragraph and a code comment were reworded or removed; no assertion or test logic changed."
         }
       ]
     },
@@ -1770,14 +1770,14 @@
           "path": "studio/tests/test_design_board.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Rename only: test_the_structural_call_comes_before_any_content_read became test_locating_is_the_cheap_call_and_returns_only_addresses, with the body unchanged."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_install.py",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "test_ships_design_board_discipline dropped the assertion that manifest['docs/DESIGN_BOARD.md'] equals the installed file's sha256 and now checks only that the key exists. The only checksum-equals-file assertion left in the install tests covers .claude/workflows/implementation-loop.js."
         }
       ]
     },
@@ -1819,8 +1819,8 @@
           "kind": "pin",
           "path": "studio/tests/test_design_board.py",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "The editor removed the assertion that spec.md's '**Finding code:**' paragraph opens with 'if this repo'. At tip no test reads that paragraph: the workflow-shells.test.mjs hits on 'code index or symbol search' check the forge writer and editor prompts, not .claude/commands/spec.md."
         }
       ]
     },
@@ -1890,7 +1890,7 @@
           "path": "studio/tests/test_impl_loop.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "test_a_unity_file_naming_only_its_test_command_inherits_nothing was removed. test_multicas_shape_leaves_every_other_gate_key_empty checks the same thing more strictly: a Python repo, whose profile does carry ruff/mutmut, with a test_command-only override must resolve to static_checks [], require_mutation_check False and an empty mutation_command."
         }
       ]
     },
@@ -1932,7 +1932,7 @@
           "path": "studio/tests/test_workflow_shells.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The removed check that 'mutation_check' is in WRITER_HANDOFF's top-level required list is covered at tip by TestWriterEscalationChannel.test_stuck_is_optional_and_required_is_unchanged, which asserts that the list exactly equals [..., 'mutation_check', 'stage']. The rest of the test, which checks the object's shape, is unchanged."
         }
       ]
     },
@@ -2004,7 +2004,7 @@
           "path": "studio/tests/test_spec_verification.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor deleted test_every_approved_spec_is_already_in_the_canonical_shape; TestRealSpecs::test_every_spec_satisfies_the_convention still runs _violations over every spec, and that calls _build_plan_problems for each approved one. The boundary regex now ends an entry only at a level-3 heading, and a new test covers a #### sub-heading inside a unit."
         }
       ]
     },
@@ -2141,7 +2141,7 @@
           "path": "studio/tests/test_update_check.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Addition only: test_an_unreadable_spec_is_skipped_rather_than_fatal now also asserts 'this repository owes 2 obligations'. Nothing was removed."
         }
       ]
     },
@@ -2179,7 +2179,7 @@
           "path": "studio/tests/test_finish_check.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "test_the_marker_directory_is_under_the_system_temp_directory became a containment check, but test_a_hostile_session_id_touches_only_its_own_hashed_marker still asserts the marker lands exactly at <TMPDIR>/studio-finish-check/<sha256>.fired. The two unusable-stdin tests merged into one that asserts exit 0, empty stderr and a block decision for all five inputs, which is stronger than either."
         }
       ]
     },
@@ -2301,7 +2301,7 @@
           "path": "studio/tests/test_impl_loop.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "test_loop_config_invalid_observe_command_type (list and bool given to LoopConfig) was removed. The same isinstance(str) check in LoopConfig.__post_init__, with the 'gate.observe_command' error, is still exercised by test_load_loop_config_rejects_non_string_observe_command, because load_loop_config passes the file value (42) straight into LoopConfig."
         }
       ]
     },
@@ -2382,8 +2382,8 @@
           "kind": "pin",
           "path": "studio/tests/test_finish_check_tally.py",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "test_report_with_default_arguments_prints_no_filter_line (report([], since) with its own default arguments is exactly the header line) was deleted. The no-filter and zero-survivor tests at tip go through main(), which always passes min_final_chars and channel explicitly, and the tests that call report() with defaults only check substrings, so report()'s default parameters are no longer pinned. The gap is narrow."
         }
       ]
     },
@@ -2422,7 +2422,7 @@
           "path": "studio/tests/test_finish_check.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "_reason_printed_by now stores additionalContext in a local variable before the same equality assertion and returns it; this is a refactor with no change in what is checked."
         }
       ]
     },
@@ -2468,7 +2468,7 @@
           "path": ".claude/workflows/tests/workflow-shells.test.mjs",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Removed loadConst(EDITOR_MODEL) == 'opus' is still covered by the same test's source regex /^const EDITOR_MODEL = 'opus'$/m. The removed `!editorCall.includes('unit.model')` is covered by the end-anchored /[{,] model: EDITOR_MODEL \\}\\)$/ match on the editor call line: model is the object literal's last key, so nothing can override it. LOOP_SOURCE was only hoisted."
         }
       ]
     },
@@ -2521,7 +2521,7 @@
           "path": "studio/tests/test_enforced_rules.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The three unmeasured_count_problem tests now use a constant JudgedRule instead of _sound_judged_row(tmp_path). Their inputs and assertions are otherwise the same, and unmeasured_count_problem reads only row.results, so the files that fixture wrote were never used."
         }
       ]
     },
@@ -2559,7 +2559,7 @@
           "path": "studio/tests/test_editor_measure.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Only the checkout_root fixture docstring changed (it now adds 'which the build refuses'); no logic or assertion changed."
         }
       ]
     },
@@ -2660,14 +2660,14 @@
           "path": "studio/tests/test_obligations.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Addition only: two new parametrize cases (em-dash and 'or inconclusive' contradictions) expect Evidence.UNCLEAR. Nothing was removed."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_stats.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Pure addition: a new 'clarify' case for a verdict that says both 'Criterion met.' and 'Criterion not met.' in one paragraph. No case was removed."
         }
       ]
     },
@@ -2751,14 +2751,14 @@
           "path": ".claude/workflows/tests/portable-forge.test.mjs",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Pure additions: a 'separate pins' scenario plus requested_model/observed_models assertions on the passing scenarios, and two new tests (branch switch rejects an intervening commit; a concurrently staged file cannot enter the writer checkpoint). No existing assertion or scenario was removed."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_portable_forge.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Pure addition: test_extensionless_path_preserves_wrapped_criterion checks that a wrapped criterion survives an extensionless --spec path. Nothing was removed."
         }
       ]
     },
@@ -2828,7 +2828,7 @@
           "path": "studio/tests/test_enforced_rules.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor deleted test_the_count_problem_names_the_list_and_the_count_it_was_given; the 'Planted has 2 entries but PLANTED_COUNT is 1.' assertion near the end of test_enforced_rules.py still checks that count_problem's message names the list, its length, the count name and the count. _shipped_rule_files was inlined into unshipped_stated_in_problems without a behavior change."
         }
       ]
     },
@@ -2897,7 +2897,7 @@
           "path": "studio/tests/test_obligations.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "test_the_default_branch_answer_is_the_last_field_and_defaults_to_none was removed. The None default is still asserted by test_only_a_finished_spec_carries_the_default_branch_answer ([None, None, None]). The field order is pinned by the six-positional-argument Obligation(...) equality in the evidence follow-up test at test_obligations.py:449, which fails if units_off_default_branch moves ahead of silence or loses its default."
         }
       ]
     },
@@ -3003,7 +3003,7 @@
           "path": "studio/tests/test_verification_commands.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The removed copyright-line and MIT-permission-sentence tests are subsumed by test_every_verification_command_ends_with_attribution_and_the_full_notice. It requires each file to end with PSTACK_MIT_NOTICE, which contains both 'Copyright (c) 2026 Lauren Tan' and MIT_PERMISSION_SENTENCE word for word."
         }
       ]
     },
@@ -3150,7 +3150,7 @@
           "path": "studio/tests/test_sprint_review_command.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The test still asserts that spec.md has a '# ... Verification Results' title line (any() instead of next()) and that 'Verification Results' is absent from the sprint-review command. That absence implies the removed 'skeleton_title not in text' check, since the title contains that phrase."
         }
       ]
     },
@@ -3327,7 +3327,7 @@
           "path": "studio/tests/test_correct_command.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor deleted test_the_command_is_registered_with_the_installer ('correct.md' in install.SLASH_COMMANDS); test_an_installed_repository_gets_the_command_with_its_full_notice still runs install_studio and asserts .claude/commands/correct.md lands byte-identical, which fails if the command is unregistered."
         }
       ]
     },
@@ -3459,7 +3459,7 @@
           "path": "studio/tests/test_editor_recording.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Pure refactor: environment_row and instructions_row are merged into context_row(rows, kind), and every caller is updated with the same row type. No assertion changed."
         }
       ]
     },
@@ -3686,7 +3686,7 @@
           "path": "studio/tests/test_impl_loop.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The shlex-split pack-check test is covered by test_load_knobs_appends_exactly_one_quoted_pack_check_when_a_pack_is_declared, which asserts the exact check-packs --config string. test_load_knobs_raises_loop_config_error_for_a_bad_packs_table is covered by test_impl_loop_exits_1_naming_the_config_and_the_shipped_packs: the CLI calls load_knobs and catches only LoopConfigError, and the test asserts the config path, 'Shipped packs: game.' and no traceback."
         }
       ]
     },
@@ -3985,7 +3985,7 @@
           "path": ".claude/workflows/tests/portable-forge.test.mjs",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The 'runner exit 2' case (real gate_routes.py given a blank test_command) was removed. The runner half is covered by test_gate_routes.py::test_the_command_line_exits_2_on_bad_input_without_running_anything (blank test_command gives exit 2 with empty stdout). The host half, throwing 'Gate routing failed; preserving checkout', is covered by the remaining 'runner exits 2 after printing a report' and 'runner prints no JSON' stub cases."
         }
       ]
     },
@@ -4074,7 +4074,7 @@
           "path": ".claude/workflows/tests/in-loop-gate.test.mjs",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor deleted 'the portable plan gives the writer the --test command when one is given'. test_portable_forge.py::test_the_configured_test_command_freezes_into_the_gate_and_test_only_shapes_the_in_loop_run still asserts --test sets plan.test_command (forge.py sets it the same way with or without --spec). 'the portable plan gives the writer the same routed gate runner when there is no --test' still asserts runLoop puts plan.test_command into the writer prompt."
         }
       ]
     },
@@ -4122,7 +4122,7 @@
           "path": "studio/tests/test_command_guard.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "guard_groups now picks Studio's group by the 'Studio guard (failed):' marker that _install_command_guard_hook itself merges on, and test_other_hooks_and_keys_are_left_as_they_were now checks that a user hook naming command_guard.py survives. test_nothing_is_written_when_the_source_has_no_script uses a real source with the script deleted instead of monkeypatches; install_hook=False only turns off the update-check hook, not the guard, and the test now covers update too. A directory/symlink-copy test was added."
         }
       ]
     },
@@ -4180,7 +4180,7 @@
           "path": "studio/tests/test_portable_forge.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The per-case `pinned` expectation was dropped, but the same test still asserts editor_models == {'claude': 'opus', 'codex': 'gpt-6.2-sol'} and roles.editor.model == editor_models[runtime], which together pin the same values. The project-config test no longer commits the toml (no code change in this unit, so plan reads the working tree either way), and the codex log recorder moved into CODEX_FORGE_FIXTURE while test_a_default_codex_editor_starts_its_thread_on_the_pinned_model keeps its assertions."
         }
       ]
     },
@@ -4230,7 +4230,7 @@
           "path": "studio/tests/host_replay.test.mjs",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Additions only: a new test that replay-editor rejects a missing writer handoff and still allows a retry, plus a starting_branch ('fixture-base') that differs from the target branch in the real-vs-replay test. The equal-branch case is still the default tree() fixture used by the file's other replay-editor tests, and no assertion was removed."
         }
       ]
     },
@@ -4325,7 +4325,7 @@
           "path": "studio/tests/test_command_guard.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Additions only. decision_of and assert_silent now also require empty stderr, and the change adds restoring-checkout cases, a tracking-branch lock test, push/pr cases that should stay silent or be denied, and two precedence/subshell tests. Nothing was removed."
         }
       ]
     },
@@ -4491,14 +4491,14 @@
           "path": "studio/tests/test_editor_measure.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The launch-failure test is now parametrized: the old host-error case remains, with the recorded error checked by equality instead of startswith. A new no-error, exit-1 case covers the launch_case fix that records 'replay-editor exited 1'. The old fixture's empty roles object is not read by launch_case."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_editor_recording.py",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "The rewrite replaced the check that an unquoted 'cat /srv/Studio/studio/editor_results.py' is found with an empty paths list, which exercises PATH_IN_TEXT scanning of raw text. The new neighbor case passes the path in the paths list instead. The editor-context channel in editor_results.py scans text with paths=[], and no test at tip finds an unquoted, space-free forbidden path that way."
         }
       ]
     },
@@ -4581,7 +4581,7 @@
           "path": "studio/tests/test_command_guard.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Pure additions: new deny cases (-Bdevelop, a later -B overriding --base main) and new allow cases (quoted --base inside other flag values, --base=main, a later -Bmain). No existing case was removed."
         }
       ]
     },
@@ -4695,7 +4695,7 @@
           "path": "studio/tests/test_repeats.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor moved each review/comment url into a new source_page() fixture built from the PR number, so the two link expectations change from pull/1 to pull/2 and pull/7 to match; repeats.py renders hit.url from source[\"url\"] and never reads the dropped pull-request url. Everything else is added: paging, duplicate-finding, invalid-answer, refusal and empty-stderr checks."
         }
       ]
     },
@@ -4743,7 +4743,7 @@
           "path": "studio/tests/test_finish_check_tally.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor passed tally.__file__ directly instead of wrapping it in Path() and added an assertion that --help writes nothing to stderr. Every earlier assertion is unchanged."
         }
       ]
     },
@@ -5216,7 +5216,7 @@
           "path": "studio/tests/test_comment_purge_proof.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The proof helpers got stricter: single_line_pattern now requires an exact match when code doesn't start the line (with a new REJECTED case for a stripped leading block comment), and directive lines compare with their line endings. The editor also added an empty-file case, a newly-recognized-file test, and a no-final-newline directive case; no case or assertion was removed."
         }
       ]
     },
@@ -5463,7 +5463,7 @@
           "path": "studio/tests/test_no_code_comments.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The inventory test was folded into test_tracked_code_has_no_comments, which keeps its two path assertions; its all-paths-are-files assertion is covered by test_only_existing_tracked_files_are_read (now also checks that untracked files are excluded). The patch/toml/yml/gitignore allowed fixtures gained a misleading bash/zsh shebang and are now exempted by suffix, which still asserts no finding for those four file types and would also catch a lost suffix exemption; FIX_AND_SEE and DIRECTIVE_DATE are value-identical refactors."
         }
       ]
     },
@@ -5547,7 +5547,7 @@
           "path": "studio/tests/test_check_specs.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The brief test's ';' became ',' to match the reworded sentence in run_phase.py at tip, and the check-specs --target substring check was replaced by running the printed command and asserting its output equals _check_specs(target), which is stronger. The installed-layout test became a parametrized test whose ('repo', '.studio/specs') case keeps the old assertions; a symlinked-specs test was added."
         }
       ]
     },
@@ -5659,28 +5659,28 @@
           "path": "studio/tests/test_enforced_rules.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The ENFORCED row's enforcer changed from impl_loop.py::_no_grader_message to impl_loop.py::_launch because this unit removed _no_grader_message, and its refusal now lives in _launch (the editor_enabled check). The row's proof test is unchanged."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_forge_post_loop_check.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Addition only: test_a_spec_planning_two_units_does_not_supply_a_unit_id now also asserts 'Unit ids found: first_unit, second_unit.'. Nothing was removed."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_forge_resolves_spec_criteria.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "test_a_refused_spec_writes_no_loop_record (ambiguous spec with --branch writes no studio-forge.json) was removed along with its git helper. test_forge_post_loop_check.py::test_a_spec_planning_two_units_does_not_supply_a_unit_id still launches with --branch on a two-unit spec and asserts exit 1, 'ambiguous-unit' and no record."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_portable_forge.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "test_extensionless_path_preserves_wrapped_criterion now uses a '* [ ]' bullet with a tab and an unrelated checklist item under a later heading, and the expectation changes with the input. The '- [ ]' wrapped-line join it used to exercise goes through spec_rules.criteria_in, still asserted by test_forge_resolves_spec_criteria.py::test_criteria_end_at_a_blank_line_a_nested_list_item_or_an_unindented_line ('First continues.')."
         }
       ]
     },
@@ -6206,7 +6206,7 @@
           "path": "studio/tests/test_portable_forge.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Pure addition: one assertion that the private credential transcript is not written to the state record file, next to the existing handoff-file check."
         }
       ]
     },
@@ -6261,7 +6261,7 @@
           "path": "studio/tests/test_held_decisions.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor deleted test_a_row_saved_without_answered_by_leaves_the_block_held; the None case of test_a_row_not_attributed_to_the_owner_leaves_the_block_held in the same file still asserts that a decisions.json row with an answer but no answered_by key leaves the block held. The other changes move calls from the removed optional_decisions to open_questions with the same expectations, write decisions.json directly instead of through save_decisions_json, and strengthen the record-decisions test (runs the printed command, adds a row-only question, adds a new adjacent-questions test)."
         }
       ]
     },
@@ -6349,7 +6349,7 @@
           "path": "studio/tests/test_launch_gate.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "test_a_flat_run_one_pair_at_a_time_is_never_refused was folded into test_a_two_role_full_run_in_its_documented_order_is_never_refused as its 'flat' case. That case runs the same --no-scopes prepare, the same --01 role order and both integrators, then also finalizes and asserts COMPLETED. A ledger-race gate test was added."
         }
       ]
     },
@@ -6507,21 +6507,21 @@
           "path": "studio/tests/test_cli_e2e.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Only the summary.md fixture text changed: the stop reason moved from the summary body into the Hand-off section, and at tip any non-blank Hand-off passes either way. The assertions on returncode, STOPPED status, iterations_run == 0 and the index row are unchanged."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_debate.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The iterations_run == 2 assertion is kept. The summary's hand-off text changes and the change adds checks on meta['handoff'], single printing of the PR URL and hand-off line, and no '/spec'. Nothing was removed."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_finalize_handoff.py",
           "case": "changed",
-          "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "classification": "weakened-test",
+          "note": "test_a_stopped_studio_run_records_its_highest_iteration now reaches iteration 2 through contrarian--marketing--02.md instead of advocate--marketing--02.md, so nothing at tip checks that _iterations_shown counts studio advocate files (dropping the advocate glob still yields 2; no other test asserts iterations_run on a studio run). The deleted note-handoff test moved to test_debate.py::test_installed_spec_debate_rejection_revision_and_finalize, so that check is still covered."
         }
       ]
     },
@@ -6588,7 +6588,7 @@
           "path": "studio/tests/test_lite_depth.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The loop window now ends at '## Decision Point Protocol' because run_phase.py no longer emits '**Notes:**' for lite runs; the window covers the same loop steps. The duel checks narrowed from the whole duel section to the exact 'Give both' input line, and the change adds the market/design phases, ordering checks, alignment-round checks and a missing-scopes refusal test, so every check is stricter."
         }
       ]
     },
@@ -6703,7 +6703,7 @@
           "path": "studio/tests/test_worktree_usage.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "test_git_failing_falls_back_to_the_local_log (git returning None) became the None case of the parametrized test_git_failure_falls_back_to_the_local_log, with the same assertions. The bare-repo test now creates a matching directory and asserts its log stays empty, which is stronger than the old does-not-exist check. The fixture now resolves the artifact root from the working directory rather than STUDIO_ARTIFACT_ROOT, but the usage-log code takes the root after it is resolved."
         }
       ]
     },
@@ -6751,7 +6751,7 @@
           "path": "studio/tests/test_design_grounding.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "EVIDENCE gained four leading spaces, so the 'evidence under the heading' assertions now also prove that indentation survives (tip changed strip() to strip('\\n')) while still checking that the surrounding blank lines are stripped. Two assertions about the grounding.md instruction were added and none were removed."
         }
       ]
     },
@@ -6813,14 +6813,14 @@
           "path": "studio/tests/test_base_replay_deadline.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "Two inline subprocess.run calls were replaced by run_impl_loop from test_red_on_base. At tip that helper does the same thing: sys.executable, the same arguments and cwd, and an env without STUDIO_ARTIFACT_ROOT. All assertions are unchanged."
         },
         {
           "kind": "pin",
           "path": "studio/tests/test_red_on_base.py",
           "case": "changed",
           "classification": "legitimate-test-fix",
-          "note": "Read by hand: after the first writer commit the editor cut a test that others cover, merged cases, reshaped helpers or added cases; nothing it removed is left unchecked."
+          "note": "The editor deleted test_a_launch_digest_that_no_longer_matches_is_config_changed and test_red_on_base_ships_to_installed_repositories; the first is still asserted by the digest_mismatch replay inside test_a_replay_table_changed_since_the_unit_base_runs_no_command, and the second by test_a_repository_with_studio_installed_runs_the_replay_from_its_installed_copy, which asserts impl_loop imports red_on_base.py from the installed copy. Other edits add cases (C# paths, other-xml, symlink, IO error, node runner) or move test_old's edit into the writer commit, which tip's pinned_changes (diff from pin) handles on the same code path."
         }
       ]
     }
