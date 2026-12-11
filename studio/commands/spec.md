@@ -316,8 +316,9 @@ Summarize the same things in chat, in plain words, so the user can decide withou
 
 - **On approval — which in practice means the PR merged:** set `status: approved` in the frontmatter
   and confirm the path. That flip is a follow-up commit, not part of the spec PR, because a document
-  cannot honestly claim approval in the same change that requests it. Ship the flip on its own or
-  alongside the first `/forge` unit built from it; either way it lands after the merge, never before.
+  cannot honestly claim approval in the same change that requests it. It is the first commit on the
+  branch that builds the spec's first unit, so it merges with that build. Never open a pull request
+  that only flips the status: it asks for a second merge that decides nothing.
   If a `--ticket` was given, link the spec on that ticket so the tracker and the spec stay tied
   together (do it with `gh` rather than reminding the user to). This approved document is now the
   spec the feature is built against.
