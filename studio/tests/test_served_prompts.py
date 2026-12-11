@@ -36,6 +36,8 @@ OLD_LAUNCHER_FLAG = re.compile(r"(?:^|[`(;&|\"'])\s*studio (--?[a-z][a-z-]*)", r
 ENTRY_POINT_CALL = re.compile(r"(\S*run_phase\.py)[\"'`]?\s+(--[a-z][a-z-]*|[a-z][a-z-]*)")
 NODE_HELPER = re.compile(r"""node\s+("[^"\n]+\.mjs"|\S+\.mjs)""")
 FENCED_COMMANDS = re.compile(r"```bash\n\s*(motora [^\n]*)\n\s*```")
+COMMAND_FILE_PLACEHOLDER = re.compile(
+    r"\$ARGUMENTS|\$\{?CLAUDE_SESSION_ID\b\}?|\$\{CLAUDE_(?:PLUGIN_ROOT|PLUGIN_DATA|SKILL_DIR)\}")
 COMMAND_IN_A_PATH = re.compile(r"[\w>}.-]/(motora:[a-z-]+)")
 COMMAND_FILE = re.compile(r"(?<![\w/.-])(" + "|".join(re.escape(name) for name in SERVED) + r")\.md\b")
 
@@ -290,6 +292,22 @@ def test_no_served_body_sends_the_model_to_a_command_file_a_pinned_repository_la
 
     assert COMMAND_FILE.findall(body) == [], (
         "a pinned repository has no command files; read a body with `motora prompt <name>` instead")
+
+
+@pytest.mark.parametrize("name", SERVED)
+def test_no_served_body_uses_a_placeholder_only_a_command_file_gets(name):
+    body = _body_of((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))
+
+    assert COMMAND_FILE_PLACEHOLDER.findall(body) == [], (
+        "Claude Code fills these in before it runs the command file's prompt line, so a served body gets them "
+        "as text; read the session id from CLAUDE_CODE_SESSION_ID, which the Bash tool has")
+
+
+def test_the_placeholder_check_sees_the_session_placeholder_and_not_the_bash_variable():
+    assert COMMAND_FILE_PLACEHOLDER.findall(
+        "--session ${CLAUDE_SESSION_ID} and $CLAUDE_SESSION_ID and ${CLAUDE_PLUGIN_ROOT}/bin") == [
+        "${CLAUDE_SESSION_ID}", "$CLAUDE_SESSION_ID", "${CLAUDE_PLUGIN_ROOT}"]
+    assert COMMAND_FILE_PLACEHOLDER.findall('--session "$CLAUDE_CODE_SESSION_ID"') == []
 
 
 def test_the_command_file_check_sees_a_body_named_by_its_file_and_not_a_lookalike():

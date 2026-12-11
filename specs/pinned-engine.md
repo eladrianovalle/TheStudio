@@ -292,7 +292,9 @@ tags are published once and never moved.
 - stdout is the body without its frontmatter. Exit 0.
 - A name outside the served set exits 3, and stderr lists this tag's served names.
 - Bad usage exits 64.
-- Served bodies never contain `$ARGUMENTS`.
+- Served bodies never contain `$ARGUMENTS`, `${CLAUDE_SESSION_ID}` or another placeholder Claude Code fills
+  in only in a command file: it fills them in before the `!` line runs, so a body would get them as text.
+  A body that needs the session id reads `CLAUDE_CODE_SESSION_ID`, which every Bash call has.
 
 Each plugin command file has this shape:
 
