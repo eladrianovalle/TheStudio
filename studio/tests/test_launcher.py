@@ -341,7 +341,7 @@ def test_an_unwritable_cache_is_one_launcher_error_and_blocks_only_the_guard(mac
     for event, result in silent.items():
         assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), event
     assert (guard.returncode, guard.stdout) == (2, "")
-    assert re.fullmatch(r"Studio guard \(unavailable\): cache_unwritable: .*\. Run motora where\.\n", guard.stderr)
+    assert re.fullmatch(r"Studio guard \(unavailable\): not_cached: .*\. Run motora where\.\n", guard.stderr)
     assert list(machine.cache.iterdir()) == []
 
 
@@ -431,11 +431,20 @@ def test_a_fill_that_loses_to_an_invalid_winner_is_cache_invalid(release, machin
     assert [path.name for path in machine.engines().iterdir()] == [ANNOTATED]
 
 
-def test_an_abandoned_temporary_directory_does_not_affect_the_next_fill(release, machine, tmp_path):
-    abandoned = machine.engines() / ".tmp-4242-deadbeef"
-    (abandoned / "studio").mkdir(parents=True)
-    (abandoned / "studio" / "run_phase.py").write_text("raise SystemExit(99)\n", encoding="utf-8")
-    left_behind = tree_digests(abandoned)
+def _temporary_fill(machine: Machine, pid: int) -> Path:
+    temporary = machine.engines() / f".tmp-{pid}-deadbeef"
+    (temporary / "studio").mkdir(parents=True)
+    (temporary / "studio" / "run_phase.py").write_text("raise SystemExit(99)\n", encoding="utf-8")
+    (temporary / "studio" / "run_phase.py").chmod(0o444)
+    return temporary
+
+
+def test_the_next_fill_removes_a_temporary_directory_whose_process_is_gone(release, machine, tmp_path):
+    finished = subprocess.Popen(["true"])
+    finished.wait()
+    abandoned = _temporary_fill(machine, finished.pid)
+    in_progress = _temporary_fill(machine, os.getpid())
+    left_in_progress = tree_digests(in_progress)
     project = _pinned(tmp_path / "game", ANNOTATED)
 
     report = _where(machine, project)
@@ -443,8 +452,9 @@ def test_an_abandoned_temporary_directory_does_not_affect_the_next_fill(release,
     assert report["commit"] == release.commits[ANNOTATED]
     assert report["verified"] is True
     assert report["engine_dir"] == str(machine.entry(ANNOTATED) / "studio")
-    assert tree_digests(abandoned) == left_behind
-    assert sorted(path.name for path in machine.engines().iterdir()) == [abandoned.name, ANNOTATED]
+    assert not abandoned.exists()
+    assert tree_digests(in_progress) == left_in_progress
+    assert sorted(path.name for path in machine.engines().iterdir()) == [in_progress.name, ANNOTATED]
 
 
 def test_a_modified_cached_file_makes_where_unverified(machine, tmp_path):
@@ -524,22 +534,50 @@ def test_a_studio_python_older_than_3_11_exits_73(machine, tmp_path, fake):
     assert "STUDIO_PYTHON" in line
 
 
-def _interpreters_on_path(monkeypatch, folder: Path, *names: str) -> Path:
-    folder.mkdir()
+def _interpreters(folder: Path, *names: str, runs: bool = True) -> Path:
+    folder.mkdir(exist_ok=True)
     for name in names:
         stub = folder / name
-        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        minor = name.split(".")[1] if "." in name else "9"
+        stub.write_text("#!/bin/sh\n" + (f"echo '3 {minor}'\n" if runs else "exit 127\n"), encoding="utf-8")
         stub.chmod(0o755)
-    monkeypatch.setenv("PATH", str(folder))
+    return folder
+
+
+def _a_launcher_on_python_3_9(monkeypatch, *folders: Path) -> None:
+    monkeypatch.setenv("PATH", os.pathsep.join(str(folder) for folder in folders))
     monkeypatch.delenv("STUDIO_PYTHON", raising=False)
-    monkeypatch.setattr(launcher, "sys", SimpleNamespace(version_info=(3, 9, 6), executable=str(folder / "python3")))
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(version_info=(3, 9, 6), executable=str(folders[0] / "python3")))
+
+
+def _interpreters_on_path(monkeypatch, folder: Path, *names: str) -> Path:
+    _a_launcher_on_python_3_9(monkeypatch, _interpreters(folder, *names))
     return folder
 
 
 def test_a_launcher_on_an_older_python_finds_the_newest_engine_python_on_path(monkeypatch, tmp_path):
-    folder = _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3", "python3.11", "python3.13")
+    folder = _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3", "python3.11", "python3.13",
+                                   "python3.14", "python3.14-config", "python3.15t")
 
-    assert launcher.engine_python() == str(folder / "python3.13")
+    assert launcher.engine_python() == str(folder / "python3.14")
+
+
+def test_a_launcher_on_an_older_python_passes_over_engine_pythons_that_do_not_run(monkeypatch, tmp_path):
+    shims = _interpreters(tmp_path / "shims", "python3.14", "python3.13", runs=False)
+    installed = _interpreters(tmp_path / "bin", "python3", "python3.12", "python3.13")
+    _a_launcher_on_python_3_9(monkeypatch, shims, installed)
+
+    assert launcher.engine_python() == str(installed / "python3.13")
+
+
+def test_a_launcher_on_an_older_python_with_only_broken_engine_pythons_exits_73(monkeypatch, tmp_path):
+    _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3")
+    _interpreters(tmp_path / "bin", "python3.12", runs=False)
+
+    with pytest.raises(launcher.LauncherError) as raised:
+        launcher.engine_python()
+
+    assert (raised.value.exit_code, raised.value.reason) == (73, "no_python")
 
 
 def test_a_launcher_on_an_older_python_with_no_engine_python_on_path_exits_73(monkeypatch, tmp_path):
@@ -749,8 +787,20 @@ def test_the_source_checkout_reports_itself_and_creates_no_cache_entry(release, 
     assert not machine.cache.exists()
 
 
+def test_a_command_run_inside_a_cache_entry_finds_no_project(machine, tmp_path):
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    _where(machine, project)
+    before = tree_digests(machine.entry(ANNOTATED))
+
+    result = machine.run(machine.entry(ANNOTATED) / "studio", "where")
+
+    _assert_launcher_error(result, 70, "no_project")
+    assert tree_digests(machine.entry(ANNOTATED)) == before
+
+
 def test_a_hook_reaches_the_engines_dispatcher_with_stdin_unread(release, machine, tmp_path):
     project = _pinned(tmp_path / "game", LIGHTWEIGHT)
+    _where(machine, project)
 
     result = machine.run(project / "src", "hook", "stop", stdin='{"payload": true}',
                          STUDIO_ROOT=str(release.source / "studio"))
@@ -781,7 +831,8 @@ def test_a_hook_whose_engine_cannot_run_blocks_only_the_guard(machine, tmp_path)
 
     assert guard.returncode == 2
     assert guard.stdout == ""
-    assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", guard.stderr)
+    assert re.fullmatch(r"Studio guard \(unavailable\): not_cached: .*\. Run motora where\.\n", guard.stderr)
+
     assert (stop.returncode, stop.stdout, stop.stderr) == (0, "", "")
     assert (role.returncode, role.stdout, role.stderr) == (0, "", "")
 

@@ -162,7 +162,7 @@ touches no cache.
 | --- | --- |
 | `STUDIO_REMOTE` | Where tags are fetched from. Defaults to Studio's public repository. |
 | `STUDIO_CACHE` | Cache root. Defaults to `${XDG_CACHE_HOME:-~/.cache}/studio`. |
-| `STUDIO_PYTHON` | The interpreter that runs the engine. Otherwise the launcher's own interpreter when it is 3.11 or newer, else the first of `python3.13`, `python3.12`, `python3.11` on `PATH`. |
+| `STUDIO_PYTHON` | The interpreter that runs the engine. Otherwise the launcher's own interpreter when it is 3.11 or newer, else the newest `python3.N` on `PATH` (N 11 or more) that runs and reports 3.11 or newer; one that fails to run, such as a version manager's shim for a version that is not selected, is passed over. |
 
 A cached tag is never fetched again and needs no network and no git. Before it runs the engine, the
 launcher sets `STUDIO_PROJECT_ROOT`, `STUDIO_ENGINE_SOURCE`, `STUDIO_PIN_TAG`, `STUDIO_ENGINE_COMMIT` and
@@ -207,7 +207,10 @@ A sandboxed agent, such as Codex in its default sandbox, can neither fill the ca
 
 `hook <event>` runs the engine's `hook.py`. It exits 0 in silence outside a pinned project, on a legacy pin
 and when `STUDIO_FORGE_ROLE` is set. `hook pre-tool-use` exits 2 with `Studio guard (unavailable): ...` when
-a pinned project's engine cannot run.
+a pinned project's engine cannot run. Only `hook session-start` and the other `motora` commands fetch a tag
+that is not cached. Every other hook gives `not_cached` instead: `stop` and `post-tool-use` exit 0, and
+`pre-tool-use` exits 2 with `Studio guard (unavailable): not_cached: tag <tag> is not cached yet; any motora
+command fetches it. Run motora where.`
 
 | Event | What the engine runs | Project control |
 | --- | --- | --- |
@@ -215,6 +218,9 @@ a pinned project's engine cannot run.
 | `stop` | `finish_check.py` | `.studio/finish-check.txt` rewords it, `.studio/finish-check.off` silences it |
 | `pre-tool-use` | `command_guard.py`, with the payload on standard input and its exit status returned unchanged | `.studio/guard.toml` holds the policy |
 | `post-tool-use` | `node board/capture.mjs`, only when `.studio/board.json` exists | delete `board.json` |
+
+A linked worktree that has no copy of one of these control files (`update-check.off`, `finish-check.txt`,
+`finish-check.off`, `guard.toml`) reads the main worktree's copy; a copy in the worktree wins.
 
 **What the command guard stops.** It runs before every `git` and `gh` command an agent types. `git worktree remove <path>` is denied while `<path>` holds untracked files under `.studio/output/`, `studio/output/` or `reviewer-concerns/` that have no copy at the same path in the main checkout, and the message gives the copy command. While a `/motora:forge` loop's record in a tree is under four hours old and unchecked, switching that tree's branch is denied, and so is a commit once the tree is off the loop's branch. A `git push` or `gh pr create` of the loop's branch is denied until its check has run, printing the check command once the record is older than four hours; after a check that found problems, or when the record cannot be read, it asks in the interactive permission modes and denies in every other mode. A repository can opt into more rules in `.studio/guard.toml` (`studio/.studio/guard.toml` in a Studio source checkout): `ask_before_merge = true` makes `gh pr merge` ask the same way, `pr_base = "main"` denies `gh pr create` and `gh pr edit` aimed at any other base branch, and `visible_paths = ["src/*"]` makes `gh pr create` ask the same way when the branch changes a matching path and the description embeds fewer than two pictures, a before and an after. They apply only to commands run in that repository or its worktrees, and a file that cannot be parsed stops those commands until it is fixed. A guard that cannot run refuses: a missing interpreter or launcher, a crash, a timeout or unreadable input stops the command with a `Studio guard` message.
 
@@ -228,7 +234,10 @@ without that file it uses `python3`. The guard entry runs
 `hooks/guard.sh`, which stops a `git` or `gh` command with exit 2 when the launcher is missing, neither the
 recorded interpreter nor `python3` is found, the pin is not one tag or the engine fails, and after a verdict
 writes `studio-guard-observed` in the worktree's git directory: `engine <tag or source-checkout>` and
-`git-dir <absolute git directory>`. A direct `motora hook pre-tool-use` call writes nothing.
+`git-dir <absolute git directory>`. A direct `motora hook pre-tool-use` call writes nothing. A checkout with
+no tag pin, such as a commit from before the pin or a legacy pin, keeps the guard when its worktree or the main
+worktree has an observation: the guard runs the engine that observation names, and lets the command through
+when that engine is not cached or cannot start. It writes no observation there.
 
 ### 1.5 Migrating a legacy install
 

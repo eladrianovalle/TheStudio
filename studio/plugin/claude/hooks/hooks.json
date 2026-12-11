@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || exit 0; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < \"$cache/hook-python\"; } 2>/dev/null; [ -x \"$python\" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; exec \"$python\" \"${CLAUDE_PLUGIN_ROOT}/bin/motora\" hook session-start"
+            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || exit 0; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ ! -e \"$d/.git/studio-engine.json\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < \"$cache/hook-python\"; } 2>/dev/null; [ -x \"$python\" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f \"${CLAUDE_PLUGIN_ROOT}/bin/motora\" ] || exit 0; exec \"$python\" \"${CLAUDE_PLUGIN_ROOT}/bin/motora\" hook session-start"
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || exit 0; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < \"$cache/hook-python\"; } 2>/dev/null; [ -x \"$python\" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; exec \"$python\" \"${CLAUDE_PLUGIN_ROOT}/bin/motora\" hook stop",
+            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || exit 0; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ ! -e \"$d/.git/studio-engine.json\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < \"$cache/hook-python\"; } 2>/dev/null; [ -x \"$python\" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f \"${CLAUDE_PLUGIN_ROOT}/bin/motora\" ] || exit 0; exec \"$python\" \"${CLAUDE_PLUGIN_ROOT}/bin/motora\" hook stop",
             "timeout": 10,
             "statusMessage": "Finish-check: anything left undone?"
           }
@@ -28,14 +28,14 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || { echo \"Studio guard (unavailable): the working directory cannot be resolved.\" >&2; exit 2; }; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; STUDIO_HOOK_PROJECT=$d exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
+            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || { echo \"Studio guard (unavailable): the working directory cannot be resolved.\" >&2; exit 2; }; s=$d; o=; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ ! -e \"$d/.git/studio-engine.json\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && { d=$s; until [ -e \"$d/.git\" ]; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; g=$d/.git; [ -d \"$g\" ] || { IFS= read -r g < \"$g\"; g=${g#gitdir: }; [ \"${g#/}\" != \"$g\" ] || g=$d/$g; } 2>/dev/null; o=$g/studio-guard-observed; [ -f \"$o\" ] || { c=; IFS= read -r c < \"$g/commondir\"; [ \"${c#/}\" != \"$c\" ] || c=$g/$c; o=$c/studio-guard-observed; [ -f \"$o\" ]; } 2>/dev/null || exit 0; break; }; d=${d%/*}; d=${d:-/}; done; STUDIO_HOOK_PROJECT=$d STUDIO_HOOK_OBSERVATION=$o exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
             "if": "Bash(git *)",
             "timeout": 10,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || { echo \"Studio guard (unavailable): the working directory cannot be resolved.\" >&2; exit 2; }; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; STUDIO_HOOK_PROJECT=$d exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
+            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || { echo \"Studio guard (unavailable): the working directory cannot be resolved.\" >&2; exit 2; }; s=$d; o=; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ ! -e \"$d/.git/studio-engine.json\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && { d=$s; until [ -e \"$d/.git\" ]; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; g=$d/.git; [ -d \"$g\" ] || { IFS= read -r g < \"$g\"; g=${g#gitdir: }; [ \"${g#/}\" != \"$g\" ] || g=$d/$g; } 2>/dev/null; o=$g/studio-guard-observed; [ -f \"$o\" ] || { c=; IFS= read -r c < \"$g/commondir\"; [ \"${c#/}\" != \"$c\" ] || c=$g/$c; o=$c/studio-guard-observed; [ -f \"$o\" ]; } 2>/dev/null || exit 0; break; }; d=${d%/*}; d=${d:-/}; done; STUDIO_HOOK_PROJECT=$d STUDIO_HOOK_OBSERVATION=$o exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
             "if": "Bash(gh *)",
             "timeout": 10,
             "onFailure": "block"
@@ -49,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || exit 0; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; [ -f \"$d/.studio/board.json\" ] || exit 0; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < \"$cache/hook-python\"; } 2>/dev/null; [ -x \"$python\" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; exec \"$python\" \"${CLAUDE_PLUGIN_ROOT}/bin/motora\" hook post-tool-use"
+            "command": "d=$(pwd -P 2>/dev/null) && [ \"${d#/}\" != \"$d\" ] || exit 0; until [ -f \"$d/.studio/VERSION\" ] || { [ -e \"$d/.git\" ] && [ ! -e \"$d/.git/studio-engine.json\" ] && [ -f \"$d/studio/run_phase.py\" ] && LC_ALL=C command -p grep -q '\"engine_api\"' \"$d/studio/studio.manifest.json\" 2>/dev/null; }; do [ \"$d\" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; [ -f \"$d/.studio/board.json\" ] || exit 0; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < \"$cache/hook-python\"; } 2>/dev/null; [ -x \"$python\" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f \"${CLAUDE_PLUGIN_ROOT}/bin/motora\" ] || exit 0; exec \"$python\" \"${CLAUDE_PLUGIN_ROOT}/bin/motora\" hook post-tool-use"
           }
         ]
       }

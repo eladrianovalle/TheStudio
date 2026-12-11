@@ -71,13 +71,33 @@ def already_fired_this_turn(path):
     return age < MARKER_MAX_AGE_SECONDS
 
 
+def main_worktree(project):
+    import subprocess
+    try:
+        listing = subprocess.run(
+            ["git", "-C", project, "worktree", "list", "--porcelain", "-z"],
+            capture_output=True,
+            text=True,
+        ).stdout
+    except OSError:
+        return None
+    first = listing.split("\0", 1)[0]
+    if not first.startswith("worktree "):
+        return None
+    return first[len("worktree "):]
+
+
 def pinned_control_path(name):
     project = os.environ.get("STUDIO_PROJECT_ROOT")
     if not project:
         return None
     if not os.path.isfile(os.path.join(project, ".studio", "VERSION")):
         return None
-    return os.path.join(project, ".studio", name)
+    path = os.path.join(project, ".studio", name)
+    if os.path.exists(path) or not os.path.isfile(os.path.join(project, ".git")):
+        return path
+    main = main_worktree(project)
+    return os.path.join(main, ".studio", name) if main else path
 
 
 def reason_text():
