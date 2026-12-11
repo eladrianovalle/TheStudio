@@ -316,7 +316,8 @@ def _names_legacy_studio(path: Path, names: set) -> bool:
 def customized_entry_points(project: Path, manifest: dict, found: Classification) -> list[str]:
     owned = [path for path in map(installed_path, manifest) if path.startswith(ENTRY_POINT_ROOTS)]
     names = {SOURCE_ROOT, "run_phase.py", *owned, *(path.rsplit("/", 1)[1] for path in owned)}
-    customized = [path for path in found.kept_modified if path.startswith(ENTRY_POINT_ROOTS)]
+    held = found.kept_modified + found.kept_unsafe
+    customized = [path for path in held if path.startswith(ENTRY_POINT_ROOTS)]
     for path in found.kept_unknown:
         if path.startswith(ENTRY_POINT_ROOTS) and _names_legacy_studio(project / path, names):
             customized.append(path)

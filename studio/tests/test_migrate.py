@@ -553,6 +553,25 @@ def test_an_unobserved_clone_with_a_customized_command_waits_for_both(machine, t
     assert report["waiting_for"] == ["plugin_guard_observation", "customized_entry_point:.claude/commands/spec.md"]
 
 
+@pytest.mark.parametrize("entry_point", [".claude/commands/forge.md", ".claude/workflows/implementation-loop.js"])
+def test_a_manifest_listed_entry_point_replaced_by_a_link_holds_the_cleanup(machine, tmp_path, entry_point):
+    project = _legacy(tmp_path / "game")
+    ours = project / "ours.md"
+    ours.write_text("python .studio/source/run_phase.py prepare\n", encoding="utf-8")
+    (project / entry_point).unlink()
+    (project / entry_point).symlink_to(ours)
+    _observe(project, ONE)
+
+    report, exit_code = _run(machine, project)
+
+    assert exit_code == 0
+    assert report["status"] == "pending"
+    assert report["waiting_for"] == ["customized_entry_point:" + entry_point]
+    assert entry_point in report["kept_unsafe"]
+    assert report["deleted"] == []
+    assert (project / ".studio" / "source" / "run_phase.py").is_file()
+
+
 @pytest.mark.parametrize("content, expected", [
     (None, "absent"), ("# Agents\n\nOur own notes.\n", "unrecognized"),
     ("# Agents\n\n" + pin.AGENTS_LINE + "\n", "rewritten"),

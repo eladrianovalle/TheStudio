@@ -28,7 +28,9 @@ DEFAULT_ROOT = "~/checkouts"
 
 WHOLE_SUITE = (
     "cd studio && ruff check . && python -m pytest tests/ -q"
-    " && cd .. && node --test .claude/workflows/tests/*.test.mjs"
+    " && cd .. && if [ -d studio/workflows/tests ];"
+    " then node --test studio/workflows/tests/*.test.mjs;"
+    " else node --test .claude/workflows/tests/*.test.mjs; fi"
 )
 
 BUILD_WORKERS = 6
