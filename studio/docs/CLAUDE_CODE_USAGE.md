@@ -276,7 +276,7 @@ The first run in a repository creates `.studio/output/` and `.studio/knowledge/`
 
 A repository set up by the old installer holds a copy of Studio under `.studio/source`, command files under `.claude/commands/` and `.claude/workflows/`, a JSON `.studio/VERSION`, and hooks in `.claude/settings.local.json`. That installer, its `/studio-update` command and the bare command names (`/forge`, `/spec` and the rest) are gone. Run `motora migrate` inside the repository to move it to a pin.
 
-`motora migrate` writes the pin first, then retires the old hooks and deletes the installed files you have not changed; your specs, runs, overrides and `CLAUDE.md` are never touched. `motora migrate --dry-run` prints what a run would delete, keep and wait for, and writes nothing.
+`motora migrate` writes the pin first, then retires the old hooks and deletes the installed files you have not changed; your specs, runs, overrides and `CLAUDE.md` are never touched. `.studio/source` itself stays: migrate deletes only files the installer listed in `.studio/MANIFEST.json`, and the installer never listed its copies of `finish_check.py` and `command_guard.py`, nor the `__pycache__` folders Python wrote there. They are reported under `kept_unknown`; once migrate reports `migrated`, nothing runs them, so delete them by hand. `motora migrate --dry-run` prints what a run would delete, keep and wait for, and writes nothing.
 
 **It takes two runs, in every repository.** The first run writes the pin and retires the old hooks it can, but deletes nothing: it waits until the plugin's own guard has run once in this checkout, whether or not the repository had the old command guard. So run `motora migrate`, then let a Claude Code session in the repository run any `git` or `gh` command, then run `motora migrate` again. The first run reports `pending` with `plugin_guard_observation` in `waiting_for`; the second finishes. Until it is done, the session brief says what the migration waits for. If something makes `motora migrate` refuse, such as a `.claude/settings.local.json` that is a link, the brief names the refusal and how to fix it instead.
 
@@ -288,7 +288,7 @@ The second run also stays `pending`, and deletes nothing, while something of you
 
 Then run `motora migrate` again.
 
-**Fix by hand what migrate never edits.** It does not change `CLAUDE.md` or `docs/studio-bridge.md`. A line in either that names `.studio/source`, such as the old pointer to `.studio/source/docs/DESIGN_BOARD.md`, stops working once the copy is deleted: point it at the release this repository pins (`motora where` reports where it sits) or remove it.
+**Fix by hand what migrate never edits.** It does not change `CLAUDE.md` or `docs/studio-bridge.md`. A line in either that names `.studio/source`, such as the old pointer to `.studio/source/docs/DESIGN_BOARD.md`, stops working once migrate deletes the file it names: point it at the release this repository pins (`motora where` reports where it sits) or remove it.
 
 **If it refuses with `pin_ignored`,** git ignores `.studio/VERSION`, so the pin could not be committed, and the run prints the fix. Git cannot re-include a file inside an ignored directory, so if a rule ignores `.studio/` as a whole, change it to `.studio/*` and add `!.studio/VERSION` after it. `git check-ignore -v .studio/VERSION` names the rule, which may be in `.git/info/exclude`.
 
