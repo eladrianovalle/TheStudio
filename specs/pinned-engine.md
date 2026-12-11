@@ -525,7 +525,11 @@ every file under those roots one class:
 A **customized entry point** is a `kept_modified` file under `.claude/commands/` or
 `.claude/workflows/`, or a `kept_unknown` file there that names `.studio/source`, `run_phase.py`, or
 the path or file name of any manifest-owned file under `.claude/commands/` or `.claude/workflows/`.
-A user command that runs `node .claude/workflows/implementation-loop.js` is one.
+A path or file name counts only whole: `docs/api-spec.md`, `dashboard.md` and `docs/forge.md` do not
+name `spec.md`, `board.md` or `forge.md`. A user command that runs
+`node .claude/workflows/implementation-loop.js` is one. A link there is one when it points at a file
+S3 would delete or a directory holding one, and a linked directory is one when any file inside it
+names the legacy copy that way.
 While one is waiting, S3 deletes nothing. The legacy commands, workflows and source stay together, so
 a customized command keeps working with everything it calls. Once the owner ports it, by deleting it
 or restoring its shipped bytes, a re-run completes cleanup.

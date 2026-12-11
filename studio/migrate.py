@@ -323,20 +323,51 @@ def classify(project: Path, entries: dict) -> Classification:
     return found
 
 
-def _names_legacy_studio(path: Path, names: set) -> bool:
+_PATH_START = r"(?<![A-Za-z0-9._-])"
+_FILE_NAME_START = r"(?<![A-Za-z0-9._/-])"
+_NAME_END = r"(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_-])"
+
+
+def _legacy_reference_pattern(owned: list[str]) -> re.Pattern:
+    references = [re.escape(SOURCE_ROOT), re.escape("run_phase.py")]
+    for path in owned:
+        file_name = path.rsplit("/", 1)[1]
+        references.append(_PATH_START + re.escape(path) + _NAME_END)
+        references.append(_FILE_NAME_START + re.escape(file_name) + _NAME_END)
+    return re.compile("|".join(references))
+
+
+def _names_legacy_studio(path: Path, references: re.Pattern) -> bool:
+    if path.is_dir():
+        for directory, _subdirectories, files in os.walk(path):
+            for name in files:
+                if _names_legacy_studio(Path(directory) / name, references):
+                    return True
+        return False
     if not path.is_file():
         return False
     text = path.read_bytes().decode("utf-8", errors="replace")
-    return any(name in text for name in names)
+    return references.search(text) is not None
+
+
+def _reaches_deletable_files(project: Path, path: str, deletable: list) -> bool:
+    try:
+        target = (project / path).resolve().relative_to(project.resolve()).as_posix()
+    except ValueError:
+        return False
+    return any(deleted == target or deleted.startswith(target + "/") for deleted in deletable)
 
 
 def customized_entry_points(project: Path, entries: dict, found: Classification) -> list[str]:
     owned = [path for path in entries if path.startswith(ENTRY_POINT_ROOTS)]
-    names = {SOURCE_ROOT, "run_phase.py", *owned, *(path.rsplit("/", 1)[1] for path in owned)}
+    references = _legacy_reference_pattern(owned)
     held = found.kept_modified + found.kept_unsafe
     customized = [path for path in held if path.startswith(ENTRY_POINT_ROOTS)]
     for path in found.kept_unknown:
-        if path.startswith(ENTRY_POINT_ROOTS) and _names_legacy_studio(project / path, names):
+        if not path.startswith(ENTRY_POINT_ROOTS):
+            continue
+        reaches_deletable = _reaches_deletable_files(project, path, found.deletable)
+        if reaches_deletable or _names_legacy_studio(project / path, references):
             customized.append(path)
     return sorted(customized)
 

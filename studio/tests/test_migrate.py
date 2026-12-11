@@ -622,6 +622,25 @@ def test_customized_entry_points_are_waited_for_by_path(machine, tmp_path):
     assert report["settings_removed"] == sorted(NON_GUARD_HANDLERS + GUARD_HANDLERS)
 
 
+@pytest.mark.parametrize("mention, holds", [
+    ("Update docs/api-spec.md before the release.\n", False),
+    ("Refresh the dashboard.md page.\n", False),
+    ("Keep docs/forge.md in step with the code.\n", False),
+    ("Then follow spec.md.\n", True),
+    ('Read "$CLAUDE_PROJECT_DIR/.claude/commands/board.md" first.\n', True),
+])
+def test_a_users_command_holds_the_cleanup_only_when_it_names_an_installed_file_whole(machine, tmp_path, mention,
+                                                                                       holds):
+    project = _legacy(tmp_path / "game")
+    (project / ".claude" / "commands" / "ours.md").write_text(mention, encoding="utf-8")
+    _observe(project, ONE)
+
+    report = _planned(machine, project, "--to", ONE)
+
+    assert report["waiting_for"] == (["customized_entry_point:.claude/commands/ours.md"] if holds else [])
+    assert ".claude/commands/ours.md" in report["kept_unknown"]
+
+
 def test_an_unobserved_clone_with_a_customized_command_waits_for_both(machine, tmp_path):
     project = _legacy(tmp_path / "game")
     (project / ".claude" / "commands" / "spec.md").write_text("ours\n", encoding="utf-8")
@@ -1599,6 +1618,69 @@ def test_a_command_moved_to_claude_sources_still_keeps_the_workflow_it_calls(mac
     assert report["deleted"] == []
     assert (project / ".claude" / "workflows" / "implementation-loop.js").is_file()
     assert link.is_symlink()
+
+
+def _shared_commands(tmp_path: Path, deploy: str) -> Path:
+    shared = tmp_path / "shared-commands"
+    shared.mkdir()
+    (shared / "deploy.md").write_text(deploy, encoding="utf-8")
+    (shared / "notes.md").write_text("Summarize the changelog.\n", encoding="utf-8")
+    return shared
+
+
+@pytest.mark.parametrize("deploy, holds", [
+    ("Run `python .studio/source/run_phase.py prepare`.\n", True),
+    ("Run the deploy script.\n", False),
+])
+def test_a_linked_command_directory_holds_the_cleanup_while_a_file_in_it_calls_the_legacy_copy(machine, tmp_path,
+                                                                                                deploy, holds):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    link = project / ".claude" / "commands" / "team"
+    link.symlink_to(_shared_commands(tmp_path, deploy))
+
+    report, exit_code = _run(machine, project)
+
+    assert exit_code == 0
+    if holds:
+        assert (report["status"], report["waiting_for"]) == ("pending", ["customized_entry_point:.claude/commands/team"])
+        assert (project / ".studio" / "source" / "run_phase.py").is_file()
+    else:
+        assert (report["status"], report["waiting_for"]) == ("migrated", [])
+    assert link.is_symlink()
+
+
+@pytest.mark.parametrize("name, target", [
+    ("design.md", "../../.studio/source/docs/DESIGN_BOARD.md"),
+    ("our-forge.md", "forge.md"),
+    ("source", "../../.studio/source/docs"),
+])
+def test_a_link_into_files_migrate_would_delete_holds_the_cleanup(machine, tmp_path, name, target):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    link = project / ".claude" / "commands" / name
+    link.symlink_to(target)
+    assert link.exists()
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("pending", 0)
+    assert report["waiting_for"] == ["customized_entry_point:.claude/commands/" + name]
+    assert report["deleted"] == []
+    assert link.exists()
+
+
+def test_a_link_to_a_users_own_command_does_not_hold_the_cleanup(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    commands = project / ".claude" / "commands"
+    (commands / "changelog.md").write_text("Summarize the changelog.\n", encoding="utf-8")
+    (commands / "log.md").symlink_to("changelog.md")
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], report["waiting_for"], exit_code) == ("migrated", [], 0)
+    assert (commands / "log.md").read_text(encoding="utf-8") == "Summarize the changelog.\n"
 
 
 def test_a_linked_settings_file_is_refused_and_left_as_it_was(machine, tmp_path):
