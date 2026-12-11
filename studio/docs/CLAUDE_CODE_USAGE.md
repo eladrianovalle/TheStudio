@@ -586,10 +586,10 @@ A feature map goes stale as the product changes. `/motora:maintain-verification-
 The job runs this line from the repo root:
 
 ```
-claude -p "/motora:maintain-verification-skill" --setting-sources project --settings /Users/<you>/.studio/verify-maintain/<repo>/settings.json --permission-mode auto
+claude -p "/motora:maintain-verification-skill" --setting-sources project --plugin-dir /Users/<you>/.cache/studio/launcher/studio/plugin/claude --settings /Users/<you>/.studio/verify-maintain/<repo>/settings.json --permission-mode auto
 ```
 
-`--setting-sources project` keeps your own local and user permission rules out of the scheduled run. `--settings` then adds the rules the scheduler needs, from a dedicated file outside the checkout, beside the log. Only this job passes that file:
+`--setting-sources project` keeps your own local and user permission rules out of the scheduled run. It also leaves out every user-scope plugin, the Studio plugin you installed included, so `--plugin-dir` loads the plugin from the launcher checkout the `motora` convention keeps in your cache; the command it supplies runs the release your repository pins, whichever checkout it comes from. If `~/.cache/studio/launcher` is missing, create it once with `git clone --depth 1 https://github.com/eladrianovalle/TheStudio.git ~/.cache/studio/launcher`. `--settings` then adds the rules the scheduler needs, from a dedicated file outside the checkout, beside the log. Only this job passes that file:
 
 ```json
 {
@@ -637,6 +637,8 @@ Save the job as `~/Library/LaunchAgents/com.<you>.verify-maintain.<repo>.plist`,
     <string>/motora:maintain-verification-skill</string>
     <string>--setting-sources</string>
     <string>project</string>
+    <string>--plugin-dir</string>
+    <string>/Users/<you>/.cache/studio/launcher/studio/plugin/claude</string>
     <string>--settings</string>
     <string>/Users/<you>/.studio/verify-maintain/<repo>/settings.json</string>
     <string>--permission-mode</string>
