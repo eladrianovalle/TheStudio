@@ -48,12 +48,14 @@ run. Use this prompt, with the finding's quote in place of `<quote>`:
 > - `unconfirmed`: you read the code and cannot find a problem. The finding is demoted to low confidence.
 > - `uncertain`: the quote and the code do not give you enough to judge. The finding keeps its confidence.
 
-A subagent that fails or returns no verdict counts as `uncertain`.
+If a subagent fails or returns no verdict, leave its finding out of `verdicts.json`. The finding
+stays unverified, so `finalize` keeps reminding about it. `uncertain` is a verdict a subagent gave
+after reading the code, never a stand-in for a missing one.
 
 ### Step 3: Write the verdicts back
 
-Write the verdicts to `<run_dir>/verdicts.json` as a JSON array, one entry per selected finding, each
-with the `index` that Step 1 printed:
+Write the verdicts to `<run_dir>/verdicts.json` as a JSON array, one entry per finding whose subagent
+returned a verdict, each with the `index` that Step 1 printed:
 
 ```json
 [{"index": 0, "verdict": "confirmed"}, {"index": 3, "verdict": "unconfirmed"}]
@@ -71,4 +73,5 @@ It writes each finding's verdict and adjusted confidence into `findings.json` an
 ### Step 4: Report
 
 Tell the user how many findings were confirmed, demoted and left uncertain, with each subagent's one
-line of reasoning beside its finding's quote.
+line of reasoning beside its finding's quote. Name any finding whose subagent gave no verdict; it
+stays unverified.

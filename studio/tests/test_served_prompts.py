@@ -597,3 +597,26 @@ def test_the_finding_verifier_body_gives_each_fresh_subagent_only_its_quote_and_
         assert re.search(rf"- `{verdict}`: [^\n]*{effect}", prompt), verdict
     for withheld in ("flaw", "impact", "contrarian", "findings.json", "run_dir"):
         assert withheld not in prompt, withheld
+
+
+def test_a_subagent_that_fails_leaves_its_finding_out_of_the_verdicts():
+    body = _body_of((COMMANDS / "finding-verifier.md").read_text(encoding="utf-8"))
+    flattened = " ".join(body.split())
+
+    assert "counts as `uncertain`" not in flattened
+    assert "If a subagent fails or returns no verdict, leave its finding out of `verdicts.json`." in flattened
+    assert "one entry per finding whose subagent returned a verdict" in flattened
+
+
+def test_a_finding_left_out_of_the_verdicts_keeps_finalize_reminding(run_with_findings, capsys):
+    verdicts = run_with_findings / "verdicts.json"
+    verdicts.write_text(json.dumps([{"index": 1, "verdict": "confirmed"}, {"index": 3, "verdict": "uncertain"}]),
+                        encoding="utf-8")
+    applied = _engine("findings", "apply", str(run_with_findings), str(verdicts))
+    assert applied.returncode == 0, applied.stderr
+
+    run_phase._report_unverified_findings(run_with_findings / "findings.json", run_with_findings)
+
+    reminder = capsys.readouterr().out
+    assert "1 medium-confidence finding(s) have had no second opinion" in reminder
+    assert f"/motora:finding-verifier {run_with_findings}" in reminder
