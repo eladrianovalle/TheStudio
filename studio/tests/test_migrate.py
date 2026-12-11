@@ -14,7 +14,8 @@ import pytest
 import migrate
 import pin
 import run_phase
-from legacy_install_support import INSTALLER_AGENTS_LINE, command_guard_command, legacy_handlers, legacy_install
+from legacy_install_support import (INSTALLER_AGENTS_LINE, OLDER_INSTALLER_AGENTS_LINE, command_guard_command,
+                                    legacy_handlers, legacy_install)
 from pinned_engine_support import REPO, copy_engine, git, init_repository, write_marker
 from test_launcher import Machine, _assert_launcher_error, _commit_all, _pinned, launcher
 
@@ -672,6 +673,8 @@ def test_a_manifest_listed_entry_point_replaced_by_a_link_holds_the_cleanup(mach
     ("# Agents\n\n" + pin.AGENTS_LINE + "\n", "rewritten"),
     ("# Agents\n\n" + INSTALLER_AGENTS_LINE + " And more.\n", "unrecognized"),
     ("# Agents\n\n" + INSTALLER_AGENTS_LINE + "\n", "rewritten"),
+    ("# Agents\n\n" + OLDER_INSTALLER_AGENTS_LINE + "\n", "rewritten"),
+    ("# Agents\n\n" + OLDER_INSTALLER_AGENTS_LINE + " And more.\n", "unrecognized"),
 ])
 def test_the_agents_line_is_rewritten_only_when_it_is_the_installers_own(machine, tmp_path, content, expected):
     project = _legacy(tmp_path / "game")
@@ -1100,6 +1103,9 @@ def test_a_customized_entry_point_holds_all_legacy_files_until_it_is_ported(mach
     ("# Agents\n\n" + INSTALLER_AGENTS_LINE, "# Agents\n\n" + pin.AGENTS_LINE, "rewritten"),
     ("# Agents\n\n" + INSTALLER_AGENTS_LINE + " And more.\n", None, "unrecognized"),
     ("# Agents\n\n  " + INSTALLER_AGENTS_LINE + "\n", None, "unrecognized"),
+    ("# Agents\n\n" + OLDER_INSTALLER_AGENTS_LINE + "\n\nOur own notes.\n",
+     "# Agents\n\n" + pin.AGENTS_LINE + "\n\nOur own notes.\n", "rewritten"),
+    ("# Agents\n\n" + OLDER_INSTALLER_AGENTS_LINE + " And more.\n", None, "unrecognized"),
 ])
 def test_cleanup_rewrites_only_the_installers_own_agents_line(machine, tmp_path, content, expected, status):
     project = _legacy(tmp_path / "game")

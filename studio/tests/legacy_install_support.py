@@ -28,6 +28,10 @@ INSTALLER_AGENTS_LINE = (
     "`.studio/source/run_phase.py`. Those files are a local Studio install: if they are missing, "
     "Studio is not set up in this checkout."
 )
+OLDER_INSTALLER_AGENTS_LINE = (
+    "For Studio's `/spec`, `/forge`, `/run-phase` and `/run-studio-phase`, follow the matching "
+    "file in `.claude/commands/` and use `.studio/source/run_phase.py`."
+)
 PRINCIPLES_BEGIN = "<!-- STUDIO:CODING_PRINCIPLES:BEGIN -->"
 PRINCIPLES_END = "<!-- STUDIO:CODING_PRINCIPLES:END -->"
 

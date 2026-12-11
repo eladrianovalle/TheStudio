@@ -30,11 +30,13 @@ PRESERVED_DOCUMENT = "CLAUDE.md"
 PLANNED_EXIT = 0
 POST_CHECK_FAILED_EXIT = 1
 DIGEST_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
-LEGACY_AGENTS_LINE = (
+LEGACY_AGENTS_LINES = (
     "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/spec`, `/forge`, "
     "`/run-phase` and `/run-studio-phase`, follow the matching file in `.claude/commands/` and use "
     "`.studio/source/run_phase.py`. Those files are a local Studio install: if they are missing, "
-    "Studio is not set up in this checkout."
+    "Studio is not set up in this checkout.",
+    "For Studio's `/spec`, `/forge`, `/run-phase` and `/run-studio-phase`, follow the matching "
+    "file in `.claude/commands/` and use `.studio/source/run_phase.py`.",
 )
 OLD_HANDLER_CONTEXT = (
     "An old Studio hook is still registered in .claude/settings.local.json. "
@@ -416,7 +418,7 @@ def _agents_md(project: Path, cleanup_runs: bool) -> str:
         return "absent"
     if pin.AGENTS_LINE in lines:
         return "rewritten"
-    if LEGACY_AGENTS_LINE not in lines:
+    if not any(legacy_line in lines for legacy_line in LEGACY_AGENTS_LINES):
         return "unrecognized"
     return "rewritten" if cleanup_runs else "waiting"
 
@@ -653,7 +655,7 @@ def _rewrite_agents_line(project: Path) -> None:
     rewritten = []
     for line in lines:
         text = line.rstrip("\r\n")
-        if text == LEGACY_AGENTS_LINE:
+        if text in LEGACY_AGENTS_LINES:
             line = pin.AGENTS_LINE + line[len(text):]
         rewritten.append(line)
     if rewritten != lines:

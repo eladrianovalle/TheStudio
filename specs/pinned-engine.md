@@ -491,7 +491,7 @@ rename.
 | A | **Activate.** If `VERSION` is the legacy record, replace it with the tag. The plugin goes live while the old handlers and files remain, so both guards are active. | `VERSION` |
 | S1 | Remove Studio's old non-guard handlers (`SessionStart` `check-updates`, `Stop` `finish_check.py`, `PostToolUse` `board/capture.mjs`) from `settings.local.json`. | settings |
 | S2 | **Only if** the observation matches this worktree and the target tag: remove Studio's old guard handlers. | settings |
-| S3 | **Only if** S2 is done, no customized entry point is waiting **and** no unrecognized handler names `.studio/source`: delete every file classified `deletable` under the three deletion roots, then empty directories inside those roots. Rewrite the `AGENTS.md` line only if it equals the last installer release's generated text exactly; otherwise report it. An `AGENTS.md` that is a symlink is left alone and reported as `unrecognized`. | files |
+| S3 | **Only if** S2 is done, no customized entry point is waiting **and** no unrecognized handler names `.studio/source`: delete every file classified `deletable` under the three deletion roots, then empty directories inside those roots. Rewrite the `AGENTS.md` line only if it equals, exactly, a line the installer generated: the last release's, or the shorter one releases up to `rc-2026-11-30` wrote; otherwise report it. An `AGENTS.md` that is a symlink is left alone and reported as `unrecognized`. | files |
 | S4 | When S3 is complete: delete `.studio/MANIFEST.json` and `.studio/update-check.json`. | files |
 | Q | Hash the preserved set again. Any difference exits 1 with `post-check-failed`. | none |
 
