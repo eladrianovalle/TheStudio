@@ -167,8 +167,8 @@ and the separate resolver in `impl_loop.project_artifact_root`.
 7. Attempt records land in `<work-dir>/.studio/output/impl_loop/<unit>/`. Nothing writes to `E`.
 
 **Hooks.** Claude Code runs the registered command. The command runs the launcher, the launcher runs
-`E/hook.py <event>`, and `hook.py` runs the event's script. Standard input reaches the script unread,
-and the exit status comes back unchanged.
+`E/hook.py <event>`, and `hook.py` runs the event's script in its own interpreter with `runpy`, so no
+second Python starts. Standard input reaches the script unread, and the exit status comes back unchanged.
 
 **Source checkout.** It has no pin. The launcher runs its working tree, with no cache entry. Studio
 uses its own plugin through its own marketplace.
@@ -703,7 +703,8 @@ unused. Nothing tracked in a consuming repository names a machine path.
 - **The source checkout runs its working tree** with no cache entry, and keeps `studio/output` and
   top-level `specs/`.
 - **The guard payload has one owner.** The launcher never reads standard input. `os.execv` hands it
-  to `command_guard.py` intact, and the guard's stdout and exit status come back unchanged. Claude
+  to `hook.py`, which runs `command_guard.py` in the same interpreter, so the payload arrives intact and
+  the guard's stdout and exit status come back unchanged. Claude
   Code's `if` matcher separates git and gh from other Bash commands. U3 verifies that matcher with
   the launcher unavailable, and the plugin guard ships only on a version where it holds.
 - **The registered wrapper writes the observation**, with the engine identity and the git directory.
