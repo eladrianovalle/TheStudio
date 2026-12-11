@@ -40,6 +40,7 @@ SOURCE_FILES = [
     "setup.py",
     "impl_loop.py",
     "gate_routes.py",
+    "red_on_base.py",
     "forge.py",
     "code_comments.py",
     "forge_loop.mjs",
