@@ -302,7 +302,8 @@ changes release when someone edits `.studio/VERSION`.
 
 **1. An old Studio hook is still registered.** In a pinned repository whose
 `.claude/settings.local.json` still holds a hook the legacy installer wrote, one line tells you to
-run `studio migrate`.
+run `studio migrate`. `studio migrate --dry-run` prints what that would delete, keep and wait for, and
+writes nothing.
 
 **2. Something this repository owes.** It works out everything unfinished — a unit an `approved`
 spec planned that nothing built, a spec whose work is all done while its frontmatter still says

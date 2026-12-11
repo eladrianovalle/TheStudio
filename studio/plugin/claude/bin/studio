@@ -290,6 +290,8 @@ def prepare_engine(command, arguments):
         set_or_remove("STUDIO_ENGINE_COMMIT", None)
         return python, os.path.join(project, "studio")
     tag = read_pin(project) if kind == "pin" else None
+    if command == "migrate" and tag is not None:
+        requested_tag(arguments)
     if tag is None:
         if command == "hook":
             return None, None

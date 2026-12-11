@@ -2116,6 +2116,16 @@ def build_parser() -> argparse.ArgumentParser:
              ".studio/finish-check.off.",
     )
 
+    migrate_parser = subparsers.add_parser(
+        "migrate", help="Report what moving a legacy install to its pin would delete, keep and wait for."
+    )
+    migrate_parser.add_argument("--to", help="The release tag to migrate to. Under a tag pin it must equal the pin.")
+    migrate_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the plan as one JSON object and write nothing.",
+    )
+
     prompt_parser = subparsers.add_parser(
         "prompt", help="Print a command's prompt body as this release ships it, without its frontmatter."
     )
@@ -2958,6 +2968,20 @@ def _do_pin_init(args: argparse.Namespace) -> int:
     return exit_code
 
 
+def _do_migrate(args: argparse.Namespace) -> int:
+    import migrate
+    if not args.dry_run:
+        print("studio migrate: this release only plans a migration; run studio migrate --dry-run", file=sys.stderr)
+        return 64
+    studio_root = get_studio_root().resolve()
+    project = project_root(studio_root)
+    if project is None:
+        raise ValueError("migrate found no project; run it inside the repository to migrate")
+    report, exit_code = migrate.plan(project, studio_root, get_output_root(), args.to)
+    print(json.dumps(report))
+    return exit_code
+
+
 def _do_findings(args: argparse.Namespace) -> int:
     import verifier
     run_dir = args.run_dir
@@ -3555,6 +3579,8 @@ def _dispatch(args: argparse.Namespace) -> None:
         if args.target is None:
             sys.exit(_do_pin_init(args))
         _do_init(args)
+    elif args.command == "migrate":
+        sys.exit(_do_migrate(args))
     elif args.command == "findings":
         sys.exit(_do_findings(args))
     elif args.command == "check-install":
