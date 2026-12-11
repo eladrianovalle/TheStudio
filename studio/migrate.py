@@ -210,9 +210,11 @@ def _settings_refusal(project: Path) -> tuple[object, str | None]:
     if not os.path.lexists(path):
         return None, None
     try:
-        return json.loads(path.read_text(encoding="utf-8")), None
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        json.dumps(settings, allow_nan=False)
     except (OSError, ValueError):
         return None, "settings_not_json"
+    return settings, None
 
 
 def _manifest_refusal(project: Path) -> tuple[dict, str | None]:
@@ -260,10 +262,12 @@ def _symlink_refusal(project: Path, manifest: dict) -> str | None:
     return None
 
 
-def engine_self_check(engine_dir: Path, project: Path, output_root: Path) -> str | None:
+def engine_self_check(engine_dir: Path, project: Path, output_root: Path, tag: str) -> str | None:
     report, _exit_code = pin.where(engine_dir, project, output_root)
     if report["verified"] is not True:
         return "engine_self_check:where_unverified"
+    if report["tag"] != tag:
+        return "engine_self_check:tag"
     if Path(output_root).resolve() != (project / ".studio" / "output").resolve():
         return "engine_self_check:output_root"
     try:
@@ -389,7 +393,7 @@ def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: st
         or _symlink_refusal(project, manifest)
         or pin.pin_eligibility(project)
         or ("pin_differs" if pinned_tag is not None and tag != pinned_tag else None)
-        or engine_self_check(Path(engine_dir), project, output_root)
+        or engine_self_check(Path(engine_dir), project, output_root, tag)
     )
     if refusal is not None:
         nothing = Classification(deletable=[], kept_modified=[], kept_unknown=[], kept_unsafe=[])
@@ -541,11 +545,14 @@ def _unlink_if_unchanged(project: Path, path: str, digest: str) -> str | None:
         descriptor = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return "kept_unsafe"
-    with os.fdopen(descriptor, "rb") as handle:
+    try:
         hashed = os.fstat(descriptor)
         if not stat.S_ISREG(hashed.st_mode):
             return "kept_unsafe"
-        current = hashlib.sha256(handle.read()).hexdigest()
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
+            current = hashlib.sha256(handle.read()).hexdigest()
+    finally:
+        os.close(descriptor)
     if not _ancestors_are_directories(project, path):
         return "kept_unsafe"
     if current != digest:
@@ -562,10 +569,13 @@ def _unlink_if_unchanged(project: Path, path: str, digest: str) -> str | None:
     return None
 
 
-def _remove_empty_directories(project: Path) -> None:
+def _remove_empty_directories(project: Path, kept: set) -> None:
     for root in DELETION_ROOTS:
+        if not _ancestors_are_directories(project, f"{root}/entry"):
+            continue
         for directory, _subdirectories, _files in os.walk(project / root, topdown=False):
-            if not os.listdir(directory):
+            relative = Path(directory).relative_to(project).as_posix()
+            if relative not in kept and not os.listdir(directory):
                 os.rmdir(directory)
 
 
@@ -586,24 +596,39 @@ def _rewrite_agents_line(project: Path) -> None:
         _write_through_rename(agents, "".join(rewritten).encode("utf-8"))
 
 
-def _delete_verified_files(project: Path, surveyed: Survey, report: dict) -> None:
+def _delete_verified_files(project: Path, surveyed: Survey, report: dict) -> bool:
     digests = {installed_path(key): digest.lower() for key, digest in surveyed.manifest.items()}
     deleted = []
+    changed_entry_point = None
     for path in surveyed.found.deletable:
         kept_as = _unlink_if_unchanged(project, path, digests[path])
         if kept_as is None:
             deleted.append(path)
-        else:
-            report[kept_as] = sorted(report[kept_as] + [path])
+            continue
+        report[kept_as] = sorted(report[kept_as] + [path])
+        if path.startswith(ENTRY_POINT_ROOTS):
+            changed_entry_point = path
+            break
     report["deleted"] = deleted
-    _remove_empty_directories(project)
+    if changed_entry_point is not None:
+        report.update(
+            status="pending",
+            agents_md=_agents_md(project, False),
+            waiting_for=report["waiting_for"] + [ENTRY_POINT_WAIT + changed_entry_point],
+        )
+        return False
+    _remove_empty_directories(project, set(report["kept_unsafe"]))
     _rewrite_agents_line(project)
+    return True
 
 
 def _remove_legacy_records(project: Path) -> None:
     for record in (MANIFEST_FILE, UPDATE_CHECK_FILE):
-        if os.path.lexists(project / record):
-            os.unlink(project / record)
+        full = project / record
+        if not _ancestors_are_directories(project, record.as_posix()):
+            continue
+        if os.path.islink(full) or os.path.isfile(full):
+            os.unlink(full)
 
 
 def _no_interruption(step: str) -> None:
@@ -613,10 +638,10 @@ def _no_interruption(step: str) -> None:
 def run(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None,
         after_step=_no_interruption) -> tuple[dict, int]:
     project = Path(project)
+    preserved = preserved_digests(project)
     surveyed = survey(project, engine_dir, output_root, requested_tag)
     if surveyed.refusal is not None:
         return _refusal_report(project, surveyed)
-    preserved = preserved_digests(project)
     report = _survey_report(project, surveyed, "pending" if surveyed.waiting_for else "migrated")
 
     if pin.tag_pin(project) is None:
@@ -627,10 +652,9 @@ def run(project: Path, engine_dir: Path, output_root: Path, requested_tag: str |
     if surveyed.observed:
         _remove_handlers(project, guards=True)
     after_step("S2")
-    if surveyed.cleanup_runs:
-        _delete_verified_files(project, surveyed, report)
+    cleanup_finished = surveyed.cleanup_runs and _delete_verified_files(project, surveyed, report)
     after_step("S3")
-    if surveyed.cleanup_runs:
+    if cleanup_finished:
         _remove_legacy_records(project)
     after_step("S4")
 

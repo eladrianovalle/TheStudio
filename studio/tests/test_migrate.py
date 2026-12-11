@@ -261,7 +261,7 @@ def _tiny_engine(root: Path, forge_body: str) -> Path:
 def test_the_self_check_needs_a_forge_body(tmp_path, forge_body, expected):
     engine = _tiny_engine(tmp_path / "engine", forge_body)
     project = tmp_path / "game"
-    assert migrate.engine_self_check(engine, project, project / ".studio" / "output") == expected
+    assert migrate.engine_self_check(engine, project, project / ".studio" / "output", ONE) == expected
 
 
 def test_the_self_check_fails_an_engine_with_no_forge_body_at_all(tmp_path):
@@ -270,7 +270,36 @@ def test_the_self_check_fails_an_engine_with_no_forge_body_at_all(tmp_path):
     _commit_all(tmp_path / "engine", "no forge")
     write_marker(tmp_path / "engine", ONE, git(tmp_path / "engine", "rev-parse", "HEAD"))
     project = tmp_path / "game"
-    assert migrate.engine_self_check(engine, project, project / ".studio" / "output") == "engine_self_check:prompt_forge"
+    assert migrate.engine_self_check(engine, project, project / ".studio" / "output", ONE) == "engine_self_check:prompt_forge"
+
+
+def test_the_self_check_refuses_an_engine_of_another_release(tmp_path):
+    engine = _tiny_engine(tmp_path / "engine", "Build the unit.\n")
+    project = tmp_path / "game"
+    assert migrate.engine_self_check(engine, project, project / ".studio" / "output", TWO) == "engine_self_check:tag"
+
+
+def test_a_second_tag_cannot_pin_a_release_the_launcher_did_not_check(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    legacy_pin = _pin_text(project)
+
+    _assert_refused(machine, project, "engine_self_check:tag", "--to", ONE, "--to", TWO)
+    real_run = machine.run(project, "migrate", "--to", ONE, "--to", TWO)
+
+    assert real_run.returncode == 2
+    assert json.loads(real_run.stdout)["refused_because"] == "engine_self_check:tag"
+    assert _pin_text(project) == legacy_pin
+
+
+def test_settings_with_a_number_json_cannot_write_back_are_refused(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    settings = project / ".claude" / "settings.local.json"
+    text = settings.read_text(encoding="utf-8").rstrip()
+    assert text.endswith("}")
+    settings.write_text(text[:-1].rstrip() + ',\n  "limit": 1e400\n}\n', encoding="utf-8")
+    assert json.loads(settings.read_text(encoding="utf-8"))["limit"] == float("inf")
+
+    _assert_refused(machine, project, "settings_not_json", "--to", ONE)
 
 
 def test_the_first_failing_preflight_check_is_the_one_reported(machine, tmp_path):
@@ -1208,3 +1237,126 @@ def test_setup_in_a_pending_clone_reads_role_packs_from_the_cached_engine(machin
     assert saved["role_pack"] == "studio_core"
     assert saved["resolved_roles"] == cached_pack["roles"]
     assert len(saved["resolved_roles"]) > 1
+
+
+def test_a_directory_the_manifest_names_is_reported_kept_and_stays(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    manifest = _manifest(project)
+    manifest["role_packs"] = "0" * 64
+    _write_manifest(project, manifest)
+    named = project / ".studio" / "source" / "role_packs"
+    assert named.is_dir()
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("migrated", 0)
+    assert ".studio/source/role_packs" in report["kept_unsafe"]
+    assert named.is_dir()
+
+
+def test_a_legacy_record_that_is_a_directory_does_not_stop_cleanup(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    record = project / ".studio" / "update-check.json"
+    if os.path.lexists(record):
+        record.unlink()
+    record.mkdir()
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("migrated", 0)
+    assert not (project / ".studio" / "MANIFEST.json").exists()
+    assert record.is_dir()
+
+
+def test_a_command_edited_during_cleanup_keeps_everything_it_calls(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    edited = project / ".claude" / "commands" / "forge.md"
+    agents_before = (project / "AGENTS.md").read_bytes()
+
+    def edit_a_shipped_command(step: str) -> None:
+        if step == "S2":
+            with edited.open("a", encoding="utf-8") as handle:
+                handle.write("\nOur own extra step.\n")
+
+    report, exit_code = _run(machine, project, edit_a_shipped_command)
+    again, exit_code_again = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("pending", 0)
+    assert report["waiting_for"] == ["customized_entry_point:.claude/commands/forge.md"]
+    assert report["kept_modified"] == [".claude/commands/forge.md"]
+    assert report["agents_md"] == "waiting"
+    assert all(path.startswith(".claude/commands/") for path in report["deleted"])
+    assert (project / ".claude" / "workflows" / "implementation-loop.js").is_file()
+    assert (project / ".studio" / "source" / "run_phase.py").is_file()
+    assert (project / ".studio" / "MANIFEST.json").is_file()
+    assert (project / "AGENTS.md").read_bytes() == agents_before
+    assert (again["status"], exit_code_again) == ("pending", 0)
+    assert again["deleted"] == []
+    assert again["waiting_for"] == ["customized_entry_point:.claude/commands/forge.md"]
+
+
+def test_a_preserved_file_edited_while_files_are_classified_fails_the_post_check(machine, tmp_path, monkeypatch):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    engine = _cached_engine(machine, project)
+    classify = migrate.classify
+
+    def edit_then_classify(root: Path, manifest: dict):
+        (project / ".studio" / "specs" / "lantern.md").write_text("edited during the scan\n", encoding="utf-8")
+        return classify(root, manifest)
+
+    monkeypatch.setattr(migrate, "classify", edit_then_classify)
+
+    report, exit_code = migrate.run(project, engine, project / ".studio" / "output", ONE)
+
+    assert (report["status"], exit_code) == ("post-check-failed", 1)
+    assert report["preserved_mismatch"] == [".studio/specs/lantern.md"]
+
+
+def test_a_classified_file_that_became_a_directory_is_kept(tmp_path):
+    project = tmp_path / "game"
+    shipped, digest = _shipped_file(project)
+    shipped.unlink()
+    shipped.mkdir()
+
+    kept_as = migrate._unlink_if_unchanged(project, ".studio/source/stats.py", digest)
+
+    assert kept_as == "kept_unsafe"
+    assert shipped.is_dir()
+
+
+def test_a_deletion_root_swapped_for_a_link_during_cleanup_is_not_swept(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    def swap_the_workflows_root(step: str) -> None:
+        if step == "S2":
+            (project / ".claude" / "workflows").rename(outside / "workflows")
+            (outside / "workflows" / "empty").mkdir()
+            (project / ".claude" / "workflows").symlink_to(outside / "workflows", target_is_directory=True)
+
+    _run(machine, project, swap_the_workflows_root)
+
+    assert (outside / "workflows" / "empty").is_dir()
+    assert (outside / "workflows" / "implementation-loop.js").is_file()
+
+
+def test_a_studio_directory_swapped_for_a_link_keeps_its_records(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    def swap_the_studio_directory(step: str) -> None:
+        if step == "S3":
+            (project / ".studio").rename(outside / ".studio")
+            (project / ".studio").symlink_to(outside / ".studio", target_is_directory=True)
+
+    _run(machine, project, swap_the_studio_directory)
+
+    assert (outside / ".studio" / "MANIFEST.json").is_file()
