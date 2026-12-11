@@ -83,6 +83,7 @@ NODE_FAILURE_PHASES = {
     "cancelledByParent": "hook",
 }
 NODE_FILE_PROCESS_FAILURE = re.compile(r"cause: 'test failed',\s+exitCode:")
+NODE_TAP_FAILURE = re.compile(r"^(\s*)not ok \d+ - (.*)$")
 
 PASSED = "passed"
 FAILED = "failed"
@@ -99,6 +100,7 @@ class Report:
     outcomes: dict = field(default_factory=dict)
     phases: dict = field(default_factory=dict)
     duplicates: list = field(default_factory=list)
+    suite_errors: list = field(default_factory=list)
 
 
 @dataclass
@@ -327,7 +329,10 @@ def find_orphans(root: Path) -> list[dict]:
 def _report_flags(runner_name: str, report: Path) -> list[str]:
     if runner_name == "pytest":
         return ["-p", "no:cacheprovider", f"--junitxml={report}"]
-    return ["--test", "--test-reporter=junit", f"--test-reporter-destination={report}"]
+    return [
+        "--test", "--test-reporter=junit", f"--test-reporter-destination={report}",
+        "--test-reporter=tap", f"--test-reporter-destination={report.with_suffix('.tap')}",
+    ]
 
 
 def _run_environment(scratch: Path) -> dict:
@@ -372,6 +377,37 @@ def _node_outcome(case: ElementTree.Element) -> tuple[str, str | None]:
     return PASSED, None
 
 
+def _tap_fields(lines: list[str], start: int, indent: str) -> dict:
+    fields = {}
+    if start >= len(lines) or lines[start] != f"{indent}---":
+        return fields
+    for line in lines[start + 1:]:
+        if line == f"{indent}...":
+            break
+        entry = line.removeprefix(indent)
+        if entry == line or entry.startswith(" "):
+            continue
+        key, separator, value = entry.partition(": ")
+        if separator:
+            fields[key] = value.strip("'")
+    return fields
+
+
+def _node_suite_errors(tap_path: Path) -> list[str]:
+    lines = tap_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    errors = []
+    for index, line in enumerate(lines):
+        failure = NODE_TAP_FAILURE.match(line)
+        if failure is None:
+            continue
+        fields = _tap_fields(lines, index + 1, failure.group(1) + "  ")
+        failure_type = fields.get("failureType", "")
+        if fields.get("type") == "suite" and failure_type != "subtestsFailed":
+            phase = NODE_FAILURE_PHASES.get(failure_type, failure_type or "unknown")
+            errors.append(f"{phase} in {failure.group(2)}")
+    return errors
+
+
 def case_name(identity: tuple[str, str]) -> str:
     classname, name = identity
     return f"{classname}::{name}" if classname else name
@@ -395,6 +431,11 @@ def read_report(report_path: Path, runner_name: str) -> RunResult:
         if identity in report.outcomes:
             report.duplicates.append(case_name(identity))
         report.outcomes[identity], report.phases[identity] = classify(case)
+    if runner_name == "node":
+        tap_path = report_path.with_suffix(".tap")
+        if not tap_path.is_file():
+            return RunResult(reason=f"{REPORT_UNUSABLE}: the runner wrote no TAP report")
+        report.suite_errors = _node_suite_errors(tap_path)
     return RunResult(report=report)
 
 
@@ -481,6 +522,8 @@ def _control_reason(control: RunResult) -> tuple[set | None, str | None]:
     broken = [identity for identity, outcome in report.outcomes.items() if outcome in (FAILED, ERRORED)]
     if broken:
         return None, f"{CONTROL_NOT_GREEN}: at the pin, {', '.join(_names(broken))} did not pass"
+    if report.suite_errors:
+        return None, f"{CONTROL_NOT_GREEN}: at the pin, {', '.join(sorted(report.suite_errors))} failed"
     passed = {identity for identity, outcome in report.outcomes.items() if outcome == PASSED}
     if not passed:
         if report.outcomes:
@@ -490,7 +533,7 @@ def _control_reason(control: RunResult) -> tuple[set | None, str | None]:
 
 
 def _base_errors(report: Report, proof: set) -> list[str]:
-    errors = []
+    errors = list(report.suite_errors)
     for identity, outcome in report.outcomes.items():
         phase = report.phases[identity]
         if outcome == ERRORED:

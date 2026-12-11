@@ -519,7 +519,9 @@ failed it does not run, and `base_replay` is `{"verdict": "not-run", "reason": .
   ```
 
   `pytest` and `node` are the only runners. Studio appends its junit report flags and the file to
-  `argv` and runs it without a shell. A recognized file no runner covers is `no-runner`, naming its
+  `argv` and runs it without a shell. Node also writes a TAP report, because its junit report leaves
+  out a failure that belongs to a `describe` suite rather than a case, such as a failing `after` hook;
+  such a failure keeps the control from being green and is a `base-error` on base. A recognized file no runner covers is `no-runner`, naming its
   pattern, the runner it needs and whether Studio supports that runner.
 - **Snapshots.** Each run gets its own `git worktree add --detach` in a fresh temporary directory
   named `studio-replay-<pid>-<unit>-…`, with hooks off, `PYTHONPATH` and `NODE_PATH` dropped, and

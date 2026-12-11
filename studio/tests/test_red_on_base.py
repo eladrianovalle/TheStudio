@@ -49,6 +49,12 @@ OPEN_TEST = (
     'import test from "node:test";\nimport assert from "node:assert";\nimport * as app from "../app.mjs";\n'
     'test("opens", () => {\n  assert.equal(app.open?.(), true);\n});\n'
 )
+SUITE_CLEANUP_TEST = (
+    'import { describe, it, after } from "node:test";\nimport assert from "node:assert";\n'
+    'import * as app from "../app.mjs";\n'
+    'describe("door", () => {\n  after(() => { app.cleanup(); });\n'
+    '  it("opens", () => {\n    assert.equal(app.open?.(), true);\n  });\n});\n'
+)
 
 
 def git(directory: Path, *arguments: str) -> str:
@@ -551,6 +557,32 @@ def test_a_node_hook_failing_on_base_is_base_error(unit):
     entry = only_file(unit.replay())
 
     assert entry["reason"].startswith("base-error: hook in ")
+
+
+def test_a_node_suite_after_hook_failing_on_base_is_base_error_not_red(unit):
+    unit.write("app.mjs", OPEN_CODE + "export function cleanup() {}\n")
+    unit.write("tests/door.test.mjs", SUITE_CLEANUP_TEST)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert entry["reason"] == "base-error: hook in door"
+    assert entry["red"] == []
+    assert result["verdict"] == "not-assessed"
+
+
+def test_a_node_suite_after_hook_failing_at_the_pin_is_control_not_green(unit):
+    unit.write("app.mjs", OPEN_CODE + 'export function cleanup() {\n  throw new Error("cleanup failed");\n}\n')
+    unit.write("tests/door.test.mjs", SUITE_CLEANUP_TEST)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert entry["reason"] == "control-not-green: at the pin, hook in door failed"
+    assert entry["red"] == []
+    assert result["verdict"] == "not-assessed"
 
 
 def test_a_proof_case_missing_from_the_base_report_is_absent_on_base(unit):
