@@ -22,3 +22,12 @@ mutation_command = "cd studio && mutmut run"
 [gate.suites.board]
 command = "node --test studio/board/tests/*.test.mjs"
 paths = ["studio/board/"]
+
+[gate.replay.pytest]
+files = ["studio/tests/test_*.py"]
+cwd = "studio"
+argv = ["python", "-m", "pytest"]
+
+[gate.replay.node]
+files = ["studio/board/tests/*.test.mjs", "studio/workflows/tests/*.test.mjs"]
+argv = ["node"]

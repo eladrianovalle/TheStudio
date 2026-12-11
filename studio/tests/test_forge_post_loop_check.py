@@ -329,6 +329,7 @@ def test_check_is_clean_and_removes_the_record_when_every_check_passes(workspace
     completed = check(repo)
 
     assert completed.returncode == 0, completed.stderr
+    base_sha = git(repo, "rev-parse", "HEAD~1")
     assert json.loads(completed.stdout) == {
         "clean": True,
         "unit_id": "demo",
@@ -336,6 +337,16 @@ def test_check_is_clean_and_removes_the_record_when_every_check_passes(workspace
         "tests": [{"suite": None, "command": workspace["test_command"], "exit_code": 0}],
         "packs": None,
         "problems": [],
+        "base_replay": {
+            "verdict": "no-test-changes",
+            "unit_base": base_sha[:7],
+            "pin": git(repo, "rev-parse", "--short=7", "HEAD"),
+            "files": [],
+            "edited": [],
+            "mixed": False,
+            "pinned_changed": [],
+            "orphans": [],
+        },
     }
     assert workspace["test_log"].read_text() == "ran\n"
     assert not record_path(repo).exists()

@@ -4,6 +4,7 @@ from __future__ import annotations
 from config_loading import tomllib
 import gate_routes
 import pin
+import red_on_base
 import spec_rules
 from stats import parse_frontmatter
 import argparse
@@ -983,6 +984,7 @@ def _check_record(tree: Path, path: Path) -> int:
     packs = None
     if record["pack_check"] is not None:
         packs = {"command": record["pack_check"], "exit_code": None}
+    base_replay = red_on_base.not_run("a git check failed, so no test ran")
 
     if not problems:
         try:
@@ -1006,6 +1008,7 @@ def _check_record(tree: Path, path: Path) -> int:
                     "name": CHECK_PACKS_FAILED,
                     "detail": f"the pack check exited {packs['exit_code']}: {first_line}",
                 })
+        base_replay = red_on_base.replay(root, record)
 
     clean = not problems
     if clean:
@@ -1024,6 +1027,7 @@ def _check_record(tree: Path, path: Path) -> int:
         "tests": tests,
         "packs": packs,
         "problems": problems,
+        "base_replay": base_replay,
     }))
     if not clean:
         sentences = "\n".join(f"{problem['name']}: {problem['detail']}" for problem in problems)

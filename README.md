@@ -434,6 +434,8 @@ The tests cover prepare/finalize lifecycle, role resolution with dependency inje
 
 Python 3.11+ required. stdlib only (see `pyproject.toml`).
 
+The suite puts the real `node` program first on `PATH` for its own run, so a version manager's `node` shim cannot move the machine's real `claude` and `codex` ahead of the stand-ins the tests supply.
+
 ---
 
 ## Documentation

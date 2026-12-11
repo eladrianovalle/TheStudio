@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +13,25 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.pop("STUDIO_PROJECT_ROOT", None)
+
+
+def real_node_directory():
+    node = shutil.which("node")
+    if node is None:
+        return None
+    executable = subprocess.run(
+        [node, "-e", "process.stdout.write(process.execPath)"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return Path(executable).parent
+
+
+def pytest_sessionstart(session):
+    directory = real_node_directory()
+    if directory is not None:
+        os.environ["PATH"] = f"{directory}{os.pathsep}{os.environ['PATH']}"
 
 
 @pytest.fixture

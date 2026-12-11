@@ -474,13 +474,79 @@ so a person should read that change. Checking again cannot clear it, because `ba
 fix line names the record file to delete once someone has read it, or relaunch. A per-unit `--test`
 never reaches the check. It prints one JSON object, `{"clean", "unit_id", "branch", "tests":
 [{"suite", "command", "exit_code"}], "packs": {"command", "exit_code"} | null, "problems": [{"name",
-"detail"}]}`, where the default's `suite` is `null` and `tests` is `[]` when a git check failed. Exit 0:
+"detail"}], "base_replay"}`, where the default's `suite` is `null` and `tests` is `[]` when a git check
+failed. `base_replay` is the report described under "The base replay" below; it never adds a problem. Exit 0:
 clean, record removed. Exit 1: not clean, record stamped with `checked_at` and `problems`, each problem
 printed as a sentence on stderr; checking a stamped record checks again. The check holds the same
 lock from reading the record to removing or stamping it, so a launch during a recheck refuses with
 `launch-in-progress` instead of having its new record deleted or overwritten. Exit 2: nothing was
 checked (no record, an unreadable one, the lock held by a run, a launch or another check, not a git tree,
 a git listing that failed, bad arguments), and no test ran.
+
+### The base replay
+
+After the routed gate and the pack check, `--check` runs `red_on_base.py`, which asks whether each
+test file the unit added fails on the code the unit started from. For now it only reports: `clean`,
+the exit code, `problems` and the record are exactly what they would be without it. When a git check
+failed it does not run, and `base_replay` is `{"verdict": "not-run", "reason": ...}`.
+
+- **Unit base** is the record's `base_sha` with this unit's own `writer:`, `writer(stuck):` and
+  `editor:` commits walked off its first-parent line, so a relaunch still replays from where the unit
+  began. A subject counts only when the unit id is followed by something other than a letter, digit or
+  underscore, so `writer: demo_extra` is not unit `demo`.
+- **Pin** is the oldest `writer:` commit from the unit base to `HEAD`. Every commit on that
+  first-parent line must be one of this unit's and have one parent; otherwise there is no pin and each
+  file is `history-ambiguous`.
+- **Test files** are the files the delivered tree (committed, staged, unstaged and untracked) adds or
+  edits against the unit base that match a runner's `files`, `[gate.replay] test_files`, or a default
+  name (`test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `*_test.go`, `*Test.cs`, `*Tests.cs`,
+  `*Test.java`, `*Tests.java`, `*Test.kt`). Each entry says which pattern matched and whether it was
+  only a default.
+- **Runners** come from the gate config, and only while that file is unchanged since the unit base and
+  still matches the launch's hash; otherwise every file is `config-changed` and nothing runs:
+
+  ```toml
+  [gate.replay.pytest]
+  files = ["studio/tests/test_*.py"]
+  cwd = "studio"
+  argv = ["python", "-m", "pytest"]
+
+  [gate.replay.node]
+  files = ["studio/board/tests/*.test.mjs"]
+  argv = ["node"]
+  ```
+
+  `pytest` and `node` are the only runners. Studio appends its junit report flags and the file to
+  `argv` and runs it without a shell. Node also writes a TAP report, because its junit report leaves
+  out a failure that belongs to a `describe` suite rather than a case, such as a failing `after` hook;
+  such a failure keeps the control from being green and is a `base-error` on base. A recognized file no runner covers is `no-runner`, naming its
+  pattern, the runner it needs and whether Studio supports that runner.
+- **Snapshots.** Each run gets its own `git worktree add --detach` in a fresh temporary directory
+  named `studio-replay-<pid>-<unit>-…`, with hooks off, `PYTHONPATH` and `NODE_PATH` dropped, and
+  `TMPDIR`, the report and Python's bytecode outside the snapshot. An added file runs at the pin (the
+  **control**), then at the unit base with the pin's test files copied in (the **base**). An edited
+  file runs at the unit base and at the pin, and the cases only the pin has are listed under `edited`
+  as `new_cases`; they do not count toward the verdict yet. Each run has a fixed timeout
+  (`RUN_TIMEOUT_SECONDS`). Snapshots are removed by path when the run ends; a worktree left by a
+  replay whose process died is listed under `orphans` with the command that removes it.
+- **A case counts** as `red` only when it passed in the control and failed in its test body on base
+  (`<failure>` from pytest, `<failure type="testCodeFailure">` from Node); it is `passed_on_base` when
+  base passes it. Exit codes are never evidence. Anything else leaves the file with one `reason`:
+  `history-ambiguous`, `config-changed`, `no-runner`, `added-after-pin` (an added test file the pin
+  lacks), `dependencies-changed` (a manifest or lockfile changed between unit base and pin),
+  `control-not-green`, `base-error` (naming collection, setup, teardown, load or hook), `absent-on-base`,
+  `snapshot-failed`, `duplicate-identity`, `all-skipped` or `report-unusable` (no report, unreadable,
+  timed out or killed).
+- **Verdict** over added files: `not-assessed` while any has a reason, else `red` when a new case is
+  red, else `pass-on-base`; `no-test-changes` when the unit added no test file. `mixed` is true when
+  both red and passing new cases exist.
+- **`pinned_changed`** names each test file whose delivered content differs from the pin, and as
+  `gone` each test file the pin added that the delivered tree lacks.
+
+`studio/tests/test_base_replay_deadline.py` names the commit that merged
+`specs/forge-test-integrity.md`; from 14 days after that commit's time it requires `--check` to hold a
+unit whose new tests pass on base, which this report cannot do. It needs full git history, so CI
+checks out with `fetch-depth: 0`.
 
 ### Declaring suites for a repository with more than one stack
 
