@@ -833,6 +833,16 @@ side-by-side against the old install found each one; the owner reviews them on t
   user-scope plugin, so the documented job had no `/motora:maintain-verification-skill` (checked live).
 - **`motora findings apply` refuses an index `select` would not list, or one given twice**, and
   writes nothing then.
+- **Migration holds on what really reaches the legacy copy, and says how to get unstuck.** A user's
+  command holds cleanup only when it names an installed file whole (a mention of `docs/api-spec.md`
+  used to stop the migration for good), and a link under the command roots holds it when it reaches
+  a file cleanup would delete. A `CLAUDE.md` that links to `AGENTS.md` no longer ends a finished run
+  `post-check-failed`. Migrate also rewrites the shorter `AGENTS.md` line `rc-2026-11-30` wrote. While
+  a migration is unfinished and migrate would refuse, the session line names the refusal and its fix.
+- **`motora init` never writes through a linked `AGENTS.md`;** it prints the line to add by hand.
+- **`/motora:forge` names why a target without a tag pin is refused** (no pin, a legacy install, a
+  malformed pin, each with its fix), and a linked worktree of Studio's own checkout keeps its
+  `studio/` layout and runs its own `studio/run_phase.py`.
 
 **Rejected in the debate:** probing uv inside the sandbox; copying only the comment checker into the
 worktree; accepting a transcript mention as proof; asking the plan preview for the attempt path;

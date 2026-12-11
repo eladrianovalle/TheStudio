@@ -316,7 +316,8 @@ changes release when someone edits `.studio/VERSION`.
 **1. A migration is unfinished.** In a pinned repository where `.claude/settings.local.json` still
 holds a hook the old installer wrote, or `.studio/MANIFEST.json` is still there, one line says what
 the migration waits for: `motora migrate` to retire a hook it recognizes, you to remove one it does
-not, a git or gh command run through the plugin's guard, or the commands you customized. See
+not, a git or gh command run through the plugin's guard, or the commands you customized. When
+migrate would refuse to run here, the line names the refusal and its fix instead. See
 [Migrating a legacy install](#migrating-a-legacy-install).
 
 **2. Something this repository owes.** It works out everything unfinished — a unit an `approved`
