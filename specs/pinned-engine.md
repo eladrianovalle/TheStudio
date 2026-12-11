@@ -467,7 +467,7 @@ rename.
 | A | **Activate.** If `VERSION` is the legacy record, replace it with the tag. The plugin goes live while the old handlers and files remain, so both guards are active. | `VERSION` |
 | S1 | Remove Studio's old non-guard handlers (`SessionStart` `check-updates`, `Stop` `finish_check.py`, `PostToolUse` `board/capture.mjs`) from `settings.local.json`. | settings |
 | S2 | **Only if** the observation matches this worktree and the target tag: remove Studio's old guard handlers. | settings |
-| S3 | **Only if** S2 is done **and** no customized entry point is waiting: delete every file classified `deletable` under the three deletion roots, then empty directories inside those roots. Rewrite the `AGENTS.md` line only if it equals the last installer release's generated text exactly; otherwise report it. An `AGENTS.md` that is a symlink is left alone and reported as `unrecognized`. | files |
+| S3 | **Only if** S2 is done, no customized entry point is waiting **and** no unrecognized handler names `.studio/source`: delete every file classified `deletable` under the three deletion roots, then empty directories inside those roots. Rewrite the `AGENTS.md` line only if it equals the last installer release's generated text exactly; otherwise report it. An `AGENTS.md` that is a symlink is left alone and reported as `unrecognized`. | files |
 | S4 | When S3 is complete: delete `.studio/MANIFEST.json` and `.studio/update-check.json`. | files |
 | Q | Hash the preserved set again. Any difference exits 1 with `post-check-failed`. | none |
 
@@ -516,7 +516,10 @@ every ancestor up to the project root with `lstat`. Any change keeps the file an
 target path vary. `migrate.py` carries those templates, copied from `install.py` at that release.
 Migration removes a matching handler from its group. It keeps sibling handlers, group order and
 unknown keys. It drops a group only when the group becomes empty. A handler that contains a Studio
-marker but matches no template is kept and listed in `settings_unrecognized`.
+marker but matches no template is kept and listed in `settings_unrecognized`. While a kept handler's
+command names `.studio/source`, cleanup waits for it as `unrecognized_handler:<locator>`, because
+deleting the source would leave that handler failing every time it runs. Once the owner edits or
+removes it by hand, a re-run completes cleanup.
 
 **The preserved set** is everything under `.studio/` except `source/**`, `MANIFEST.json`, `VERSION`
 and `update-check.json`, plus `CLAUDE.md`.
@@ -536,8 +539,9 @@ run would remove. Filling the cache is the launcher's work, and its stderr line 
 
 - `status` is `migrated`, `pending`, `planned`, `refused` or `post-check-failed`.
 - `agents_md` is `rewritten`, `unrecognized`, `absent` or `waiting`.
-- `waiting_for` holds `plugin_guard_observation` and one `customized_entry_point:<path>` per waiting
-  entry point.
+- `waiting_for` holds `plugin_guard_observation`, one `customized_entry_point:<path>` per waiting
+  entry point, and one `unrecognized_handler:<locator>` per kept handler whose command names
+  `.studio/source`.
 - Paths are relative to `P`.
 - Exits: 0 for `migrated`, `pending` and `planned`; 2 for `refused`; 1 for `post-check-failed`.
 
@@ -790,6 +794,8 @@ mode, a separate `engine.json`, a separate `session-brief` command, automatic
   `/motora:*` uses the pin. The SessionStart line keeps the unfinished migration visible.
 - **`migrate.py` carries the last installer release's handler templates.** A handler written by an
   older installer that differs from those templates is kept and listed in `settings_unrecognized`.
+  While its command names `.studio/source`, cleanup waits until the owner edits or removes it, so the
+  files it runs are not deleted under it.
 - **No owner decision is open.**
 
 ## Build Plan

@@ -410,6 +410,7 @@ def test_template_matching_handlers_are_removed_and_a_marked_stranger_is_unrecog
 
     assert report["settings_removed"] == sorted(NON_GUARD_HANDLERS + GUARD_HANDLERS)
     assert report["settings_unrecognized"] == ["hooks.SessionStart[1].hooks[0]", "hooks.Stop[0].hooks[1]"]
+    assert report["waiting_for"] == ["unrecognized_handler:hooks.Stop[0].hooks[1]"]
 
 
 def test_the_old_guard_handlers_stay_until_the_plugin_guard_was_observed(machine, tmp_path):
@@ -1090,6 +1091,40 @@ def test_a_users_handler_beside_studios_survives_in_place(machine, tmp_path):
         "env": {"OURS": "1"},
     }
     assert list(_settings(project)) == ["hooks", "permissions", "env"]
+
+
+OLDER_SESSION_START = (
+    f'"{sys.executable}" "$CLAUDE_PROJECT_DIR/.studio/source/run_phase.py" check-updates --target "$CLAUDE_PROJECT_DIR"'
+)
+
+
+def test_an_unrecognized_handler_that_runs_the_legacy_source_holds_the_cleanup(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    settings = _settings(project)
+    settings["hooks"]["SessionStart"][0]["hooks"][0]["command"] = OLDER_SESSION_START
+    _write_settings(project, settings)
+    _observe(project, ONE)
+
+    planned = _planned(machine, project, "--to", ONE)
+    report = _migrate(machine, project, "--to", ONE)
+
+    assert planned["waiting_for"] == ["unrecognized_handler:hooks.SessionStart[0].hooks[0]"]
+    assert (report["status"], report["waiting_for"]) == ("pending", planned["waiting_for"])
+    assert report["settings_unrecognized"] == ["hooks.SessionStart[0].hooks[0]"]
+    assert report["deleted"] == []
+    assert report["agents_md"] == "waiting"
+    assert _handler_commands(project, "SessionStart") == [OLDER_SESSION_START]
+    assert (project / ".studio" / "source" / "run_phase.py").is_file()
+    assert (project / ".studio" / "MANIFEST.json").is_file()
+
+    settings = _settings(project)
+    del settings["hooks"]["SessionStart"]
+    _write_settings(project, settings)
+    finished = _migrate(machine, project)
+
+    assert (finished["status"], finished["waiting_for"]) == ("migrated", [])
+    assert ".studio/source/run_phase.py" in finished["deleted"]
+    assert not (project / ".studio" / "MANIFEST.json").exists()
 
 
 def test_settings_with_nothing_of_studios_are_not_rewritten(machine, tmp_path):

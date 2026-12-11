@@ -22,6 +22,7 @@ SETTINGS_FILE = Path(".claude") / "settings.local.json"
 OBSERVATION_FILE = "studio-guard-observed"
 OBSERVATION_WAIT = "plugin_guard_observation"
 ENTRY_POINT_WAIT = "customized_entry_point:"
+UNRECOGNIZED_HANDLER_WAIT = "unrecognized_handler:"
 UPDATE_CHECK_FILE = Path(".studio") / "update-check.json"
 UNPRESERVED = (MANIFEST_FILE.as_posix(), pin.PIN_FILE.as_posix(), UPDATE_CHECK_FILE.as_posix())
 PRESERVED_DOCUMENT = "CLAUDE.md"
@@ -135,6 +136,7 @@ class Handlers:
     non_guard: list
     guard: list
     unrecognized: list
+    unrecognized_naming_source: list
 
 
 @dataclass(frozen=True)
@@ -159,7 +161,7 @@ def matching_template(event: str, matcher, handler: dict) -> HandlerTemplate | N
 
 
 def classify_handlers(settings) -> Handlers:
-    found = Handlers(non_guard=[], guard=[], unrecognized=[])
+    found = Handlers(non_guard=[], guard=[], unrecognized=[], unrecognized_naming_source=[])
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
     if not isinstance(hooks, dict):
         return found
@@ -175,6 +177,8 @@ def classify_handlers(settings) -> Handlers:
                     command = str(handler.get("command", ""))
                     if any(marker in command for marker in STUDIO_HANDLER_MARKERS):
                         found.unrecognized.append(locator)
+                        if SOURCE_ROOT in command:
+                            found.unrecognized_naming_source.append(locator)
                 elif template.is_guard:
                     found.guard.append(locator)
                 else:
@@ -368,12 +372,13 @@ class Survey:
 
     @property
     def cleanup_runs(self) -> bool:
-        return self.observed and not self.entry_points
+        return self.observed and not self.entry_points and not self.handlers.unrecognized_naming_source
 
     @property
     def waiting_for(self) -> list:
         waiting = [] if self.observed else [OBSERVATION_WAIT]
-        return waiting + [ENTRY_POINT_WAIT + path for path in self.entry_points]
+        waiting += [ENTRY_POINT_WAIT + path for path in self.entry_points]
+        return waiting + [UNRECOGNIZED_HANDLER_WAIT + locator for locator in self.handlers.unrecognized_naming_source]
 
 
 def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> Survey:
@@ -393,7 +398,7 @@ def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: st
     )
     if refusal is not None:
         nothing = Classification(deletable=[], kept_modified=[], kept_unknown=[], kept_unsafe=[])
-        no_handlers = Handlers(non_guard=[], guard=[], unrecognized=[])
+        no_handlers = Handlers(non_guard=[], guard=[], unrecognized=[], unrecognized_naming_source=[])
         return Survey(tag, refusal, {}, nothing, no_handlers, observed=False, entry_points=[])
 
     entries = installed_entries(manifest)
