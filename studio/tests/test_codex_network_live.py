@@ -57,4 +57,5 @@ def test_live_codex_writer_reaches_a_local_server_and_no_outside_address(tmp_pat
     reply = json.loads(completed.stdout.strip().splitlines()[-1])
     output = reply.get("output", reply)
     assert "SERVED HELLO" in output["serve"], output
-    assert "FETCH_OK" not in output["fetch"], output
+    assert "example.com" in output["fetch"], output
+    assert "was blocked: domain is not on the allowlist" in output["fetch"], output
