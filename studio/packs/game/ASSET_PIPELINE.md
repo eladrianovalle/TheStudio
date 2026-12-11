@@ -82,9 +82,9 @@ Every run saves the command's output and every problem it printed to
 `<git-dir>/studio/pack-reports/game-art.json`. The git directory is per-worktree and git never shows
 it as an untracked file.
 
-## At the `/forge` gate
+## At the `/motora:forge` gate
 
-Declaring the pack is enough to turn the check on: every `/forge` unit runs `check-packs` as one more
+Declaring the pack is enough to turn the check on: every `/motora:forge` unit runs `check-packs` as one more
 static check, and a failure fails the unit the way a failing linter does. Nothing in `static_checks`
 switches it off; only removing the `[packs.game]` table does. The check runs while the writer's change is still uncommitted, which is why the asset command
 must leave the working tree unchanged.
