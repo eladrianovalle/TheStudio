@@ -485,6 +485,10 @@ for line in sys.stdin:
         send({"id": 1, "result": {}})
     if msg.get("id") == 2:
         assert msg["params"]["sandbox"] == "workspace-write"
+        assert msg["params"]["config"] == {
+            "sandbox_workspace_write": {"network_access": True},
+            "features": {"network_proxy": {"enabled": True, "allow_local_binding": True}},
+        }
         send({"id": 2, "result": {"thread": {"id": thread}, "model": msg["params"]["model"]}})
     if msg.get("id") == 3:
         prompt = msg["params"]["input"][0]["text"]

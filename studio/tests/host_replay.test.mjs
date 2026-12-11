@@ -174,6 +174,38 @@ for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'c
   })
 }
 
+function editingEditor(fixture, path) {
+  return async call => {
+    Object.assign(call.execution, {actual_runtime: 'claude', completed: true, session_id: randomUUID(),
+      observed_models: call.model ? [call.model] : []})
+    mkdirSync(join(fixture.cwd, path, '..'), {recursive: true})
+    writeFileSync(join(fixture.cwd, path), 'edited\n')
+    return {changes: [{path, blob: fixture.git('hash-object', path)}],
+      handoff: {...structuredClone(editorReply), files_touched: [path]}}
+  }
+}
+
+for (const path of ['.claude/commands/demo.md', '.claude/workflows/demo.js']) {
+  test('a replayed editor may edit ' + path + ', which stops a real run', async () => {
+    const replayFixture = tree()
+    const writer = writerCommit(replayFixture)
+    const replayed = await forge(replayFixture.unit, {claude: editingEditor(replayFixture, path)}, {writer})
+    assert.equal(replayed.error, undefined)
+    assert.equal(replayed.roles.editor.status, 'completed')
+
+    const realFixture = tree()
+    const real = await forge(realFixture.unit, {codex: spy([], realFixture)('codex'), claude: editingEditor(realFixture, path)})
+    assert.match(real.error, /^protected-path: the editor changed /)
+  })
+}
+
+test('a replayed editor that edits .claude/settings.json is still stopped', async () => {
+  const fixture = tree()
+  const writer = writerCommit(fixture)
+  const replayed = await forge(fixture.unit, {claude: editingEditor(fixture, '.claude/settings.json')}, {writer})
+  assert.match(replayed.error, /^protected-path: the editor changed \.claude\/settings\.json/)
+})
+
 test('replay-editor runs a flagged editor with no writer executable on PATH and exits 0', () => {
   const fixture = tree()
   const writer = writerCommit(fixture)
@@ -367,6 +399,8 @@ const runtimeChanges = {
   codex: [
     ['forge_codex.mjs', "approvalPolicy: 'never'", "approvalPolicy: 'on-request'"],
     ['forge_codex.mjs', "'workspace-write'", "'danger-full-access'"],
+    ['forge_codex.mjs', 'network_access: true', 'network_access: false'],
+    ['forge_codex.mjs', 'allow_local_binding: true', 'allow_local_binding: false'],
   ],
 }
 
