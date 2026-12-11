@@ -588,7 +588,7 @@ A path or file name counts only whole: `docs/api-spec.md`, `dashboard.md` and `d
 name `spec.md`, `board.md` or `forge.md`. A user command that runs
 `node .claude/workflows/implementation-loop.js` is one. A link there is one when it points at a file
 S3 would delete or a directory holding one, and a linked directory is one when any file inside it
-names the legacy copy that way.
+names the legacy copy that way or any link inside it, however deep, points at such a file or directory.
 While one is waiting, S3 deletes nothing. The legacy commands, workflows and source stay together, so
 a customized command keeps working with everything it calls. Once the owner ports it, by deleting it
 or restoring its shipped bytes, a re-run completes cleanup.
@@ -880,7 +880,7 @@ side-by-side against the old install found each one; the owner reviews them on t
 - **Migration holds on what really reaches the legacy copy, and says how to get unstuck.** A user's
   command holds cleanup only when it names an installed file whole (a mention of `docs/api-spec.md`
   used to stop the migration for good), and a link under the command roots holds it when it reaches
-  a file cleanup would delete. A `CLAUDE.md` that links to `AGENTS.md` no longer ends a finished run
+  a file cleanup would delete, or when a link inside a linked directory there does. A `CLAUDE.md` that links to `AGENTS.md` no longer ends a finished run
   `post-check-failed`. Migrate also rewrites the shorter `AGENTS.md` line `rc-2026-11-30` wrote. While
   a migration is unfinished and migrate would refuse, the session line names the refusal and its fix.
 - **`motora init` never writes through a linked `AGENTS.md`;** it prints the line to add by hand.

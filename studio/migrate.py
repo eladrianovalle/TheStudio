@@ -369,12 +369,36 @@ def _names_legacy_studio(path: Path, references: re.Pattern) -> bool:
     return references.search(text) is not None
 
 
-def _reaches_deletable_files(project: Path, path: str, deletable: list) -> bool:
+def _resolves_into_deletable_files(project_root: Path, path: Path, deletable: list) -> bool:
     try:
-        target = Path(os.path.realpath(project / path)).relative_to(project.resolve()).as_posix()
+        target = Path(os.path.realpath(path)).relative_to(project_root).as_posix()
     except ValueError:
         return False
     return any(deleted == target or deleted.startswith(target + "/") for deleted in deletable)
+
+
+def _reaches_deletable_files(project: Path, path: str, deletable: list) -> bool:
+    project_root = project.resolve()
+    start = project / path
+    if _resolves_into_deletable_files(project_root, start, deletable):
+        return True
+    if not start.is_dir():
+        return False
+    visited = {os.path.realpath(start)}
+    for directory, subdirectories, files in os.walk(start, followlinks=True):
+        for name in list(subdirectories):
+            subdirectory = Path(directory) / name
+            if _resolves_into_deletable_files(project_root, subdirectory, deletable):
+                return True
+            resolved = os.path.realpath(subdirectory)
+            if resolved in visited:
+                subdirectories.remove(name)
+            else:
+                visited.add(resolved)
+        for name in files:
+            if _resolves_into_deletable_files(project_root, Path(directory) / name, deletable):
+                return True
+    return False
 
 
 def customized_entry_points(project: Path, entries: dict, found: Classification) -> list[str]:

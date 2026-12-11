@@ -1714,6 +1714,26 @@ def test_a_link_into_files_migrate_would_delete_holds_the_cleanup(machine, tmp_p
     assert link.exists()
 
 
+
+@pytest.mark.parametrize("name, target", [
+    ("reference.md", ".studio/source/docs/BOARD_BUILD.md"),
+    ("docs", ".studio/source/docs"),
+])
+def test_a_link_inside_a_linked_command_directory_into_files_migrate_would_delete_holds_the_cleanup(
+        machine, tmp_path, name, target):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    shared = _shared_commands(tmp_path, "Run the deploy script.\n")
+    (shared / name).symlink_to(project / target)
+    (project / ".claude" / "commands" / "team").symlink_to(shared)
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("pending", 0)
+    assert report["waiting_for"] == ["customized_entry_point:.claude/commands/team"]
+    assert report["deleted"] == []
+    assert (shared / name).exists()
+
 def test_a_link_to_a_users_own_command_does_not_hold_the_cleanup(machine, tmp_path):
     project = _legacy(tmp_path / "game")
     _observe(project, ONE)
@@ -1737,6 +1757,18 @@ def test_a_link_that_loops_does_not_hold_the_cleanup_or_stop_the_run(machine, tm
     assert (report["status"], report["waiting_for"], exit_code) == ("migrated", [], 0)
     assert ".claude/commands/loop.md" in report["kept_unknown"]
 
+
+
+def test_a_linked_command_directory_that_contains_a_link_to_itself_does_not_stop_the_run(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    shared = _shared_commands(tmp_path, "Run the deploy script.\n")
+    (shared / "again").symlink_to(shared)
+    (project / ".claude" / "commands" / "team").symlink_to(shared)
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], report["waiting_for"], exit_code) == ("migrated", [], 0)
 
 def test_a_linked_settings_file_is_refused_and_left_as_it_was(machine, tmp_path):
     project = _legacy(tmp_path / "game")
