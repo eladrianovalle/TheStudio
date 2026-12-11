@@ -23,21 +23,18 @@ shipped_changed:
 ## In Plain Language
 
 Agents write code for the engine version they remember, not the one a game pins, and engines such
-as three.js rename and remove APIs between releases. Two more failures pass every gate Studio runs
-today. An asset optimizer can merge, rename or drop the named parts of a model ("nodes") that game
-code looks up. And a built page can throw at startup, draw nothing, or stay blank after WebGL
-context loss, when the browser takes away the page's GPU drawing context and the game must rebuild
-it.
+as three.js rename and remove APIs between releases. Another failure passes every gate Studio runs
+today: an asset optimizer can merge, rename or drop the named parts of a model ("nodes") that game
+code looks up.
 
 A **fact sheet** in the game repository lists superseded APIs, each with a code pattern, the
 replacement, a source, and the version and date it was checked against. A check fails matching code
 and prints the replacement, so the agent learns the fact when it needs it. A change that bumps a
 pinned package must re-check its facts; drift someone else left only warns.
 
-Studio's game pack gains two **measuring tools**. One counts required node names missing from
-optimized models. The other opens the built page in the game's headless browser, forces a context
-loss and checks that drawing resumes. Studio's pack check judges their numbers, and a check that
-could not run fails and says why.
+Studio's game pack gains a **measuring tool** that counts required node names missing from
+optimized models. Studio's pack check judges its numbers, and a check that could not run fails and
+says why.
 
 ## Architecture at a Glance
 
@@ -48,12 +45,10 @@ flowchart TD
         Lock["package.json and package-lock.json"]
         AssetCmd["its asset command<br/>builds, serves, merges reports"]
         Names["required-nodes list"]
-        PW["its Playwright and Chromium"]
     end
     subgraph Studio["Studio"]
         Facts["engine_facts.py<br/>check-engine-facts"]
         Gltf["gltf_named_nodes.mjs"]
-        Smoke["webgl_smoke.mjs"]
         Judge["packs.py<br/>check-packs"]
         Final["final check after the editor"]
         Brief["session brief"]
@@ -64,9 +59,7 @@ flowchart TD
     Lock --> Facts
     Judge -->|runs| AssetCmd
     AssetCmd -->|runs| Gltf
-    AssetCmd -->|runs| Smoke
     Names --> Gltf
-    PW --> Smoke
     AssetCmd -->|merged report on stdout| Judge
     Final --> Facts
     Final --> Judge
@@ -74,9 +67,9 @@ flowchart TD
 ```
 
 The fact check is a static-check line in the repository's config. It fails on a match, or on drift
-this change caused. The asset path reuses `check-packs`: the repository's command runs both tools
-and merges their report fragments intact, and `check-packs` judges every number. The final check reruns
-both on the tree the editor kept.
+this change caused. The asset path reuses `check-packs`: the repository's command runs the tool and
+passes its report fragment on intact, and `check-packs` judges every number. The final check reruns
+both checks on the tree the editor kept.
 
 ## How It Works (Technical)
 
@@ -84,11 +77,10 @@ both on the tree the editor kept.
 
 | File | Change |
 |---|---|
-| `studio/packs/game/pack.json` | kinds `gltf_nodes` (unit 1) and `webgl_page` (unit 4) |
+| `studio/packs/game/pack.json` | kind `gltf_nodes` (unit 1) |
 | `studio/packs/game/tools/gltf_named_nodes.mjs` | new, no dependencies (unit 1) |
-| `studio/packs/game/tools/webgl_smoke.mjs` | new, runs on the game's Playwright (unit 4) |
 | `studio/packs.py` | department key `required_kinds` (unit 1) |
-| `studio/packs/game/ASSET_PIPELINE.md` | both kinds, the amended pack rule (units 1, 4) |
+| `studio/packs/game/ASSET_PIPELINE.md` | the kind and the amended pack rule (unit 1) |
 | `studio/engine_facts.py`, `studio/packs/game/ENGINE_FACTS.md` | new: the fact checker and its guide (unit 2) |
 | `studio/run_phase.py` | `check-engine-facts` (unit 2) and a session-brief block (unit 3) |
 | `studio/impl_loop.py`, `studio/forge.py` | record field `fact_check`, run by the final check (unit 3) |
@@ -102,7 +94,7 @@ No prompt, persona, wizard step or line of `forge_host.mjs` changes.
 [packs.game.art]
 asset_command = "node tools/measure-assets.mjs"
 routes = ["code-built", "hand-authored"]
-required_kinds = ["gltf_nodes", "webgl_page"]
+required_kinds = ["gltf_nodes"]
 ```
 
 `required_kinds` is optional: a report with no asset of a listed kind fails, naming the kind.
@@ -110,7 +102,7 @@ required_kinds = ["gltf_nodes", "webgl_page"]
 tool's `--route` must be one of the repository's routes; a repository that commits `.glb` files
 needs `hand-authored` anyway, for the code-only rule.
 
-Both tools exit 0 with a report fragment on stdout, or 3 when not assessed: empty stdout, and
+The tool exits 0 with a report fragment on stdout, or 3 when not assessed: empty stdout, and
 `not assessed:` with the cause and the affected input on stderr. The asset command forwards a
 non-zero exit, and `check-packs` fails it.
 
@@ -129,39 +121,6 @@ counts as missing. With `Hand_R` dropped, stderr names it and stdout gets:
 {"assets": [{"id": "gltf_nodes:build/optimized/models/hero.glb", "kind": "gltf_nodes",
   "route": "hand-authored", "metrics": {"missing_named_nodes": {"value": 1, "max": 0}}}]}
 ```
-
-### Page smoke
-
-```
-node <studio>/packs/game/tools/webgl_smoke.mjs --url <ready url> --route code-built [--canvas <selector>]
-```
-
-The repository's command builds this checkout, serves it, runs the tool on the ready URL, forwards
-its exit and always stops the server. The tool resolves `playwright` from the working directory,
-and Chromium comes from that same install: the repository's setup provisions it, Studio never does.
-Before navigation the tool installs a page-error listener and an init script that records each WebGL
-context's canvas, draws and context events. The target is the only page canvas with a WebGL
-context, or the single match of `--canvas`. After a draw on the target, the tool forces a loss with
-`WEBGL_lose_context` and never
-calls `preventDefault()` on the lost event, since recovery is the game's job. Once that event's
-dispatch finishes, it requests a restore and counts only the target's draws after the restored
-event. Every wait has one fixed deadline, and the browser closes on every exit path.
-
-```json
-{"assets": [{"id": "webgl_page", "kind": "webgl_page", "route": "code-built",
-  "metrics": {"page_errors": {"value": 0, "max": 0},
-              "draw_calls_before_loss": {"value": 3, "min": 1},
-              "context_lost_events": {"value": 1, "min": 1},
-              "context_restored_events": {"value": 1, "min": 1},
-              "draw_calls_after_restore": {"value": 2, "min": 1}}}]}
-```
-
-Exit 0 means measured, whatever the numbers. A capable renderer that drew nothing reports 0 and
-fails the judge. A slow software renderer that drew nothing is not assessed.
-
-**Writer and host verdict.** On the portable host a writer's change commits only if the host's run
-of every static check passes and the writer reported none failing. The writer runs `check-packs`
-too, so a writer sandbox that cannot start Chromium holds the unit even when the host's smoke passes.
 
 ### Engine fact sheet
 
@@ -237,9 +196,7 @@ ids.
 Today the commands are `python .studio/source/run_phase.py check-engine-facts` and
 `node .studio/source/packs/game/tools/<tool>.mjs`. Under the draft pinned engine
 (`specs/pinned-engine.md`) they become `studio check-engine-facts` and
-`node "$(studio where --engine-dir)/packs/game/tools/<tool>.mjs"`; nothing here waits on it. A
-repository may also print the smoke numbers through its observe command, where exit 0 means
-measured, a measured zero included.
+`node "$(studio where --engine-dir)/packs/game/tools/<tool>.mjs"`; nothing here waits on it.
 
 ## Key Decisions
 
@@ -263,7 +220,6 @@ measured, a measured zero included.
   Studio's own checker rather than the repository's commands.
 - **The lockfile, never `node_modules`**, since yesterday's install can match the sheet after today's
   lockfile change. A date and version on each fact stop one refreshed fact vouching for its siblings.
-- **The repository builds and serves**, so launching keeps one owner.
 - **New kinds go inside `art`**, because `packs.py` requires every department of a used pack.
 - **The fact guide is a pack doc.** An `ENFORCED` row for code that runs in installed repositories may
   cite only `CLAUDE.md`, a shipped command file or a pack doc (`unshipped_stated_in_problems`). The
@@ -271,40 +227,29 @@ measured, a measured zero included.
 - **Clean reimplementation** from described behavior. No third-party code is copied, including from
   the public skill collections the ideas came from. The owner asked for checks and tools, not
   personas or prose skills.
-- **No Verification section.** A test computes every verdict; the live run is an adoption step.
+- **No Verification section.** A test computes every verdict.
+- **The WebGL page smoke is its own spec** (owner, 2026-12-11), `specs/webgl-page-smoke.md`. It was
+  this spec's riskiest unit: Studio's suite has no browser, and the sandboxed writer may not start
+  Chromium. Splitting it lets the fact check and the node check be approved without it.
 
 ## Non-Goals / Cut Scope
 
-- Pixi, Phaser, WebGPU and worker canvases.
+- The WebGL page smoke, now `specs/webgl-page-smoke.md`.
 - Other lockfiles, and lockfiles outside the repository root.
-- `--sheet`, a lockfile path setting, the smoke's `--id` and timeout flags, fixed refusal sentences,
-  and a mandated internal structure for the tools.
+- `--sheet`, a lockfile path setting, fixed refusal sentences, and a mandated internal structure for
+  the tool.
 - A wizard step or automatic registration for the fact check.
-- A Studio launcher or server, a new observe key, verification skill changes, a renderer string for
-  Doctor, and any permissions change for the writer.
-- Shipped facts, a seeding helper, a registry of model training cutoffs, and pixel checks.
+- Any permissions change for the writer.
+- Shipped facts, a seeding helper, and a registry of model training cutoffs.
 - One `ENFORCED` row per unit. The existing pack row covers broken pack reports.
 
 ## Risks & Open Questions
 
-- **Live recovery is unverified.** Studio's suite has no browser, so the first consuming repo to adopt
-  the smoke settles it, under the real writer and host. The smoke passes if and only if the healthy
-  built page has zero page errors, draws on the selected canvas before loss, delivers both context
-  events and draws again on that canvas after restore. On the same build and runtime, a planted
-  startup throw, a disabled draw loop and suppressed drawing after restore must each produce the
-  matching failure. Run the disabled-loop arm on a known-capable renderer, so its zero is not
-  confused with a slow software renderer's not-assessed result. Record the actual exits and reports,
-  including the feature-off baseline. How the existing gate responds to the planted faults is a
-  measurement to make, not an outcome to presume.
-- **The sandboxed writer may not start Chromium.** Then record the adoption as blocked, with the
-  reason.
 - **Facts can be wrong or missing.** Take them from the installed package's own notices, never a
   model's memory; the checker only sees that a source was written down.
-- **Known gaps.** Aliased imports escape patterns, loaders can rename nodes, the node list can lag
-  the code, a draw count is not a picture, a command that probes a stale build passes, and three.js
-  may draw through a method the wrapper misses, which the live run settles.
+- **Known gaps.** Aliased imports escape patterns, loaders can rename nodes, and the node list can
+  lag the code.
 - **A bump committed outside `/forge`** only warns afterwards, as the owner intends.
-- **Cost.** The smoke runs twice per writer pass and again in the final check.
 - **The pinned engine moves the paths**, since its served-body check covers pack docs.
 
 ## Build Plan
@@ -352,18 +297,3 @@ the final check, the session-brief block, their `CLAUDE_CODE_USAGE.md` entries, 
 - [ ] `check-updates` exits 0 on a malformed sheet and keeps its other lines.
 
 **Out of scope:** rerunning any other static check after the editor; a refusal at session start; changes to `forge_host.mjs`.
-
-### 4. `webgl_page_smoke_kind` — a three.js game's gate fails when its built page throws, draws nothing, or stops drawing after a context loss
-
-Depends on unit 1. What gets built: the kind, the tool, its `ASSET_PIPELINE.md` section, and tests on
-a fake browser and fake canvases.
-
-**Acceptance criteria:**
-- [ ] Shipped-pack tests expect kind `webgl_page` with its five metrics, and the unknown-kind message lists all four kinds.
-- [ ] Against a fake browser, a recovering page prints the healthy fragment, a throwing page reports `page_errors` 1, and a page that never restores reports `context_restored_events` and `draw_calls_after_restore` 0; each exits 0 with the browser closed, and `check-packs` fails the last two.
-- [ ] With a decoy and a target canvas interleaving draws, suppressing only the target's recovery reports `draw_calls_after_restore` 0; instrumentation and the page-error listener precede navigation, the probe never calls `preventDefault()` on the lost event, and it requests restore only after that event's dispatch completes.
-- [ ] Several eligible canvases without `--canvas`, a selector matching zero or two, no Playwright from the working directory, no Chromium, a URL not loaded by the deadline, no `WEBGL_lose_context`, and a software renderer with zero draws each exit 3 with empty stdout, `not assessed:` and the cause on stderr, and the browser closed.
-- [ ] An installed copy run from a temporary consuming repo resolves a stub `playwright` from its `node_modules`, and in a portable-host test a writer reporting a failing static check that the host's run passes leaves the change uncommitted.
-- [ ] `ASSET_PIPELINE.md` says the repository's command builds, serves and stops the page, the tool takes a ready URL with a fixed deadline per wait, version one covers three.js on WebGL only, a draw count is not a picture, and a writer's failing check holds the unit.
-
-**Out of scope:** Pixi, Phaser, WebGPU and worker canvases; pixel checks; building or serving the page; changes to the observe command, `/smoke` or the verification skill; a real browser in Studio's suite.
