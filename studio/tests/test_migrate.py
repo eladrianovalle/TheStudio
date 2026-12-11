@@ -3,6 +3,8 @@ import json
 import os
 import shlex
 import shutil
+import stat
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -815,6 +817,77 @@ def test_a_real_run_removes_exactly_what_the_dry_run_before_it_listed(machine, t
 
 def _legacy_files_matching(listing: dict[str, str], paths: list[str]) -> list[str]:
     return [path for path in paths if path.startswith(LEGACY_ROOTS) and path in listing]
+
+
+def _shipped_file(project: Path) -> tuple[Path, str]:
+    shipped = project / ".studio" / "source" / "stats.py"
+    shipped.parent.mkdir(parents=True)
+    shipped.write_bytes(b"shipped\n")
+    return shipped, hashlib.sha256(b"shipped\n").hexdigest()
+
+
+def _replace_with_other_bytes(shipped: Path) -> None:
+    replacement = shipped.with_name("replacement")
+    replacement.write_bytes(b"the owner's work\n")
+    os.replace(replacement, shipped)
+
+
+def _rewrite_in_place(shipped: Path) -> None:
+    shipped.write_bytes(b"the owner's work\n")
+
+
+def _replace_with_a_link(shipped: Path) -> None:
+    elsewhere = shipped.with_name("elsewhere")
+    elsewhere.write_bytes(b"the owner's work\n")
+    shipped.unlink()
+    shipped.symlink_to(elsewhere)
+
+
+@pytest.mark.parametrize("change, kept_under", [
+    (_replace_with_other_bytes, "kept_modified"),
+    (_rewrite_in_place, "kept_modified"),
+    (_replace_with_a_link, "kept_unsafe"),
+])
+def test_a_file_that_changes_after_it_was_hashed_is_kept(tmp_path, monkeypatch, change, kept_under):
+    project = tmp_path / "game"
+    shipped, digest = _shipped_file(project)
+    ancestors_are_directories = migrate._ancestors_are_directories
+
+    def change_then_check(root: Path, path: str) -> bool:
+        change(shipped)
+        return ancestors_are_directories(root, path)
+
+    monkeypatch.setattr(migrate, "_ancestors_are_directories", change_then_check)
+
+    kept_as = migrate._unlink_if_unchanged(project, ".studio/source/stats.py", digest)
+
+    assert kept_as == kept_under
+    assert shipped.read_bytes() == b"the owner's work\n"
+
+
+def test_an_unchanged_file_is_removed(tmp_path):
+    project = tmp_path / "game"
+    shipped, digest = _shipped_file(project)
+
+    kept_as = migrate._unlink_if_unchanged(project, ".studio/source/stats.py", digest)
+
+    assert kept_as is None
+    assert not os.path.lexists(shipped)
+
+
+def test_a_file_replaced_by_a_pipe_is_kept_without_waiting_on_it(tmp_path):
+    project = tmp_path / "game"
+    piped, digest = _shipped_file(project)
+    piped.unlink()
+    os.mkfifo(piped)
+    script = ("import sys, migrate; from pathlib import Path; "
+              "print(migrate._unlink_if_unchanged(Path(sys.argv[1]), '.studio/source/stats.py', sys.argv[2]))")
+
+    result = subprocess.run([sys.executable, "-c", script, str(project), digest], cwd=STUDIO,
+                            capture_output=True, text=True, timeout=60)
+
+    assert result.stdout.strip() == "kept_unsafe", result.stderr
+    assert stat.S_ISFIFO(os.lstat(piped).st_mode)
 
 
 def test_a_file_that_changes_after_classification_is_kept(machine, tmp_path):

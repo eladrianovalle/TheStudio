@@ -531,19 +531,32 @@ def _ancestors_are_directories(project: Path, path: str) -> bool:
         return False
 
 
+def _identity(status: os.stat_result) -> tuple:
+    return (status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns)
+
+
 def _unlink_if_unchanged(project: Path, path: str, digest: str) -> str | None:
     full = project / path
     try:
-        descriptor = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)
+        descriptor = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return "kept_unsafe"
     with os.fdopen(descriptor, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        hashed = os.fstat(descriptor)
+        if not stat.S_ISREG(hashed.st_mode):
             return "kept_unsafe"
         current = hashlib.sha256(handle.read()).hexdigest()
     if not _ancestors_are_directories(project, path):
         return "kept_unsafe"
     if current != digest:
+        return "kept_modified"
+    try:
+        found_now = os.lstat(full)
+    except OSError:
+        return "kept_unsafe"
+    if not stat.S_ISREG(found_now.st_mode):
+        return "kept_unsafe"
+    if _identity(found_now) != _identity(hashed):
         return "kept_modified"
     os.unlink(full)
     return None
@@ -626,5 +639,3 @@ def run(project: Path, engine_dir: Path, output_root: Path, requested_tag: str |
         report.update(status="post-check-failed", preserved_mismatch=mismatch)
         return report, POST_CHECK_FAILED_EXIT
     return report, PLANNED_EXIT
-
-
