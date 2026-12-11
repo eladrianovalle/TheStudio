@@ -244,6 +244,15 @@ python3 /path/to/TheGameStudio/studio/plugin/claude/bin/motora where            
 
 To change release, edit that line. The slash commands for a pinned repository come from the Studio plugin for Claude Code: add this repository as a plugin marketplace and install `motora` at user scope (the launcher and the plugin share that name because other software, such as Android Studio, already installs a `studio` command), and every repository gets `/motora:forge`, `/motora:spec`, `/motora:studio-setup` and the rest, each one running the prompt of the release that repository pins. `/motora:studio-setup` pins a repository that has no pin yet. The plugin also registers Studio's hooks (the session brief, the finish-check, the `git`/`gh` command guard, board capture, and a refusal when a model tries to call a command only a person may run), and each one runs the release pinned by the repository the session is working in. See [API.md](./studio/docs/API.md#14-the-launcher).
 
+To install the plugin from a terminal:
+
+```bash
+claude plugin marketplace add eladrianovalle/TheStudio
+claude plugin install motora@motora
+```
+
+Claude Code does not update plugins from this marketplace by itself. After a new Studio release, run `claude plugin marketplace update motora` and `claude plugin update motora@motora` and restart the session to pick up a new command or hook, or turn on auto-update for the marketplace in `/plugin`.
+
 **Migrating a legacy install:** a repository the old installer set up runs `motora migrate` once to move to a pin. See [Migrating a legacy install](./studio/docs/CLAUDE_CODE_USAGE.md#migrating-a-legacy-install).
 
 **Alternative:** Set `STUDIO_ROOT` and run manually:

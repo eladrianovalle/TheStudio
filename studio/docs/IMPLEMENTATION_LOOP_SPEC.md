@@ -1,6 +1,6 @@
 # Implementation Writer/Editor Loop Spec
 
-> **Status:** `/forge` runs through the portable host in `studio/forge_host.mjs`.
+> **Status:** `/motora:forge` runs through the portable host in `studio/forge_host.mjs`.
 > The cadence lab continues to measure when an editor pass earns its cost.
 
 > Refined once via a Product + Engineering role pass (see "Refinement log").
@@ -171,7 +171,7 @@ the existing rule that a self-reported problem is not a delivery blocker.
 | Component | Criterion | Source |
 | --- | --- | --- |
 | Tests green | `tests.command` (unit-scoped) exits 0, run by the agent and recorded in the handoff. | `TEST_DRIVEN_GUIDE.md` |
-| Static checks | Every command in the repo's configured `static_checks` runs clean, and `static_ok` is the AND across them — `ruff check {paths}` in a Python repo, `npm run lint` in a Node one that declares a lint script, `[]` skips the check entirely. `/forge` replaces `{paths}` with the paths the unit is scoped to; a command without the token runs as written. A repo that declares a pack also runs `check-packs`, which the loader adds (see §4). (mypy is **out** of the gate: `mypy . --strict` blocks virtually any real repo; opt-in only.) | `impl_loop.py`, `forge.md` |
+| Static checks | Every command in the repo's configured `static_checks` runs clean, and `static_ok` is the AND across them — `ruff check {paths}` in a Python repo, `npm run lint` in a Node one that declares a lint script, `[]` skips the check entirely. `/motora:forge` replaces `{paths}` with the paths the unit is scoped to; a command without the token runs as written. A repo that declares a pack also runs `check-packs`, which the loader adds (see §4). (mypy is **out** of the gate: `mypy . --strict` blocks virtually any real repo; opt-in only.) | `impl_loop.py`, `forge.md` |
 | Full suite at delivery | The complete test suite runs once before the unit is delivered, not on every gate check (keeps the inner loop fast). | n/a |
 
 **Agent-attested (recorded signals, not enforcement; judged by the *editor*, the fresh agent,
@@ -283,7 +283,7 @@ nowhere else**: a key that file leaves out is empty, not a guess, and nothing is
 A repo with no file, or with a blank `test_command`, is refused at load — and the refusal names the
 file it read and says whether the key was blank or the file was missing.
 
-`/studio-setup` is what leaves that file behind, on every path: pre-filled where it recognises the
+`/motora:studio-setup` is what leaves that file behind, on every path: pre-filled where it recognises the
 project (`impl_loop.STACK_MARKERS` → `resolve_profile` — a Python repo gets `pytest -q` plus
 `ruff`, a Node repo with a `test` script gets `npm test`), and blank with instructions where it
 does not.
@@ -318,7 +318,7 @@ claude_model = "opus"
 codex_model = "gpt-6.2-sol"
 ```
 
-**Declaring a pack adds a static check.** `/forge` reads the knobs through `impl_loop.load_knobs()`,
+**Declaring a pack adds a static check.** `/motora:forge` reads the knobs through `impl_loop.load_knobs()`,
 both from `python studio/impl_loop.py` and in the portable `forge.py`. When the config file has a
 `[packs.<name>.<department>]` table, `load_knobs` appends one command to `static_checks`:
 `"<python>" "<studio>/run_phase.py" check-packs --config "<the config file>"`, each path
@@ -331,7 +331,7 @@ and who decides its verdict on each host, is in `packs/game/ASSET_PIPELINE.md` a
 `specs/pack-mechanism.md`.
 
 **The observe command contract.** `observe_command` is optional: empty or absent means off, and an
-empty value never makes `/forge` refuse. Studio stores the string and places it in both prompts; it
+empty value never makes `/motora:forge` refuse. Studio stores the string and places it in both prompts; it
 never runs the command or parses its output, and the repo owns everything else:
 
 - **Arguments.** The agent appends free-form arguments chosen from the repo's own docs (which scene
@@ -376,7 +376,7 @@ Notes on what was cut vs the first draft:
 
 ## Production executor
 
-Both `/forge` and `run_phase.py forge` use `studio/forge_host.mjs`. The host calls
+Both `/motora:forge` and `run_phase.py forge` use `studio/forge_host.mjs`. The host calls
 `runLoop` from `studio/forge_loop.mjs` with an agent callback that launches the writer on the
 selected runtime and the editor on the opposite runtime. Each agent edits the worktree and
 returns a structured handoff. The host tells each role the unit ID and stage its handoff must
@@ -407,7 +407,7 @@ commit or recovery it performed before it returns the handoff to `runLoop`.
 The generated `.claude/workflows/implementation-loop.js` retains the prompt, schema and gate
 definitions used by the evaluation tools. The generator stops copying before the `runLoop`
 export. Invoking the generated file always throws before any agent dispatch and directs the
-caller to `/forge` or `run_phase.py forge`.
+caller to `/motora:forge` or `run_phase.py forge`.
 The JavaScript shell tests extract `concernsDir`, `concernsPath` and `gitIn` from the generated
 workflow with a single-line pattern. They load `concernsDir` before `concernsPath` and extract
 longer definitions such as `editorMandate()` and `concernsDisplayPath()` by function name.
@@ -421,7 +421,7 @@ edits. When a worktree is specified, each prompt tells the agent to enter it and
 commands with `git -C`. Entering the directory also keeps tests, static checks and mutation
 runs in the checkout being reviewed.
 
-**The path is validated before the loop starts.** `/forge` resolves and checks it during planning, before
+**The path is validated before the loop starts.** `/motora:forge` resolves and checks it during planning, before
 a single agent spawns, and stops the run naming which of four reasons it hit: `missing` (nothing at
 that path), `not-a-worktree` (a directory that exists but isn't inside a git worktree),
 `different-repo` (a worktree of some other repository), or `unquotable` (a path holding a character
@@ -523,7 +523,7 @@ runs only `test_command`, and a config outside any repository cannot raise `gate
 ignored config is covered: the launch records its hash and `--check` compares it. Without `--test`,
 the writer and editor run the same routed gate: `--branch` prints `gate_command`, `"<python>"
 "<studio>/gate_routes.py" --config "<config>" --base <base_sha>`, quoted like the pack check and
-refused when a path cannot be quoted, and `/forge` passes it as their `test_command`. `--config` reads
+refused when a path cannot be quoted, and `/motora:forge` passes it as their `test_command`. `--config` reads
 `[gate] test_command` and `[gate.suites]` from the live file and prints and exits as `--gate -` does,
 so a writer that edits the config changes only its own advisory run; the frozen verdict and
 `gate-config-changed` catch the edit. `--test X` replaces it in the agents' runs only (design:
@@ -619,12 +619,12 @@ gated on reviewing the one before it.
 2. ✅ **Extract config + harden**: `studio/config/implementation_loop.toml` + `studio/impl_loop.py`
    (`LoopConfig` + `load_loop_config()`), patterned on `scopes.py`, with loader tests. Plus
    `runtime_knobs()`, read by running the module as a script, so the workflow consumes the config, and the
-   `/forge` command. *Done.*
+   `/motora:forge` command. *Done.*
 3. ⏳ **Cadence lab**: capture the no-editor baseline, run real units, tune granularity against the
    success/kill metric, write the result back into config. *Pending*. Only ~2 data points so far.
 
 The documentation contract is satisfied: `CLAUDE.md` (Architecture + Implementation Loop section)
-and `CLAUDE_CODE_USAGE.md` (`/forge` section) document the shipped loop.
+and `CLAUDE_CODE_USAGE.md` (`/motora:forge` section) document the shipped loop.
 
 > The original Claude Workflow was launched by `scriptPath` and received JSON-encoded args.
 > Current builds use the production executor described above.

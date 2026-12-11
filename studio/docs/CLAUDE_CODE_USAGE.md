@@ -259,6 +259,13 @@ Studio can be invoked from any external repository. Artifacts land in the callin
 
 A repository that pins a release in `.studio/VERSION` gets its slash commands from the Studio plugin for Claude Code; nothing is copied into the repository. Add the Studio repository as a plugin marketplace, install `motora` at user scope, and the commands appear in every repository as `/motora:run-phase`, `/motora:spec`, `/motora:forge` and so on. Each one asks the pinned release for its prompt (`motora prompt <name>`), so two repositories pinned to different releases each run their own.
 
+```bash
+claude plugin marketplace add eladrianovalle/TheStudio
+claude plugin install motora@motora
+```
+
+Claude Code does not update plugins from this marketplace by itself. After a new Studio release, run `claude plugin marketplace update motora` and `claude plugin update motora@motora` and restart the session to pick up a new command or hook, or turn on auto-update for the marketplace in `/plugin`.
+
 `/motora:studio-setup` is the first command to run in a new repository. It runs `motora where`, pins the repository with `motora init` when it has no pin, and then configures it; with `--status` in a repository that is not set up it only says so and writes nothing.
 
 Outside Claude Code (a terminal, CI, Codex), follow the `motora` convention in the bridge doc: run `motora <arguments>` through the launcher, and run `motora prompt <name>` to read a command's instructions.

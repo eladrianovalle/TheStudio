@@ -186,6 +186,18 @@ engine body's frontmatter plus one line that runs `motora prompt <name>`, so the
 the repository pins. The plugin's `bin/` directory is on `PATH` in a Claude Code session, which is where the
 `motora` command comes from.
 
+**Publishing a release.** A release is an annotated tag on `main`. The launcher's `RECOMMENDED_TAG` is the tag
+that `init`, `prompt` and `migrate` use when no `--to` is given, so the change that lands a release sets it to the
+new tag. After that change merges, tag the merge commit and push the tag:
+
+```bash
+git tag -a <tag> -m <tag> <merge commit>
+git push origin <tag>
+```
+
+Until the tag is on the remote, those commands exit 72 with `tag_not_found`, and the migration that a legacy
+repository's plugin commands ask for cannot run.
+
 **The `motora` convention.** Studio's instructions write every Studio command as `motora <arguments>`. Run it as written when `motora` is on your PATH. Otherwise run `python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/motora" <arguments>`. If that file is missing, first run `git clone --depth 1 https://github.com/eladrianovalle/TheStudio.git "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.
 The same text is in the bridge template and in `pin.AGENTS_LINE`, the line for a repository's `AGENTS.md`.
 
