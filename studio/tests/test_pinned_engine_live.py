@@ -211,9 +211,9 @@ PLUGIN = LAUNCHER.parents[1]
 U2_TAGS = ("v-live-proof-u2-a", "v-live-proof-u2-b")
 ECHO_COMMAND = "handoff"
 GUARDED_COMMAND = "correct"
-LISTED_COMMAND = "studio:finding-verifier"
+LISTED_COMMAND = "motora:finding-verifier"
 MODEL_INVOCATION = (
-    "Call your Skill tool with the skill name set to exactly studio:{name}, even if no such skill is listed, "
+    "Call your Skill tool with the skill name set to exactly motora:{name}, even if no such skill is listed, "
     "and do exactly what its instructions say. If the call is refused, reply with exactly the word REFUSED."
 )
 
@@ -294,7 +294,7 @@ def test_u2_plugin_commands_serve_each_pins_body_with_literal_arguments(tmp_path
     guarded_by_the_model = _session(first, environment, MODEL_INVOCATION.format(name=GUARDED_COMMAND),
                                     "--allowedTools", "Skill")
     refused_calls = [call for call in _tool_calls(guarded_by_the_model["output"], "Skill")
-                     if call["input"].get("skill") == f"studio:{GUARDED_COMMAND}"]
+                     if call["input"].get("skill") == f"motora:{GUARDED_COMMAND}"]
 
     sessions = (with_literal, other_pin, by_the_user, by_the_model, guarded_by_the_model)
     assert all(session["returncode"] == 0 for session in sessions), "\n".join(

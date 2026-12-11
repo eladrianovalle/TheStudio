@@ -31,7 +31,7 @@
     }
   },
   "u3": {
-    "candidate_commit": "6ee925191280cd14e308fc5a54e57ce4961d0d12",
+    "candidate_commit": "460b8b4bb58cd46b67665f136e9d0fdd98212044",
     "recorded_on": "2026-12-11",
     "claude_code_version": "2.1.341 (Claude Code)",
     "checks": {
