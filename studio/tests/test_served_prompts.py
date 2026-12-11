@@ -182,7 +182,8 @@ def test_the_plugin_has_exactly_one_command_file_per_served_body():
 def test_each_plugin_file_equals_the_template_for_the_recorded_form(name):
     engine_text = (COMMANDS / f"{name}.md").read_text(encoding="utf-8")
     frontmatter = _frontmatter_of(engine_text)
-    assert not any(line.startswith("allowed-tools:") for line in frontmatter)
+    assert not any(line.startswith("allowed-tools:") for line in frontmatter), (
+        f"{name}.md allows tools; extend this template so the prompt call joins that allowed-tools line")
     prompt_call = {
         "bang-line": f'!`"${{CLAUDE_PLUGIN_ROOT}}/bin/motora" prompt {name}`',
         "fallback": f"Run `motora prompt {name}` and follow what it prints.",
@@ -193,7 +194,6 @@ def test_each_plugin_file_equals_the_template_for_the_recorded_form(name):
     shipped = (PLUGIN_COMMANDS / f"{name}.md").read_text(encoding="utf-8")
 
     assert shipped == expected
-    assert served_prompts.plugin_command_file(name, engine_text, _command_form()) == expected
     plugin_frontmatter = _frontmatter_of(shipped)
     assert [line for line in plugin_frontmatter if not line.startswith("allowed-tools:")] == frontmatter
 
@@ -202,27 +202,6 @@ def test_correct_keeps_model_invocation_disabled_in_the_plugin():
     assert "disable-model-invocation: true" in _frontmatter_of((COMMANDS / "correct.md").read_text(encoding="utf-8"))
     assert "disable-model-invocation: true" in _frontmatter_of(
         (PLUGIN_COMMANDS / "correct.md").read_text(encoding="utf-8"))
-
-
-def test_the_fallback_form_replaces_only_the_prompt_line():
-    engine_text = (COMMANDS / "forge.md").read_text(encoding="utf-8")
-
-    bang_line = served_prompts.plugin_command_file("forge", engine_text, "bang-line").splitlines()
-    fallback = served_prompts.plugin_command_file("forge", engine_text, "fallback").splitlines()
-
-    changed = [index for index, (left, right) in enumerate(zip(bang_line, fallback)) if left != right]
-    assert len(bang_line) == len(fallback)
-    assert changed == [bang_line.index('!`"${CLAUDE_PLUGIN_ROOT}/bin/motora" prompt forge`')]
-    assert fallback[changed[0]] == "Run `motora prompt forge` and follow what it prints."
-
-
-def test_an_engine_body_that_already_allows_tools_gains_the_prompt_call_on_that_line():
-    engine_text = '---\ndescription: "A body"\nallowed-tools: Read, Bash(git status:*)\n---\nBody\n'
-
-    rendered = served_prompts.plugin_command_file("sample", engine_text, "bang-line")
-
-    assert _frontmatter_of(rendered) == [
-        'description: "A body"', f"allowed-tools: Read, Bash(git status:*), {PROMPT_PERMISSION}"]
 
 
 def test_a_body_without_frontmatter_is_served_whole():

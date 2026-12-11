@@ -391,7 +391,7 @@ studio/
   plugin/claude/commands/   # The plugin's command files: each asks the pinned release for its prompt
   pin.py                    # Engine side of a pin: where, init, pin eligibility, engine identity
   migrate.py                # motora migrate: moves a legacy install to its pin; --dry-run reports without writing
-  served_prompts.py         # `prompt`: serves each command body, and renders the plugin's command files from them
+  served_prompts.py         # `prompt`: serves each command body to the plugin's command files
   config_loading.py         # Shared TOML loader (the built-in tomllib), used by every config reader
   run_phase_roles.py        # Role system: manifest, packs, dependencies, file naming
   role_overrides.py         # Project-local role customization (.studio/roles/*.json)
