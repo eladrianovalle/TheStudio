@@ -3,7 +3,12 @@ import { createInterface } from 'node:readline'
 
 export function codexThread({cwd, model, readOnly = false}) {
   const thread = {cwd, model, approvalPolicy: 'never', sandbox: readOnly ? 'read-only' : 'workspace-write'}
-  if (!readOnly) thread.config = {sandbox_workspace_write: {network_access: true}}
+  if (!readOnly) {
+    thread.config = {
+      sandbox_workspace_write: {network_access: true},
+      features: {network_proxy: {enabled: true, allow_local_binding: true}},
+    }
+  }
   return thread
 }
 
