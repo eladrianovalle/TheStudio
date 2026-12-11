@@ -163,9 +163,10 @@ estimate" at zero), both populations, and the mixed count.
 
 ### The path to the gate
 
-Unit 3 adds four problems after the git checks, beside the routed suites and pack check:
-`tests-pass-on-base`, `tests-not-replayed`, `pinned-test-changed`, `declared-no-behavior-tests-red`.
-`clean = not problems` and removing the record on clean stay.
+Unit 3 adds three problems after the git checks, beside the routed suites and pack check:
+`tests-pass-on-base`, `tests-not-replayed`, `declared-no-behavior-tests-red`. A pinned test file
+changed since the pin is reported, not a problem: `--check` prints each one for a person to read and
+does not hold the unit for it. `clean = not problems` and removing the record on clean stay.
 
 ```
 tests-pass-on-base: every new case in tests/test_door.py passed on 4f1c2e0, the commit this unit started from.
@@ -243,7 +244,7 @@ changed count and the command, never refusing on it.
 |---|---|---|---|
 | Replay | A refactor's characterization test passes on base (the declaration cures it) | A test fails on base for an unrelated reason, such as a missing new fixture | Alarm |
 | Not assessed | A sound unit held for want of a runner, dependencies or clear history | None; it holds | Hold |
-| Pin | An editor's correct fix to a wrong assertion | A test weakened before the first writer commit | Alarm |
+| Pin | An editor's correct fix to a wrong assertion | A test weakened before the first writer commit | Report only |
 | Markers | A legitimate platform skip | A skip built at run time | Alarm |
 | Assertions | A helper asserting under another name | `assert True` | Report only |
 | Drift, grade | A named file changed without touching the design | An unnamed dependency the unit leaves alone | Report; `unknown` when unproven |
@@ -253,6 +254,9 @@ changed count and the command, never refusing on it.
 - **Always hold** (owner): otherwise the check means nothing where it cannot run.
 - **Report, then gate** (owner). The 14 days run from the integration commit, so a draft open for
   weeks gets the same 14 days as one merged in a day. Two rules wait for the backfill's numbers (owner).
+- **A changed pinned test is reported, not held** (owner, from `backfill.json` at `33a6cb1`): 68 of
+  the 77 pin alarms in Studio's history were an editor's legitimate fix. The other 9 were found by
+  reading whether a removed check is still covered somewhere else, which git cannot decide.
   The owner's first step, report then backfill, is built as units 1 and 2 so each is graded alone.
 - **Pin from git** (owner leaning, reviewer endorsed): it works in both hosts, survives a relaunch and
   a deleted record, and stores nothing. Its guarantee starts at the first accepted writer commit.
@@ -276,7 +280,7 @@ changed count and the command, never refusing on it.
   whose inline tests live in source files; Node tests needing installed packages.
 - A timeout setting, a standalone `check` command, a launch JSON field, and brief or `check-specs`
   notes.
-- Gating on assertions, tautologies, deleted tests other than a pinned file gone, waivers, host-side
+- Gating on assertions, tautologies, deleted tests, changed pinned tests, waivers, host-side
   reverts, refusing a stale spec.
 
 ## Risks & Open Questions
@@ -297,10 +301,12 @@ changed count and the command, never refusing on it.
 request citing the `backfill.json` commit it was decided from. Unit 3 cannot pass its own tests while either reads
 `open`.
 
-- **Choice on new cases inside edited test files:** open. (a) Replay added files only; hold new cases
+- **Choice on new cases inside edited test files:** b, from `backfill.json` at `33a6cb1`: under (a), the 63
+  units that add cases to an existing test file would all hold as not replayed. (a) Replay added files only; hold new cases
   in edited files as `tests-not-replayed`. (b) Also replay them where the runner tells them apart from
   the cases on base.
-- **Choice on a mixed result:** open. (a) Per unit: `tests-pass-on-base` only when no new case is red.
+- **Choice on a mixed result:** a, from `backfill.json` at `33a6cb1`: under (b), a unit would hold over a
+  characterization case, which passes on base by design, beside a red one. (a) Per unit: `tests-pass-on-base` only when no new case is red.
   (b) Per test: any new case passing on base is `tests-pass-on-base`.
 
 ## Build Plan
@@ -338,12 +344,12 @@ a suite test that runs `summary`, docs. Needs unit 1.
 
 ### 3. `new_tests_must_fail_on_base` — a unit whose new tests prove nothing, or could not be shown to, is not clean
 
-What gets built: the four problems, the declaration reader, `forge.md`, `ENFORCED` rows, docs. Needs
+What gets built: the three problems, the pinned-change report, the declaration reader, `forge.md`, `ENFORCED` rows, docs. Needs
 units 1 and 2 and both choices recorded.
 
 **Acceptance criteria:**
 - [ ] While either choice under Risks & Open Questions reads `open` or cites no `backfill.json` commit, Studio's suite fails naming that choice.
-- [ ] `--check` exits 1 and keeps the record on `tests-pass-on-base`, `tests-not-replayed` (each file and reason) or `pinned-test-changed` (each file), each followed by `Fix:` and `See .claude/commands/forge.md`; a unit with a red new case, every in-scope file assessed and no pinned change exits 0 and its record is removed.
+- [ ] `--check` exits 1 and keeps the record on `tests-pass-on-base` or `tests-not-replayed` (each file and reason), each followed by `Fix:` and `See .claude/commands/forge.md`; a unit with a red new case and every in-scope file assessed exits 0 and its record is removed, and when a pinned test file changed it also prints each such file for a person to read.
 - [ ] A unit with one red and one passing new case, and a unit with new cases in an edited test file, each get the outcome the recorded choices name.
 - [ ] A declared unit is clean when every proof case passed on base; one red case gives `declared-no-behavior-tests-red`, all skipped gives `tests-not-replayed`, and a missing, empty, duplicated or later-written declaration grants nothing.
 - [ ] With Studio installed and no `[gate.replay]` table, a unit adding a recognized test file exits 1 with `tests-not-replayed` for `no-runner`, while the routed suites and pack check report as before and no replay runs when a git check fails.
