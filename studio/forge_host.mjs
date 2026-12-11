@@ -747,7 +747,7 @@ async function debateRole(runtime, prompt, record) {
     usage: record.usage ?? null}
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const input = readFileSync(0, 'utf8')
     if (process.argv[2] === 'debate-role') {
