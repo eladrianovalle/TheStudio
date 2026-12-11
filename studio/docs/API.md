@@ -160,7 +160,7 @@ touches no cache.
 | --- | --- |
 | `STUDIO_REMOTE` | Where tags are fetched from. Defaults to Studio's public repository. |
 | `STUDIO_CACHE` | Cache root. Defaults to `${XDG_CACHE_HOME:-~/.cache}/studio`. |
-| `STUDIO_PYTHON` | The interpreter that runs the engine. Otherwise the launcher's own interpreter when it is 3.11 or newer, else the first of `python3.13`, `python3.12`, `python3.11` on `PATH`. |
+| `STUDIO_PYTHON` | The interpreter that runs the engine. Otherwise the launcher's own interpreter when it is 3.11 or newer, else the newest `python3.N` on `PATH` (N 11 or more) that runs and reports 3.11 or newer; one that fails to run, such as a version manager's shim for a version that is not selected, is passed over. |
 
 A cached tag is never fetched again and needs no network and no git. Before it runs the engine, the
 launcher sets `STUDIO_PROJECT_ROOT`, `STUDIO_ENGINE_SOURCE`, `STUDIO_PIN_TAG`, `STUDIO_ENGINE_COMMIT` and

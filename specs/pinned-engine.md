@@ -191,7 +191,7 @@ pin and not the version of the checkout it sits in. CI clones it with
 |---|---|
 | `STUDIO_REMOTE` | Where tags come from. Default: a constant holding Studio's public URL. |
 | `STUDIO_CACHE` | Cache root. Default: `${XDG_CACHE_HOME:-~/.cache}/studio`. |
-| `STUDIO_PYTHON` | Engine interpreter. Otherwise the current interpreter when it is 3.11 or newer, else the first of `python3.13`, `python3.12`, `python3.11` on `PATH`. |
+| `STUDIO_PYTHON` | Engine interpreter. Otherwise the current interpreter when it is 3.11 or newer, else the newest `python3.N` on `PATH` (N 11 or more) that runs and reports 3.11 or newer. Each candidate is run once to ask its version, so a version manager's shim for a version that is not selected is passed over. |
 
 **Project discovery.** The walk starts at the current directory, for `hook` too. Claude Code runs a
 hook in the session's working directory, which follows a worktree the session has entered.

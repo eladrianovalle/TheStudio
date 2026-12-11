@@ -12,7 +12,7 @@ DEFAULT_REMOTE = "https://github.com/eladrianovalle/TheStudio.git"
 RECOMMENDED_TAG = "v2026.12.10"
 SUPPORTED_ENGINE_APIS = (1,)
 PIN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-ENGINE_PYTHONS = ("python3.13", "python3.12", "python3.11")
+ENGINE_PYTHON_NAME = re.compile(r"python3\.(\d+)")
 GUARD_EVENT = "pre-tool-use"
 UNPINNED_COMMANDS = ("init", "prompt")
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
@@ -129,6 +129,23 @@ def is_running_interpreter(python):
     return os.path.realpath(python) == os.path.realpath(sys.executable)
 
 
+def engine_pythons_on_path():
+    candidates = []
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not directory:
+            continue
+        try:
+            names = os.listdir(directory)
+        except OSError:
+            continue
+        for name in names:
+            matched = ENGINE_PYTHON_NAME.fullmatch(name)
+            if matched and int(matched.group(1)) >= 11:
+                candidates.append((int(matched.group(1)), os.path.join(directory, name)))
+    candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+    return [path for _minor, path in candidates]
+
+
 def engine_python():
     configured = os.environ.get("STUDIO_PYTHON")
     if not configured and sys.version_info >= (3, 11):
@@ -142,10 +159,9 @@ def engine_python():
         if found and python_version(found) >= (3, 11):
             return found
         raise missing
-    for name in ENGINE_PYTHONS:
-        found = shutil.which(name)
-        if found:
-            return found
+    for candidate in engine_pythons_on_path():
+        if python_version(candidate) >= (3, 11):
+            return candidate
     raise missing
 
 

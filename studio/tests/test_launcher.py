@@ -524,22 +524,50 @@ def test_a_studio_python_older_than_3_11_exits_73(machine, tmp_path, fake):
     assert "STUDIO_PYTHON" in line
 
 
-def _interpreters_on_path(monkeypatch, folder: Path, *names: str) -> Path:
-    folder.mkdir()
+def _interpreters(folder: Path, *names: str, runs: bool = True) -> Path:
+    folder.mkdir(exist_ok=True)
     for name in names:
         stub = folder / name
-        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        minor = name.split(".")[1] if "." in name else "9"
+        stub.write_text("#!/bin/sh\n" + (f"echo '3 {minor}'\n" if runs else "exit 127\n"), encoding="utf-8")
         stub.chmod(0o755)
-    monkeypatch.setenv("PATH", str(folder))
+    return folder
+
+
+def _a_launcher_on_python_3_9(monkeypatch, *folders: Path) -> None:
+    monkeypatch.setenv("PATH", os.pathsep.join(str(folder) for folder in folders))
     monkeypatch.delenv("STUDIO_PYTHON", raising=False)
-    monkeypatch.setattr(launcher, "sys", SimpleNamespace(version_info=(3, 9, 6), executable=str(folder / "python3")))
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(version_info=(3, 9, 6), executable=str(folders[0] / "python3")))
+
+
+def _interpreters_on_path(monkeypatch, folder: Path, *names: str) -> Path:
+    _a_launcher_on_python_3_9(monkeypatch, _interpreters(folder, *names))
     return folder
 
 
 def test_a_launcher_on_an_older_python_finds_the_newest_engine_python_on_path(monkeypatch, tmp_path):
-    folder = _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3", "python3.11", "python3.13")
+    folder = _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3", "python3.11", "python3.13",
+                                   "python3.14", "python3.14-config", "python3.15t")
 
-    assert launcher.engine_python() == str(folder / "python3.13")
+    assert launcher.engine_python() == str(folder / "python3.14")
+
+
+def test_a_launcher_on_an_older_python_passes_over_engine_pythons_that_do_not_run(monkeypatch, tmp_path):
+    shims = _interpreters(tmp_path / "shims", "python3.14", "python3.13", runs=False)
+    installed = _interpreters(tmp_path / "bin", "python3", "python3.12", "python3.13")
+    _a_launcher_on_python_3_9(monkeypatch, shims, installed)
+
+    assert launcher.engine_python() == str(installed / "python3.13")
+
+
+def test_a_launcher_on_an_older_python_with_only_broken_engine_pythons_exits_73(monkeypatch, tmp_path):
+    _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3")
+    _interpreters(tmp_path / "bin", "python3.12", runs=False)
+
+    with pytest.raises(launcher.LauncherError) as raised:
+        launcher.engine_python()
+
+    assert (raised.value.exit_code, raised.value.reason) == (73, "no_python")
 
 
 def test_a_launcher_on_an_older_python_with_no_engine_python_on_path_exits_73(monkeypatch, tmp_path):
