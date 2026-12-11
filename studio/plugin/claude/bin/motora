@@ -421,7 +421,9 @@ def prepare_engine(command, arguments, cleanup):
         if not observed:
             return None, None, False
         tag = checked_tag(observed, "studio-guard-observed")
-        if not os.path.isdir(engine_entry(tag)[1]):
+        try:
+            checked_marker(engine_entry(tag)[1], tag)
+        except LauncherError:
             return None, None, False
         project = project or os.environ.get("STUDIO_HOOK_PROJECT")
     if tag is None:

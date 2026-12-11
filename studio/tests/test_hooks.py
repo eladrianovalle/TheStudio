@@ -28,6 +28,7 @@ HOOKS = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8")
 ONE = "v1.0.0"
 TWO = "v2.0.0"
 ABSENT = "v9.9.9"
+UNMARKED = "v8.8.8"
 LEGACY_PIN = json.dumps({"version": "abc123", "commit": "abc123"})
 NODE = shutil.which("node")
 OBSERVATION = "studio-guard-observed"
@@ -476,6 +477,19 @@ def test_a_checkout_from_before_the_pin_passes_when_its_observed_engine_cannot_r
 
     assert _silent(result)
     assert observation.read_text(encoding="utf-8") == f"{engine_line}\ngit-dir {_git_directory(project_root)}\n"
+
+
+@pytest.mark.parametrize("pin_before", [None, LEGACY_PIN], ids=["no pin", "legacy pin"])
+def test_a_checkout_from_before_the_pin_passes_when_its_observed_engine_has_no_marker(machine, tmp_path, pin_before):
+    project_root, before_the_pin = _migrated(tmp_path / "game", pin_before)
+    git(project_root, "checkout", "-q", before_the_pin)
+    machine.entry(UNMARKED).mkdir(parents=True, exist_ok=True)
+    observation = _observation(project_root)
+    observation.write_text(f"engine {UNMARKED}\ngit-dir {_git_directory(project_root)}\n", encoding="utf-8")
+
+    result = machine.registered("pre-tool-use", project_root, _bash_payload("git checkout main", project_root))
+
+    assert _silent(result)
 
 
 def _guard_payloads(cwd: Path) -> dict[str, str]:
