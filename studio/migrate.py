@@ -534,7 +534,9 @@ def preserved_digests(project: Path) -> dict[str, str]:
             elif _is_regular_file(path):
                 digests[relative] = file_digest(path)
     document = project / PRESERVED_DOCUMENT
-    if document.is_file():
+    if document.is_symlink():
+        digests[PRESERVED_DOCUMENT] = "link to " + os.readlink(document)
+    elif document.is_file():
         digests[PRESERVED_DOCUMENT] = file_digest(document)
     return digests
 

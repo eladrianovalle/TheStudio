@@ -550,7 +550,8 @@ deleting the source would leave that handler failing every time it runs. Once th
 removes it by hand, a re-run completes cleanup.
 
 **The preserved set** is everything under `.studio/` except `source/**`, `MANIFEST.json`, `VERSION`
-and `update-check.json`, plus `CLAUDE.md`.
+and `update-check.json`, plus `CLAUDE.md`. A link in the set is compared as the link, not through it,
+so a `CLAUDE.md` that links to `AGENTS.md` lets S3 rewrite the `AGENTS.md` line.
 
 **Dry run** runs P and C, reports what the real run would do now, and writes nothing in any state,
 an already-pinned clone included. In a dry run, `deleted` and `settings_removed` list what the real

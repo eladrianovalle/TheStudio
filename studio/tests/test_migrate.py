@@ -1717,3 +1717,19 @@ def test_a_linked_agents_file_is_left_alone_and_reported(machine, tmp_path):
     assert report["agents_md"] == "unrecognized"
     assert agents.is_symlink()
     assert shared.read_bytes() == shared_before
+
+
+def test_a_claude_md_that_links_to_agents_md_lets_the_agents_line_change(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    claude_md = project / "CLAUDE.md"
+    claude_md.unlink()
+    claude_md.symlink_to("AGENTS.md")
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("migrated", 0)
+    assert report["preserved_mismatch"] == []
+    assert report["agents_md"] == "rewritten"
+    assert claude_md.is_symlink()
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == pin.AGENTS_LINE + "\n"
