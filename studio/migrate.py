@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import stat
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,8 +23,12 @@ SETTINGS_FILE = Path(".claude") / "settings.local.json"
 OBSERVATION_FILE = "studio-guard-observed"
 OBSERVATION_WAIT = "plugin_guard_observation"
 ENTRY_POINT_WAIT = "customized_entry_point:"
+UPDATE_CHECK_FILE = Path(".studio") / "update-check.json"
+UNPRESERVED = (MANIFEST_FILE.as_posix(), pin.PIN_FILE.as_posix(), UPDATE_CHECK_FILE.as_posix())
+PRESERVED_DOCUMENT = "CLAUDE.md"
 PLANNED_EXIT = 0
 REFUSED_EXIT = 2
+POST_CHECK_FAILED_EXIT = 1
 DIGEST_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
 LEGACY_AGENTS_LINE = (
     "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/spec`, `/forge`, "
@@ -346,8 +353,27 @@ def _report(status: str, tag: str, agents_md: str, **fields) -> dict:
     return report
 
 
-def plan(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> tuple[dict, int]:
-    project = Path(project)
+@dataclass(frozen=True)
+class Survey:
+    tag: str
+    refusal: str | None
+    manifest: dict
+    found: Classification
+    handlers: Handlers
+    observed: bool
+    entry_points: list
+
+    @property
+    def cleanup_runs(self) -> bool:
+        return self.observed and not self.entry_points
+
+    @property
+    def waiting_for(self) -> list:
+        waiting = [] if self.observed else [OBSERVATION_WAIT]
+        return waiting + [ENTRY_POINT_WAIT + path for path in self.entry_points]
+
+
+def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> Survey:
     pinned_tag = pin.tag_pin(project)
     marker = pin.engine_marker(engine_dir)
     tag = requested_tag or pinned_tag or (marker["tag"] if marker is not None else None)
@@ -366,23 +392,239 @@ def plan(project: Path, engine_dir: Path, output_root: Path, requested_tag: str 
         or engine_self_check(Path(engine_dir), project, output_root)
     )
     if refusal is not None:
-        return _report("refused", tag, _agents_md(project, False), refused_because=refusal), REFUSED_EXIT
+        nothing = Classification(deletable=[], kept_modified=[], kept_unknown=[], kept_unsafe=[])
+        no_handlers = Handlers(non_guard=[], guard=[], unrecognized=[])
+        return Survey(tag, refusal, manifest, nothing, no_handlers, observed=False, entry_points=[])
 
     found = classify(project, manifest)
-    handlers = classify_handlers(settings)
-    observed = observation_matches(project, tag)
-    entry_points = customized_entry_points(project, manifest, found)
-    cleanup_runs = observed and not entry_points
-    waiting_for = [] if observed else [OBSERVATION_WAIT]
-    waiting_for.extend(ENTRY_POINT_WAIT + path for path in entry_points)
-    report = _report(
-        "planned", tag, _agents_md(project, cleanup_runs),
-        deleted=found.deletable if cleanup_runs else [],
-        kept_modified=found.kept_modified,
-        kept_unknown=found.kept_unknown,
-        kept_unsafe=found.kept_unsafe,
-        settings_removed=sorted(handlers.non_guard + (handlers.guard if observed else [])),
-        settings_unrecognized=handlers.unrecognized,
-        waiting_for=waiting_for,
+    return Survey(
+        tag=tag,
+        refusal=None,
+        manifest=manifest,
+        found=found,
+        handlers=classify_handlers(settings),
+        observed=observation_matches(project, tag),
+        entry_points=customized_entry_points(project, manifest, found),
     )
+
+
+def _refusal_report(project: Path, surveyed: Survey) -> tuple[dict, int]:
+    report = _report("refused", surveyed.tag, _agents_md(project, False), refused_because=surveyed.refusal)
+    return report, REFUSED_EXIT
+
+
+def _survey_report(project: Path, surveyed: Survey, status: str) -> dict:
+    found = surveyed.found
+    handlers = surveyed.handlers
+    return _report(
+        status, surveyed.tag, _agents_md(project, surveyed.cleanup_runs),
+        deleted=list(found.deletable) if surveyed.cleanup_runs else [],
+        kept_modified=list(found.kept_modified),
+        kept_unknown=list(found.kept_unknown),
+        kept_unsafe=list(found.kept_unsafe),
+        settings_removed=sorted(handlers.non_guard + (handlers.guard if surveyed.observed else [])),
+        settings_unrecognized=list(handlers.unrecognized),
+        waiting_for=surveyed.waiting_for,
+    )
+
+
+def plan(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> tuple[dict, int]:
+    project = Path(project)
+    surveyed = survey(project, engine_dir, output_root, requested_tag)
+    if surveyed.refusal is not None:
+        return _refusal_report(project, surveyed)
+    return _survey_report(project, surveyed, "planned"), PLANNED_EXIT
+
+
+def _write_through_rename(path: Path, content: bytes) -> None:
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+        if os.path.lexists(path):
+            shutil.copymode(path, temporary)
+        else:
+            os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    except BaseException:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+        raise
+
+
+def preserved_digests(project: Path) -> dict[str, str]:
+    digests = {}
+    for directory, subdirectories, files in os.walk(project / ".studio"):
+        relative_directory = Path(directory).relative_to(project).as_posix()
+        if relative_directory == SOURCE_ROOT:
+            subdirectories.clear()
+            continue
+        linked = [name for name in subdirectories if (Path(directory) / name).is_symlink()]
+        for name in files + linked:
+            path = Path(directory) / name
+            relative = f"{relative_directory}/{name}"
+            if relative in UNPRESERVED:
+                continue
+            if path.is_symlink():
+                digests[relative] = "link to " + os.readlink(path)
+            elif _is_regular_file(path):
+                digests[relative] = _sha256(path)
+    document = project / PRESERVED_DOCUMENT
+    if document.is_file():
+        digests[PRESERVED_DOCUMENT] = _sha256(document)
+    return digests
+
+
+def _preserved_mismatch(before: dict, after: dict) -> list[str]:
+    return sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
+
+
+def _is_retired(event: str, matcher, handler, guards: bool) -> bool:
+    if not isinstance(handler, dict):
+        return False
+    template = matching_template(event, matcher, handler)
+    return template is not None and template.is_guard == guards
+
+
+def without_studio_handlers(settings, guards: bool):
+    remaining = copy.deepcopy(settings)
+    hooks = remaining.get("hooks") if isinstance(remaining, dict) else None
+    if not isinstance(hooks, dict):
+        return remaining
+    for event in list(hooks):
+        groups = hooks[event]
+        if not isinstance(groups, list):
+            continue
+        kept_groups = []
+        for group in groups:
+            handlers = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(handlers, list):
+                kept_groups.append(group)
+                continue
+            kept_handlers = [
+                handler for handler in handlers if not _is_retired(event, group.get("matcher"), handler, guards)
+            ]
+            if kept_handlers or not handlers:
+                group["hooks"] = kept_handlers
+                kept_groups.append(group)
+        if kept_groups or not groups:
+            hooks[event] = kept_groups
+        else:
+            del hooks[event]
+    return remaining
+
+
+def _remove_handlers(project: Path, guards: bool) -> None:
+    path = project / SETTINGS_FILE
+    if not os.path.lexists(path):
+        return
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    remaining = without_studio_handlers(settings, guards)
+    if remaining != settings:
+        _write_through_rename(path, (json.dumps(remaining, indent=2) + "\n").encode("utf-8"))
+
+
+def _ancestors_are_directories(project: Path, path: str) -> bool:
+    try:
+        return all(stat.S_ISDIR(os.lstat(project / directory).st_mode) for directory in _leading_directories(path, 0))
+    except OSError:
+        return False
+
+
+def _unlink_if_unchanged(project: Path, path: str, digest: str) -> str | None:
+    full = project / path
+    try:
+        descriptor = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return "kept_unsafe"
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return "kept_unsafe"
+        current = hashlib.sha256(handle.read()).hexdigest()
+    if not _ancestors_are_directories(project, path):
+        return "kept_unsafe"
+    if current != digest:
+        return "kept_modified"
+    os.unlink(full)
+    return None
+
+
+def _remove_empty_directories(project: Path) -> None:
+    for root in DELETION_ROOTS:
+        for directory, _subdirectories, _files in os.walk(project / root, topdown=False):
+            if not os.listdir(directory):
+                os.rmdir(directory)
+
+
+def _rewrite_agents_line(project: Path) -> None:
+    agents = project / "AGENTS.md"
+    try:
+        with agents.open(encoding="utf-8", newline="") as handle:
+            lines = handle.read().splitlines(keepends=True)
+    except (OSError, ValueError):
+        return
+    rewritten = []
+    for line in lines:
+        text = line.rstrip("\r\n")
+        if text == LEGACY_AGENTS_LINE:
+            line = pin.AGENTS_LINE + line[len(text):]
+        rewritten.append(line)
+    if rewritten != lines:
+        _write_through_rename(agents, "".join(rewritten).encode("utf-8"))
+
+
+def _delete_verified_files(project: Path, surveyed: Survey, report: dict) -> None:
+    digests = {installed_path(key): digest.lower() for key, digest in surveyed.manifest.items()}
+    deleted = []
+    for path in surveyed.found.deletable:
+        kept_as = _unlink_if_unchanged(project, path, digests[path])
+        if kept_as is None:
+            deleted.append(path)
+        else:
+            report[kept_as] = sorted(report[kept_as] + [path])
+    report["deleted"] = deleted
+    _remove_empty_directories(project)
+    _rewrite_agents_line(project)
+
+
+def _remove_legacy_records(project: Path) -> None:
+    for record in (MANIFEST_FILE, UPDATE_CHECK_FILE):
+        if os.path.lexists(project / record):
+            os.unlink(project / record)
+
+
+def _no_interruption(step: str) -> None:
+    return None
+
+
+def run(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None,
+        after_step=_no_interruption) -> tuple[dict, int]:
+    project = Path(project)
+    surveyed = survey(project, engine_dir, output_root, requested_tag)
+    if surveyed.refusal is not None:
+        return _refusal_report(project, surveyed)
+    preserved = preserved_digests(project)
+    report = _survey_report(project, surveyed, "pending" if surveyed.waiting_for else "migrated")
+
+    if pin.tag_pin(project) is None:
+        _write_through_rename(project / pin.PIN_FILE, (surveyed.tag + "\n").encode("utf-8"))
+    after_step("A")
+    _remove_handlers(project, guards=False)
+    after_step("S1")
+    if surveyed.observed:
+        _remove_handlers(project, guards=True)
+    after_step("S2")
+    if surveyed.cleanup_runs:
+        _delete_verified_files(project, surveyed, report)
+    after_step("S3")
+    if surveyed.cleanup_runs:
+        _remove_legacy_records(project)
+    after_step("S4")
+
+    mismatch = _preserved_mismatch(preserved, preserved_digests(project))
+    if mismatch:
+        report.update(status="post-check-failed", preserved_mismatch=mismatch)
+        return report, POST_CHECK_FAILED_EXIT
     return report, PLANNED_EXIT
+
+

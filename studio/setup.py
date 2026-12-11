@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+import pin
 from config_loading import tomllib
 from install import studio_owned_claude_paths
 
@@ -87,6 +88,8 @@ def _mark_step(state: Dict[str, Any], step_name: str) -> None:
 
 
 def _find_studio_dir(target: Path) -> Path:
+    if pin.tag_pin(Path(target).resolve()) is not None:
+        return Path(__file__).resolve().parent
     installed = Path(target).resolve() / ".studio" / "source"
     if (installed / "studio.manifest.json").exists():
         return installed

@@ -390,7 +390,7 @@ studio/
   plugin/claude/bin/studio  # Launcher: runs the release a repository pins in .studio/VERSION, from a user cache
   plugin/claude/commands/   # The plugin's command files: each asks the pinned release for its prompt
   pin.py                    # Engine side of a pin: where, init, pin eligibility, engine identity
-  migrate.py                # studio migrate --dry-run: what moving a legacy install to its pin would do
+  migrate.py                # studio migrate: moves a legacy install to its pin; --dry-run reports without writing
   served_prompts.py         # `prompt`: serves each command body, and renders the plugin's command files from them
   config_loading.py         # Shared TOML loader (the built-in tomllib), used by every config reader
   run_phase_roles.py        # Role system: manifest, packs, dependencies, file naming

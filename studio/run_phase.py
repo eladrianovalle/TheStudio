@@ -2117,13 +2117,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     migrate_parser = subparsers.add_parser(
-        "migrate", help="Report what moving a legacy install to its pin would delete, keep and wait for."
+        "migrate", help="Move a legacy install to its pin: retire the old hooks and delete the installed files "
+                        "that are unchanged since Studio wrote them."
     )
     migrate_parser.add_argument("--to", help="The release tag to migrate to. Under a tag pin it must equal the pin.")
     migrate_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print the plan as one JSON object and write nothing.",
+        help="Print what the migration would do now as one JSON object and write nothing.",
     )
 
     prompt_parser = subparsers.add_parser(
@@ -2970,14 +2971,12 @@ def _do_pin_init(args: argparse.Namespace) -> int:
 
 def _do_migrate(args: argparse.Namespace) -> int:
     import migrate
-    if not args.dry_run:
-        print("studio migrate: this release only plans a migration; run studio migrate --dry-run", file=sys.stderr)
-        return 64
     studio_root = get_studio_root().resolve()
     project = project_root(studio_root)
     if project is None:
         raise ValueError("migrate found no project; run it inside the repository to migrate")
-    report, exit_code = migrate.plan(project, studio_root, get_output_root(), args.to)
+    migration = migrate.plan if args.dry_run else migrate.run
+    report, exit_code = migration(project, studio_root, get_output_root(), args.to)
     print(json.dumps(report))
     return exit_code
 

@@ -302,8 +302,12 @@ changes release when someone edits `.studio/VERSION`.
 
 **1. An old Studio hook is still registered.** In a pinned repository whose
 `.claude/settings.local.json` still holds a hook the legacy installer wrote, one line tells you to
-run `studio migrate`. `studio migrate --dry-run` prints what that would delete, keep and wait for, and
-writes nothing.
+run `studio migrate`. It retires the old hooks and deletes the installed files you have not changed;
+your specs, runs, overrides and `CLAUDE.md` are never touched. It keeps the old command guard until
+the plugin's guard has run once in this checkout, and keeps every legacy file while a command or
+workflow you customized still needs them, reporting `pending` and what it waits for. Run it again
+after that and it finishes. `studio migrate --dry-run` prints what a run would delete, keep and wait
+for, and writes nothing.
 
 **2. Something this repository owes.** It works out everything unfinished — a unit an `approved`
 spec planned that nothing built, a spec whose work is all done while its frontmatter still says

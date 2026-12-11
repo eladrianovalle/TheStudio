@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -606,17 +607,551 @@ def test_a_legacy_dry_run_defaults_to_the_recommended_tag_named_by_the_launcher(
     assert _snapshot(project) == before
 
 
-def test_migrate_without_dry_run_writes_nothing_and_says_what_is_available(machine, tmp_path):
-    project = _legacy(tmp_path / "game")
-    before = _snapshot(project)
-    result = machine.run(project, "migrate", "--to", ONE)
-    assert result.returncode == 64
-    assert result.stdout == ""
-    assert "studio migrate --dry-run" in result.stderr
-    assert _snapshot(project) == before
-
-
 def test_a_plan_run_outside_a_pinned_engine_needs_a_tag(tmp_path):
     project = _legacy(tmp_path / "game")
     with pytest.raises(ValueError, match="--to"):
         migrate.plan(project, STUDIO, project / ".studio" / "output", None)
+
+
+LEGACY_ROOTS = (".claude/commands/", ".claude/workflows/", ".studio/source/")
+WORKFLOW = ".claude/workflows/implementation-loop.js"
+WORKFLOW_CALL = "Run `node .claude/workflows/implementation-loop.js`.\n"
+REPORT_LISTS = ("deleted", "kept_modified", "kept_unknown", "kept_unsafe", "settings_removed", "settings_unrecognized")
+REAL_EXITS = {"migrated": 0, "pending": 0, "refused": 2, "post-check-failed": 1}
+UNPRESERVED = (".studio/MANIFEST.json", ".studio/VERSION", ".studio/update-check.json")
+
+
+class Interrupted(Exception):
+    pass
+
+
+def _interrupt_after(step: str):
+    def after_step(name: str) -> None:
+        if name == step:
+            raise Interrupted(step)
+    return after_step
+
+
+def _migrate(machine: Machine, project: Path, *arguments: str) -> dict:
+    result = machine.run(project, "migrate", *arguments)
+    report = json.loads(result.stdout)
+    _assert_contract(report)
+    assert result.returncode == REAL_EXITS[report["status"]], result.stdout + result.stderr
+    return report
+
+
+def _cached_engine(machine: Machine, project: Path) -> Path:
+    _planned(machine, project, "--to", ONE)
+    return machine.entry(ONE) / "studio"
+
+
+def _run(machine: Machine, project: Path, after_step=None) -> tuple[dict, int]:
+    engine = _cached_engine(machine, project)
+    output_root = project / ".studio" / "output"
+    if after_step is None:
+        return migrate.run(project, engine, output_root, ONE)
+    return migrate.run(project, engine, output_root, ONE, after_step)
+
+
+def _tree(project: Path) -> dict[str, str]:
+    return {path: entry for path, entry in _snapshot(project).items() if path.split(os.sep)[0] != ".git"}
+
+
+def _files(listing: dict[str, str]) -> dict[str, str]:
+    return {path: entry for path, entry in listing.items() if entry != "directory"}
+
+
+def _legacy_files(project: Path) -> dict[str, str]:
+    return {path: entry for path, entry in _files(_tree(project)).items() if path.startswith(LEGACY_ROOTS)}
+
+
+def _preserved(project: Path) -> dict[str, str]:
+    kept = {}
+    for path, entry in _files(_tree(project)).items():
+        in_studio = path.startswith(".studio/") and not path.startswith(".studio/source/") and path not in UNPRESERVED
+        if in_studio or path == "CLAUDE.md":
+            kept[path] = entry
+    return kept
+
+
+def _handler_commands(project: Path, event: str) -> list[str]:
+    groups = _settings(project).get("hooks", {}).get(event, [])
+    return [handler["command"] for group in groups for handler in group["hooks"]]
+
+
+def _old_guard_registered(project: Path) -> bool:
+    commands = _handler_commands(project, "PreToolUse")
+    return len([command for command in commands if ".studio/source/command_guard.py" in command]) == 2
+
+
+def _old_non_guard_handlers(project: Path) -> list[str]:
+    return [
+        event for event in ("SessionStart", "Stop", "PostToolUse")
+        if any(".studio/source/" in command for command in _handler_commands(project, event))
+    ]
+
+
+def _plugin_guard_proven(project: Path) -> bool:
+    observation = Path(_git_directory(project)) / OBSERVATION
+    if not observation.is_file() or _pin_text(project) != ONE + "\n":
+        return False
+    return observation.read_text(encoding="utf-8") == f"engine {ONE}\ngit-dir {_git_directory(project)}\n"
+
+
+def _pin_text(project: Path) -> str:
+    return (project / ".studio" / "VERSION").read_text(encoding="utf-8")
+
+
+def _twin(project: Path, twin: Path, observed: bool) -> Path:
+    shutil.copytree(project, twin, symlinks=True)
+    if observed:
+        _observe(twin, ONE)
+    return twin
+
+
+@pytest.mark.parametrize("observed", [False, True])
+@pytest.mark.parametrize("step", ["A", "S1", "S2", "S3", "S4"])
+def test_an_interruption_after_any_step_keeps_a_guard_and_a_rerun_finishes(machine, tmp_path, observed, step):
+    project = _legacy(tmp_path / "game")
+    if observed:
+        _observe(project, ONE)
+    reference = _twin(project, tmp_path / "reference", observed)
+    reference_report, _exit_code = _run(machine, reference)
+    assert reference_report["status"] == ("migrated" if observed else "pending")
+
+    with pytest.raises(Interrupted):
+        _run(machine, project, _interrupt_after(step))
+
+    assert _pin_text(project) == ONE + "\n"
+    assert _old_guard_registered(project) or _plugin_guard_proven(project)
+    assert _old_guard_registered(project) == (not observed or step in ("A", "S1"))
+    assert _old_non_guard_handlers(project) == (["SessionStart", "Stop", "PostToolUse"] if step == "A" else [])
+    source_removed = not (project / ".studio" / "source" / "run_phase.py").exists()
+    assert source_removed == (observed and step in ("S3", "S4"))
+    manifest_removed = not (project / ".studio" / "MANIFEST.json").exists()
+    assert manifest_removed == (observed and step == "S4")
+
+    resumed, exit_code = _run(machine, project)
+    assert (resumed["status"], exit_code) == (reference_report["status"], 0)
+    assert _tree(project) == _tree(reference)
+    _run(machine, project)
+    assert _tree(project) == _tree(reference)
+
+
+def test_an_interruption_between_two_unlinks_resumes_to_the_same_tree(machine, tmp_path, monkeypatch):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    reference = _twin(project, tmp_path / "reference", True)
+    _run(machine, reference)
+    unlink_if_unchanged = migrate._unlink_if_unchanged
+    calls = []
+
+    def interrupted_unlink(*arguments):
+        calls.append(arguments)
+        if len(calls) > 5:
+            raise Interrupted("unlink")
+        return unlink_if_unchanged(*arguments)
+
+    monkeypatch.setattr(migrate, "_unlink_if_unchanged", interrupted_unlink)
+    with pytest.raises(Interrupted):
+        _run(machine, project)
+    monkeypatch.undo()
+
+    assert _plugin_guard_proven(project)
+    assert (project / ".studio" / "MANIFEST.json").exists()
+    assert len(_legacy_files(project)) == len(_legacy_files(_legacy(tmp_path / "untouched"))) - 5
+    report, _exit_code = _run(machine, project)
+    assert report["status"] == "migrated"
+    assert _tree(project) == _tree(reference)
+
+
+def test_the_old_guard_is_retired_only_for_this_tag_in_this_git_directory(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, "v0.9.0")
+    assert _migrate(machine, project, "--to", ONE)["waiting_for"] == ["plugin_guard_observation"]
+    assert _old_guard_registered(project)
+    _observe(project, ONE, str(tmp_path / "other" / ".git"))
+    assert _migrate(machine, project)["status"] == "pending"
+    assert _old_guard_registered(project)
+    assert _old_non_guard_handlers(project) == []
+    assert (project / WORKFLOW).exists()
+
+    _observe(project, ONE)
+    report = _migrate(machine, project)
+
+    assert report["status"] == "migrated"
+    assert report["settings_removed"] == GUARD_HANDLERS
+    assert _settings(project) == {"hooks": {}}
+
+
+def test_a_real_run_removes_exactly_what_the_dry_run_before_it_listed(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _customize_the_tree(project, tmp_path)
+    (project / ".studio" / "update-check.json").write_text("{}\n", encoding="utf-8")
+    _observe(project, ONE)
+    before = _files(_tree(project))
+
+    planned = _planned(machine, project, "--to", ONE)
+    report = _migrate(machine, project, "--to", ONE)
+
+    assert report["status"] == "migrated"
+    for name in REPORT_LISTS:
+        assert report[name] == planned[name], name
+    after = _files(_tree(project))
+    removed = set(before) - set(after)
+    assert removed == set(planned["deleted"]) | {".studio/MANIFEST.json", ".studio/update-check.json"}
+    assert set(planned["deleted"]) == set(_legacy_files_matching(before, planned["deleted"]))
+    assert not set(after) - set(before)
+    changed = {path for path in after if after[path] != before[path]}
+    assert changed == {".studio/VERSION", ".claude/settings.local.json", "AGENTS.md"}
+    assert after[".claude/settings.json"] == hashlib.sha256(b"{}\n").hexdigest()
+    assert after[".claude/agents/helper.md"] == hashlib.sha256(b"helper\n").hexdigest()
+    assert (tmp_path / "outside-stats.py").exists()
+    assert not (project / ".claude" / "workflows").exists()
+    assert (project / ".studio" / "source" / "docs" / "mine" / "plan.md").exists()
+    assert not (project / ".studio" / "source" / "packs").exists()
+    assert _pin_text(project) == ONE + "\n"
+
+
+def _legacy_files_matching(listing: dict[str, str], paths: list[str]) -> list[str]:
+    return [path for path in paths if path.startswith(LEGACY_ROOTS) and path in listing]
+
+
+def test_a_file_that_changes_after_classification_is_kept(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    source = project / ".studio" / "source"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    shipped_stats = (source / "stats.py").read_bytes()
+    docs = sorted(path.relative_to(project).as_posix() for path in (source / "docs").rglob("*") if path.is_file())
+
+    def tamper(step: str) -> None:
+        if step != "S2":
+            return
+        (source / "verdict.py").write_text("edited while migrating\n", encoding="utf-8")
+        (outside / "stats.py").write_bytes(shipped_stats)
+        (source / "stats.py").unlink()
+        (source / "stats.py").symlink_to(outside / "stats.py")
+        (source / "docs").rename(outside / "docs")
+        (source / "docs").symlink_to(outside / "docs", target_is_directory=True)
+
+    report, exit_code = _run(machine, project, tamper)
+
+    assert (report["status"], exit_code) == ("migrated", 0)
+    assert report["kept_modified"] == [".studio/source/verdict.py"]
+    assert report["kept_unsafe"] == sorted([".studio/source/stats.py", *docs])
+    assert len(docs) > 3
+    assert not set(report["deleted"]).intersection([".studio/source/verdict.py", ".studio/source/stats.py", *docs])
+    assert ".studio/source/run_phase.py" in report["deleted"]
+    assert (source / "verdict.py").read_text(encoding="utf-8") == "edited while migrating\n"
+    assert (outside / "stats.py").read_bytes() == shipped_stats
+    assert (source / "stats.py").is_symlink()
+    for path in docs:
+        assert (outside / Path(path).relative_to(".studio/source")).is_file(), path
+    assert not (source / "run_phase.py").exists()
+
+
+@pytest.mark.parametrize("entry_point, content, port", [
+    (".claude/commands/forge.md", None, "restore"),
+    (".claude/commands/forge.md", None, "delete"),
+    (".claude/commands/ours.md", WORKFLOW_CALL, "delete"),
+])
+def test_a_customized_entry_point_holds_all_legacy_files_until_it_is_ported(machine, tmp_path, entry_point, content,
+                                                                           port):
+    project = _legacy(tmp_path / "game")
+    shipped = (project / entry_point).read_bytes() if content is None else None
+    (project / entry_point).write_bytes(shipped + WORKFLOW_CALL.encode() if content is None else content.encode())
+    _observe(project, ONE)
+    legacy_before = _legacy_files(project)
+    agents_before = (project / "AGENTS.md").read_bytes()
+
+    report = _migrate(machine, project, "--to", ONE)
+
+    assert report["status"] == "pending"
+    assert report["waiting_for"] == [f"customized_entry_point:{entry_point}"]
+    assert report["deleted"] == []
+    assert report["agents_md"] == "waiting"
+    assert _legacy_files(project) == legacy_before
+    assert len(legacy_before) > 50
+    assert (project / WORKFLOW).is_file()
+    assert (project / "AGENTS.md").read_bytes() == agents_before
+    assert (project / ".studio" / "MANIFEST.json").exists()
+    assert _pin_text(project) == ONE + "\n"
+    assert not _old_guard_registered(project)
+
+    if port == "restore":
+        (project / entry_point).write_bytes(shipped)
+    else:
+        (project / entry_point).unlink()
+    finished = _migrate(machine, project)
+
+    assert finished["status"] == "migrated"
+    assert finished["waiting_for"] == []
+    assert finished["agents_md"] == "rewritten"
+    assert _legacy_files(project) == {
+        path: entry for path, entry in legacy_before.items() if path in UNMANIFESTED_SCRIPTS
+    }
+    assert not (project / ".studio" / "MANIFEST.json").exists()
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == pin.AGENTS_LINE + "\n"
+
+
+@pytest.mark.parametrize("content, expected, status", [
+    ("# Agents\r\n\r\n" + migrate.LEGACY_AGENTS_LINE + "\r\n\r\nOur own notes.\n",
+     "# Agents\r\n\r\n" + pin.AGENTS_LINE + "\r\n\r\nOur own notes.\n", "rewritten"),
+    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE, "# Agents\n\n" + pin.AGENTS_LINE, "rewritten"),
+    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE + " And more.\n", None, "unrecognized"),
+    ("# Agents\n\n  " + migrate.LEGACY_AGENTS_LINE + "\n", None, "unrecognized"),
+])
+def test_cleanup_rewrites_only_the_installers_own_agents_line(machine, tmp_path, content, expected, status):
+    project = _legacy(tmp_path / "game")
+    (project / "AGENTS.md").write_bytes(content.encode())
+    _observe(project, ONE)
+
+    report = _migrate(machine, project, "--to", ONE)
+
+    assert (report["status"], report["agents_md"]) == ("migrated", status)
+    assert (project / "AGENTS.md").read_bytes() == (expected or content).encode()
+
+
+def test_a_users_handler_beside_studios_survives_in_place(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    first = {"type": "command", "command": "my-tool check-updates --quiet"}
+    last = {"type": "command", "command": "echo session started"}
+    between_guards = {"type": "command", "command": "echo checking git", "if": "Bash(git *)"}
+    settings = _settings(project)
+    session_group = settings["hooks"]["SessionStart"][0]
+    session_group["hooks"] = [first, *session_group["hooks"], last]
+    session_group["note"] = "ours"
+    guard_group = settings["hooks"]["PreToolUse"][0]
+    guards = list(guard_group["hooks"])
+    guard_group["hooks"] = [guards[0], between_guards, guards[1]]
+    settings["hooks"]["Stop"].insert(0, {"hooks": [{"type": "command", "command": "echo stopping"}]})
+    settings["hooks"]["Notification"] = []
+    settings["permissions"] = {"allow": ["Bash(ls:*)"], "deny": []}
+    settings["env"] = {"OURS": "1"}
+    _write_settings(project, settings)
+
+    pending = _migrate(machine, project, "--to", ONE)
+
+    assert pending["settings_unrecognized"] == ["hooks.SessionStart[0].hooks[0]"]
+    assert pending["settings_removed"] == ["hooks.PostToolUse[0].hooks[0]", "hooks.SessionStart[0].hooks[1]",
+                                           "hooks.Stop[1].hooks[0]"]
+    unobserved = _settings(project)
+    assert unobserved["hooks"]["PreToolUse"] == [{"matcher": "Bash", "hooks": [guards[0], between_guards, guards[1]]}]
+    assert unobserved["hooks"]["SessionStart"] == [{"hooks": [first, last], "note": "ours"}]
+
+    _observe(project, ONE)
+    assert _migrate(machine, project)["status"] == "migrated"
+
+    assert _settings(project) == {
+        "hooks": {
+            "SessionStart": [{"hooks": [first, last], "note": "ours"}],
+            "Stop": [{"hooks": [{"type": "command", "command": "echo stopping"}]}],
+            "PreToolUse": [{"matcher": "Bash", "hooks": [between_guards]}],
+            "Notification": [],
+        },
+        "permissions": {"allow": ["Bash(ls:*)"], "deny": []},
+        "env": {"OURS": "1"},
+    }
+    assert list(_settings(project)) == ["hooks", "permissions", "env"]
+
+
+def test_settings_with_nothing_of_studios_are_not_rewritten(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    ours = '{"permissions": {"allow": []},\n   "hooks": {"Stop": [{"hooks": []}, "odd"], "Other": "odd"}}'
+    (project / ".claude" / "settings.local.json").write_text(ours, encoding="utf-8")
+    _observe(project, ONE)
+
+    assert _migrate(machine, project, "--to", ONE)["status"] == "migrated"
+
+    assert (project / ".claude" / "settings.local.json").read_text(encoding="utf-8") == ours
+
+
+def _with_project_data(project: Path) -> None:
+    studio = project / ".studio"
+    for name, text in {
+        "threads/lantern.md": "thread\n", "output/run_market_1/advocate.md": "advocate\n",
+        "implementation_loop.toml": '[gate]\ntest_command = "make test"\n', "roles/engineering.md": "our role\n",
+        "update.toml": 'pull_source = "never"\n', "knowledge/run_log.md": "log\n", "finish-check.txt": "ours\n",
+    }.items():
+        (studio / name).parent.mkdir(parents=True, exist_ok=True)
+        (studio / name).write_text(text, encoding="utf-8")
+    (studio / "latest-spec").symlink_to("specs/lantern.md")
+    with (project / "CLAUDE.md").open("a", encoding="utf-8") as handle:
+        handle.write("\nOur own project notes.\n")
+
+
+def test_project_data_is_byte_identical_after_migration(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _with_project_data(project)
+    _observe(project, ONE)
+    before = _preserved(project)
+
+    assert _migrate(machine, project, "--to", ONE)["status"] == "migrated"
+
+    assert _preserved(project) == before
+    assert {
+        ".studio/specs/lantern.md", ".studio/threads/lantern.md", ".studio/output/run_market_1/advocate.md",
+        ".studio/implementation_loop.toml", ".studio/guard.toml", ".studio/roles/engineering.md",
+        ".studio/update.toml", ".studio/latest-spec", "CLAUDE.md",
+    } <= set(before)
+    assert not (project / ".studio" / "source" / "run_phase.py").exists()
+
+
+def _change_a_preserved_file(project: Path, change: str) -> str:
+    studio = project / ".studio"
+    if change == "edited":
+        (studio / "specs" / "lantern.md").write_text("# Lantern, edited\n", encoding="utf-8")
+        return ".studio/specs/lantern.md"
+    if change == "added":
+        (studio / "roles" / "new.md").write_text("new\n", encoding="utf-8")
+        return ".studio/roles/new.md"
+    if change == "removed":
+        (studio / "update.toml").unlink()
+        return ".studio/update.toml"
+    if change == "relinked":
+        (studio / "latest-spec").unlink()
+        (studio / "latest-spec").symlink_to("threads/lantern.md")
+        return ".studio/latest-spec"
+    (project / "CLAUDE.md").write_text("replaced\n", encoding="utf-8")
+    return "CLAUDE.md"
+
+
+@pytest.mark.parametrize("change", ["edited", "added", "removed", "relinked", "claude-md"])
+def test_a_preserved_file_changed_during_the_run_fails_the_post_check(machine, tmp_path, monkeypatch, capsys, change):
+    import run_phase
+
+    project = _legacy(tmp_path / "game")
+    _with_project_data(project)
+    _observe(project, ONE)
+    engine = _cached_engine(machine, project)
+    changed = []
+    real_run = migrate.run
+
+    def run_with_a_forced_change(*arguments):
+        def after_step(step: str) -> None:
+            if step == "S1":
+                changed.append(_change_a_preserved_file(project, change))
+        return real_run(*arguments, after_step)
+
+    monkeypatch.setattr(migrate, "run", run_with_a_forced_change)
+    monkeypatch.setenv("STUDIO_ROOT", str(engine))
+    monkeypatch.setenv("STUDIO_PROJECT_ROOT", str(project))
+    monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
+    monkeypatch.chdir(project)
+    capsys.readouterr()
+
+    exit_code = run_phase._do_migrate(SimpleNamespace(to=ONE, dry_run=False))
+
+    report = json.loads(capsys.readouterr().out)
+    assert exit_code == 1
+    assert report["status"] == "post-check-failed"
+    assert report["preserved_mismatch"] == changed
+    assert len(changed) == 1
+    assert report["refused_because"] is None
+    assert list(report) == list(OUTPUT_TYPES)
+
+
+def test_a_refused_real_run_writes_nothing(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    (project / ".claude" / "settings.local.json").write_text("not json", encoding="utf-8")
+    before = _snapshot(project)
+
+    report = _migrate(machine, project, "--to", ONE)
+
+    assert (report["status"], report["refused_because"]) == ("refused", "settings_not_json")
+    assert _snapshot(project) == before
+
+
+def test_a_real_run_on_a_plain_pinned_clone_changes_nothing(machine, tmp_path):
+    project = _pinned(tmp_path / "game", TWO + "\n")
+    _observe(project, TWO)
+    before = _tree(project)
+
+    report = _migrate(machine, project)
+
+    assert (report["status"], report["pin"], report["agents_md"]) == ("migrated", TWO, "absent")
+    assert _tree(project) == before
+
+
+UNTRACKED_REMNANTS = (".studio/source", ".studio/MANIFEST.json", ".claude/settings.local.json")
+
+
+def _legacy_with_untracked_remnants(root: Path) -> Path:
+    (root / ".studio").mkdir(parents=True)
+    install.install_studio(root, STUDIO)
+    ignored = "".join(f"/{path}\n" for path in UNTRACKED_REMNANTS) + "/.studio/output/\n"
+    (root / ".gitignore").write_text(ignored, encoding="utf-8")
+    init_repository(root)
+    _commit_all(root, "legacy install")
+    return root.resolve()
+
+
+def _copy_remnants(origin: Path, clone: Path) -> None:
+    for path in UNTRACKED_REMNANTS:
+        if (origin / path).is_dir():
+            shutil.copytree(origin / path, clone / path)
+        else:
+            (clone / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(origin / path, clone / path)
+
+
+def test_a_committed_migration_reaches_a_fresh_clone_and_an_older_one(machine, tmp_path):
+    origin = _legacy_with_untracked_remnants(tmp_path / "origin")
+    older = (tmp_path / "older").resolve()
+    git(tmp_path, "clone", "-q", str(origin), str(older))
+    _copy_remnants(origin, older)
+    _observe(origin, ONE)
+    assert _migrate(machine, origin, "--to", ONE)["status"] == "migrated"
+    _commit_all(origin, "migrate to the pinned engine")
+
+    fresh = (tmp_path / "fresh").resolve()
+    git(tmp_path, "clone", "-q", str(origin), str(fresh))
+    located = machine.run(fresh, "where")
+    assert located.returncode == 0, located.stderr
+    assert (json.loads(located.stdout)["tag"], json.loads(located.stdout)["project_root"]) == (ONE, str(fresh))
+    assert not (fresh / ".claude" / "commands").exists()
+
+    git(older, "pull", "-q")
+    assert _pin_text(older) == ONE + "\n"
+    assert (older / ".studio" / "source" / "run_phase.py").exists()
+    waiting = _migrate(machine, older)
+    assert (waiting["status"], waiting["waiting_for"]) == ("pending", ["plugin_guard_observation"])
+    assert waiting["deleted"] == []
+    assert _old_guard_registered(older)
+    assert _old_non_guard_handlers(older) == []
+    assert (older / ".studio" / "source" / "run_phase.py").exists()
+
+    _observe(older, ONE)
+    finished = _migrate(machine, older)
+    assert finished["status"] == "migrated"
+    assert ".studio/source/run_phase.py" in finished["deleted"]
+    assert finished["settings_removed"] == GUARD_HANDLERS
+    assert not (older / ".studio" / "MANIFEST.json").exists()
+    assert _legacy_files(older) == {
+        path: entry for path, entry in _legacy_files(origin).items() if path in UNMANIFESTED_SCRIPTS
+    }
+    assert git(older, "status", "--porcelain") == ""
+    settled = _tree(older)
+
+    again = _migrate(machine, older)
+    assert (again["status"], again["deleted"], again["settings_removed"]) == ("migrated", [], [])
+    assert again["kept_unknown"] == UNMANIFESTED_SCRIPTS
+    assert _tree(older) == settled
+
+
+def test_setup_in_a_pending_clone_reads_role_packs_from_the_cached_engine(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    assert _migrate(machine, project, "--to", ONE)["status"] == "pending"
+    legacy_pack = project / ".studio" / "source" / "role_packs" / "studio_core.json"
+    legacy_pack.write_text(json.dumps({"name": "studio_core", "roles": ["marketing"]}), encoding="utf-8")
+    cached_pack = json.loads((machine.entry(ONE) / "studio" / "role_packs" / "studio_core.json").read_text("utf-8"))
+
+    result = machine.run(project, "setup", "--target", ".", "--defaults")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    saved = json.loads((project / ".studio" / "SETUP.json").read_text(encoding="utf-8"))["choices"]
+    assert saved["role_pack"] == "studio_core"
+    assert saved["resolved_roles"] == cached_pack["roles"]
+    assert len(saved["resolved_roles"]) > 1
