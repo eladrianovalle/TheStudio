@@ -7,8 +7,6 @@ import shutil
 import sys
 from pathlib import Path
 
-import migrate
-
 STUDIO = Path(__file__).resolve().parents[1]
 UNMANIFESTED_SCRIPTS = ("finish_check.py", "command_guard.py")
 SOURCE_GLOBS = (
@@ -24,6 +22,12 @@ LEGACY_WORKFLOWS = {
 LEGACY_ONLY_COMMANDS = {
     "studio-update.md": "---\ndescription: Update the installed Studio copy.\n---\nRun the update.\n",
 }
+INSTALLER_AGENTS_LINE = (
+    "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/spec`, `/forge`, "
+    "`/run-phase` and `/run-studio-phase`, follow the matching file in `.claude/commands/` and use "
+    "`.studio/source/run_phase.py`. Those files are a local Studio install: if they are missing, "
+    "Studio is not set up in this checkout."
+)
 PRINCIPLES_BEGIN = "<!-- STUDIO:CODING_PRINCIPLES:BEGIN -->"
 PRINCIPLES_END = "<!-- STUDIO:CODING_PRINCIPLES:END -->"
 
@@ -154,6 +158,6 @@ def legacy_install(target: Path, studio_dir: Path = STUDIO) -> Path:
 
     principles = (studio_dir / "docs" / "CODING_PRINCIPLES.md").read_text(encoding="utf-8")
     (target / "CLAUDE.md").write_text(f"{PRINCIPLES_BEGIN}\n{principles}\n{PRINCIPLES_END}\n", encoding="utf-8")
-    (target / "AGENTS.md").write_text(migrate.LEGACY_AGENTS_LINE + "\n", encoding="utf-8")
+    (target / "AGENTS.md").write_text(INSTALLER_AGENTS_LINE + "\n", encoding="utf-8")
     _write_settings(target)
     return dot_studio

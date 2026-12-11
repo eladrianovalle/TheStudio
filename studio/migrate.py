@@ -6,14 +6,14 @@ import json
 import os
 import re
 import shlex
-import shutil
 import stat
-import tempfile
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import pin
 import served_prompts
+from gate_routes import file_digest
 
 DELETION_ROOTS = (".claude/commands", ".claude/workflows", ".studio/source")
 ENTRY_POINT_ROOTS = (".claude/commands/", ".claude/workflows/")
@@ -23,11 +23,11 @@ SETTINGS_FILE = Path(".claude") / "settings.local.json"
 OBSERVATION_FILE = "studio-guard-observed"
 OBSERVATION_WAIT = "plugin_guard_observation"
 ENTRY_POINT_WAIT = "customized_entry_point:"
+UNRECOGNIZED_HANDLER_WAIT = "unrecognized_handler:"
 UPDATE_CHECK_FILE = Path(".studio") / "update-check.json"
 UNPRESERVED = (MANIFEST_FILE.as_posix(), pin.PIN_FILE.as_posix(), UPDATE_CHECK_FILE.as_posix())
 PRESERVED_DOCUMENT = "CLAUDE.md"
 PLANNED_EXIT = 0
-REFUSED_EXIT = 2
 POST_CHECK_FAILED_EXIT = 1
 DIGEST_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
 LEGACY_AGENTS_LINE = (
@@ -36,6 +36,24 @@ LEGACY_AGENTS_LINE = (
     "`.studio/source/run_phase.py`. Those files are a local Studio install: if they are missing, "
     "Studio is not set up in this checkout."
 )
+OLD_HANDLER_CONTEXT = (
+    "An old Studio hook is still registered in .claude/settings.local.json. "
+    "Tell the user: run `motora migrate` to retire it."
+)
+UNRECOGNIZED_HANDLER_CONTEXT = (
+    "An old Studio hook that `motora migrate` does not recognize is still registered in "
+    ".claude/settings.local.json at {locators}, and migrate leaves it alone. "
+    "Tell the user: remove it from that file by hand."
+)
+OBSERVATION_WAIT_CONTEXT = (
+    "Studio's migration in this checkout finishes once a git or gh command has run through the plugin's "
+    "guard here. Tell the user: after that, run `motora migrate` again."
+)
+ENTRY_POINT_WAIT_CONTEXT = (
+    "Studio's migration in this checkout waits on commands or workflows customized around the old install: "
+    "{paths}. Tell the user: port or delete each one, then run `motora migrate`."
+)
+FINISH_CONTEXT = "Studio's migration in this checkout is unfinished. Tell the user: run `motora migrate` to finish it."
 STUDIO_HANDLER_MARKERS = (
     ".studio/source/", "check-updates", "finish_check.py", "board/capture.mjs", "command_guard.py",
     "Studio guard",
@@ -137,6 +155,7 @@ class Handlers:
     non_guard: list
     guard: list
     unrecognized: list
+    unrecognized_naming_source: list
 
 
 @dataclass(frozen=True)
@@ -161,7 +180,7 @@ def matching_template(event: str, matcher, handler: dict) -> HandlerTemplate | N
 
 
 def classify_handlers(settings) -> Handlers:
-    found = Handlers(non_guard=[], guard=[], unrecognized=[])
+    found = Handlers(non_guard=[], guard=[], unrecognized=[], unrecognized_naming_source=[])
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
     if not isinstance(hooks, dict):
         return found
@@ -177,6 +196,8 @@ def classify_handlers(settings) -> Handlers:
                     command = str(handler.get("command", ""))
                     if any(marker in command for marker in STUDIO_HANDLER_MARKERS):
                         found.unrecognized.append(locator)
+                        if SOURCE_ROOT in command:
+                            found.unrecognized_naming_source.append(locator)
                 elif template.is_guard:
                     found.guard.append(locator)
                 else:
@@ -190,15 +211,15 @@ def installed_path(key: str) -> str:
     return f"{SOURCE_ROOT}/{key}"
 
 
+def installed_entries(manifest: dict) -> dict[str, str]:
+    return {installed_path(key): digest.lower() for key, digest in manifest.items()}
+
+
 def deletion_root_of(path: str) -> str | None:
     for root in DELETION_ROOTS:
         if path.startswith(root + "/"):
             return root
     return None
-
-
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _is_regular_file(path: Path) -> bool:
@@ -223,11 +244,8 @@ def _manifest_refusal(project: Path) -> tuple[dict, str | None]:
     path = project / MANIFEST_FILE
     if not os.path.lexists(path):
         return {}, None
-    try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}, "manifest_invalid"
-    if not isinstance(manifest, dict):
+    manifest = pin._read_json_object(path)
+    if manifest is None:
         return {}, "manifest_invalid"
     for digest in manifest.values():
         if not isinstance(digest, str) or not DIGEST_PATTERN.fullmatch(digest):
@@ -281,16 +299,15 @@ def engine_self_check(engine_dir: Path, project: Path, output_root: Path, tag: s
     return None
 
 
-def classify(project: Path, manifest: dict) -> Classification:
+def classify(project: Path, entries: dict) -> Classification:
     found = Classification(deletable=[], kept_modified=[], kept_unknown=[], kept_unsafe=[])
-    entries = {installed_path(key): digest.lower() for key, digest in manifest.items()}
     for path, digest in entries.items():
         full = project / path
         if not os.path.lexists(full):
             continue
         if deletion_root_of(path) is None or not _is_regular_file(full):
             found.kept_unsafe.append(path)
-        elif _sha256(full) == digest:
+        elif file_digest(full) == digest:
             found.deletable.append(path)
         else:
             found.kept_modified.append(path)
@@ -313,8 +330,8 @@ def _names_legacy_studio(path: Path, names: set) -> bool:
     return any(name in text for name in names)
 
 
-def customized_entry_points(project: Path, manifest: dict, found: Classification) -> list[str]:
-    owned = [path for path in map(installed_path, manifest) if path.startswith(ENTRY_POINT_ROOTS)]
+def customized_entry_points(project: Path, entries: dict, found: Classification) -> list[str]:
+    owned = [path for path in entries if path.startswith(ENTRY_POINT_ROOTS)]
     names = {SOURCE_ROOT, "run_phase.py", *owned, *(path.rsplit("/", 1)[1] for path in owned)}
     held = found.kept_modified + found.kept_unsafe
     customized = [path for path in held if path.startswith(ENTRY_POINT_ROOTS)]
@@ -334,6 +351,28 @@ def observation_matches(project: Path, tag: str) -> bool:
     except (OSError, ValueError):
         return False
     return lines == [f"engine {tag}", f"git-dir {git_directory}"]
+
+
+def session_note(project: Path, tag: str) -> str:
+    project = Path(project)
+    handlers = classify_handlers(pin._read_json_object(project / SETTINGS_FILE))
+    if handlers.non_guard:
+        return OLD_HANDLER_CONTEXT
+    if handlers.unrecognized_naming_source:
+        return UNRECOGNIZED_HANDLER_CONTEXT.format(locators=", ".join(handlers.unrecognized_naming_source))
+    if not handlers.guard and not os.path.lexists(project / MANIFEST_FILE):
+        return ""
+    if not observation_matches(project, tag):
+        return OBSERVATION_WAIT_CONTEXT
+    if handlers.guard:
+        return OLD_HANDLER_CONTEXT
+    manifest, refusal = _manifest_refusal(project)
+    if refusal is None and _key_refusal(manifest) is None:
+        entries = installed_entries(manifest)
+        entry_points = customized_entry_points(project, entries, classify(project, entries))
+        if entry_points:
+            return ENTRY_POINT_WAIT_CONTEXT.format(paths=", ".join(entry_points))
+    return FINISH_CONTEXT
 
 
 def _agents_md(project: Path, cleanup_runs: bool) -> str:
@@ -366,7 +405,7 @@ def _report(status: str, tag: str, agents_md: str, **fields) -> dict:
 class Survey:
     tag: str
     refusal: str | None
-    manifest: dict
+    entries: dict
     found: Classification
     handlers: Handlers
     observed: bool
@@ -374,20 +413,18 @@ class Survey:
 
     @property
     def cleanup_runs(self) -> bool:
-        return self.observed and not self.entry_points
+        return self.observed and not self.entry_points and not self.handlers.unrecognized_naming_source
 
     @property
     def waiting_for(self) -> list:
         waiting = [] if self.observed else [OBSERVATION_WAIT]
-        return waiting + [ENTRY_POINT_WAIT + path for path in self.entry_points]
+        waiting += [ENTRY_POINT_WAIT + path for path in self.entry_points]
+        return waiting + [UNRECOGNIZED_HANDLER_WAIT + locator for locator in self.handlers.unrecognized_naming_source]
 
 
 def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> Survey:
     pinned_tag = pin.tag_pin(project)
-    marker = pin.engine_marker(engine_dir)
-    tag = requested_tag or pinned_tag or (marker["tag"] if marker is not None else None)
-    if tag is None or not pin.PIN_PATTERN.fullmatch(tag):
-        raise ValueError("migrate needs --to <tag> naming one release tag when it does not run from a pinned engine")
+    tag = pin.resolve_tag("migrate", requested_tag or pinned_tag, engine_dir)
 
     settings, settings_refusal = _settings_refusal(project)
     manifest, manifest_refusal = _manifest_refusal(project)
@@ -402,24 +439,27 @@ def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: st
     )
     if refusal is not None:
         nothing = Classification(deletable=[], kept_modified=[], kept_unknown=[], kept_unsafe=[])
-        no_handlers = Handlers(non_guard=[], guard=[], unrecognized=[])
-        return Survey(tag, refusal, manifest, nothing, no_handlers, observed=False, entry_points=[])
+        no_handlers = Handlers(non_guard=[], guard=[], unrecognized=[], unrecognized_naming_source=[])
+        return Survey(tag, refusal, {}, nothing, no_handlers, observed=False, entry_points=[])
 
-    found = classify(project, manifest)
+    entries = installed_entries(manifest)
+    found = classify(project, entries)
     return Survey(
         tag=tag,
         refusal=None,
-        manifest=manifest,
+        entries=entries,
         found=found,
         handlers=classify_handlers(settings),
         observed=observation_matches(project, tag),
-        entry_points=customized_entry_points(project, manifest, found),
+        entry_points=customized_entry_points(project, entries, found),
     )
 
 
 def _refusal_report(project: Path, surveyed: Survey) -> tuple[dict, int]:
+    if surveyed.refusal == "pin_ignored":
+        print(f"motora migrate: pin_ignored: {pin.PIN_IGNORED_FIX}", file=sys.stderr)
     report = _report("refused", surveyed.tag, _agents_md(project, False), refused_because=surveyed.refusal)
-    return report, REFUSED_EXIT
+    return report, pin.REFUSED_EXIT
 
 
 def _survey_report(project: Path, surveyed: Survey, status: str) -> dict:
@@ -445,22 +485,6 @@ def plan(project: Path, engine_dir: Path, output_root: Path, requested_tag: str 
     return _survey_report(project, surveyed, "planned"), PLANNED_EXIT
 
 
-def _write_through_rename(path: Path, content: bytes) -> None:
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(content)
-        if os.path.lexists(path):
-            shutil.copymode(path, temporary)
-        else:
-            os.chmod(temporary, 0o644)
-        os.replace(temporary, path)
-    except BaseException:
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
-        raise
-
-
 def preserved_digests(project: Path) -> dict[str, str]:
     digests = {}
     for directory, subdirectories, files in os.walk(project / ".studio"):
@@ -477,10 +501,10 @@ def preserved_digests(project: Path) -> dict[str, str]:
             if path.is_symlink():
                 digests[relative] = "link to " + os.readlink(path)
             elif _is_regular_file(path):
-                digests[relative] = _sha256(path)
+                digests[relative] = file_digest(path)
     document = project / PRESERVED_DOCUMENT
     if document.is_file():
-        digests[PRESERVED_DOCUMENT] = _sha256(document)
+        digests[PRESERVED_DOCUMENT] = file_digest(document)
     return digests
 
 
@@ -530,7 +554,7 @@ def _remove_handlers(project: Path, guards: bool) -> None:
     settings = json.loads(path.read_text(encoding="utf-8"))
     remaining = without_studio_handlers(settings, guards)
     if remaining != settings:
-        _write_through_rename(path, (json.dumps(remaining, indent=2) + "\n").encode("utf-8"))
+        pin.write_through_rename(path, (json.dumps(remaining, indent=2) + "\n").encode("utf-8"))
 
 
 def _ancestors_are_directories(project: Path, path: str) -> bool:
@@ -600,15 +624,14 @@ def _rewrite_agents_line(project: Path) -> None:
             line = pin.AGENTS_LINE + line[len(text):]
         rewritten.append(line)
     if rewritten != lines:
-        _write_through_rename(agents, "".join(rewritten).encode("utf-8"))
+        pin.write_through_rename(agents, "".join(rewritten).encode("utf-8"))
 
 
 def _delete_verified_files(project: Path, surveyed: Survey, report: dict) -> bool:
-    digests = {installed_path(key): digest.lower() for key, digest in surveyed.manifest.items()}
     deleted = []
     changed_entry_point = None
     for path in surveyed.found.deletable:
-        kept_as = _unlink_if_unchanged(project, path, digests[path])
+        kept_as = _unlink_if_unchanged(project, path, surveyed.entries[path])
         if kept_as is None:
             deleted.append(path)
             continue
@@ -652,7 +675,7 @@ def run(project: Path, engine_dir: Path, output_root: Path, requested_tag: str |
     report = _survey_report(project, surveyed, "pending" if surveyed.waiting_for else "migrated")
 
     if pin.tag_pin(project) is None:
-        _write_through_rename(project / pin.PIN_FILE, (surveyed.tag + "\n").encode("utf-8"))
+        pin.write_pin(project, surveyed.tag)
     after_step("A")
     _remove_handlers(project, guards=False)
     after_step("S1")

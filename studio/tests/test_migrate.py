@@ -13,9 +13,10 @@ import pytest
 
 import migrate
 import pin
-from legacy_install_support import command_guard_command, legacy_handlers, legacy_install
+import run_phase
+from legacy_install_support import INSTALLER_AGENTS_LINE, command_guard_command, legacy_handlers, legacy_install
 from pinned_engine_support import REPO, copy_engine, git, init_repository, write_marker
-from test_launcher import Machine, _assert_launcher_error, _commit_all, _pinned
+from test_launcher import Machine, _assert_launcher_error, _commit_all, _pinned, launcher
 
 STUDIO = REPO / "studio"
 ONE = "v1.0.0"
@@ -221,6 +222,48 @@ def test_a_pin_git_would_ignore_is_refused(machine, tmp_path):
     _assert_refused(machine, project, "pin_ignored", "--to", ONE)
 
 
+def _the_pin_ignored_line(stderr: str, command: str) -> str:
+    prefix = f"motora {command}: pin_ignored: "
+    lines = [line for line in stderr.splitlines() if line.startswith(prefix)]
+    assert len(lines) == 1, stderr
+    return lines[0]
+
+
+def _assert_it_names_the_fix(line: str) -> None:
+    assert "`.studio/*` instead of `.studio/`" in line
+    assert "`!.studio/VERSION`" in line
+    assert ".git/info/exclude" in line
+
+
+@pytest.mark.parametrize("rules", [".gitignore", ".git/info/exclude"])
+def test_a_refused_ignored_pin_names_a_fix_that_works(machine, tmp_path, rules):
+    project = _legacy(tmp_path / "game")
+    git(project, "rm", "-q", "--cached", ".studio/VERSION")
+    with (project / rules).open("a", encoding="utf-8") as handle:
+        handle.write(".studio/\n")
+
+    refused = machine.run(project, "migrate", "--to", ONE, "--dry-run")
+    _assert_it_names_the_fix(_the_pin_ignored_line(refused.stderr, "migrate"))
+    text = (project / rules).read_text(encoding="utf-8")
+    (project / rules).write_text(text.replace(".studio/\n", ".studio/*\n!.studio/VERSION\n"), encoding="utf-8")
+
+    assert json.loads(refused.stdout)["refused_because"] == "pin_ignored"
+    assert pin.pin_eligibility(project) is None
+    assert _planned(machine, project, "--to", ONE)["pin"] == ONE
+
+
+def test_the_engines_init_refusing_an_ignored_pin_names_the_same_fix(tmp_path, capsys):
+    project = tmp_path / "game"
+    project.mkdir()
+    (project / ".gitignore").write_text(".studio/\n", encoding="utf-8")
+    init_repository(project)
+
+    report, exit_code = pin.init(STUDIO, project, ONE)
+
+    assert (report["refused_because"], exit_code) == ("pin_ignored", 2)
+    _assert_it_names_the_fix(_the_pin_ignored_line(capsys.readouterr().err, "init"))
+
+
 def test_a_to_that_differs_from_a_tag_pin_is_refused(machine, tmp_path):
     project = _activated(tmp_path / "game", ONE)
     _assert_refused(machine, project, "pin_differs", "--to", TWO)
@@ -410,6 +453,7 @@ def test_template_matching_handlers_are_removed_and_a_marked_stranger_is_unrecog
 
     assert report["settings_removed"] == sorted(NON_GUARD_HANDLERS + GUARD_HANDLERS)
     assert report["settings_unrecognized"] == ["hooks.SessionStart[1].hooks[0]", "hooks.Stop[0].hooks[1]"]
+    assert report["waiting_for"] == ["unrecognized_handler:hooks.Stop[0].hooks[1]"]
 
 
 def test_the_old_guard_handlers_stay_until_the_plugin_guard_was_observed(machine, tmp_path):
@@ -435,15 +479,45 @@ def test_every_handler_the_installer_writes_matches_a_template(monkeypatch, inte
         assert migrate.matching_template(event, matcher, handler) is not None, handler["command"]
 
 
-def test_a_handler_that_strays_from_its_template_is_not_studios():
+def _under_another_matcher(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, "Other", handler
+
+
+def _under_another_event(event: str, matcher: str | None, handler: dict) -> tuple:
+    return "Notification", matcher, handler
+
+
+def _with_an_extra_key(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, matcher, {**handler, "async": True}
+
+
+def _with_a_command_after_it(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, matcher, {**handler, "command": handler["command"] + "; date"}
+
+
+def _with_a_command_before_it(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, matcher, {**handler, "command": "date; " + handler["command"]}
+
+
+def _with_no_command(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, matcher, {**handler, "command": None}
+
+
+INSTALLER_HANDLER_INDEXES = range(len(legacy_handlers(Path("/home/dev/game"))))
+
+
+@pytest.mark.parametrize("handler_index", INSTALLER_HANDLER_INDEXES)
+@pytest.mark.parametrize("stray", [
+    _under_another_matcher, _under_another_event, _with_an_extra_key, _with_a_command_after_it,
+    _with_a_command_before_it, _with_no_command,
+])
+def test_a_handler_that_strays_from_its_template_is_not_studios(handler_index, stray):
+    event, matcher, handler = legacy_handlers(Path("/home/dev/game"))[handler_index]
+    assert migrate.matching_template(*stray(event, matcher, handler)) is None
+
+
+def test_a_changed_key_or_another_guard_script_is_not_studios():
     handlers = legacy_handlers(Path("/home/dev/game"))
-    for event, matcher, handler in handlers:
-        assert migrate.matching_template(event, "Other", handler) is None
-        assert migrate.matching_template("Notification", matcher, handler) is None
-        assert migrate.matching_template(event, matcher, {**handler, "async": True}) is None
-        assert migrate.matching_template(event, matcher, {**handler, "command": handler["command"] + "; date"}) is None
-        assert migrate.matching_template(event, matcher, {**handler, "command": "date; " + handler["command"]}) is None
-        assert migrate.matching_template(event, matcher, {**handler, "command": None}) is None
     stop = handlers[1][2]
     assert migrate.matching_template("Stop", None, {**stop, "timeout": 99}) is None
     assert migrate.matching_template("Stop", None, {**stop, "statusMessage": "Mine"}) is None
@@ -467,11 +541,13 @@ def test_a_guard_must_execute_the_interpreter_and_script_it_checks(execution):
     assert migrate.matching_template(event, matcher, handler) is None
 
 
-def test_settings_without_hooks_have_no_studio_handlers():
-    for settings in (None, [], {}, {"hooks": []}, {"hooks": {"Stop": "x"}}, {"hooks": {"Stop": ["x"]}},
-                     {"hooks": {"Stop": [{"hooks": "x"}]}}, {"hooks": {"Stop": [{"hooks": ["x"]}]}}):
-        found = migrate.classify_handlers(settings)
-        assert (found.non_guard, found.guard, found.unrecognized) == ([], [], [])
+@pytest.mark.parametrize("settings", [
+    None, [], {}, {"hooks": []}, {"hooks": {"Stop": "x"}}, {"hooks": {"Stop": ["x"]}},
+    {"hooks": {"Stop": [{"hooks": "x"}]}}, {"hooks": {"Stop": [{"hooks": ["x"]}]}},
+])
+def test_settings_without_hooks_have_no_studio_handlers(settings):
+    found = migrate.classify_handlers(settings)
+    assert (found.non_guard, found.guard, found.unrecognized) == ([], [], [])
 
 
 @pytest.mark.parametrize("state", ["missing", "older tag", "another worktree", "extra line", "matching"])
@@ -575,8 +651,8 @@ def test_a_manifest_listed_entry_point_replaced_by_a_link_holds_the_cleanup(mach
 @pytest.mark.parametrize("content, expected", [
     (None, "absent"), ("# Agents\n\nOur own notes.\n", "unrecognized"),
     ("# Agents\n\n" + pin.AGENTS_LINE + "\n", "rewritten"),
-    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE + " And more.\n", "unrecognized"),
-    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE + "\n", "rewritten"),
+    ("# Agents\n\n" + INSTALLER_AGENTS_LINE + " And more.\n", "unrecognized"),
+    ("# Agents\n\n" + INSTALLER_AGENTS_LINE + "\n", "rewritten"),
 ])
 def test_the_agents_line_is_rewritten_only_when_it_is_the_installers_own(machine, tmp_path, content, expected):
     project = _legacy(tmp_path / "game")
@@ -634,7 +710,8 @@ def test_a_legacy_dry_run_defaults_to_the_recommended_tag_named_by_the_launcher(
     project = _legacy(tmp_path / "game")
     before = _snapshot(project)
     result = recommended.run(project, "migrate", "--dry-run")
-    _assert_launcher_error(result, 72, "tag_not_found")
+    line = _assert_launcher_error(result, 72, "tag_not_found")
+    assert f" has no tag {launcher.RECOMMENDED_TAG};" in line
     assert _snapshot(project) == before
 
 
@@ -999,11 +1076,11 @@ def test_a_customized_entry_point_holds_all_legacy_files_until_it_is_ported(mach
 
 
 @pytest.mark.parametrize("content, expected, status", [
-    ("# Agents\r\n\r\n" + migrate.LEGACY_AGENTS_LINE + "\r\n\r\nOur own notes.\n",
+    ("# Agents\r\n\r\n" + INSTALLER_AGENTS_LINE + "\r\n\r\nOur own notes.\n",
      "# Agents\r\n\r\n" + pin.AGENTS_LINE + "\r\n\r\nOur own notes.\n", "rewritten"),
-    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE, "# Agents\n\n" + pin.AGENTS_LINE, "rewritten"),
-    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE + " And more.\n", None, "unrecognized"),
-    ("# Agents\n\n  " + migrate.LEGACY_AGENTS_LINE + "\n", None, "unrecognized"),
+    ("# Agents\n\n" + INSTALLER_AGENTS_LINE, "# Agents\n\n" + pin.AGENTS_LINE, "rewritten"),
+    ("# Agents\n\n" + INSTALLER_AGENTS_LINE + " And more.\n", None, "unrecognized"),
+    ("# Agents\n\n  " + INSTALLER_AGENTS_LINE + "\n", None, "unrecognized"),
 ])
 def test_cleanup_rewrites_only_the_installers_own_agents_line(machine, tmp_path, content, expected, status):
     project = _legacy(tmp_path / "game")
@@ -1059,6 +1136,125 @@ def test_a_users_handler_beside_studios_survives_in_place(machine, tmp_path):
     assert list(_settings(project)) == ["hooks", "permissions", "env"]
 
 
+OLDER_SESSION_START = (
+    f'"{sys.executable}" "$CLAUDE_PROJECT_DIR/.studio/source/run_phase.py" check-updates --target "$CLAUDE_PROJECT_DIR"'
+)
+
+
+def test_an_unrecognized_handler_that_runs_the_legacy_source_holds_the_cleanup(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    settings = _settings(project)
+    settings["hooks"]["SessionStart"][0]["hooks"][0]["command"] = OLDER_SESSION_START
+    _write_settings(project, settings)
+    _observe(project, ONE)
+
+    planned = _planned(machine, project, "--to", ONE)
+    report = _migrate(machine, project, "--to", ONE)
+
+    assert planned["waiting_for"] == ["unrecognized_handler:hooks.SessionStart[0].hooks[0]"]
+    assert (report["status"], report["waiting_for"]) == ("pending", planned["waiting_for"])
+    assert report["settings_unrecognized"] == ["hooks.SessionStart[0].hooks[0]"]
+    assert report["deleted"] == []
+    assert report["agents_md"] == "waiting"
+    assert _handler_commands(project, "SessionStart") == [OLDER_SESSION_START]
+    assert (project / ".studio" / "source" / "run_phase.py").is_file()
+    assert (project / ".studio" / "MANIFEST.json").is_file()
+
+    settings = _settings(project)
+    del settings["hooks"]["SessionStart"]
+    _write_settings(project, settings)
+    finished = _migrate(machine, project)
+
+    assert (finished["status"], finished["waiting_for"]) == ("migrated", [])
+    assert ".studio/source/run_phase.py" in finished["deleted"]
+    assert not (project / ".studio" / "MANIFEST.json").exists()
+
+
+def test_the_session_brief_names_what_a_migration_without_an_old_guard_waits_for(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    settings = _settings(project)
+    del settings["hooks"]["PreToolUse"]
+    _write_settings(project, settings)
+
+    before = run_phase._old_handler_context(project)
+    first = _migrate(machine, project, "--to", ONE)
+    waiting = run_phase._old_handler_context(project)
+    _observe(project, ONE)
+    observed = run_phase._old_handler_context(project)
+    finished = _migrate(machine, project)
+    after = run_phase._old_handler_context(project)
+
+    assert before == ""
+    assert (first["status"], first["waiting_for"]) == ("pending", ["plugin_guard_observation"])
+    assert waiting == migrate.OBSERVATION_WAIT_CONTEXT
+    assert "a git or gh command has run through the plugin's guard" in waiting
+    assert "run `motora migrate` again" in waiting
+    assert observed == migrate.FINISH_CONTEXT
+    assert "run `motora migrate`" in observed
+    assert finished["status"] == "migrated"
+    assert after == ""
+
+
+def test_the_session_brief_names_an_old_guard_only_once_migrate_can_retire_it(machine, tmp_path):
+    project = _activated(tmp_path / "game", ONE)
+
+    registered = run_phase._old_handler_context(project)
+    _migrate(machine, project)
+    waiting = run_phase._old_handler_context(project)
+    _observe(project, ONE)
+    observed = run_phase._old_handler_context(project)
+    _migrate(machine, project)
+    finished = run_phase._old_handler_context(project)
+
+    assert registered == migrate.OLD_HANDLER_CONTEXT
+    assert "run `motora migrate` to retire it" in registered
+    assert waiting == migrate.OBSERVATION_WAIT_CONTEXT
+    assert observed == migrate.OLD_HANDLER_CONTEXT
+    assert finished == ""
+
+
+def test_the_session_brief_names_the_customized_commands_a_migration_waits_on(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    with (project / ".claude" / "commands" / "forge.md").open("a", encoding="utf-8") as handle:
+        handle.write("\nOur own extra step.\n")
+    (project / ".claude" / "commands" / "ours.md").write_text(WORKFLOW_CALL, encoding="utf-8")
+    _observe(project, ONE)
+
+    report = _migrate(machine, project, "--to", ONE)
+    line = run_phase._old_handler_context(project)
+
+    assert report["status"] == "pending"
+    assert line == migrate.ENTRY_POINT_WAIT_CONTEXT.format(
+        paths=".claude/commands/forge.md, .claude/commands/ours.md")
+    assert "port or delete each one, then run `motora migrate`" in line
+
+
+def test_the_session_brief_names_an_unrecognized_hook_to_remove_by_hand(machine, tmp_path):
+    project = _activated(tmp_path / "game", ONE)
+    settings = _settings(project)
+    settings["hooks"]["SessionStart"][0]["hooks"][0]["command"] = OLDER_SESSION_START
+    _write_settings(project, settings)
+    _observe(project, ONE)
+
+    beside_recognized_hooks = run_phase._old_handler_context(project)
+    _migrate(machine, project)
+    alone = run_phase._old_handler_context(project)
+
+    assert beside_recognized_hooks == migrate.OLD_HANDLER_CONTEXT
+    assert alone == migrate.UNRECOGNIZED_HANDLER_CONTEXT.format(locators="hooks.SessionStart[0].hooks[0]")
+    assert "remove it from that file by hand" in alone
+    assert ".claude/settings.local.json" in alone
+
+
+def test_the_session_brief_leaves_a_users_hook_that_only_mentions_check_updates_alone(tmp_path):
+    project = _pinned(tmp_path / "game", ONE)
+    (project / ".claude").mkdir()
+    users_hook = {"type": "command", "command": "my-tool check-updates --quiet"}
+    _write_settings(project, {"hooks": {"SessionStart": [{"hooks": [users_hook]}]}})
+
+    assert run_phase._old_handler_context(project) == ""
+
+
 def test_settings_with_nothing_of_studios_are_not_rewritten(machine, tmp_path):
     project = _legacy(tmp_path / "game")
     ours = '{"permissions": {"allow": []},\n   "hooks": {"Stop": [{"hooks": []}, "odd"], "Other": "odd"}}'
@@ -1101,29 +1297,36 @@ def test_project_data_is_byte_identical_after_migration(machine, tmp_path):
     assert not (project / ".studio" / "source" / "run_phase.py").exists()
 
 
-def _change_a_preserved_file(project: Path, change: str) -> str:
-    studio = project / ".studio"
-    if change == "edited":
-        (studio / "specs" / "lantern.md").write_text("# Lantern, edited\n", encoding="utf-8")
-        return ".studio/specs/lantern.md"
-    if change == "added":
-        (studio / "roles" / "new.md").write_text("new\n", encoding="utf-8")
-        return ".studio/roles/new.md"
-    if change == "removed":
-        (studio / "update.toml").unlink()
-        return ".studio/update.toml"
-    if change == "relinked":
-        (studio / "latest-spec").unlink()
-        (studio / "latest-spec").symlink_to("threads/lantern.md")
-        return ".studio/latest-spec"
+def _edit_a_spec(project: Path) -> str:
+    (project / ".studio" / "specs" / "lantern.md").write_text("# Lantern, edited\n", encoding="utf-8")
+    return ".studio/specs/lantern.md"
+
+
+def _add_a_role(project: Path) -> str:
+    (project / ".studio" / "roles" / "new.md").write_text("new\n", encoding="utf-8")
+    return ".studio/roles/new.md"
+
+
+def _remove_the_update_config(project: Path) -> str:
+    (project / ".studio" / "update.toml").unlink()
+    return ".studio/update.toml"
+
+
+def _relink_the_latest_spec(project: Path) -> str:
+    (project / ".studio" / "latest-spec").unlink()
+    (project / ".studio" / "latest-spec").symlink_to("threads/lantern.md")
+    return ".studio/latest-spec"
+
+
+def _replace_claude_md(project: Path) -> str:
     (project / "CLAUDE.md").write_text("replaced\n", encoding="utf-8")
     return "CLAUDE.md"
 
 
-@pytest.mark.parametrize("change", ["edited", "added", "removed", "relinked", "claude-md"])
+@pytest.mark.parametrize("change", [
+    _edit_a_spec, _add_a_role, _remove_the_update_config, _relink_the_latest_spec, _replace_claude_md,
+])
 def test_a_preserved_file_changed_during_the_run_fails_the_post_check(machine, tmp_path, monkeypatch, capsys, change):
-    import run_phase
-
     project = _legacy(tmp_path / "game")
     _with_project_data(project)
     _observe(project, ONE)
@@ -1134,7 +1337,7 @@ def test_a_preserved_file_changed_during_the_run_fails_the_post_check(machine, t
     def run_with_a_forced_change(*arguments):
         def after_step(step: str) -> None:
             if step == "S1":
-                changed.append(_change_a_preserved_file(project, change))
+                changed.append(change(project))
         return real_run(*arguments, after_step)
 
     monkeypatch.setattr(migrate, "run", run_with_a_forced_change)
@@ -1279,8 +1482,6 @@ def test_a_legacy_record_that_is_a_directory_does_not_stop_cleanup(machine, tmp_
     project = _legacy(tmp_path / "game")
     _observe(project, ONE)
     record = project / ".studio" / "update-check.json"
-    if os.path.lexists(record):
-        record.unlink()
     record.mkdir()
 
     report, exit_code = _run(machine, project)
@@ -1324,9 +1525,9 @@ def test_a_preserved_file_edited_while_files_are_classified_fails_the_post_check
     engine = _cached_engine(machine, project)
     classify = migrate.classify
 
-    def edit_then_classify(root: Path, manifest: dict):
+    def edit_then_classify(root: Path, entries: dict):
         (project / ".studio" / "specs" / "lantern.md").write_text("edited during the scan\n", encoding="utf-8")
-        return classify(root, manifest)
+        return classify(root, entries)
 
     monkeypatch.setattr(migrate, "classify", edit_then_classify)
 
