@@ -82,6 +82,7 @@ NODE_FAILURE_PHASES = {
     "hookFailed": "hook",
     "cancelledByParent": "hook",
 }
+NODE_FILE_PROCESS_FAILURE = re.compile(r"cause: 'test failed',\s+exitCode:")
 
 PASSED = "passed"
 FAILED = "failed"
@@ -360,6 +361,8 @@ def _node_outcome(case: ElementTree.Element) -> tuple[str, str | None]:
     if failure is not None:
         failure_type = failure.get("type", "")
         if failure_type == "testCodeFailure":
+            if NODE_FILE_PROCESS_FAILURE.search(failure.text or ""):
+                return ERRORED, "load"
             return FAILED, None
         return ERRORED, NODE_FAILURE_PHASES.get(failure_type, failure_type or "unknown")
     if case.find("error") is not None:
@@ -486,18 +489,11 @@ def _control_reason(control: RunResult) -> tuple[set | None, str | None]:
     return passed, None
 
 
-def _base_errors(report: Report, proof: set, control: Report, runner_name: str, path: str) -> list[str]:
+def _base_errors(report: Report, proof: set) -> list[str]:
     errors = []
-    file_name = PurePosixPath(path).name
     for identity, outcome in report.outcomes.items():
         phase = report.phases[identity]
-        is_load_failure = (
-            runner_name == "node" and outcome == FAILED and PurePosixPath(identity[1]).name == file_name
-            and identity not in control.outcomes
-        )
-        if is_load_failure:
-            errors.append(f"load in {case_name(identity)}")
-        elif outcome == ERRORED:
+        if outcome == ERRORED:
             errors.append(f"{phase} in {case_name(identity)}")
         elif outcome == SKIPPED and identity in proof:
             errors.append(f"skip in {case_name(identity)}")
@@ -521,7 +517,7 @@ def assess_added(entry: dict, context: dict) -> dict:
     report = base.report
     if report.duplicates:
         return {"reason": f"{DUPLICATE_IDENTITY}: on base, {', '.join(sorted(set(report.duplicates)))}"}
-    errors = _base_errors(report, proof, control.report, runner_name, entry["path"])
+    errors = _base_errors(report, proof)
     if errors:
         return {"reason": f"{BASE_ERROR}: {'; '.join(sorted(errors))}"}
     absent = proof - set(report.outcomes)

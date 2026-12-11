@@ -507,6 +507,38 @@ def test_a_node_file_that_fails_to_load_on_base_is_base_error_not_red(unit):
     assert entry["red"] == []
 
 
+def test_a_node_load_failure_on_base_is_not_red_when_a_case_shares_the_files_name(unit):
+    unit.write("app.mjs", OPEN_CODE)
+    unit.write(
+        "tests/door.test.mjs",
+        'import test from "node:test";\nimport assert from "node:assert";\nimport { open } from "../app.mjs";\n'
+        'test("tests/door.test.mjs", () => {\n  assert.equal(open(), true);\n});\n',
+    )
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert entry["reason"] == "base-error: load in test::tests/door.test.mjs"
+    assert entry["red"] == []
+    assert result["verdict"] == "not-assessed"
+
+
+def test_a_node_case_named_after_its_file_and_failing_in_its_body_on_base_is_red(unit):
+    unit.write("app.mjs", OPEN_CODE)
+    unit.write(
+        "tests/door.test.mjs",
+        'import test from "node:test";\nimport assert from "node:assert";\nimport * as app from "../app.mjs";\n'
+        'test("tests/door.test.mjs", () => {\n  assert.equal(app.open?.(), true);\n});\n',
+    )
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    assert result["verdict"] == "red"
+    assert only_file(result)["red"] == ["test::tests/door.test.mjs"]
+
+
 def test_a_node_hook_failing_on_base_is_base_error(unit):
     unit.write("app.mjs", OPEN_CODE)
     unit.write(
