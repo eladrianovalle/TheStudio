@@ -1776,8 +1776,8 @@
           "kind": "pin",
           "path": "studio/tests/test_install.py",
           "case": "changed",
-          "classification": "weakened-test",
-          "note": "test_ships_design_board_discipline dropped the assertion that manifest['docs/DESIGN_BOARD.md'] equals the installed file's sha256 and now checks only that the key exists. The only checksum-equals-file assertion left in the install tests covers .claude/workflows/implementation-loop.js."
+          "classification": "legitimate-test-fix",
+          "note": "The editor removed test_ships_design_board_discipline's check that the manifest entry for DESIGN_BOARD.md equals the installed file's SHA-256. It is still covered at tip: with a wrong checksum written for that file, the update clobber guard reports it as locally edited and 14 tests in test_install.py fail, among them TestCheckStudio::test_up_to_date and TestUpdateStudio::test_update_refreshes_files."
         }
       ]
     },
