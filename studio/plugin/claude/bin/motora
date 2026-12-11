@@ -3,14 +3,9 @@ import hashlib
 import json
 import os
 import re
-import secrets
-import shutil
 import stat
-import subprocess
 import sys
-import tempfile
 from contextlib import ExitStack
-from pathlib import Path
 
 
 DEFAULT_REMOTE = "https://github.com/eladrianovalle/TheStudio.git"
@@ -114,6 +109,7 @@ def requested_tag(arguments):
 
 
 def python_version(python):
+    import subprocess
     try:
         result = subprocess.run([python, "-c", "import sys; print('%d %d' % sys.version_info[:2])"],
                                 capture_output=True, text=True)
@@ -123,16 +119,23 @@ def python_version(python):
         return 0, 0
 
 
+def is_running_interpreter(python):
+    return os.path.realpath(python) == os.path.realpath(sys.executable)
+
+
 def engine_python():
-    missing = LauncherError(NO_PYTHON, "no_python", "no Python 3.11 or newer; set STUDIO_PYTHON to one")
     configured = os.environ.get("STUDIO_PYTHON")
+    if not configured and sys.version_info >= (3, 11):
+        return sys.executable
+    import shutil
+    missing = LauncherError(NO_PYTHON, "no_python", "no Python 3.11 or newer; set STUDIO_PYTHON to one")
     if configured:
         found = shutil.which(configured)
+        if found and sys.version_info >= (3, 11) and is_running_interpreter(found):
+            return found
         if found and python_version(found) >= (3, 11):
             return found
         raise missing
-    if sys.version_info >= (3, 11):
-        return sys.executable
     for name in ENGINE_PYTHONS:
         found = shutil.which(name)
         if found:
@@ -149,6 +152,7 @@ def cache_root():
 
 
 def git(directory, *arguments):
+    import subprocess
     environment = {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARIABLES}
     environment["LC_ALL"] = "C"
     try:
@@ -244,8 +248,9 @@ def cache_unwritable(error):
 
 
 def fill(entry, tag, remote):
+    import shutil
     engines = os.path.dirname(entry)
-    temporary = os.path.join(engines, ".tmp-%d-%s" % (os.getpid(), secrets.token_hex(4)))
+    temporary = os.path.join(engines, ".tmp-%d-%s" % (os.getpid(), os.urandom(4).hex()))
     try:
         os.makedirs(engines, exist_ok=True)
         os.mkdir(temporary)
@@ -267,11 +272,13 @@ def fill(entry, tag, remote):
 
 
 def in_project(directory, project):
+    from pathlib import Path
     path = Path(directory).resolve()
     return any(parent.is_dir() and parent.samefile(project) for parent in (path, *path.parents))
 
 
 def temporary_engine(project, cleanup):
+    import tempfile
     for directory in (os.environ.get("TMPDIR"), os.environ.get("TEMP"), os.environ.get("TMP"), "/tmp", "/var/tmp"):
         if not directory or in_project(directory, project):
             continue
@@ -378,6 +385,7 @@ def main(arguments, cleanup):
         script, passed = os.path.join(engine, "run_phase.py"), arguments
     invocation = [python, script] + list(passed)
     if temporary:
+        import subprocess
         return subprocess.call(invocation)
     os.execv(python, invocation)
 

@@ -481,6 +481,13 @@ def test_a_launcher_on_an_older_python_with_no_engine_python_on_path_exits_73(mo
     assert "STUDIO_PYTHON" in raised.value.fix
 
 
+def test_a_studio_python_that_is_the_running_interpreter_is_not_probed(monkeypatch):
+    monkeypatch.setenv("STUDIO_PYTHON", sys.executable)
+    monkeypatch.setattr(launcher, "python_version", lambda python: pytest.fail(f"probed {python}"))
+
+    assert launcher.engine_python() == shutil.which(sys.executable)
+
+
 def test_a_studio_python_that_reports_3_11_is_used(machine, tmp_path):
     project = _pinned(tmp_path / "game", ANNOTATED)
     python = _fake_python(tmp_path / "fake", "3 11")
