@@ -283,7 +283,7 @@ A repository set up by the old installer holds a copy of Studio under `.studio/s
 The second run also stays `pending`, and deletes nothing, while something of yours still depends on the legacy copy:
 
 - **A command or workflow you changed** in `.claude/commands/` or `.claude/workflows/`: delete it, or restore the bytes Studio shipped.
-- **A command or workflow you wrote yourself** that names `.studio/source`, `run_phase.py` or a shipped command or workflow: there are no shipped bytes to restore, so edit it to use the `/motora:` commands, or delete it.
+- **A command or workflow you wrote yourself** that names `.studio/source`, `run_phase.py` or a shipped command or workflow by its whole path or file name: there are no shipped bytes to restore, so edit it to use the `/motora:` commands, or delete it. A link there counts too when it points at a file migrate would delete, or is a linked folder holding such a command.
 - **A hook migrate does not recognize** whose command names `.studio/source`, such as a SessionStart hook an older installer wrote in another form: migrate leaves it alone and lists it under `settings_unrecognized` and `waiting_for`. Edit or remove it in `.claude/settings.local.json` by hand.
 
 Then run `motora migrate` again.
