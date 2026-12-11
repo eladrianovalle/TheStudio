@@ -531,6 +531,7 @@ def test_customized_entry_points_are_waited_for_by_path(machine, tmp_path):
     assert report["waiting_for"] == [
         "customized_entry_point:.claude/commands/calls-workflow.md",
         "customized_entry_point:.claude/commands/forge.md",
+        "customized_entry_point:.claude/commands/linked.md",
         "customized_entry_point:.claude/commands/reads-source.md",
         "customized_entry_point:.claude/commands/runs-engine.md",
         "customized_entry_point:.claude/workflows/chains.js",
@@ -1360,3 +1361,57 @@ def test_a_studio_directory_swapped_for_a_link_keeps_its_records(machine, tmp_pa
     _run(machine, project, swap_the_studio_directory)
 
     assert (outside / ".studio" / "MANIFEST.json").is_file()
+
+
+def test_a_command_moved_to_claude_sources_still_keeps_the_workflow_it_calls(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    moved = project / "claude-sources" / "commands" / "mine.md"
+    moved.parent.mkdir(parents=True)
+    moved.write_text("Run `node .claude/workflows/implementation-loop.js` now.\n", encoding="utf-8")
+    link = project / ".claude" / "commands" / "mine.md"
+    link.symlink_to(os.path.relpath(moved, link.parent))
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("pending", 0)
+    assert report["waiting_for"] == ["customized_entry_point:.claude/commands/mine.md"]
+    assert report["deleted"] == []
+    assert (project / ".claude" / "workflows" / "implementation-loop.js").is_file()
+    assert link.is_symlink()
+
+
+def test_a_linked_settings_file_is_refused_and_left_as_it_was(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    settings = project / ".claude" / "settings.local.json"
+    shared = tmp_path / "shared-settings.json"
+    shared.write_bytes(settings.read_bytes())
+    settings.unlink()
+    settings.symlink_to(shared)
+    shared_before = shared.read_bytes()
+
+    _assert_refused(machine, project, "settings_symlinked", "--to", ONE)
+    real_run = machine.run(project, "migrate", "--to", ONE)
+
+    assert real_run.returncode == 2
+    assert json.loads(real_run.stdout)["refused_because"] == "settings_symlinked"
+    assert settings.is_symlink()
+    assert shared.read_bytes() == shared_before
+
+
+def test_a_linked_agents_file_is_left_alone_and_reported(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    agents = project / "AGENTS.md"
+    shared = tmp_path / "shared-agents.md"
+    shared.write_bytes(agents.read_bytes())
+    agents.unlink()
+    agents.symlink_to(shared)
+    shared_before = shared.read_bytes()
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("migrated", 0)
+    assert report["agents_md"] == "unrecognized"
+    assert agents.is_symlink()
+    assert shared.read_bytes() == shared_before

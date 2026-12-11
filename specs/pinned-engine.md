@@ -459,7 +459,7 @@ rename.
 | A | **Activate.** If `VERSION` is the legacy record, replace it with the tag. The plugin goes live while the old handlers and files remain, so both guards are active. | `VERSION` |
 | S1 | Remove Studio's old non-guard handlers (`SessionStart` `check-updates`, `Stop` `finish_check.py`, `PostToolUse` `board/capture.mjs`) from `settings.local.json`. | settings |
 | S2 | **Only if** the observation matches this worktree and the target tag: remove Studio's old guard handlers. | settings |
-| S3 | **Only if** S2 is done **and** no customized entry point is waiting: delete every file classified `deletable` under the three deletion roots, then empty directories inside those roots. Rewrite the `AGENTS.md` line only if it equals the last installer release's generated text exactly; otherwise report it. | files |
+| S3 | **Only if** S2 is done **and** no customized entry point is waiting: delete every file classified `deletable` under the three deletion roots, then empty directories inside those roots. Rewrite the `AGENTS.md` line only if it equals the last installer release's generated text exactly; otherwise report it. An `AGENTS.md` that is a symlink is left alone and reported as `unrecognized`. | files |
 | S4 | When S3 is complete: delete `.studio/MANIFEST.json` and `.studio/update-check.json`. | files |
 | Q | Hash the preserved set again. Any difference exits 1 with `post-check-failed`. | none |
 
@@ -467,6 +467,7 @@ rename.
 
 | Value | Condition |
 |---|---|
+| `settings_symlinked` | `.claude/settings.local.json` is a symlink. Migration never writes through or over a link, so the owner removes the old hooks from the shared file. |
 | `settings_not_json` | `.claude/settings.local.json` exists and does not parse. |
 | `manifest_invalid` | `MANIFEST.json` exists and is not a JSON object mapping strings to 64-character hex digests. |
 | `manifest_key_invalid:<key>` | A key is empty or absolute, contains a backslash, or has an empty, `.` or `..` component. |

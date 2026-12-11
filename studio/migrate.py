@@ -209,6 +209,8 @@ def _settings_refusal(project: Path) -> tuple[object, str | None]:
     path = project / SETTINGS_FILE
     if not os.path.lexists(path):
         return None, None
+    if path.is_symlink():
+        return None, "settings_symlinked"
     try:
         settings = json.loads(path.read_text(encoding="utf-8"))
         json.dumps(settings, allow_nan=False)
@@ -305,7 +307,7 @@ def classify(project: Path, manifest: dict) -> Classification:
 
 
 def _names_legacy_studio(path: Path, names: set) -> bool:
-    if not _is_regular_file(path):
+    if not path.is_file():
         return False
     text = path.read_bytes().decode("utf-8", errors="replace")
     return any(name in text for name in names)
@@ -335,6 +337,8 @@ def observation_matches(project: Path, tag: str) -> bool:
 
 def _agents_md(project: Path, cleanup_runs: bool) -> str:
     agents = project / "AGENTS.md"
+    if agents.is_symlink():
+        return "unrecognized"
     try:
         lines = agents.read_text(encoding="utf-8").splitlines()
     except (OSError, ValueError):
@@ -581,6 +585,8 @@ def _remove_empty_directories(project: Path, kept: set) -> None:
 
 def _rewrite_agents_line(project: Path) -> None:
     agents = project / "AGENTS.md"
+    if agents.is_symlink():
+        return
     try:
         with agents.open(encoding="utf-8", newline="") as handle:
             lines = handle.read().splitlines(keepends=True)
