@@ -371,7 +371,7 @@ def _names_legacy_studio(path: Path, references: re.Pattern) -> bool:
 
 def _reaches_deletable_files(project: Path, path: str, deletable: list) -> bool:
     try:
-        target = (project / path).resolve().relative_to(project.resolve()).as_posix()
+        target = Path(os.path.realpath(project / path)).relative_to(project.resolve()).as_posix()
     except ValueError:
         return False
     return any(deleted == target or deleted.startswith(target + "/") for deleted in deletable)

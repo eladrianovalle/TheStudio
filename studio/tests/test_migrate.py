@@ -1727,6 +1727,17 @@ def test_a_link_to_a_users_own_command_does_not_hold_the_cleanup(machine, tmp_pa
     assert (commands / "log.md").read_text(encoding="utf-8") == "Summarize the changelog.\n"
 
 
+def test_a_link_that_loops_does_not_hold_the_cleanup_or_stop_the_run(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    (project / ".claude" / "commands" / "loop.md").symlink_to("loop.md")
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], report["waiting_for"], exit_code) == ("migrated", [], 0)
+    assert ".claude/commands/loop.md" in report["kept_unknown"]
+
+
 def test_a_linked_settings_file_is_refused_and_left_as_it_was(machine, tmp_path):
     project = _legacy(tmp_path / "game")
     settings = project / ".claude" / "settings.local.json"
