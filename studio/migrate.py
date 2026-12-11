@@ -35,6 +35,24 @@ LEGACY_AGENTS_LINE = (
     "`.studio/source/run_phase.py`. Those files are a local Studio install: if they are missing, "
     "Studio is not set up in this checkout."
 )
+OLD_HANDLER_CONTEXT = (
+    "An old Studio hook is still registered in .claude/settings.local.json. "
+    "Tell the user: run `motora migrate` to retire it."
+)
+UNRECOGNIZED_HANDLER_CONTEXT = (
+    "An old Studio hook that `motora migrate` does not recognize is still registered in "
+    ".claude/settings.local.json at {locators}, and migrate leaves it alone. "
+    "Tell the user: remove it from that file by hand."
+)
+OBSERVATION_WAIT_CONTEXT = (
+    "Studio's migration in this checkout finishes once a git or gh command has run through the plugin's "
+    "guard here. Tell the user: after that, run `motora migrate` again."
+)
+ENTRY_POINT_WAIT_CONTEXT = (
+    "Studio's migration in this checkout waits on commands or workflows customized around the old install: "
+    "{paths}. Tell the user: port or delete each one, then run `motora migrate`."
+)
+FINISH_CONTEXT = "Studio's migration in this checkout is unfinished. Tell the user: run `motora migrate` to finish it."
 STUDIO_HANDLER_MARKERS = (
     ".studio/source/", "check-updates", "finish_check.py", "board/capture.mjs", "command_guard.py",
     "Studio guard",
@@ -332,6 +350,28 @@ def observation_matches(project: Path, tag: str) -> bool:
     except (OSError, ValueError):
         return False
     return lines == [f"engine {tag}", f"git-dir {git_directory}"]
+
+
+def session_note(project: Path, tag: str) -> str:
+    project = Path(project)
+    handlers = classify_handlers(pin._read_json_object(project / SETTINGS_FILE))
+    if handlers.non_guard:
+        return OLD_HANDLER_CONTEXT
+    if handlers.unrecognized_naming_source:
+        return UNRECOGNIZED_HANDLER_CONTEXT.format(locators=", ".join(handlers.unrecognized_naming_source))
+    if not handlers.guard and not os.path.lexists(project / MANIFEST_FILE):
+        return ""
+    if not observation_matches(project, tag):
+        return OBSERVATION_WAIT_CONTEXT
+    if handlers.guard:
+        return OLD_HANDLER_CONTEXT
+    manifest, refusal = _manifest_refusal(project)
+    if refusal is None and _key_refusal(manifest) is None:
+        entries = installed_entries(manifest)
+        entry_points = customized_entry_points(project, entries, classify(project, entries))
+        if entry_points:
+            return ENTRY_POINT_WAIT_CONTEXT.format(paths=", ".join(entry_points))
+    return FINISH_CONTEXT
 
 
 def _agents_md(project: Path, cleanup_runs: bool) -> str:

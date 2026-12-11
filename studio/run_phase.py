@@ -3074,8 +3074,12 @@ def _spec_check_context(target: Path) -> str:
 
 
 def _old_handler_context(target: Path) -> str:
+    import migrate
     import pin
-    return pin.OLD_HANDLER_CONTEXT if pin.registers_old_handler(target) else ""
+    tag = pin.tag_pin(target)
+    if tag is None:
+        return ""
+    return migrate.session_note(target, tag)
 
 
 def _do_check_updates(args: argparse.Namespace) -> None:

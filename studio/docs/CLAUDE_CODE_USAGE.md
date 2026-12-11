@@ -299,9 +299,11 @@ Claude Code session it runs `check-updates`, which has four things it might tell
 nothing at all when it has none of them. It never checks for a newer Studio: a pinned repository
 changes release when someone edits `.studio/VERSION`.
 
-**1. An old Studio hook is still registered.** In a pinned repository whose
-`.claude/settings.local.json` still holds a hook the old installer wrote, one line tells you to
-run `motora migrate`. See [Migrating a legacy install](#migrating-a-legacy-install).
+**1. A migration is unfinished.** In a pinned repository where `.claude/settings.local.json` still
+holds a hook the old installer wrote, or `.studio/MANIFEST.json` is still there, one line says what
+the migration waits for: `motora migrate` to retire a hook it recognizes, you to remove one it does
+not, a git or gh command run through the plugin's guard, or the commands you customized. See
+[Migrating a legacy install](#migrating-a-legacy-install).
 
 **2. Something this repository owes.** It works out everything unfinished — a unit an `approved`
 spec planned that nothing built, a spec whose work is all done while its frontmatter still says

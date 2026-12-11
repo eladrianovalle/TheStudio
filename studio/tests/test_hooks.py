@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 import finish_check
-import pin
+import migrate
 import run_phase
 from pinned_engine_support import REPO, copy_engine, git, init_repository
 from test_check_specs import _spec
@@ -266,8 +266,9 @@ def test_session_start_keeps_its_context_and_names_migrate_only_beside_an_old_ha
     assert pack.startswith("This repository uses Studio's game pack. Read ")
     assert "update is available" not in with_handler
     assert "/studio-update" not in with_handler
-    assert with_handler.split("\n\n") == [unfinished, spec_check, pack, pin.OLD_HANDLER_CONTEXT]
-    assert "`motora migrate`" in pin.OLD_HANDLER_CONTEXT
+    old_handler = migrate.UNRECOGNIZED_HANDLER_CONTEXT.format(locators="hooks.Stop[0].hooks[0]")
+    assert with_handler.split("\n\n") == [unfinished, spec_check, pack, old_handler]
+    assert "`motora migrate`" in old_handler
 
 
 def test_session_start_is_silent_behind_the_projects_off_switch(machine, tmp_path):
@@ -724,7 +725,7 @@ def test_every_registered_command_acts_on_the_worktree_it_runs_in_not_the_sessio
                           ("session-start", "stop", "pre-tool-use", "pre-tool-use", "post-tool-use")]
     brief = _context(session_start, "SessionStart").split("\n\n")
     assert brief[0].startswith("Unfinished work:")
-    assert brief[-1] == pin.OLD_HANDLER_CONTEXT
+    assert brief[-1] == migrate.UNRECOGNIZED_HANDLER_CONTEXT.format(locators="hooks.Stop[0].hooks[0]")
     assert _context(stop, "Stop") == "message of the entered worktree"
     denied = _decision(aimed_at_main)
     assert denied["permissionDecision"] == "deny"

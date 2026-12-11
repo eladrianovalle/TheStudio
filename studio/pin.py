@@ -27,11 +27,6 @@ AGENTS_LINE = (
     "`/motora:forge`, `/motora:run-phase` and `/motora:run-studio-phase`, run `motora prompt <name>` "
     "and follow what it prints. " + STUDIO_CONVENTION
 )
-OLD_HANDLER_MARKER = ".studio/source/"
-OLD_HANDLER_CONTEXT = (
-    "An old Studio hook is still registered in .claude/settings.local.json. "
-    "Tell the user: run `motora migrate` to retire it."
-)
 
 
 def _git(directory: Path, *arguments: str) -> subprocess.CompletedProcess:
@@ -77,22 +72,6 @@ def tag_pin(project_root: Path) -> str | None:
     if len(lines) != 1 or not PIN_PATTERN.fullmatch(lines[0]):
         return None
     return lines[0]
-
-
-def registers_old_handler(project_root: Path) -> bool:
-    if tag_pin(project_root) is None:
-        return False
-    settings = _read_json_object(Path(project_root) / ".claude" / "settings.local.json")
-    hooks = settings.get("hooks") if settings is not None else None
-    if not isinstance(hooks, dict):
-        return False
-    for groups in hooks.values():
-        for group in groups if isinstance(groups, list) else []:
-            handlers = group.get("hooks") if isinstance(group, dict) else None
-            for handler in handlers if isinstance(handlers, list) else []:
-                if isinstance(handler, dict) and OLD_HANDLER_MARKER in str(handler.get("command", "")):
-                    return True
-    return False
 
 
 def engine_marker(engine_dir: Path) -> dict | None:

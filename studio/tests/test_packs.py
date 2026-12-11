@@ -10,9 +10,10 @@ from pathlib import Path
 
 import pytest
 
+import migrate
 import packs
-import pin
 import run_phase
+from legacy_install_support import legacy_handlers
 from packs import Department, binary_asset_problems, load_pack, report_problems, shipped_pack_names
 
 STUDIO_DIR = Path(__file__).resolve().parents[1]
@@ -598,8 +599,8 @@ def register_an_old_handler(repo: Path) -> None:
     (repo / ".studio" / "VERSION").write_text("v1.0.0\n")
     settings = repo / ".claude" / "settings.local.json"
     settings.parent.mkdir(exist_ok=True)
-    command = 'python3 "$CLAUDE_PROJECT_DIR/.studio/source/finish_check.py"'
-    settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}))
+    stop = [handler for event, _matcher, handler in legacy_handlers(repo) if event == "Stop"]
+    settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": stop}]}}))
 
 
 def brief(repo: Path, capsys) -> str | None:
@@ -692,7 +693,7 @@ def test_a_malformed_packs_table_keeps_the_migrate_line_and_the_unfinished_work(
     blocks = brief(repo, capsys).split("\n\n")
     assert blocks[0] == run_phase._unfinished_context(repo)
     assert blocks[1].startswith(f"1 pack problem; first: {config}: [packs.music]")
-    assert blocks[2] == pin.OLD_HANDLER_CONTEXT
+    assert blocks[2] == migrate.OLD_HANDLER_CONTEXT
     assert len(blocks) == 3
 
 
@@ -718,7 +719,7 @@ def test_a_malformed_saved_result_keeps_every_other_sentence(repo, capsys, saved
     path.parent.mkdir(parents=True)
     path.write_bytes(saved)
     blocks = brief(repo, capsys).split("\n\n")
-    assert blocks == [run_phase._unfinished_context(repo), DOC_SENTENCE, pin.OLD_HANDLER_CONTEXT]
+    assert blocks == [run_phase._unfinished_context(repo), DOC_SENTENCE, migrate.OLD_HANDLER_CONTEXT]
     result = check_updates(repo)
     assert result.returncode == 0, result.stderr
     assert DOC_SENTENCE in json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].split("\n\n")
@@ -734,7 +735,7 @@ def test_a_session_note_that_raises_keeps_the_migrate_line_and_the_unfinished_wo
 
     monkeypatch.setattr(packs, "session_note", explode)
     blocks = brief(repo, capsys).split("\n\n")
-    assert blocks == [run_phase._unfinished_context(repo), pin.OLD_HANDLER_CONTEXT]
+    assert blocks == [run_phase._unfinished_context(repo), migrate.OLD_HANDLER_CONTEXT]
 
 
 def test_the_session_note_runs_no_command_but_git_rev_parse(repo, monkeypatch):

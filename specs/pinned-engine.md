@@ -372,7 +372,7 @@ and the demote rules. `finalize` prints `/motora:finding-verifier <run_dir>`.
 
 | Event | Engine runs | Project control | On engine failure |
 |---|---|---|---|
-| `SessionStart` | `run_phase.py check-updates --target P`: unfinished work, spec check, pack note, and one line naming `motora migrate` when an old Studio handler remains in `settings.local.json`. No update nudge. | `.studio/update-check.off` | exit 0 |
+| `SessionStart` | `run_phase.py check-updates --target P`: unfinished work, spec check, pack note, and, under a tag pin while an old Studio handler remains in `settings.local.json` or `.studio/MANIFEST.json` survives, one line saying what the migration waits for: `motora migrate` to retire a handler it recognizes, removal by hand of one it does not, a git or gh command through the plugin guard, customized entry points to port or delete, or one more `motora migrate`. No update nudge. | `.studio/update-check.off` | exit 0 |
 | `Stop` | `finish_check.py`, reading `P/.studio/finish-check.txt` and `P/.studio/finish-check.off`. A source checkout keeps its current location. | those two files | exit 0 |
 | `PreToolUse`, matcher `Bash`, one handler each for `if: Bash(git *)` and `if: Bash(gh *)`, `timeout: 10`, `onFailure: block` | `command_guard.py`. Policy comes from `P/.studio/guard.toml`, or `P/studio/.studio/guard.toml` in a source checkout. Repository identity comes from the git common directory of `P`. | none | exit 2 |
 | `PostToolUse`, matcher `mcp__.*` | `node E/board/capture.mjs` when `P/.studio/board.json` exists | delete `board.json` | exit 0 |

@@ -13,6 +13,7 @@ import pytest
 
 import migrate
 import pin
+import run_phase
 from legacy_install_support import INSTALLER_AGENTS_LINE, command_guard_command, legacy_handlers, legacy_install
 from pinned_engine_support import REPO, copy_engine, git, init_repository, write_marker
 from test_launcher import Machine, _assert_launcher_error, _commit_all, _pinned, launcher
@@ -1127,6 +1128,91 @@ def test_an_unrecognized_handler_that_runs_the_legacy_source_holds_the_cleanup(m
     assert not (project / ".studio" / "MANIFEST.json").exists()
 
 
+def test_the_session_brief_names_what_a_migration_without_an_old_guard_waits_for(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    settings = _settings(project)
+    del settings["hooks"]["PreToolUse"]
+    _write_settings(project, settings)
+
+    before = run_phase._old_handler_context(project)
+    first = _migrate(machine, project, "--to", ONE)
+    waiting = run_phase._old_handler_context(project)
+    _observe(project, ONE)
+    observed = run_phase._old_handler_context(project)
+    finished = _migrate(machine, project)
+    after = run_phase._old_handler_context(project)
+
+    assert before == ""
+    assert (first["status"], first["waiting_for"]) == ("pending", ["plugin_guard_observation"])
+    assert waiting == migrate.OBSERVATION_WAIT_CONTEXT
+    assert "a git or gh command has run through the plugin's guard" in waiting
+    assert "run `motora migrate` again" in waiting
+    assert observed == migrate.FINISH_CONTEXT
+    assert "run `motora migrate`" in observed
+    assert finished["status"] == "migrated"
+    assert after == ""
+
+
+def test_the_session_brief_names_an_old_guard_only_once_migrate_can_retire_it(machine, tmp_path):
+    project = _activated(tmp_path / "game", ONE)
+
+    registered = run_phase._old_handler_context(project)
+    _migrate(machine, project)
+    waiting = run_phase._old_handler_context(project)
+    _observe(project, ONE)
+    observed = run_phase._old_handler_context(project)
+    _migrate(machine, project)
+    finished = run_phase._old_handler_context(project)
+
+    assert registered == migrate.OLD_HANDLER_CONTEXT
+    assert "run `motora migrate` to retire it" in registered
+    assert waiting == migrate.OBSERVATION_WAIT_CONTEXT
+    assert observed == migrate.OLD_HANDLER_CONTEXT
+    assert finished == ""
+
+
+def test_the_session_brief_names_the_customized_commands_a_migration_waits_on(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    with (project / ".claude" / "commands" / "forge.md").open("a", encoding="utf-8") as handle:
+        handle.write("\nOur own extra step.\n")
+    (project / ".claude" / "commands" / "ours.md").write_text(WORKFLOW_CALL, encoding="utf-8")
+    _observe(project, ONE)
+
+    report = _migrate(machine, project, "--to", ONE)
+    line = run_phase._old_handler_context(project)
+
+    assert report["status"] == "pending"
+    assert line == migrate.ENTRY_POINT_WAIT_CONTEXT.format(
+        paths=".claude/commands/forge.md, .claude/commands/ours.md")
+    assert "port or delete each one, then run `motora migrate`" in line
+
+
+def test_the_session_brief_names_an_unrecognized_hook_to_remove_by_hand(machine, tmp_path):
+    project = _activated(tmp_path / "game", ONE)
+    settings = _settings(project)
+    settings["hooks"]["SessionStart"][0]["hooks"][0]["command"] = OLDER_SESSION_START
+    _write_settings(project, settings)
+    _observe(project, ONE)
+
+    beside_recognized_hooks = run_phase._old_handler_context(project)
+    _migrate(machine, project)
+    alone = run_phase._old_handler_context(project)
+
+    assert beside_recognized_hooks == migrate.OLD_HANDLER_CONTEXT
+    assert alone == migrate.UNRECOGNIZED_HANDLER_CONTEXT.format(locators="hooks.SessionStart[0].hooks[0]")
+    assert "remove it from that file by hand" in alone
+    assert ".claude/settings.local.json" in alone
+
+
+def test_the_session_brief_leaves_a_users_hook_that_only_mentions_check_updates_alone(tmp_path):
+    project = _pinned(tmp_path / "game", ONE)
+    (project / ".claude").mkdir()
+    users_hook = {"type": "command", "command": "my-tool check-updates --quiet"}
+    _write_settings(project, {"hooks": {"SessionStart": [{"hooks": [users_hook]}]}})
+
+    assert run_phase._old_handler_context(project) == ""
+
+
 def test_settings_with_nothing_of_studios_are_not_rewritten(machine, tmp_path):
     project = _legacy(tmp_path / "game")
     ours = '{"permissions": {"allow": []},\n   "hooks": {"Stop": [{"hooks": []}, "odd"], "Other": "odd"}}'
@@ -1199,8 +1285,6 @@ def _replace_claude_md(project: Path) -> str:
     _edit_a_spec, _add_a_role, _remove_the_update_config, _relink_the_latest_spec, _replace_claude_md,
 ])
 def test_a_preserved_file_changed_during_the_run_fails_the_post_check(machine, tmp_path, monkeypatch, capsys, change):
-    import run_phase
-
     project = _legacy(tmp_path / "game")
     _with_project_data(project)
     _observe(project, ONE)
