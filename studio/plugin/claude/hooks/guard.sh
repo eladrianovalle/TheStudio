@@ -5,29 +5,30 @@ fi
 
 project=$STUDIO_HOOK_PROJECT
 launcher="${CLAUDE_PLUGIN_ROOT}/bin/studio"
-identity=
+pin="$project/.studio/VERSION"
+identity=source-checkout
+legacy=
 
-if [ -f "$project/.studio/VERSION" ]; then
-  first_line=
-  IFS= read -r first_line < "$project/.studio/VERSION" || true
-  if printf '%s\n' "$first_line" | command -p grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'; then
-    identity=$first_line
-  fi
-elif [ -f "$project/studio/run_phase.py" ] && command -p grep -q '"engine_api"' "$project/studio/studio.manifest.json" 2>/dev/null; then
-  identity=source-checkout
+if [ -f "$pin" ]; then
+  identity=
+  { IFS= read -r identity < "$pin"; } 2>/dev/null || true
+  case $identity in
+    "{"*) legacy=yes ;;
+  esac
 fi
 
-if [ -z "$identity" ]; then
-  exit 0
-fi
-
+unavailable=
 if [ ! -f "$launcher" ]; then
-  echo "Studio guard (unavailable): the plugin launcher is missing; reinstall the studio plugin." >&2
-  exit 2
+  unavailable="the plugin launcher is missing; reinstall the studio plugin."
+elif ! command -v python3 >/dev/null 2>&1; then
+  unavailable="python3 not found."
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "Studio guard (unavailable): python3 not found." >&2
+if [ -n "$unavailable" ]; then
+  if [ -n "$legacy" ]; then
+    exit 0
+  fi
+  echo "Studio guard (unavailable): $unavailable" >&2
   exit 2
 fi
 
@@ -38,6 +39,10 @@ if [ "$status" -ne 0 ]; then
     echo "Studio guard (failed): see the error above." >&2
   fi
   exit 2
+fi
+
+if [ -n "$legacy" ]; then
+  exit 0
 fi
 
 git_directory=$(git -C "$project" rev-parse --absolute-git-dir 2>/dev/null) || exit 0

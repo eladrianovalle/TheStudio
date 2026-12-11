@@ -205,7 +205,7 @@ a pinned project's engine cannot run.
 An event this release does not know exits 0. Every event but `pre-tool-use` exits 0 even when its script
 fails. The plugin registers these in `studio/plugin/claude/hooks/hooks.json`. Its guard entry runs
 `hooks/guard.sh`, which stops a `git` or `gh` command with exit 2 when the launcher is missing, `python3`
-is not on `PATH` or the engine fails, and after a verdict writes `studio-guard-observed` in the worktree's
+is not on `PATH`, the pin is not one tag or the engine fails, and after a verdict writes `studio-guard-observed` in the worktree's
 git directory: `engine <tag or source-checkout>` and `git-dir <absolute git directory>`. A direct
 `studio hook pre-tool-use` call writes nothing.
 

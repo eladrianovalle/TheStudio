@@ -382,31 +382,39 @@ Each non-guard handler's command is
 with `<event>` one of `session-start`, `stop` and `post-tool-use`.
 
 The guard handler's command checks for a Studio project before it depends on any plugin file. It
-walks up from the hook's working directory and stops where the launcher's own search stops: at a
-pin, or at a source checkout (a git checkout with `studio/run_phase.py` and a manifest that names
-`engine_api`). A stray `studio/studio.manifest.json` below a pinned project does not end the walk,
-so the guard cannot be switched off from a subdirectory. It hands the directory it finds
+walks up from the hook's physical working directory (`pwd -P`, where the launcher's own search
+starts) and stops at the first directory that holds `.studio/VERSION`, or that looks like a source
+checkout: a `.git` entry, `studio/run_phase.py`, and a `studio/studio.manifest.json` containing the
+text `"engine_api"`, searched under the C locale so the answer is the same in every session.
+Nothing else ends the walk, so a stray `studio/studio.manifest.json` below a pinned project is
+passed over and the pinned project's policy still runs. The nearest pin or source checkout is the
+project, as it is for the launcher. When the walk reaches `/` without a match, the command exits 0
+before any plugin file is opened. When the working directory cannot be resolved, it prints
+`Studio guard (unavailable): the working directory cannot be resolved.` and exits 2. It hands the
+directory it finds
 to the wrapper:
 
 ```sh
-d=$PWD; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=$(dirname "$d"); done; STUDIO_HOOK_PROJECT=$d exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavailable): the working directory cannot be resolved." >&2; exit 2; }; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; STUDIO_HOOK_PROJECT=$d exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
 ```
 
 **The guard wrapper** `hooks/guard.sh` does these steps in order. Every path in them is relative to
 `STUDIO_HOOK_PROJECT`.
 
 1. If `STUDIO_FORGE_ROLE` is set, exit 0.
-2. Find the engine identity. When the first line of `.studio/VERSION` matches the pin pattern, the
-   identity is that tag. When there is no `VERSION` and `studio/studio.manifest.json` contains
-   `"engine_api"` and `studio/run_phase.py` exists, the identity is `source-checkout`. A legacy pin
-   has no identity. Anything else exits 0.
-3. If the launcher file is missing, print `Studio guard (unavailable): the plugin launcher is
-   missing; reinstall the studio plugin.` and exit 2.
-4. If `python3` is not on `PATH`, print `Studio guard (unavailable): python3 not found.` and exit 2.
+2. Find the engine identity. With no `.studio/VERSION` it is `source-checkout`. Otherwise it is the
+   first line of `.studio/VERSION`, and a first line that starts with `{` marks a legacy pin. The
+   wrapper does not judge the pin. The launcher does, in step 5.
+3. If the launcher file is missing: on a legacy pin exit 0; otherwise print `Studio guard
+   (unavailable): the plugin launcher is missing; reinstall the studio plugin.` and exit 2.
+4. If `python3` is not on `PATH`: on a legacy pin exit 0; otherwise print `Studio guard
+   (unavailable): python3 not found.` and exit 2.
 5. Run `python3 "${CLAUDE_PLUGIN_ROOT}/bin/studio" hook pre-tool-use`. Its stdout is the guard's
-   decision JSON and passes through. On a non-zero status, print `Studio guard (failed): see the
-   error above.` unless the status was 2, and exit 2.
-6. If there is an identity, write the observation, then exit 0.
+   decision JSON and passes through. On a legacy pin the launcher exits 0 with no output. On a pin
+   it cannot read as one tag it prints `Studio guard (unavailable): bad_pin: <what to fix>. Run
+   studio where.` and exits 2. On a non-zero status, print `Studio guard (failed): see the error
+   above.` unless the status was 2, and exit 2.
+6. On a legacy pin exit 0. Otherwise write the observation, then exit 0.
 
 **The observation.** The wrapper writes `$(git -C "$STUDIO_HOOK_PROJECT" rev-parse --absolute-git-dir)/studio-guard-observed`
 through a temporary file and a rename. It holds exactly two lines:
@@ -737,6 +745,23 @@ mode, a separate `engine.json`, a separate `session-brief` command, automatic
   no Claude hooks today and gain none.
 - **The observation proves an honest mistake did not happen. It is not a security boundary.** Anyone
   can write the file by hand.
+- **A nearer project wins.** A legacy pin, a pin with no policy, or a source checkout written in a
+  subdirectory of a pinned project changes the guard's answer below it, as it does for the launcher.
+  The guard stops mistakes, not an agent that writes its own project files.
+- **The registered command and the launcher judge a source checkout differently.** The command
+  searches the manifest for the text `"engine_api"`, because it runs before any plugin file and
+  where `python3` may be missing. The launcher parses the manifest. They disagree on a manifest
+  that holds the text without a usable key, such as `{"engine_api": null}`, and on one that spells
+  the key with an escape. With a healthy install the launcher's answer decides which policy runs.
+  With the launcher or `python3` missing, the first kind blocks `git` and `gh` until the plugin is
+  repaired, and the second kind goes unguarded. No Studio release ships either manifest. An
+  advocate/contrarian pass on this command rejected two designs that closed the gap with more
+  machinery, and the owner chose this narrower rule on 2026-12-10.
+- **With the launcher missing, the wrapper reads only a pin's first byte.** A file that starts with
+  `{` passes there as a legacy pin even when the launcher would have refused it as unreadable.
+- **The observation holds the pin's first line as the shell read it.** A pin the launcher accepts
+  with a carriage return or another line-break character after the tag is guarded, but its
+  observation may not match, and `migrate` then keeps waiting.
 - **Claude Code loads a user-scope plugin in a clone only after that clone is trusted.** Until then
   the clone stays `pending`, with both its commands and its old guard.
 - **Tags must never move.** A re-pointed tag gives machines that cache it at different times
@@ -843,7 +868,7 @@ live section.
 - [ ] Entry: `specs/pinned-engine-live-proofs.json` has a `u2` section that passes the validator, its `candidate_commit` is an ancestor of `HEAD`, `git diff --quiet <candidate_commit> <this unit's base commit> -- studio` succeeds, and this unit's diff does not touch the file.
 - [ ] Through the launcher, with the engine in a shared cache: repository A's `.studio/finish-check.txt` message is used and repository B's `.studio/finish-check.off` silences Stop; SessionStart keeps the unfinished-work, spec-check and pack context, never prints an update nudge, and adds the `studio migrate` line when an old Studio handler remains; board capture runs only when `P/.studio/board.json` exists; and in a non-project and in a legacy fixture every event exits 0 with empty output.
 - [ ] With the engine in a separate cache clone, a `pr_base` policy in `P/.studio/guard.toml` denies `gh pr create --base other` invoked from a linked worktree and from a subdirectory, and for every payload in the guard's test fixtures the launcher's stdout and exit status equal those of `command_guard.py` run directly on the same bytes.
-- [ ] The registered guard command exits 2 with its message, in a pinned project and in the source checkout, when the launcher is missing, when `python3` is absent from `PATH`, and when the engine fails; it exits 0 outside a Studio project, in a legacy fixture, and whenever `STUDIO_FORGE_ROLE` is set; the `/forge` host sets `STUDIO_FORGE_ROLE=1` in every role's environment and not in its own or the gate's, and the launcher's `hook` exits 0 with no output when it is set; and each Claude role's `--settings` written by the host carries a PreToolUse guard entry that, with `STUDIO_FORGE_ROLE=1` set, still denies a fixture `pr_base` violation and, while a `/forge` loop record is live, a `git switch` in that loop's worktree (the forge branch lock).
+- [ ] The registered guard command exits 2 with its message, in a pinned project and in the source checkout, when the launcher is missing, when `python3` is absent from `PATH`, and when the engine fails, and in a pinned project whose pin is not one tag; it exits 0 outside a Studio project, in a legacy fixture, and whenever `STUDIO_FORGE_ROLE` is set; the `/forge` host sets `STUDIO_FORGE_ROLE=1` in every role's environment and not in its own or the gate's, and the launcher's `hook` exits 0 with no output when it is set; and each Claude role's `--settings` written by the host carries a PreToolUse guard entry that, with `STUDIO_FORGE_ROLE=1` set, still denies a fixture `pr_base` violation and, while a `/forge` loop record is live, a `git switch` in that loop's worktree (the forge branch lock).
 - [ ] After a guard verdict through the registered command, the worktree's `studio-guard-observed` holds exactly `engine <tag>` (or `engine source-checkout`) and `git-dir <absolute git dir>`; no file appears after an "unavailable" exit, in a legacy fixture, or from a direct `studio hook pre-tool-use` call.
 - [ ] With `CLAUDE_PROJECT_DIR` set to checkout A and every registered command run from a subdirectory of linked worktree B, where A and B pin different tags and carry different `finish-check.txt` and `guard.toml`: every event runs B's pinned engine, Stop prints B's message, the guard applies B's policy, and the observation is written only in B's git directory, naming B's tag.
 - [ ] The live test gains a `u3` section, skipped unless `STUDIO_LIVE_PROOF=1`, that installs the plugin from this repository's marketplace into a trusted fixture clone and derives each `u3` check from real Claude Code sessions: one with the launcher made unavailable, one with a healthy policy, one with the plugin disabled, one that starts in the clone and enters a linked worktree pinned to another tag before running a git command, and one real `/forge` writer with the plugin installed at user scope.

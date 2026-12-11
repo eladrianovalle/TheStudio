@@ -33,11 +33,13 @@ NODE = shutil.which("node")
 OBSERVATION = "studio-guard-observed"
 LAUNCHER_MISSING = "Studio guard (unavailable): the plugin launcher is missing; reinstall the studio plugin.\n"
 PYTHON_MISSING = "Studio guard (unavailable): python3 not found.\n"
+DIRECTORY_UNRESOLVED = "Studio guard (unavailable): the working directory cannot be resolved.\n"
+BAD_PIN = r"Studio guard \(unavailable\): bad_pin: .*%s.*\. Run studio where\.\n"
 GUARD_FAILED = "Studio guard (failed): see the error above.\n"
 OLD_HANDLER = 'python3 "$CLAUDE_PROJECT_DIR/.studio/source/finish_check.py"'
 BOARD_TOOL = "mcp__miro__canvas_search"
 BOARD = "https://example.invalid/board/lantern"
-SHELL_TOOLS = ("sh", "dirname", "git", "mv", "rm")
+SHELL_TOOLS = ("sh", "git", "mv", "rm")
 
 
 def _handlers(event: str, matcher: str | None) -> list[dict]:
@@ -510,6 +512,95 @@ def test_the_registered_guard_passes_in_a_legacy_fixture_even_without_its_launch
 
     assert _silent(result)
     assert not _observation(legacy).exists()
+
+
+def test_the_registered_guard_passes_in_a_legacy_fixture_when_python3_is_absent(machine, tmp_path):
+    legacy = _pinned(tmp_path / "legacy", LEGACY_PIN)
+    path = _path_without_python(tmp_path / "tools")
+
+    result = machine.registered("pre-tool-use", legacy, _bash_payload("git status", legacy), PATH=path)
+
+    assert _silent(result)
+    assert not _observation(legacy).exists()
+
+
+@pytest.mark.parametrize("content, fix", [
+    ("", "must hold one release tag"),
+    ("not a tag!", "must hold one release tag"),
+    (" " + LEGACY_PIN, "must hold one release tag"),
+    (f"{ONE}\n{TWO}\n", "must hold one release tag"),
+    (None, "cannot be read"),
+], ids=["empty", "invalid tag", "brace not first", "two tags", "unreadable"])
+def test_the_registered_guard_blocks_on_a_pin_that_is_not_one_tag(machine, tmp_path, content, fix):
+    project_root = _pinned(tmp_path / "game", ONE)
+    pin_file = project_root / ".studio" / "VERSION"
+    if content is None:
+        if os.geteuid() == 0:
+            pytest.skip("root reads any file")
+        pin_file.chmod(0)
+    else:
+        pin_file.write_text(content, encoding="utf-8")
+    cwd = project_root / "src" / "deep"
+
+    result = machine.registered("pre-tool-use", cwd, _bash_payload("git status", cwd))
+
+    assert (result.returncode, result.stdout) == (2, "")
+    assert re.fullmatch(BAD_PIN % fix, result.stderr)
+    assert not _observation(project_root).exists()
+
+
+def test_the_registered_guard_blocks_below_a_broken_pin_when_the_launcher_is_missing(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+    plugin = _plugin_without_launcher(tmp_path / "plugin")
+    cwd = project_root / "src" / "deep"
+    _write(cwd / ".studio" / "VERSION", "not a tag!")
+
+    result = machine.registered("pre-tool-use", cwd, _bash_payload("git status", cwd), plugin=plugin)
+
+    assert (result.returncode, result.stdout, result.stderr) == (2, "", LAUNCHER_MISSING)
+    assert not _observation(project_root).exists()
+
+
+def test_the_registered_guard_finds_the_project_of_the_physical_directory(machine, tmp_path):
+    project_root = _policy_project(tmp_path / "game", ONE)
+    physical = project_root / "src" / "deep"
+    link = tmp_path / "link"
+    link.symlink_to(physical)
+
+    result = machine.registered("pre-tool-use", link, _bash_payload("gh pr create --base other", physical),
+                                PWD=str(link))
+
+    assert _decision(result)["permissionDecision"] == "deny"
+    git_directory = _git_directory(project_root)
+    assert (git_directory / OBSERVATION).read_text(encoding="utf-8") == f"engine {ONE}\ngit-dir {git_directory}\n"
+
+
+def test_the_registered_guard_blocks_when_the_working_directory_cannot_be_resolved(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+    unresolved = "pwd() { return 1; }; " + REGISTERED["pre-tool-use"]
+
+    result = subprocess.run(["/bin/sh", "-c", unresolved], cwd=project_root,
+                            input=_bash_payload("git status", project_root),
+                            env=machine.environment(CLAUDE_PLUGIN_ROOT=str(PLUGIN)),
+                            capture_output=True, text=True, timeout=30)
+
+    assert (result.returncode, result.stdout, result.stderr) == (2, "", DIRECTORY_UNRESOLVED)
+    assert not _observation(project_root).exists()
+
+
+@pytest.mark.parametrize("locale", ["C", "en_US.UTF-8"])
+def test_the_source_checkout_check_reads_the_manifest_the_same_in_any_locale(machine, tmp_path, locale):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    init_repository(checkout)
+    _write(checkout / "studio" / "run_phase.py", "")
+    (checkout / "studio" / "studio.manifest.json").write_bytes(b'{"name": "\xff", "engine_api": 1}')
+    plugin = _plugin_without_launcher(tmp_path / "plugin")
+
+    result = machine.registered("pre-tool-use", checkout, _bash_payload("git status", checkout),
+                                plugin=plugin, LC_ALL=locale)
+
+    assert (result.returncode, result.stdout, result.stderr) == (2, "", LAUNCHER_MISSING)
 
 
 @pytest.mark.parametrize("kind", PLACES)
