@@ -217,7 +217,14 @@ def test_the_registration_matches_the_spec():
     assert [group.get("matcher") for group in HOOKS["PreToolUse"]] == ["Bash"]
 
 
+def _engine_entries(machine) -> set[str]:
+    if not machine.engines().is_dir():
+        return set()
+    return {path.name for path in machine.engines().iterdir() if not path.name.startswith(".tmp-")}
+
+
 def test_stop_uses_each_repositorys_own_message_and_off_switch(machine, tmp_path):
+    entries_before = _engine_entries(machine)
     first = _pinned(tmp_path / "first", ONE)
     second = _pinned(tmp_path / "second", ONE)
     third = _pinned(tmp_path / "third", ONE)
@@ -232,7 +239,7 @@ def test_stop_uses_each_repositorys_own_message_and_off_switch(machine, tmp_path
     assert _context(with_message, "Stop") == "message from the first repository"
     assert _silent(switched_off)
     assert _context(with_default, "Stop") == finish_check.DEFAULT_REASON
-    assert sorted(path.name for path in machine.engines().iterdir() if not path.name.startswith(".tmp-")) == [ONE]
+    assert _engine_entries(machine) == entries_before | {ONE}
 
 
 def test_stop_in_a_source_checkout_keeps_its_message_at_the_checkout_root(machine, source_checkout):
@@ -405,7 +412,7 @@ def test_the_launcher_answers_every_guard_payload_as_the_guard_itself_does(machi
     assert answers["not json"] == (1, "")
 
 
-def _studio_project(kind: str, machine, tmp_path, source_checkout) -> Path:
+def _studio_project(kind: str, tmp_path, source_checkout) -> Path:
     if kind == "source checkout":
         return source_checkout
     return _pinned(tmp_path / "game", ONE)
@@ -416,7 +423,7 @@ PLACES = ["pinned project", "source checkout"]
 
 @pytest.mark.parametrize("kind", PLACES)
 def test_the_registered_guard_blocks_when_the_launcher_is_missing(machine, tmp_path, source_checkout, kind):
-    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    project_root = _studio_project(kind, tmp_path, source_checkout)
     plugin = _plugin_without_launcher(tmp_path / "plugin")
     cwd = project_root / "studio" if kind == "source checkout" else project_root / "src" / "deep"
 
@@ -455,7 +462,7 @@ def test_the_registered_guard_applies_the_pins_policy_below_a_stray_manifest(mac
 
 @pytest.mark.parametrize("kind", PLACES)
 def test_the_registered_guard_blocks_when_python3_is_absent_from_path(machine, tmp_path, source_checkout, kind):
-    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    project_root = _studio_project(kind, tmp_path, source_checkout)
     path = _path_without_python(tmp_path / "tools")
 
     result = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), PATH=path)
@@ -468,7 +475,7 @@ def test_the_registered_guard_blocks_when_python3_is_absent_from_path(machine, t
 
 @pytest.mark.parametrize("kind", PLACES)
 def test_the_registered_guard_blocks_when_the_engine_fails(machine, tmp_path, source_checkout, kind):
-    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    project_root = _studio_project(kind, tmp_path, source_checkout)
 
     result = machine.registered("pre-tool-use", project_root, "not json")
 
@@ -606,7 +613,7 @@ def test_the_source_checkout_check_reads_the_manifest_the_same_in_any_locale(mac
 @pytest.mark.parametrize("kind", PLACES)
 @pytest.mark.parametrize("broken", ["launcher missing", "python3 absent", "engine fails", "healthy"])
 def test_the_registered_guard_passes_whenever_the_role_flag_is_set(machine, tmp_path, source_checkout, kind, broken):
-    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    project_root = _studio_project(kind, tmp_path, source_checkout)
     _write(project_root / ".studio" / "guard.toml", 'pr_base = "main"\n')
     _write(project_root / "studio" / ".studio" / "guard.toml", 'pr_base = "main"\n')
     options = {"STUDIO_FORGE_ROLE": "1"}

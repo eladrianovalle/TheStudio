@@ -420,8 +420,12 @@ def test_a_legacy_pin_exits_71_and_names_the_migration(machine, tmp_path):
 def test_migrate_on_a_legacy_pin_runs_the_engine_of_the_requested_tag(machine, tmp_path):
     project = _pinned(tmp_path / "game", json.dumps({"version": "abc123"}))
     result = machine.run(project, "migrate", "--to", ANNOTATED)
-    assert result.returncode not in (70, 71, 72, 73, 74, 75), result.stderr
-    assert (machine.entry(ANNOTATED) / "studio" / "run_phase.py").is_file()
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert (report["status"], report["pin"]) == ("pending", ANNOTATED)
+    assert report["waiting_for"] == ["plugin_guard_observation"]
+    assert (project / ".studio" / "VERSION").read_text(encoding="utf-8") == ANNOTATED + "\n"
+    assert result.stderr == f"motora: cached {ANNOTATED} at {machine.entry(ANNOTATED)}\n"
 
 
 def _fake_python(folder: Path, version: str) -> Path:
@@ -526,7 +530,7 @@ def _fresh_repository(root: Path) -> Path:
     return root.resolve()
 
 
-def test_init_from_a_nested_directory_writes_the_pin_at_the_git_top_level(release, machine, tmp_path):
+def test_init_from_a_nested_directory_writes_the_pin_at_the_git_top_level(machine, tmp_path):
     project = _fresh_repository(tmp_path / "game")
 
     result = machine.run(project / "src" / "deep", "init", "--to", ANNOTATED)
