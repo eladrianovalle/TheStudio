@@ -885,6 +885,20 @@ side-by-side against the old install found each one; the owner reviews them on t
 - **`/motora:forge` names why a target without a tag pin is refused** (no pin, a legacy install, a
   malformed pin, each with its fix), and a linked worktree of Studio's own checkout keeps its
   `studio/` layout and runs its own `studio/run_phase.py`.
+- **A checkout from before the pin keeps the guard.** After migrate retired the old guard, a branch,
+  bisect or sibling worktree from before the pin brought back a legacy pin or none, and every git
+  and gh command passed unguarded. The guard now runs the engine named in the checkout's (or the
+  main worktree's) `studio-guard-observed`, found with shell builtins; when that engine cannot
+  start, the command passes rather than locking `git checkout` out.
+- **Only SessionStart and `motora` commands fetch an engine.** A guard on an uncached tag blocks with
+  `not_cached` and says any `motora` command fetches it, instead of fetching inside its 10-second
+  budget; Stop and PostToolUse exit 0. A fill clears the `.tmp-*` directories of dead fills.
+- **Hooks exit 0 again when the plugin's launcher file is gone** (the guard still fails closed), and a
+  launcher on an older `python3` runs every `python3.N` with N of 11 or more, newest first, and takes
+  the first that works.
+- **A linked worktree without its own `.studio/` control files reads the main worktree's**, so
+  `guard.toml`, the finish-check message and the off switches keep applying when `.studio/*` is
+  ignored. An engine cache entry is never a project.
 
 **Rejected in the debate:** probing uv inside the sandbox; copying only the comment checker into the
 worktree; accepting a transcript mention as proof; asking the plan preview for the attempt path;
@@ -935,6 +949,9 @@ mode, a separate `engine.json`, a separate `session-brief` command, automatic
   command and nothing to the launcher, which then found no engine, and the guard passed and wrote
   an observation. A manifest that spells the key with an escape is a source checkout to neither. No
   Studio release ships one.
+  The text test is the narrower rule the owner chose on 2026-12-10, after an advocate/contrarian
+  pass rejected two designs that closed the gap with more machinery; the finalize pass made the
+  launcher use it too.
 - **With the launcher missing, the wrapper reads only a pin's first byte.** A file that starts with
   `{` passes there as a legacy pin even when the launcher would have refused it as unreadable.
 - **The observation holds the pin's first line as the shell read it.** A pin the launcher accepts
