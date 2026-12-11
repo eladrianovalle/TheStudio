@@ -9,7 +9,7 @@ from contextlib import ExitStack
 
 
 DEFAULT_REMOTE = "https://github.com/eladrianovalle/TheStudio.git"
-RECOMMENDED_TAG = "v2026.12.10"
+RECOMMENDED_TAG = "v2026.12.11"
 SUPPORTED_ENGINE_APIS = (1,)
 PIN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ENGINE_PYTHON_NAME = re.compile(r"python3\.(\d+)")
