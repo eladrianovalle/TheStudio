@@ -14,6 +14,7 @@ import pytest
 import pin
 import run_phase
 import served_prompts
+import setup
 from pinned_engine_support import LIVE_PROOFS, REPO, copy_engine, git, init_repository, tree_digests
 from test_launcher import Machine, SYSTEM_PATH, _commit_all, _fresh_repository, _gate_toml, _pinned, launcher
 
@@ -35,6 +36,7 @@ OLD_LAUNCHER_CALL = re.compile(r"(?<![\w./-])studio ([a-z][a-z-]*)")
 OLD_LAUNCHER_FLAG = re.compile(r"(?:^|[`(;&|\"'])\s*studio (--?[a-z][a-z-]*)", re.MULTILINE)
 ENTRY_POINT_CALL = re.compile(r"(\S*run_phase\.py)[\"'`]?\s+(--[a-z][a-z-]*|[a-z][a-z-]*)")
 NODE_HELPER = re.compile(r"""node\s+("[^"\n]+\.mjs"|\S+\.mjs)""")
+PYTHON_ON_AN_ENGINE_FILE = re.compile(r"\bpython3?\b[^\n`]*\$\(motora where --engine-dir\)")
 FENCED_COMMANDS = re.compile(r"```bash\n\s*(motora [^\n]*)\n\s*```")
 COMMAND_FILE_PLACEHOLDER = re.compile(
     r"\$ARGUMENTS|\$\{?CLAUDE_SESSION_ID\b\}?|\$\{CLAUDE_(?:PLUGIN_ROOT|PLUGIN_DATA|SKILL_DIR)\}")
@@ -245,6 +247,8 @@ def _convention_problems(text: str) -> list[str]:
         problems.append(f"studio {flag} calls the launcher by its old name")
     for command in COMMAND_IN_A_PATH.findall(text):
         problems.append(f"a path names the command {command}")
+    if PYTHON_ON_AN_ENGINE_FILE.search(text):
+        problems.append("python runs an engine file itself; call a motora subcommand, so the launcher picks the interpreter")
     for helper in NODE_HELPER.findall(text):
         ships_with_studio = any(helper.strip('"').endswith(name) for name in ENGINE_NODE_HELPERS)
         if ships_with_studio and not helper.startswith(ENGINE_DIR_CALL):
@@ -265,6 +269,8 @@ def _string_constants(module: Path) -> list[str]:
     ("Run `studio forge --plan`", "studio forge calls the launcher by its old name"),
     ("CLI ground truth is `studio --help`", "studio --help calls the launcher by its old name"),
     ("`node board/cli.mjs status`", "node helper board/cli.mjs is not reached through motora where --engine-dir"),
+    ('`python3 "$(motora where --engine-dir)/message_lint.py" draft.txt`',
+     "python runs an engine file itself; call a motora subcommand, so the launcher picks the interpreter"),
     ("`git worktree add <mktemp -d>/motora:sprint-review`", "a path names the command motora:sprint-review"),
 ])
 def test_the_convention_check_catches_each_legacy_form(sample, problem):
@@ -457,7 +463,7 @@ def test_the_setup_body_writes_discovery_before_its_first_setup_call():
     body = _body_of((COMMANDS / "studio-setup.md").read_text(encoding="utf-8"))
 
     assert _setup_discovery_commands() == [
-        "motora where", "motora init", "motora setup --target . --defaults", "motora setup --target . --status"]
+        "motora where", "motora init", "motora setup --defaults", "motora setup --status"]
     assert body.index("motora where") < body.index("motora setup")
     discovery = body[body.index("### Step 0"):body.index("If the user passed `--defaults`")]
     for rule in ("**Exit 0:** continue", "**Exit 70 and the user passed `--status`:**",
@@ -471,8 +477,7 @@ def test_setup_discovery_with_defaults_pins_a_fresh_repository_and_applies_setup
 
     ran = _follow_setup_discovery(machine, project, "--defaults")
 
-    assert [written for written, _result in ran] == [
-        "motora where", "motora init", "motora setup --target . --defaults"]
+    assert [written for written, _result in ran] == ["motora where", "motora init", "motora setup --defaults"]
     assert [result.returncode for _written, result in ran] == [70, 0, 0], ran[-1][1].stderr
     assert (project / ".studio" / "VERSION").read_text(encoding="utf-8") == launcher.RECOMMENDED_TAG + "\n"
     assert "Applied default configuration" in ran[-1][1].stdout
@@ -507,11 +512,82 @@ def test_setup_discovery_in_a_fresh_clone_of_a_committed_pin_reports_status_with
 
     ran = _follow_setup_discovery(machine, clone, "--status")
 
-    assert [written for written, _result in ran] == ["motora where", "motora setup --target . --status"]
+    assert [written for written, _result in ran] == ["motora where", "motora setup --status"]
     assert [result.returncode for _written, result in ran] == [0, 0], ran[-1][1].stderr
     assert json.loads(ran[0][1].stdout)["tag"] == launcher.RECOMMENDED_TAG
     assert "Studio setup status:" in ran[-1][1].stdout
     assert "Role pack: studio_core" in ran[-1][1].stdout
+
+
+def test_setup_discovery_from_a_subdirectory_pins_and_configures_the_repository_root(machine, tmp_path):
+    project = _fresh_repository(tmp_path / "game")
+    subdirectory = project / "src" / "deep"
+
+    ran = _follow_setup_discovery(machine, subdirectory, "--defaults")
+
+    assert [result.returncode for _written, result in ran] == [70, 0, 0], ran[-1][1].stderr
+    assert (project / ".studio" / "VERSION").is_file()
+    state = json.loads((project / ".studio" / "SETUP.json").read_text(encoding="utf-8"))
+    assert state["choices"]["role_pack"] == "studio_core"
+    assert not (subdirectory / ".studio").exists()
+    assert "Role pack: studio_core" in _run_written(machine, subdirectory, "motora setup --status").stdout
+
+
+def test_the_setup_body_reads_suggestions_and_roles_through_the_launcher_for_the_project_root(machine, tmp_path):
+    body = _body_of((COMMANDS / "studio-setup.md").read_text(encoding="utf-8"))
+    project = _pinned(tmp_path / "game", TWO)
+    (project / "pyproject.toml").write_text("[project]\nname = 'game'\n", encoding="utf-8")
+    subdirectory = project / "src" / "deep"
+    expected = {
+        "motora setup --suggest unstale": json.dumps(setup.suggest_unstale_from_stack(project), indent=2) + "\n",
+        "motora setup --suggest smoke": json.dumps(setup.suggest_smoke_from_stack(project), indent=2) + "\n",
+        "motora setup --list-roles": "".join(f"  {key}: {role['title']}\n"
+                                             for key, role in setup.get_manifest_roles().items()),
+    }
+
+    for written, output in expected.items():
+        assert f"```bash\n{written}\n```" in body, written
+        result = _run_written(machine, subdirectory, written)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == output, written
+    assert json.loads(expected["motora setup --suggest unstale"]) != {}
+    assert json.loads(expected["motora setup --suggest smoke"]) != {}
+
+
+def test_check_comments_reports_a_comment_the_change_adds(machine, tmp_path):
+    body = _body_of((COMMANDS / "correct.md").read_text(encoding="utf-8"))
+    project = _pinned(tmp_path / "game", TWO)
+    base = git(project, "rev-parse", "HEAD")
+    (project / "app.py").write_text("value = 1\n", encoding="utf-8")
+    _commit_all(project, "clean change")
+    clean = machine.run(project, "check-comments", "--base", base, "--tree", "HEAD")
+    (project / "app.py").write_text("value = 2  # tuned by hand\n", encoding="utf-8")
+    _commit_all(project, "commented change")
+
+    commented = machine.run(project, "check-comments", "--base", base, "--tree", "HEAD")
+
+    assert "`motora check-comments --base <the commit you started from> --tree HEAD`" in body
+    assert clean.returncode == 0, clean.stderr
+    assert commented.returncode == 1
+    assert "app.py:1: agent-added code comment" in commented.stderr
+
+
+def test_lint_message_runs_outside_any_studio_project_on_the_release_that_serves_the_body(machine, tmp_path):
+    body = _body_of((COMMANDS / "message-draft.md").read_text(encoding="utf-8"))
+    drafts = (tmp_path / "drafts").resolve()
+    drafts.mkdir()
+    draft = drafts / "2026-12-11-slack-alex.txt"
+    draft.write_text("Point: the build is green.\nAsk: none\n---8<---\nThe nightly build is green again.\n",
+                     encoding="utf-8")
+    served = machine.run(drafts, "prompt", "message-draft")
+
+    result = machine.run(drafts, "lint-message", str(draft), "--platform", "slack")
+
+    assert '`motora lint-message "<file>" --platform <platform>`' in body
+    assert served.returncode == 0, served.stderr
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("clean")
+    assert sorted(path.name for path in machine.engines().iterdir()) == [launcher.RECOMMENDED_TAG]
 
 
 @pytest.mark.parametrize("flag", ["--status", "--defaults"])
@@ -521,7 +597,7 @@ def test_setup_discovery_in_the_source_checkout_reaches_setup_without_init(relea
 
     ran = _follow_setup_discovery(machine, checkout, flag)
 
-    assert [written for written, _result in ran] == ["motora where", f"motora setup --target . {flag}"]
+    assert [written for written, _result in ran] == ["motora where", f"motora setup {flag}"]
     assert [result.returncode for _written, result in ran] == [0, 0], ran[-1][1].stderr
     assert json.loads(ran[0][1].stdout)["source"] == "source-checkout"
     assert not (checkout / ".studio" / "VERSION").exists()

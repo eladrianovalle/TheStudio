@@ -211,6 +211,8 @@ never reads a hook payload.
 
 **No pin.**
 - `init` and `prompt` use the tag in `--to`, or the launcher's `RECOMMENDED_TAG` constant.
+  `lint-message` uses `RECOMMENDED_TAG`, so `/motora:message-draft`, whose body `prompt` serves from that
+  tag, lints with the same release.
 - `hook` exits 0 with no output.
 - Everything else exits 70.
 
@@ -285,6 +287,9 @@ tags are published once and never moved.
   the exit is 0.
 - `--engine-dir` prints only `engine_dir`, runs no verification and exits 0. Served bodies use it to reach node helpers, for example
   `node "$(motora where --engine-dir)/board/cli.mjs"`.
+- A served body never runs an engine Python file itself. Each Python helper it needs is a `motora`
+  subcommand (`check-comments`, `lint-message`, `setup --suggest`, `setup --list-roles`), so the
+  launcher picks the interpreter and the engine.
 
 #### `motora prompt <name>` and the plugin command file
 
@@ -363,8 +368,9 @@ The served `studio-setup` body discovers the project before its first `setup` ca
 4. On exit 70 otherwise, run `motora init`. On exit 2, report `refused_because` and stop. On exit 0,
    continue.
 5. On exit 71, tell the user to run `motora migrate --to <tag>` and stop.
-6. Then `--defaults` runs `motora setup --target . --defaults`, `--status` runs
-   `motora setup --target . --status`, and the wizard continues as today.
+6. Then `--defaults` runs `motora setup --defaults`, `--status` runs `motora setup --status`, and the
+   wizard continues as today. `setup` targets the project the launcher found, so the wizard configures
+   the repository root from any subdirectory.
 
 Under a pin, `setup` reads shipped inputs (manifest, role packs) from `E` and project overrides from
 `P`. A `.studio/source` left by a pending migration is never read.
