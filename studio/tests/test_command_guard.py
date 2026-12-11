@@ -1237,6 +1237,59 @@ def test_a_worktree_with_no_studio_directory_gets_the_main_checkouts_policy(poli
     assert create["permissionDecision"] == "deny"
 
 
+def test_an_installed_guard_reads_the_policy_beside_its_source_directory(policy_repository):
+    main = policy_repository["main"]
+    installed = {
+        "script": write(main / ".studio" / "source" / "command_guard.py", GUARD_SCRIPT.read_text(encoding="utf-8")),
+    }
+    write(main / ".studio" / "guard.toml", BOTH_RULES_ON)
+
+    assert policy_guard(installed, "gh pr merge 12", main)["permissionDecision"] == "ask"
+    assert policy_guard(installed, "gh pr create -B develop", main)["permissionDecision"] == "deny"
+
+
+@pytest.fixture
+def pinned_policy_repository(tmp_path):
+    main = tmp_path / "pinned-main"
+    main.mkdir()
+    git(main, "init", "-q", "-b", "main")
+    write(main / ".gitignore", ".studio/*\n!.studio/VERSION\n")
+    write(main / ".studio" / "VERSION", "v1.0.0\n")
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "pin")
+    write(main / ".studio" / "guard.toml", BOTH_RULES_ON)
+    worktree = tmp_path / "pinned-worktree"
+    git(main, "worktree", "add", "-q", "-b", "feature", str(worktree))
+    return {"main": main, "worktree": worktree}
+
+
+def project_guard(project: Path, command: str, cwd: Path) -> dict | None:
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd), "permission_mode": "default"}
+    completed = subprocess.run([sys.executable, str(GUARD_SCRIPT)], input=json.dumps(payload), capture_output=True,
+                               text=True, env={**os.environ, "STUDIO_PROJECT_ROOT": str(project)})
+    return decision_of(completed)
+
+
+def test_a_linked_worktree_with_no_policy_of_its_own_reads_the_main_checkouts(pinned_policy_repository):
+    worktree = pinned_policy_repository["worktree"]
+    assert (worktree / ".studio" / "VERSION").is_file()
+    assert not (worktree / ".studio" / "guard.toml").exists()
+
+    merge = project_guard(worktree, "gh pr merge 12", worktree)
+    create = project_guard(worktree, "gh pr create --base develop", worktree)
+
+    assert merge["permissionDecision"] == "ask"
+    assert create["permissionDecision"] == "deny"
+
+
+def test_a_linked_worktrees_own_policy_wins_over_the_main_checkouts(pinned_policy_repository):
+    worktree = pinned_policy_repository["worktree"]
+    write(worktree / ".studio" / "guard.toml", 'pr_base = "develop"\n')
+
+    assert project_guard(worktree, "gh pr create --base develop", worktree) is None
+    assert project_guard(worktree, "gh pr merge 12", worktree) is None
+
+
 @pytest.mark.parametrize(
     "command",
     ["gh pr create --base develop", "gh pr edit 3 -B develop", "gh pr merge 3"],

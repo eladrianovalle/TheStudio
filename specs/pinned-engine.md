@@ -395,6 +395,12 @@ and the demote rules. `finalize` prints `/motora:finding-verifier <run_dir>`.
 | `PreToolUse`, matcher `Bash`, one handler each for `if: Bash(git *)` and `if: Bash(gh *)`, `timeout: 10`, `onFailure: block` | `command_guard.py`. Policy comes from `P/.studio/guard.toml`, or `P/studio/.studio/guard.toml` in a source checkout. Repository identity comes from the git common directory of `P`. | none | exit 2 |
 | `PostToolUse`, matcher `mcp__.*` | `node E/board/capture.mjs` when `P/.studio/board.json` exists | delete `board.json` | exit 0 |
 
+**Control files in a linked worktree.** A linked worktree that has no copy of `guard.toml`,
+`finish-check.txt`, `finish-check.off` or `update-check.off` reads the main worktree's copy, the first
+worktree `git worktree list` names; under `.studio/*` with `!.studio/VERSION` a linked worktree has
+none of them. Its own copy wins. A guard copy that an old registration runs from `.studio/source/`
+reads `.studio/guard.toml` beside that folder, as the installer's guard did.
+
 Each non-guard handler's command makes the guard's project walk, described below, in the shell. Outside a
 Studio project it exits 0 without starting Python, which matters because `PostToolUse` fires after every MCP
 call in every repository, and so does a working directory that cannot be resolved. Inside one it runs the

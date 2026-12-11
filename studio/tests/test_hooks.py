@@ -395,6 +395,36 @@ def test_a_pr_base_policy_denies_from_a_linked_worktree_and_from_a_subdirectory(
     assert not (project_root / ".studio" / "source").exists()
 
 
+def test_a_linked_worktree_without_its_own_control_files_uses_the_main_checkouts(machine, tmp_path):
+    main = _pinned(tmp_path / "game", ONE)
+    _write(main / ".gitignore", ".studio/*\n!.studio/VERSION\n")
+    _commit_all(main, "ignore everything under .studio but the pin")
+    _write(main / ".studio" / "finish-check.txt", "message of the main checkout")
+    _write(main / ".studio" / "guard.toml", 'pr_base = "main"\n')
+    worktree = _linked_worktree(main, tmp_path / "game-feature", "feature")
+    _register_old_handler(worktree)
+    cwd = worktree / "src"
+
+    stop = machine.run(cwd, "hook", "stop", stdin=_stop_payload())
+    guard = machine.run(cwd, "hook", "pre-tool-use", stdin=_bash_payload("gh pr create --base other", cwd))
+    session_start = machine.run(cwd, "hook", "session-start")
+    _write(main / ".studio" / "finish-check.off", "")
+    _write(main / ".studio" / "update-check.off", "")
+    stop_switched_off = machine.run(cwd, "hook", "stop", stdin=_stop_payload())
+    session_start_switched_off = machine.run(cwd, "hook", "session-start")
+    (main / ".studio" / "finish-check.off").unlink()
+    _write(worktree / ".studio" / "finish-check.txt", "message of the worktree")
+    own_message = machine.run(cwd, "hook", "stop", stdin=_stop_payload())
+
+    assert not (worktree / ".studio" / "guard.toml").exists()
+    assert _context(stop, "Stop") == "message of the main checkout"
+    assert _decision(guard)["permissionDecision"] == "deny"
+    assert "`motora migrate`" in _context(session_start, "SessionStart")
+    assert _silent(stop_switched_off)
+    assert _silent(session_start_switched_off)
+    assert _context(own_message, "Stop") == "message of the worktree"
+
+
 def _guard_payloads(cwd: Path) -> dict[str, str]:
     return {
         "pr base denied": _bash_payload("gh pr create --base other", cwd),

@@ -14,6 +14,27 @@ def project_file(name):
     return os.path.join(project_root(), ".studio", name)
 
 
+def main_worktree(project):
+    import subprocess
+    try:
+        listing = subprocess.run(["git", "-C", project, "worktree", "list", "--porcelain", "-z"],
+                                 capture_output=True, text=True).stdout
+    except OSError:
+        return None
+    first = listing.split("\0", 1)[0]
+    if not first.startswith("worktree "):
+        return None
+    return first[len("worktree "):]
+
+
+def control_file(name):
+    path = project_file(name)
+    if os.path.exists(path) or not os.path.isfile(os.path.join(project_root(), ".git")):
+        return path
+    main = main_worktree(project_root())
+    return os.path.join(main, ".studio", name) if main else path
+
+
 def engine_file(*parts):
     return os.path.join(ENGINE, *parts)
 
@@ -24,7 +45,7 @@ def run_script(script, *arguments):
 
 
 def run_session_start():
-    if os.path.exists(project_file("update-check.off")):
+    if os.path.exists(control_file("update-check.off")):
         return
     run_script(engine_file("run_phase.py"), "check-updates", "--target", project_root())
 
