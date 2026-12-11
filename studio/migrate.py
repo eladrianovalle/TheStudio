@@ -6,14 +6,13 @@ import json
 import os
 import re
 import shlex
-import shutil
 import stat
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import pin
 import served_prompts
+from gate_routes import file_digest
 
 DELETION_ROOTS = (".claude/commands", ".claude/workflows", ".studio/source")
 ENTRY_POINT_ROOTS = (".claude/commands/", ".claude/workflows/")
@@ -27,7 +26,6 @@ UPDATE_CHECK_FILE = Path(".studio") / "update-check.json"
 UNPRESERVED = (MANIFEST_FILE.as_posix(), pin.PIN_FILE.as_posix(), UPDATE_CHECK_FILE.as_posix())
 PRESERVED_DOCUMENT = "CLAUDE.md"
 PLANNED_EXIT = 0
-REFUSED_EXIT = 2
 POST_CHECK_FAILED_EXIT = 1
 DIGEST_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
 LEGACY_AGENTS_LINE = (
@@ -190,15 +188,15 @@ def installed_path(key: str) -> str:
     return f"{SOURCE_ROOT}/{key}"
 
 
+def installed_entries(manifest: dict) -> dict[str, str]:
+    return {installed_path(key): digest.lower() for key, digest in manifest.items()}
+
+
 def deletion_root_of(path: str) -> str | None:
     for root in DELETION_ROOTS:
         if path.startswith(root + "/"):
             return root
     return None
-
-
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _is_regular_file(path: Path) -> bool:
@@ -223,11 +221,8 @@ def _manifest_refusal(project: Path) -> tuple[dict, str | None]:
     path = project / MANIFEST_FILE
     if not os.path.lexists(path):
         return {}, None
-    try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}, "manifest_invalid"
-    if not isinstance(manifest, dict):
+    manifest = pin._read_json_object(path)
+    if manifest is None:
         return {}, "manifest_invalid"
     for digest in manifest.values():
         if not isinstance(digest, str) or not DIGEST_PATTERN.fullmatch(digest):
@@ -281,16 +276,15 @@ def engine_self_check(engine_dir: Path, project: Path, output_root: Path, tag: s
     return None
 
 
-def classify(project: Path, manifest: dict) -> Classification:
+def classify(project: Path, entries: dict) -> Classification:
     found = Classification(deletable=[], kept_modified=[], kept_unknown=[], kept_unsafe=[])
-    entries = {installed_path(key): digest.lower() for key, digest in manifest.items()}
     for path, digest in entries.items():
         full = project / path
         if not os.path.lexists(full):
             continue
         if deletion_root_of(path) is None or not _is_regular_file(full):
             found.kept_unsafe.append(path)
-        elif _sha256(full) == digest:
+        elif file_digest(full) == digest:
             found.deletable.append(path)
         else:
             found.kept_modified.append(path)
@@ -313,8 +307,8 @@ def _names_legacy_studio(path: Path, names: set) -> bool:
     return any(name in text for name in names)
 
 
-def customized_entry_points(project: Path, manifest: dict, found: Classification) -> list[str]:
-    owned = [path for path in map(installed_path, manifest) if path.startswith(ENTRY_POINT_ROOTS)]
+def customized_entry_points(project: Path, entries: dict, found: Classification) -> list[str]:
+    owned = [path for path in entries if path.startswith(ENTRY_POINT_ROOTS)]
     names = {SOURCE_ROOT, "run_phase.py", *owned, *(path.rsplit("/", 1)[1] for path in owned)}
     held = found.kept_modified + found.kept_unsafe
     customized = [path for path in held if path.startswith(ENTRY_POINT_ROOTS)]
@@ -366,7 +360,7 @@ def _report(status: str, tag: str, agents_md: str, **fields) -> dict:
 class Survey:
     tag: str
     refusal: str | None
-    manifest: dict
+    entries: dict
     found: Classification
     handlers: Handlers
     observed: bool
@@ -384,10 +378,7 @@ class Survey:
 
 def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> Survey:
     pinned_tag = pin.tag_pin(project)
-    marker = pin.engine_marker(engine_dir)
-    tag = requested_tag or pinned_tag or (marker["tag"] if marker is not None else None)
-    if tag is None or not pin.PIN_PATTERN.fullmatch(tag):
-        raise ValueError("migrate needs --to <tag> naming one release tag when it does not run from a pinned engine")
+    tag = pin.resolve_tag("migrate", requested_tag or pinned_tag, engine_dir)
 
     settings, settings_refusal = _settings_refusal(project)
     manifest, manifest_refusal = _manifest_refusal(project)
@@ -403,23 +394,24 @@ def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: st
     if refusal is not None:
         nothing = Classification(deletable=[], kept_modified=[], kept_unknown=[], kept_unsafe=[])
         no_handlers = Handlers(non_guard=[], guard=[], unrecognized=[])
-        return Survey(tag, refusal, manifest, nothing, no_handlers, observed=False, entry_points=[])
+        return Survey(tag, refusal, {}, nothing, no_handlers, observed=False, entry_points=[])
 
-    found = classify(project, manifest)
+    entries = installed_entries(manifest)
+    found = classify(project, entries)
     return Survey(
         tag=tag,
         refusal=None,
-        manifest=manifest,
+        entries=entries,
         found=found,
         handlers=classify_handlers(settings),
         observed=observation_matches(project, tag),
-        entry_points=customized_entry_points(project, manifest, found),
+        entry_points=customized_entry_points(project, entries, found),
     )
 
 
 def _refusal_report(project: Path, surveyed: Survey) -> tuple[dict, int]:
     report = _report("refused", surveyed.tag, _agents_md(project, False), refused_because=surveyed.refusal)
-    return report, REFUSED_EXIT
+    return report, pin.REFUSED_EXIT
 
 
 def _survey_report(project: Path, surveyed: Survey, status: str) -> dict:
@@ -445,22 +437,6 @@ def plan(project: Path, engine_dir: Path, output_root: Path, requested_tag: str 
     return _survey_report(project, surveyed, "planned"), PLANNED_EXIT
 
 
-def _write_through_rename(path: Path, content: bytes) -> None:
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(content)
-        if os.path.lexists(path):
-            shutil.copymode(path, temporary)
-        else:
-            os.chmod(temporary, 0o644)
-        os.replace(temporary, path)
-    except BaseException:
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
-        raise
-
-
 def preserved_digests(project: Path) -> dict[str, str]:
     digests = {}
     for directory, subdirectories, files in os.walk(project / ".studio"):
@@ -477,10 +453,10 @@ def preserved_digests(project: Path) -> dict[str, str]:
             if path.is_symlink():
                 digests[relative] = "link to " + os.readlink(path)
             elif _is_regular_file(path):
-                digests[relative] = _sha256(path)
+                digests[relative] = file_digest(path)
     document = project / PRESERVED_DOCUMENT
     if document.is_file():
-        digests[PRESERVED_DOCUMENT] = _sha256(document)
+        digests[PRESERVED_DOCUMENT] = file_digest(document)
     return digests
 
 
@@ -530,7 +506,7 @@ def _remove_handlers(project: Path, guards: bool) -> None:
     settings = json.loads(path.read_text(encoding="utf-8"))
     remaining = without_studio_handlers(settings, guards)
     if remaining != settings:
-        _write_through_rename(path, (json.dumps(remaining, indent=2) + "\n").encode("utf-8"))
+        pin.write_through_rename(path, (json.dumps(remaining, indent=2) + "\n").encode("utf-8"))
 
 
 def _ancestors_are_directories(project: Path, path: str) -> bool:
@@ -600,15 +576,14 @@ def _rewrite_agents_line(project: Path) -> None:
             line = pin.AGENTS_LINE + line[len(text):]
         rewritten.append(line)
     if rewritten != lines:
-        _write_through_rename(agents, "".join(rewritten).encode("utf-8"))
+        pin.write_through_rename(agents, "".join(rewritten).encode("utf-8"))
 
 
 def _delete_verified_files(project: Path, surveyed: Survey, report: dict) -> bool:
-    digests = {installed_path(key): digest.lower() for key, digest in surveyed.manifest.items()}
     deleted = []
     changed_entry_point = None
     for path in surveyed.found.deletable:
-        kept_as = _unlink_if_unchanged(project, path, digests[path])
+        kept_as = _unlink_if_unchanged(project, path, surveyed.entries[path])
         if kept_as is None:
             deleted.append(path)
             continue
@@ -652,7 +627,7 @@ def run(project: Path, engine_dir: Path, output_root: Path, requested_tag: str |
     report = _survey_report(project, surveyed, "pending" if surveyed.waiting_for else "migrated")
 
     if pin.tag_pin(project) is None:
-        _write_through_rename(project / pin.PIN_FILE, (surveyed.tag + "\n").encode("utf-8"))
+        pin.write_pin(project, surveyed.tag)
     after_step("A")
     _remove_handlers(project, guards=False)
     after_step("S1")

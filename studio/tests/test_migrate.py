@@ -1364,9 +1364,9 @@ def test_a_preserved_file_edited_while_files_are_classified_fails_the_post_check
     engine = _cached_engine(machine, project)
     classify = migrate.classify
 
-    def edit_then_classify(root: Path, manifest: dict):
+    def edit_then_classify(root: Path, entries: dict):
         (project / ".studio" / "specs" / "lantern.md").write_text("edited during the scan\n", encoding="utf-8")
-        return classify(root, manifest)
+        return classify(root, entries)
 
     monkeypatch.setattr(migrate, "classify", edit_then_classify)
 

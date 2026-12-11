@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 PIN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
@@ -47,6 +49,26 @@ def _read_json_object(path: Path) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def write_through_rename(path: Path, content: bytes) -> None:
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+        if os.path.lexists(path):
+            shutil.copymode(path, temporary)
+        else:
+            os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    except BaseException:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+        raise
+
+
+def write_pin(project_root: Path, tag: str) -> None:
+    write_through_rename(Path(project_root) / PIN_FILE, (tag + "\n").encode("utf-8"))
+
+
 def tag_pin(project_root: Path) -> str | None:
     try:
         lines = (Path(project_root) / PIN_FILE).read_text(encoding="utf-8").splitlines()
@@ -78,6 +100,14 @@ def engine_marker(engine_dir: Path) -> dict | None:
     if marker is None or not isinstance(marker.get("tag"), str):
         return None
     return marker
+
+
+def resolve_tag(command: str, requested_tag: str | None, engine_dir: Path) -> str:
+    marker = engine_marker(engine_dir)
+    tag = requested_tag or (marker["tag"] if marker is not None else None)
+    if tag is None or not PIN_PATTERN.fullmatch(tag):
+        raise ValueError(f"{command} needs --to <tag> naming one release tag when it does not run from a pinned engine")
+    return tag
 
 
 def engine_identity(engine_dir: Path) -> str:
@@ -160,11 +190,8 @@ def init(engine_dir: Path, start: Path, requested_tag: str | None) -> tuple[dict
     ineligible = pin_eligibility(project)
     if ineligible is not None:
         return _refused(ineligible)
-    marker = engine_marker(engine_dir)
-    tag = requested_tag or (marker["tag"] if marker is not None else None)
-    if tag is None or not PIN_PATTERN.fullmatch(tag):
-        raise ValueError("init needs --to <tag> naming one release tag when it does not run from a pinned engine")
+    tag = resolve_tag("init", requested_tag, engine_dir)
     (project / ".studio" / "output").mkdir(parents=True, exist_ok=True)
     _write_agents_line(project)
-    (project / PIN_FILE).write_text(tag + "\n", encoding="utf-8")
+    write_pin(project, tag)
     return {"schema": 1, "status": "pinned", "pin": tag, "project_root": str(project)}, 0
