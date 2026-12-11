@@ -228,7 +228,7 @@ launcher error prints one stderr line, `motora: <reason>: <fix>`, and nothing on
 | 2 | `hook pre-tool-use` in a pinned project whose engine cannot run: `Studio guard (unavailable): <reason>. Run motora where.` |
 | 70 | `no_project`: no `.studio/VERSION` above the start directory. |
 | 71 | `legacy_pin`: run `motora migrate --to <RECOMMENDED_TAG>`. |
-| 72 | `tag_not_found` (the fetch reports that the remote has no such ref), `fetch_failed: <git's last stderr line>`, or `cache_unwritable`: the cache cannot be written; set `STUDIO_CACHE` to a writable directory or run any `motora` command once outside the sandbox. |
+| 72 | `tag_not_found` (the fetch reports that the remote has no such ref), `fetch_failed` (naming the tag, the remote and git's last stderr line, and saying to check the remote or the network, or to set `STUDIO_REMOTE`), or `cache_unwritable`: the cache cannot be written; set `STUDIO_CACHE` to a writable directory or run any `motora` command once outside the sandbox. |
 | 73 | `no_python`: no Python 3.11 or newer; set `STUDIO_PYTHON`. |
 | 74 | `cache_invalid`: the cache entry fails the fast check, or the winner of a concurrent fill fails validation; delete `<path>`. |
 | 75 | `bad_pin`: the pin is malformed, or the tag has no `engine_api`. |

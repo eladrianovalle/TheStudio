@@ -222,7 +222,9 @@ def fetch_tag(temporary, tag, remote):
     if fetched.returncode != 0:
         if "couldn't find remote ref" in fetched.stderr:
             raise LauncherError(FETCH, "tag_not_found", "%s has no tag %s; name a published tag" % (remote, tag))
-        raise LauncherError(FETCH, "fetch_failed", last_line(fetched.stderr))
+        raise LauncherError(FETCH, "fetch_failed",
+                            "could not fetch tag %s from %s (git: %s); check the remote or the network, "
+                            "or set STUDIO_REMOTE" % (tag, remote, last_line(fetched.stderr)))
     commit = checked_git(temporary, "rev-parse", reference + "^{commit}")
     checked_git(temporary, "checkout", "--quiet", "--detach", commit)
     engine_api = manifest_engine_api(temporary)

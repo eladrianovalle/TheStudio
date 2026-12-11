@@ -302,6 +302,9 @@ def test_a_cached_tag_runs_offline_without_git_and_an_uncached_tag_fails_to_fetc
     assert offline == first
     line = _assert_launcher_error(failed, 72, "fetch_failed")
     assert "tag_not_found" not in line
+    assert LIGHTWEIGHT in line
+    assert str(machine.remote) in line
+    assert "check the remote or the network, or set STUDIO_REMOTE" in line
     assert [path.name for path in machine.engines().iterdir()] == [ANNOTATED]
 
 

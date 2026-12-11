@@ -174,7 +174,7 @@ A malformed `--to` for `migrate` exits 75 under a tag pin too. When it cannot ru
 | --- | --- |
 | 70 | `no_project`: no `.studio/VERSION` above the current directory. |
 | 71 | `legacy_pin`: `.studio/VERSION` is the old installer's JSON record. |
-| 72 | `tag_not_found`: the remote has no such tag. `fetch_failed`: the fetch failed, with git's last line. `cache_unwritable`: the cache cannot be written, as inside a sandbox; set `STUDIO_CACHE` to a writable directory, or run any `motora` command once outside the sandbox. |
+| 72 | `tag_not_found`: the remote has no such tag. `fetch_failed`: the fetch failed; the line names the tag, the remote and git's last line, and says to check the remote or the network, or to set `STUDIO_REMOTE`. `cache_unwritable`: the cache cannot be written, as inside a sandbox; set `STUDIO_CACHE` to a writable directory, or run any `motora` command once outside the sandbox. |
 | 73 | `no_python`: no Python 3.11 or newer. |
 | 74 | `cache_invalid`: the cache entry's marker is unreadable or names another tag. Delete the path it prints. |
 | 75 | `bad_pin`: the pin is not one tag line, or the tag's `studio.manifest.json` has no supported `engine_api`. |
