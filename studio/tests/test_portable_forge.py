@@ -7,7 +7,6 @@ import sys
 
 import pytest
 
-from claude_paths import studio_owned_claude_paths
 from pinned_engine_support import copy_engine
 
 
@@ -50,7 +49,7 @@ def test_plan_uses_target_layout_and_preserves_tree(project, legacy_manifest):
     r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', '--writer-model', 'w')
     assert r.returncode == 0, r.stderr
     plan = json.loads(r.stdout)
-    assert set(plan['studio_owned']) == studio_owned_claude_paths(project)
+    assert plan['studio_owned'] == (['.claude/commands/installed.md'] if legacy_manifest else [])
     assert plan['branch'] == 'impl/demo_unit'
     assert plan['acceptance_criteria'] == ['Prints **demo**.']
     assert plan['roles'] == {'writer': {'runtime': 'codex', 'model': 'w'}, 'editor': {'runtime': 'claude', 'model': 'opus'}}

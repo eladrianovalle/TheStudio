@@ -6,10 +6,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from claude_paths import command_names  # noqa: E402
+from served_prompts import served_names  # noqa: E402
 
 COMMANDS_DIR = Path(__file__).resolve().parent.parent / "commands"
-SLASH_COMMANDS = command_names()
+SLASH_COMMANDS = [f"{name}.md" for name in served_names(COMMANDS_DIR.parent)]
 
 MINIMUM_DESCRIPTION_LENGTH = 150
 

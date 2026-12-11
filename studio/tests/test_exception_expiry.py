@@ -58,7 +58,7 @@ def _tracked_files(root: Path) -> list[tuple[str, str]]:
 def _real_line_with_a_marker() -> tuple[str, int, str]:
     relative_path = "studio/tests/test_command_descriptions.py"
     lines = (REPO_ROOT / relative_path).read_text(encoding="utf-8").splitlines()
-    line_index = lines.index("from claude_paths import command_names  # noqa: E402")
+    line_index = lines.index("from served_prompts import served_names  # noqa: E402")
     return relative_path, line_index + 1, lines[line_index]
 
 

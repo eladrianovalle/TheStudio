@@ -115,22 +115,14 @@ def test_owned_claude_paths_live_in_their_own_module_used_by_forge_and_setup():
     assert "claude_paths" in imported_modules(STUDIO / "setup.py")
 
 
-def test_the_owned_command_names_follow_the_command_directory(tmp_path, monkeypatch):
-    commands = tmp_path / "commands"
-    commands.mkdir()
-    (commands / "forge.md").write_text("body\n", encoding="utf-8")
-    (commands / "brand-new.md").write_text("body\n", encoding="utf-8")
-    (commands / "notes.txt").write_text("not a command\n", encoding="utf-8")
-    monkeypatch.setattr(claude_paths, "ENGINE_COMMANDS", commands)
+def test_a_project_with_no_manifest_owns_nothing_under_claude(tmp_path):
     project = tmp_path / "project"
-    project.mkdir()
+    for name in ("commands/spec.md", "commands/studio-update.md", "workflows/implementation-loop.js"):
+        own_file = project / ".claude" / name
+        own_file.parent.mkdir(parents=True, exist_ok=True)
+        own_file.write_text("the project's own\n", encoding="utf-8")
 
-    assert claude_paths.command_names() == ["brand-new.md", "forge.md"]
-    assert claude_paths.studio_owned_claude_paths(project) == {
-        ".claude/commands/brand-new.md", ".claude/commands/forge.md",
-        ".claude/commands/studio-implement.md", ".claude/commands/studio-update.md",
-        ".claude/workflows/implementation-loop.js", ".claude/workflows/finding-verifier.js",
-    }
+    assert claude_paths.studio_owned_claude_paths(project) == set()
 
 
 def test_a_surviving_manifest_names_the_owned_paths_and_retired_commands_left_on_disk(tmp_path):
@@ -266,11 +258,7 @@ def test_forge_plan_and_setup_run_in_a_pinned_fixture_with_its_roots_unchanged(m
     assert plan["work_dir"] == str(project)
     assert Path(plan["spec"]) == project / ".studio" / "specs" / "demo.md"
     assert plan["gate"]["test_command"] == "echo gate"
-    assert set(plan["studio_owned"]) == {
-        *(f".claude/commands/{name}.md" for name in COMMAND_NAMES),
-        ".claude/commands/studio-implement.md", ".claude/commands/studio-update.md",
-        ".claude/workflows/implementation-loop.js", ".claude/workflows/finding-verifier.js",
-    }
+    assert plan["studio_owned"] == []
 
     configured = machine.run(project, "setup", "--target", ".", "--defaults")
     assert configured.returncode == 0, configured.stderr
