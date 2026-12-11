@@ -96,7 +96,6 @@ from integrations.slack_digest import (
 
 import spec_rules
 from config_loading import tomllib
-from impl_loop import artifact_root_of, project_root
 from obligations import (
     EVIDENCE_FOLLOW_UP,
     Evidence,
@@ -288,6 +287,7 @@ def get_artifact_root() -> Path:
     if env_override:
         return _resolve_env_path(env_override)
 
+    from impl_loop import artifact_root_of, project_root
     studio_root = get_studio_root().resolve()
     project = project_root(studio_root)
     if project is not None:
@@ -2857,13 +2857,14 @@ def recompute_clarity(args: argparse.Namespace) -> None:
 
 
 def _do_where(args: argparse.Namespace) -> int:
-    import pin
     studio_root = get_studio_root().resolve()
-    report, exit_code = pin.where(studio_root, project_root(studio_root), get_output_root())
     if args.engine_dir:
-        print(report["engine_dir"])
-    else:
-        print(json.dumps(report))
+        print(studio_root)
+        return 0
+    import pin
+    from impl_loop import project_root
+    report, exit_code = pin.where(studio_root, project_root(studio_root), get_output_root())
+    print(json.dumps(report))
     return exit_code
 
 
@@ -2876,6 +2877,7 @@ def _do_pin_init(args: argparse.Namespace) -> int:
 
 def _do_migrate(args: argparse.Namespace) -> int:
     import migrate
+    from impl_loop import project_root
     studio_root = get_studio_root().resolve()
     project = project_root(studio_root)
     if project is None:

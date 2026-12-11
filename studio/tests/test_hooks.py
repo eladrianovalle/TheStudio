@@ -203,9 +203,10 @@ def test_the_dispatcher_imports_no_studio_module():
 
 
 def test_the_registration_matches_the_spec():
-    silent = 'command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook '
-    for event in ("session-start", "stop", "post-tool-use"):
-        assert REGISTERED[event] == silent + event
+    silent = _spec_section("one of `session-start` and `stop`:\n\n```sh\n", "\n```")
+    for event in ("session-start", "stop"):
+        assert REGISTERED[event] == silent.replace("<event>", event)
+    assert REGISTERED["post-tool-use"] == _spec_section("no `.studio/board.json`:\n\n```sh\n", "\n```")
     guard_line = _spec_section("to the wrapper:\n\n```sh\n", "\n```")
     guard_handlers = _handlers("PreToolUse", "Bash")
     assert [handler["if"] for handler in guard_handlers] == ["Bash(git *)", "Bash(gh *)"]
@@ -213,11 +214,22 @@ def test_the_registration_matches_the_spec():
         assert handler["command"] == guard_line
         assert handler["timeout"] == 10
         assert handler["onFailure"] == "block"
+    project_walk = guard_line.split("exit 2; }; ", 1)[1].split("STUDIO_HOOK_PROJECT=", 1)[0]
+    assert project_walk.startswith("until ")
+    for event in ("session-start", "stop", "post-tool-use"):
+        assert project_walk in REGISTERED[event]
     assert set(HOOKS) == {"SessionStart", "Stop", "PreToolUse", "PostToolUse"}
     assert [group.get("matcher") for group in HOOKS["PreToolUse"]] == ["Bash"]
 
 
+def _engine_entries(machine) -> set[str]:
+    if not machine.engines().is_dir():
+        return set()
+    return {path.name for path in machine.engines().iterdir() if not path.name.startswith(".tmp-")}
+
+
 def test_stop_uses_each_repositorys_own_message_and_off_switch(machine, tmp_path):
+    entries_before = _engine_entries(machine)
     first = _pinned(tmp_path / "first", ONE)
     second = _pinned(tmp_path / "second", ONE)
     third = _pinned(tmp_path / "third", ONE)
@@ -232,7 +244,7 @@ def test_stop_uses_each_repositorys_own_message_and_off_switch(machine, tmp_path
     assert _context(with_message, "Stop") == "message from the first repository"
     assert _silent(switched_off)
     assert _context(with_default, "Stop") == finish_check.DEFAULT_REASON
-    assert sorted(path.name for path in machine.engines().iterdir() if not path.name.startswith(".tmp-")) == [ONE]
+    assert _engine_entries(machine) == entries_before | {ONE}
 
 
 def test_stop_in_a_source_checkout_keeps_its_message_at_the_checkout_root(machine, source_checkout):
@@ -309,6 +321,19 @@ def test_board_capture_runs_only_when_the_project_has_a_board(machine, tmp_path)
     assert _captures(without_board) == []
     assert _silent(spied)
     assert started.read_text(encoding="utf-8") == "started\n"
+
+
+@pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
+def test_registered_board_capture_finds_the_pinned_project_below_a_stray_manifest(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+    _board_config(project_root)
+    cwd = _stray_manifest(project_root / "src" / "deep")
+
+    result = machine.registered("post-tool-use", cwd, _board_payload())
+
+    assert _silent(result)
+    saved, = _captures(project_root)
+    assert json.loads(saved.read_text(encoding="utf-8"))["tool_use_id"] == "call-one"
 
 
 @pytest.mark.parametrize("event", EVENTS)
@@ -406,7 +431,7 @@ def test_the_launcher_answers_every_guard_payload_as_the_guard_itself_does(machi
     assert answers["not json"] == (1, "")
 
 
-def _studio_project(kind: str, machine, tmp_path, source_checkout) -> Path:
+def _studio_project(kind: str, tmp_path, source_checkout) -> Path:
     if kind == "source checkout":
         return source_checkout
     return _pinned(tmp_path / "game", ONE)
@@ -417,7 +442,7 @@ PLACES = ["pinned project", "source checkout"]
 
 @pytest.mark.parametrize("kind", PLACES)
 def test_the_registered_guard_blocks_when_the_launcher_is_missing(machine, tmp_path, source_checkout, kind):
-    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    project_root = _studio_project(kind, tmp_path, source_checkout)
     plugin = _plugin_without_launcher(tmp_path / "plugin")
     cwd = project_root / "studio" if kind == "source checkout" else project_root / "src" / "deep"
 
@@ -428,6 +453,8 @@ def test_the_registered_guard_blocks_when_the_launcher_is_missing(machine, tmp_p
 
 
 def _stray_manifest(directory: Path) -> Path:
+    (directory / ".git").mkdir(parents=True)
+    _write(directory / "studio" / "run_phase.py", "")
     _write(directory / "studio" / "studio.manifest.json", "{}")
     return directory
 
@@ -456,11 +483,14 @@ def test_the_registered_guard_applies_the_pins_policy_below_a_stray_manifest(mac
 
 @pytest.mark.parametrize("kind", PLACES)
 def test_the_registered_guard_blocks_when_python3_is_absent_from_path(machine, tmp_path, source_checkout, kind):
-    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    project_root = _studio_project(kind, tmp_path, source_checkout)
     path = _path_without_python(tmp_path / "tools")
+    cache = tmp_path / "cache-naming-a-removed-python"
+    _write(cache / "hook-python", str(tmp_path / "removed" / "python3") + "\n")
+    session = {"PATH": path, "STUDIO_CACHE": str(cache)}
 
-    result = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), PATH=path)
-    silent_event = machine.registered("stop", project_root, _stop_payload(), PATH=path)
+    result = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), **session)
+    silent_event = machine.registered("stop", project_root, _stop_payload(), **session)
 
     assert (result.returncode, result.stdout, result.stderr) == (2, "", PYTHON_MISSING)
     assert not _observation(project_root).exists()
@@ -469,7 +499,7 @@ def test_the_registered_guard_blocks_when_python3_is_absent_from_path(machine, t
 
 @pytest.mark.parametrize("kind", PLACES)
 def test_the_registered_guard_blocks_when_the_engine_fails(machine, tmp_path, source_checkout, kind):
-    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    project_root = _studio_project(kind, tmp_path, source_checkout)
 
     result = machine.registered("pre-tool-use", project_root, "not json")
 
@@ -489,6 +519,49 @@ def test_the_registered_guard_blocks_when_the_pinned_engine_cannot_be_fetched(ma
     assert result.stdout == ""
     assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", result.stderr)
     assert not _observation(project_root).exists()
+
+
+def _labelled_python(path: Path, label: str, trace: Path) -> Path:
+    wrapper = _write(path, (
+        "#!/bin/sh\n"
+        f"printf '%s %s\\n' {label} \"$*\" >> {shlex.quote(str(trace))}\n"
+        f"exec {shlex.quote(sys.executable)} \"$@\"\n"))
+    wrapper.chmod(0o755)
+    return wrapper
+
+
+def test_a_hook_starts_python_only_in_a_project_and_prefers_the_recorded_interpreter(release, tmp_path):
+    machine = HookMachine(tmp_path / "cache", release.remote)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    init_repository(plain)
+    project_root = _pinned(tmp_path / "game", ONE)
+    trace = tmp_path / "interpreter-calls.txt"
+    record = machine.cache / "hook-python"
+    _write(record, str(_labelled_python(tmp_path / "recorded" / "python", "recorded", trace)) + "\n")
+    tools = _path_without_python(tmp_path / "tools")
+    _labelled_python(Path(tools) / "python3", "path", trace)
+    launcher = PLUGIN / "bin" / "motora"
+    stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload(),
+             "pre-tool-use": _bash_payload("git status", plain)}
+
+    outside = {event: machine.registered(event, plain, stdin.get(event, ""), PATH=tools) for event in EVENTS}
+    no_board = machine.registered("post-tool-use", project_root, _board_payload(), PATH=tools)
+    calls_before_the_project = trace.read_text(encoding="utf-8") if trace.exists() else ""
+    guard = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), PATH=tools)
+    recorded_by_the_launcher = record.read_text(encoding="utf-8")
+    record.unlink()
+    stop = machine.registered("stop", project_root, _stop_payload(), PATH=tools)
+
+    for event, result in outside.items():
+        assert _silent(result), event
+    assert _silent(no_board)
+    assert calls_before_the_project == ""
+    assert _silent(guard)
+    assert recorded_by_the_launcher == sys.executable + "\n"
+    assert _context(stop, "Stop") == finish_check.DEFAULT_REASON
+    assert trace.read_text(encoding="utf-8").splitlines() == [
+        f"recorded {launcher} hook pre-tool-use", f"path {launcher} hook stop"]
 
 
 def test_the_registered_guard_passes_outside_a_studio_project_even_without_its_launcher(machine, tmp_path):
@@ -607,7 +680,7 @@ def test_the_source_checkout_check_reads_the_manifest_the_same_in_any_locale(mac
 @pytest.mark.parametrize("kind", PLACES)
 @pytest.mark.parametrize("broken", ["launcher missing", "python3 absent", "engine fails", "healthy"])
 def test_the_registered_guard_passes_whenever_the_role_flag_is_set(machine, tmp_path, source_checkout, kind, broken):
-    project_root = _studio_project(kind, machine, tmp_path, source_checkout)
+    project_root = _studio_project(kind, tmp_path, source_checkout)
     _write(project_root / ".studio" / "guard.toml", 'pr_base = "main"\n')
     _write(project_root / "studio" / ".studio" / "guard.toml", 'pr_base = "main"\n')
     options = {"STUDIO_FORGE_ROLE": "1"}
@@ -660,6 +733,29 @@ def test_a_verdict_through_the_registration_leaves_the_observation(machine, tmp_
     assert sorted(path.name for path in git_directory.iterdir() if path.name.startswith(OBSERVATION)) == [OBSERVATION]
     assert not _observation(project_root).exists()
     assert git(worktree, "status", "--porcelain") == ""
+
+
+def test_a_verdict_rewrites_the_observation_only_when_it_differs(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+    observation = _observation(project_root)
+    expected = f"engine {ONE}\ngit-dir {_git_directory(project_root)}\n"
+    stale = {
+        "another engine": expected.replace(ONE, TWO),
+        "a third line": expected + "extra\n",
+        "no final newline": expected.rstrip("\n"),
+    }
+    rewritten = {}
+
+    for name, content in stale.items():
+        observation.write_text(content, encoding="utf-8")
+        assert _silent(machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root)))
+        rewritten[name] = observation.read_text(encoding="utf-8")
+    matching = observation.stat().st_ino
+    assert _silent(machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root)))
+
+    assert rewritten == {name: expected for name in stale}
+    assert observation.stat().st_ino == matching
+    assert observation.read_text(encoding="utf-8") == expected
 
 
 def test_a_verdict_in_the_source_checkout_names_the_source_checkout(machine, source_checkout):

@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,6 +33,7 @@ ANNOTATED = "v1.0.0"
 LIGHTWEIGHT = "v2.0.0"
 BEFORE_ENGINE_API = "v0.9.0"
 ABSENT = "v9.9.9"
+NO_DISPATCHER = "v3.0.0"
 SYSTEM_PATH = "/usr/bin:/bin"
 NODE = shutil.which("node")
 WHERE_FIELDS = {"schema", "source", "tag", "commit", "engine_dir", "python", "project_root", "output_root",
@@ -72,6 +74,11 @@ def release(tmp_path_factory):
     _commit_all(source, "release two")
     git(source, "tag", LIGHTWEIGHT)
     git(source, "tag", launcher.RECOMMENDED_TAG)
+    git(source, "switch", "-q", "-c", "no-dispatcher")
+    (source / "studio" / "hook.py").unlink()
+    _commit_all(source, "no hook dispatcher")
+    git(source, "tag", NO_DISPATCHER)
+    git(source, "switch", "-q", "main")
     remote = root / "remote.git"
     git(root, "clone", "-q", "--bare", str(source), str(remote))
     commits = {tag: git(source, "rev-parse", f"refs/tags/{tag}^{{commit}}")
@@ -86,7 +93,7 @@ class Machine:
         self.remote = remote
 
     def environment(self, **extra: str) -> dict:
-        return clean_env(STUDIO_CACHE=str(self.cache), STUDIO_REMOTE=str(self.remote), **extra)
+        return clean_env(**{"STUDIO_CACHE": str(self.cache), "STUDIO_REMOTE": str(self.remote), **extra})
 
     def command(self, *arguments: str) -> list[str]:
         return [sys.executable, str(LAUNCHER), *arguments]
@@ -130,7 +137,7 @@ def _assert_launcher_error(result: subprocess.CompletedProcess, exit_code: int, 
     assert result.stdout == ""
     lines = result.stderr.splitlines()
     assert len(lines) == 1, result.stderr
-    assert re.fullmatch(rf"studio: {reason}: \S.*", lines[0]), lines[0]
+    assert re.fullmatch(rf"motora: {reason}: \S.*", lines[0]), lines[0]
     return lines[0]
 
 
@@ -196,6 +203,34 @@ def test_engine_dir_alone_is_printed_on_request(machine, tmp_path):
     assert result.stdout == str(machine.entry(ANNOTATED) / "studio") + "\n"
 
 
+def test_engine_dir_starts_no_git(machine, tmp_path):
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    _where(machine, project)
+    git_log = tmp_path / "git-calls.log"
+    _refusing_git(tmp_path / "no-git", git_log)
+
+    result = machine.run(project, "where", "--engine-dir", PATH=str(tmp_path / "no-git") + os.pathsep + os.environ["PATH"])
+
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout == str(machine.entry(ANNOTATED) / "studio") + "\n"
+    assert not git_log.exists()
+
+
+def test_a_filled_entry_has_a_fresh_index_even_when_read_only_lands_a_second_later(release, machine, monkeypatch):
+    entry = machine.entry(ANNOTATED)
+    make_files_read_only = launcher.make_files_read_only
+
+    def a_second_later(root):
+        time.sleep(1.1)
+        make_files_read_only(root)
+
+    monkeypatch.setattr(launcher, "make_files_read_only", a_second_later)
+
+    launcher.fill(str(entry), ANNOTATED, str(release.remote))
+
+    assert git(entry, "diff-files", "--name-only") == ""
+
+
 def test_cached_files_are_read_only(machine, tmp_path):
     project = _pinned(tmp_path / "game", ANNOTATED)
     _where(machine, project)
@@ -234,11 +269,79 @@ def test_an_older_system_python_hands_over_to_studio_python(machine, tmp_path):
     assert json.loads(result.stdout)["python"] == sys.executable
 
 
+def test_a_pinned_run_records_its_interpreter_for_the_hooks(machine, tmp_path):
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    record = machine.cache / "hook-python"
+
+    _where(machine, project)
+    first = record.read_text(encoding="utf-8")
+    record.write_text("/no/such/python\n", encoding="utf-8")
+    _where(machine, project)
+
+    assert first == sys.executable + "\n"
+    assert record.read_text(encoding="utf-8") == sys.executable + "\n"
+    assert sorted(path.name for path in machine.cache.iterdir()) == ["engines", "hook-python"]
+
+
+def test_a_launcher_older_than_3_11_records_no_hook_interpreter(monkeypatch, tmp_path):
+    monkeypatch.setenv("STUDIO_CACHE", str(tmp_path))
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(version_info=(3, 9, 6), executable="/usr/bin/python3"))
+
+    launcher.record_hook_interpreter()
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_cached_tag_runs_from_a_cache_it_cannot_write(machine, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes anywhere")
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    first = _where(machine, project)
+    (machine.cache / "hook-python").write_text("/no/such/python\n", encoding="utf-8")
+    machine.cache.chmod(0o555)
+    try:
+        result = machine.run(project, "where")
+    finally:
+        machine.cache.chmod(0o755)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == first
+    assert result.stderr == ""
+    assert (machine.cache / "hook-python").read_text(encoding="utf-8") == "/no/such/python\n"
+
+
 def test_a_tag_the_remote_lacks_is_not_found(machine, tmp_path):
     project = _pinned(tmp_path / "game", ABSENT)
     line = _assert_launcher_error(machine.run(project, "where"), 72, "tag_not_found")
     assert ABSENT in line
     assert list(machine.engines().iterdir()) == []
+
+
+SILENT_EVENTS = ("session-start", "stop", "post-tool-use")
+
+
+def test_an_unwritable_cache_is_one_launcher_error_and_blocks_only_the_guard(machine, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes anywhere")
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    machine.cache.mkdir()
+    machine.cache.chmod(0o555)
+    try:
+        where = machine.run(project, "where")
+        silent = {event: machine.run(project, "hook", event, stdin="{}") for event in SILENT_EVENTS}
+        guard = machine.run(project, "hook", "pre-tool-use", stdin="{}")
+    finally:
+        machine.cache.chmod(0o755)
+
+    line = _assert_launcher_error(where, 72, "cache_unwritable")
+    assert str(machine.cache) in line
+    assert "set STUDIO_CACHE to a writable directory" in line
+    assert "outside the sandbox" in line
+    for event, result in silent.items():
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), event
+    assert (guard.returncode, guard.stdout) == (2, "")
+    assert re.fullmatch(r"Studio guard \(unavailable\): cache_unwritable: .*\. Run motora where\.\n", guard.stderr)
+    assert list(machine.cache.iterdir()) == []
 
 
 def _own_remote(release, tmp_path) -> Path:
@@ -275,6 +378,9 @@ def test_a_cached_tag_runs_offline_without_git_and_an_uncached_tag_fails_to_fetc
     assert offline == first
     line = _assert_launcher_error(failed, 72, "fetch_failed")
     assert "tag_not_found" not in line
+    assert LIGHTWEIGHT in line
+    assert str(machine.remote) in line
+    assert "check the remote or the network, or set STUDIO_REMOTE" in line
     assert [path.name for path in machine.engines().iterdir()] == [ANNOTATED]
 
 
@@ -390,8 +496,12 @@ def test_a_legacy_pin_exits_71_and_names_the_migration(machine, tmp_path):
 def test_migrate_on_a_legacy_pin_runs_the_engine_of_the_requested_tag(machine, tmp_path):
     project = _pinned(tmp_path / "game", json.dumps({"version": "abc123"}))
     result = machine.run(project, "migrate", "--to", ANNOTATED)
-    assert result.returncode not in (70, 71, 72, 73, 74, 75), result.stderr
-    assert (machine.entry(ANNOTATED) / "studio" / "run_phase.py").is_file()
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert (report["status"], report["pin"]) == ("pending", ANNOTATED)
+    assert report["waiting_for"] == ["plugin_guard_observation"]
+    assert (project / ".studio" / "VERSION").read_text(encoding="utf-8") == ANNOTATED + "\n"
+    assert result.stderr == f"motora: cached {ANNOTATED} at {machine.entry(ANNOTATED)}\n"
 
 
 def _fake_python(folder: Path, version: str) -> Path:
@@ -411,6 +521,41 @@ def test_a_studio_python_older_than_3_11_exits_73(machine, tmp_path, fake):
     line = _assert_launcher_error(machine.run(project, "where", STUDIO_PYTHON=str(python)), 73, "no_python")
 
     assert "STUDIO_PYTHON" in line
+
+
+def _interpreters_on_path(monkeypatch, folder: Path, *names: str) -> Path:
+    folder.mkdir()
+    for name in names:
+        stub = folder / name
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(folder))
+    monkeypatch.delenv("STUDIO_PYTHON", raising=False)
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(version_info=(3, 9, 6), executable=str(folder / "python3")))
+    return folder
+
+
+def test_a_launcher_on_an_older_python_finds_the_newest_engine_python_on_path(monkeypatch, tmp_path):
+    folder = _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3", "python3.11", "python3.13")
+
+    assert launcher.engine_python() == str(folder / "python3.13")
+
+
+def test_a_launcher_on_an_older_python_with_no_engine_python_on_path_exits_73(monkeypatch, tmp_path):
+    _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3", "python3.10")
+
+    with pytest.raises(launcher.LauncherError) as raised:
+        launcher.engine_python()
+
+    assert (raised.value.exit_code, raised.value.reason) == (73, "no_python")
+    assert "STUDIO_PYTHON" in raised.value.fix
+
+
+def test_a_studio_python_that_is_the_running_interpreter_is_not_probed(monkeypatch):
+    monkeypatch.setenv("STUDIO_PYTHON", sys.executable)
+    monkeypatch.setattr(launcher, "python_version", lambda python: pytest.fail(f"probed {python}"))
+
+    assert launcher.engine_python() == shutil.which(sys.executable)
 
 
 def test_a_studio_python_that_reports_3_11_is_used(machine, tmp_path):
@@ -484,7 +629,7 @@ def test_a_filled_cache_announces_itself_once_on_stderr(machine, tmp_path):
     project = _pinned(tmp_path / "game", ANNOTATED)
     first = machine.run(project, "where")
     second = machine.run(project, "where")
-    assert first.stderr == f"studio: cached {ANNOTATED} at {machine.entry(ANNOTATED)}\n"
+    assert first.stderr == f"motora: cached {ANNOTATED} at {machine.entry(ANNOTATED)}\n"
     assert second.stderr == ""
 
 
@@ -496,7 +641,7 @@ def _fresh_repository(root: Path) -> Path:
     return root.resolve()
 
 
-def test_init_from_a_nested_directory_writes_the_pin_at_the_git_top_level(release, machine, tmp_path):
+def test_init_from_a_nested_directory_writes_the_pin_at_the_git_top_level(machine, tmp_path):
     project = _fresh_repository(tmp_path / "game")
 
     result = machine.run(project / "src" / "deep", "init", "--to", ANNOTATED)
@@ -572,6 +717,10 @@ def test_init_refuses_when_git_would_ignore_the_pin(machine, tmp_path):
     result = machine.run(project, "init", "--to", ANNOTATED)
 
     _assert_refused(result, "pin_ignored")
+    assert result.stderr == f"motora init: pin_ignored: {launcher.PIN_IGNORED_FIX}\n"
+    for advice in ("Ignore `.studio/*` instead of `.studio/`", "add `!.studio/VERSION` after it",
+                   ".gitignore or .git/info/exclude", "`git check-ignore -v .studio/VERSION`"):
+        assert advice in launcher.PIN_IGNORED_FIX
     assert _everything(project) == before
     assert not machine.cache.exists()
 
@@ -634,6 +783,18 @@ def test_a_hook_whose_engine_cannot_run_blocks_only_the_guard(machine, tmp_path)
     assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", guard.stderr)
     assert (stop.returncode, stop.stdout, stop.stderr) == (0, "", "")
     assert (role.returncode, role.stdout, role.stderr) == (0, "", "")
+
+
+def test_an_engine_without_a_hook_dispatcher_blocks_only_the_guard(machine, tmp_path):
+    project = _pinned(tmp_path / "game", NO_DISPATCHER)
+
+    silent = {event: machine.run(project, "hook", event, stdin="{}") for event in SILENT_EVENTS}
+    guard = machine.run(project, "hook", "pre-tool-use", stdin="{}")
+
+    for event, result in silent.items():
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), event
+    assert (guard.returncode, guard.stdout) == (2, "")
+    assert guard.stderr == "Studio guard (unavailable): bad_pin: this engine has no hook dispatcher. Run motora where.\n"
 
 
 def _gate_toml(command: str) -> str:
@@ -713,7 +874,7 @@ def test_forge_at_a_worktree_pinned_to_another_tag_is_a_pin_mismatch_and_launche
 
     assert result.returncode == 2, result.stdout + result.stderr
     assert result.stdout == ""
-    assert (f"studio: pin_mismatch: running {ANNOTATED}, target pins {LIGHTWEIGHT}; "
+    assert (f"motora: pin_mismatch: running {ANNOTATED}, target pins {LIGHTWEIGHT}; "
             f"run /motora:forge from {there}\n") in result.stderr
     assert not stubs.role.exists()
     assert not stubs.node.exists()

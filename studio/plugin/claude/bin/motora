@@ -3,14 +3,9 @@ import hashlib
 import json
 import os
 import re
-import secrets
-import shutil
 import stat
-import subprocess
 import sys
-import tempfile
 from contextlib import ExitStack
-from pathlib import Path
 
 
 DEFAULT_REMOTE = "https://github.com/eladrianovalle/TheStudio.git"
@@ -21,6 +16,12 @@ ENGINE_PYTHONS = ("python3.13", "python3.12", "python3.11")
 GUARD_EVENT = "pre-tool-use"
 UNPINNED_COMMANDS = ("init", "prompt")
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+HOOK_INTERPRETER_RECORD = "hook-python"
+PIN_IGNORED_FIX = (
+    "git ignores .studio/VERSION, so the pin cannot be committed. Ignore `.studio/*` instead of `.studio/` "
+    "and add `!.studio/VERSION` after it, in .gitignore or .git/info/exclude, wherever "
+    "`git check-ignore -v .studio/VERSION` finds the rule."
+)
 
 NO_PROJECT = 70
 LEGACY_PIN = 71
@@ -114,6 +115,7 @@ def requested_tag(arguments):
 
 
 def python_version(python):
+    import subprocess
     try:
         result = subprocess.run([python, "-c", "import sys; print('%d %d' % sys.version_info[:2])"],
                                 capture_output=True, text=True)
@@ -123,16 +125,23 @@ def python_version(python):
         return 0, 0
 
 
+def is_running_interpreter(python):
+    return os.path.realpath(python) == os.path.realpath(sys.executable)
+
+
 def engine_python():
-    missing = LauncherError(NO_PYTHON, "no_python", "no Python 3.11 or newer; set STUDIO_PYTHON to one")
     configured = os.environ.get("STUDIO_PYTHON")
+    if not configured and sys.version_info >= (3, 11):
+        return sys.executable
+    import shutil
+    missing = LauncherError(NO_PYTHON, "no_python", "no Python 3.11 or newer; set STUDIO_PYTHON to one")
     if configured:
         found = shutil.which(configured)
+        if found and sys.version_info >= (3, 11) and is_running_interpreter(found):
+            return found
         if found and python_version(found) >= (3, 11):
             return found
         raise missing
-    if sys.version_info >= (3, 11):
-        return sys.executable
     for name in ENGINE_PYTHONS:
         found = shutil.which(name)
         if found:
@@ -149,6 +158,7 @@ def cache_root():
 
 
 def git(directory, *arguments):
+    import subprocess
     environment = {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARIABLES}
     environment["LC_ALL"] = "C"
     try:
@@ -222,7 +232,9 @@ def fetch_tag(temporary, tag, remote):
     if fetched.returncode != 0:
         if "couldn't find remote ref" in fetched.stderr:
             raise LauncherError(FETCH, "tag_not_found", "%s has no tag %s; name a published tag" % (remote, tag))
-        raise LauncherError(FETCH, "fetch_failed", last_line(fetched.stderr))
+        raise LauncherError(FETCH, "fetch_failed",
+                            "could not fetch tag %s from %s (git: %s); check the remote or the network, "
+                            "or set STUDIO_REMOTE" % (tag, remote, last_line(fetched.stderr)))
     commit = checked_git(temporary, "rev-parse", reference + "^{commit}")
     checked_git(temporary, "checkout", "--quiet", "--detach", commit)
     engine_api = manifest_engine_api(temporary)
@@ -233,13 +245,24 @@ def fetch_tag(temporary, tag, remote):
     with open(os.path.join(temporary, ".git", "studio-engine.json"), "w", encoding="utf-8") as handle:
         json.dump(marker, handle)
     make_files_read_only(temporary)
+    git(temporary, "update-index", "-q", "--refresh")
+
+
+def cache_unwritable(error):
+    return LauncherError(FETCH, "cache_unwritable",
+                         "cannot write %s (%s); set STUDIO_CACHE to a writable directory, "
+                         "or run any motora command once outside the sandbox" % (cache_root(), error.strerror))
 
 
 def fill(entry, tag, remote):
+    import shutil
     engines = os.path.dirname(entry)
-    os.makedirs(engines, exist_ok=True)
-    temporary = os.path.join(engines, ".tmp-%d-%s" % (os.getpid(), secrets.token_hex(4)))
-    os.mkdir(temporary)
+    temporary = os.path.join(engines, ".tmp-%d-%s" % (os.getpid(), os.urandom(4).hex()))
+    try:
+        os.makedirs(engines, exist_ok=True)
+        os.mkdir(temporary)
+    except OSError as error:
+        raise cache_unwritable(error)
     try:
         fetch_tag(temporary, tag, remote)
         try:
@@ -256,11 +279,13 @@ def fill(entry, tag, remote):
 
 
 def in_project(directory, project):
+    from pathlib import Path
     path = Path(directory).resolve()
     return any(parent.is_dir() and parent.samefile(project) for parent in (path, *path.parents))
 
 
 def temporary_engine(project, cleanup):
+    import tempfile
     for directory in (os.environ.get("TMPDIR"), os.environ.get("TEMP"), os.environ.get("TMP"), "/tmp", "/var/tmp"):
         if not directory or in_project(directory, project):
             continue
@@ -272,7 +297,7 @@ def temporary_engine(project, cleanup):
     raise LauncherError(FETCH, "fetch_failed", "set TMPDIR to a writable directory outside the project")
 
 
-def cached_engine(tag, *, announce=True, project=None, cleanup=None):
+def cached_engine(tag, *, announce, project, cleanup):
     remote = os.environ.get("STUDIO_REMOTE") or DEFAULT_REMOTE
     key = hashlib.sha256(remote.encode("utf-8")).hexdigest()[:12]
     entry = os.path.join(cache_root(), "engines", key, tag)
@@ -283,9 +308,28 @@ def cached_engine(tag, *, announce=True, project=None, cleanup=None):
             fetch_tag(entry, tag, remote)
             temporary = True
         elif fill(entry, tag, remote) and announce:
-            print("studio: cached %s at %s" % (tag, entry), file=sys.stderr)
+            print("motora: cached %s at %s" % (tag, entry), file=sys.stderr)
     marker = checked_marker(entry, tag)
     return entry, marker["commit"], temporary
+
+
+def record_hook_interpreter():
+    if sys.version_info < (3, 11) or not sys.executable:
+        return
+    record = os.path.join(cache_root(), HOOK_INTERPRETER_RECORD)
+    try:
+        with open(record, encoding="utf-8") as handle:
+            if handle.read() == sys.executable + "\n":
+                return
+    except OSError:
+        pass
+    temporary = "%s.tmp-%d" % (record, os.getpid())
+    try:
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write(sys.executable + "\n")
+        os.replace(temporary, record)
+    except OSError:
+        pass
 
 
 def set_or_remove(name, value):
@@ -324,6 +368,8 @@ def prepare_engine(command, arguments, cleanup):
     entry, commit, temporary = cached_engine(
         tag, announce=command != "hook", project=project, cleanup=cleanup if command == "migrate" else None,
     )
+    if not temporary:
+        record_hook_interpreter()
     set_or_remove("STUDIO_ROOT", None)
     set_or_remove("STUDIO_PROJECT_ROOT", project)
     set_or_remove("STUDIO_ENGINE_SOURCE", "pin")
@@ -341,9 +387,11 @@ def main(arguments, cleanup):
     try:
         if command == "init":
             options = {argument.split("=", 1)[0] for argument in arguments[1:]}
-            if not options.intersection(("--target", "-h", "--help")):
+            if not options.intersection(("-h", "--help")):
                 reason = init_refusal()
                 if reason is not None:
+                    if reason == "pin_ignored":
+                        print("motora init: pin_ignored: %s" % PIN_IGNORED_FIX, file=sys.stderr)
                     print(json.dumps({"schema": 1, "status": "refused", "refused_because": reason}))
                     return 2
         python, engine, temporary = prepare_engine(command, arguments, cleanup)
@@ -356,7 +404,7 @@ def main(arguments, cleanup):
             return 2
         if is_hook:
             return 0
-        print("studio: %s: %s" % (error.reason, error.fix), file=sys.stderr)
+        print("motora: %s: %s" % (error.reason, error.fix), file=sys.stderr)
         return error.exit_code
     if engine is None:
         return 0
@@ -367,6 +415,7 @@ def main(arguments, cleanup):
         script, passed = os.path.join(engine, "run_phase.py"), arguments
     invocation = [python, script] + list(passed)
     if temporary:
+        import subprocess
         return subprocess.call(invocation)
     os.execv(python, invocation)
 

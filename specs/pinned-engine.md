@@ -167,8 +167,8 @@ and the separate resolver in `impl_loop.project_artifact_root`.
 7. Attempt records land in `<work-dir>/.studio/output/impl_loop/<unit>/`. Nothing writes to `E`.
 
 **Hooks.** Claude Code runs the registered command. The command runs the launcher, the launcher runs
-`E/hook.py <event>`, and `hook.py` runs the event's script. Standard input reaches the script unread,
-and the exit status comes back unchanged.
+`E/hook.py <event>`, and `hook.py` runs the event's script in its own interpreter with `runpy`, so no
+second Python starts. Standard input reaches the script unread, and the exit status comes back unchanged.
 
 **Source checkout.** It has no pin. The launcher runs its working tree, with no cache entry. Studio
 uses its own plugin through its own marketplace.
@@ -219,8 +219,15 @@ never reads a hook payload.
 
 **`STUDIO_FORGE_ROLE`.** When it is set, `hook` exits 0 with no output before any other work.
 
+**The hook interpreter.** After it runs a pinned engine on Python 3.11 or newer, the launcher writes its
+own interpreter's path to `<cache>/hook-python`, unless the file already holds it. The plugin's hook
+commands read that file with shell builtins and run the launcher with that interpreter, so a hook does
+not look `python3` up on `PATH`, where a version manager's shim can cost 100 ms. A missing file, or one
+that names no executable, falls back to `python3`. A cache the launcher cannot write is not an error
+here, and a temporary engine for `migrate` records nothing.
+
 Tag errors are launcher errors for every subcommand, `migrate --to` and `init --to` included. Every
-launcher error prints one stderr line, `studio: <reason>: <fix>`, and nothing on stdout.
+launcher error prints one stderr line, `motora: <reason>: <fix>`, and nothing on stdout.
 
 | Exit | Meaning |
 |---|---|
@@ -228,7 +235,7 @@ launcher error prints one stderr line, `studio: <reason>: <fix>`, and nothing on
 | 2 | `hook pre-tool-use` in a pinned project whose engine cannot run: `Studio guard (unavailable): <reason>. Run motora where.` |
 | 70 | `no_project`: no `.studio/VERSION` above the start directory. |
 | 71 | `legacy_pin`: run `motora migrate --to <RECOMMENDED_TAG>`. |
-| 72 | `tag_not_found` (the fetch reports that the remote has no such ref) or `fetch_failed: <git's last stderr line>`. |
+| 72 | `tag_not_found` (the fetch reports that the remote has no such ref), `fetch_failed` (naming the tag, the remote and git's last stderr line, and saying to check the remote or the network, or to set `STUDIO_REMOTE`), or `cache_unwritable`: the cache cannot be written; set `STUDIO_CACHE` to a writable directory or run any `motora` command once outside the sandbox. |
 | 73 | `no_python`: no Python 3.11 or newer; set `STUDIO_PYTHON`. |
 | 74 | `cache_invalid`: the cache entry fails the fast check, or the winner of a concurrent fill fails validation; delete `<path>`. |
 | 75 | `bad_pin`: the pin is malformed, or the tag has no `engine_api`. |
@@ -243,7 +250,8 @@ The cache key is the first 12 hex characters of the sha256 of the remote URL, as
 4. Run `git checkout --detach <commit>`.
 5. Check that `studio/studio.manifest.json` has a supported `engine_api`.
 6. Write `.git/studio-engine.json` as `{"tag", "commit", "remote", "engine_api"}` and no other key.
-7. Make the files read-only.
+7. Make the files read-only, then run `git update-index -q --refresh`, so the index holds the files'
+   new status times and a later `git status` does not read every file again.
 8. `os.rename` the temporary directory to `<tag>/`. If the rename loses a race, discard the
    temporary copy and validate the winner. Its marker must parse, its tag must match, and `HEAD`
    must equal the marker's commit. Otherwise exit 74.
@@ -275,7 +283,7 @@ tags are published once and never moved.
   `problems`.
 - In a source checkout, `tag` is null, `commit` is the checkout's `HEAD`, `verified` is null, and
   the exit is 0.
-- `--engine-dir` prints only `engine_dir`. Served bodies use it to reach node helpers, for example
+- `--engine-dir` prints only `engine_dir`, runs no verification and exits 0. Served bodies use it to reach node helpers, for example
   `node "$(motora where --engine-dir)/board/cli.mjs"`.
 
 #### `motora prompt <name>` and the plugin command file
@@ -336,7 +344,9 @@ directories.
 - Success prints `{"schema":1,"status":"pinned","pin":"<tag>","project_root":"<top>"}` and exits 0.
 - A refusal prints `{"schema":1,"status":"refused","refused_because":"<reason>"}`, exits 2 and
   writes nothing. The reasons are `already_pinned`, `not_a_git_repository`, `source_checkout` and
-  `pin_ignored`.
+  `pin_ignored`. With `pin_ignored` one stderr line, `motora init: pin_ignored: <fix>`, says to ignore
+  `.studio/*` instead of `.studio/`, add `!.studio/VERSION` after it, in `.gitignore` or
+  `.git/info/exclude`, wherever `git check-ignore -v .studio/VERSION` finds the rule.
 - Until unit 7, `init --target <dir>` still runs the legacy installer. Unit 7 removes `--target`.
 
 #### First setup
@@ -377,9 +387,21 @@ and the demote rules. `finalize` prints `/motora:finding-verifier <run_dir>`.
 | `PreToolUse`, matcher `Bash`, one handler each for `if: Bash(git *)` and `if: Bash(gh *)`, `timeout: 10`, `onFailure: block` | `command_guard.py`. Policy comes from `P/.studio/guard.toml`, or `P/studio/.studio/guard.toml` in a source checkout. Repository identity comes from the git common directory of `P`. | none | exit 2 |
 | `PostToolUse`, matcher `mcp__.*` | `node E/board/capture.mjs` when `P/.studio/board.json` exists | delete `board.json` | exit 0 |
 
-Each non-guard handler's command is
-`command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>`,
-with `<event>` one of `session-start`, `stop` and `post-tool-use`.
+Each non-guard handler's command makes the guard's project walk, described below, in the shell. Outside a
+Studio project it exits 0 without starting Python, which matters because `PostToolUse` fires after every MCP
+call in every repository, and so does a working directory that cannot be resolved. Inside one it runs the
+launcher with the hook interpreter the launcher recorded, or with `python3` when there is no record, and exits
+0 when neither is found. With `<event>` one of `session-start` and `stop`:
+
+```sh
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>
+```
+
+The `post-tool-use` handler also exits 0 before starting Python when the project has no `.studio/board.json`:
+
+```sh
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; [ -f "$d/.studio/board.json" ] || exit 0; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook post-tool-use
+```
 
 The guard handler's command checks for a Studio project before it depends on any plugin file. It
 walks up from the hook's physical working directory (`pwd -P`, where the launcher's own search
@@ -406,15 +428,17 @@ d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavail
    first line of `.studio/VERSION`, and a first line that starts with `{` marks a legacy pin. The
    wrapper does not judge the pin. The launcher does, in step 5.
 3. If the launcher file is missing: on a legacy pin exit 0; otherwise print `Studio guard
-   (unavailable): the plugin launcher is missing; reinstall the studio plugin.` and exit 2.
-4. If `python3` is not on `PATH`: on a legacy pin exit 0; otherwise print `Studio guard
+   (unavailable): the plugin launcher is missing; reinstall the motora plugin.` and exit 2.
+4. Pick the interpreter: the one named in `<cache>/hook-python` when that is an executable file,
+   otherwise `python3`. If it cannot be found: on a legacy pin exit 0; otherwise print `Studio guard
    (unavailable): python3 not found.` and exit 2.
-5. Run `python3 "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook pre-tool-use`. Its stdout is the guard's
+5. Run `<interpreter> "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook pre-tool-use`. Its stdout is the guard's
    decision JSON and passes through. On a legacy pin the launcher exits 0 with no output. On a pin
    it cannot read as one tag it prints `Studio guard (unavailable): bad_pin: <what to fix>. Run
    motora where.` and exits 2. On a non-zero status, print `Studio guard (failed): see the error
    above.` unless the status was 2, and exit 2.
-6. On a legacy pin exit 0. Otherwise write the observation, then exit 0.
+6. On a legacy pin exit 0. Otherwise write the observation, unless it already holds exactly the two
+   lines it would write, then exit 0.
 
 **The observation.** The wrapper writes `$(git -C "$STUDIO_HOOK_PROJECT" rev-parse --absolute-git-dir)/studio-guard-observed`
 through a temporary file and a rename. It holds exactly two lines:
@@ -443,7 +467,7 @@ It keeps the forge branch lock, which stops a role from switching branches while
 `source-checkout` when `E` has no marker. If the target's identity differs from the running engine's,
 `forge` exits 2 before it launches anything:
 
-`studio: pin_mismatch: running <a>, target pins <b>; run /motora:forge from <target>`
+`motora: pin_mismatch: running <a>, target pins <b>; run /motora:forge from <target>`
 
 When the identities match, `forge.py` starts the host with `cwd` and `STUDIO_PROJECT_ROOT` both set
 to the validated `--work-dir`, and with `STUDIO_ARTIFACT_ROOT` and `STUDIO_ROOT` removed. The host's
@@ -601,6 +625,7 @@ A section passes when every listed check is present and true.
 <cache>/engines/<key>/<tag>/                   read-only detached checkout
 <cache>/engines/<key>/<tag>/.git/studio-engine.json   {"tag","commit","remote","engine_api"}
 <cache>/engines/<key>/.tmp-<pid>-<random>/     fill in progress; ignored if abandoned
+<cache>/hook-python                            the interpreter the hook commands run the launcher with
 ${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/   optional launcher checkout for the studio convention
 ```
 
@@ -612,12 +637,13 @@ unused. Nothing tracked in a consuming repository names a machine path.
 | Failure | Behavior |
 |---|---|
 | Offline, tag not cached | Exit 72 `fetch_failed`. The guard blocks git and gh with "unavailable". Other hooks are silent. |
+| Cache not writable, as in Codex's default sandbox | Exit 72 `cache_unwritable`. The guard blocks git and gh with "unavailable". Other hooks are silent. A tag cached outside the sandbox runs on the fast path. |
 | Offline, tag cached | Works on the fast path. |
 | Tag deleted upstream | Machines that cached it keep working. New machines get `tag_not_found`. |
 | Cache entry edited by hand | The fast path does not notice. `where` reports `verified:false` and exits 4. Delete the entry. |
 | Concurrent first use | One rename wins. The loser validates the winner or exits 74. |
 | System `python3` older than 3.11 | The launcher searches, then exits 73. The guard fails closed for git and gh only. |
-| Launcher missing or no `python3` | The guard wrapper exits 2, for git and gh in Studio projects only. |
+| Launcher missing, or no recorded hook interpreter and no `python3` | The guard wrapper exits 2, for git and gh in Studio projects only. |
 | Newer plugin, older pin | An unknown command exits 3 and lists the names. An unknown hook event exits 0. |
 | Legacy repository with the plugin installed | Plugin hooks exit 0. Plugin commands print the 71 message. |
 | Worktree pins differ | `/forge` refuses with `pin_mismatch`. |
@@ -685,7 +711,8 @@ unused. Nothing tracked in a consuming repository names a machine path.
 - **The source checkout runs its working tree** with no cache entry, and keeps `studio/output` and
   top-level `specs/`.
 - **The guard payload has one owner.** The launcher never reads standard input. `os.execv` hands it
-  to `command_guard.py` intact, and the guard's stdout and exit status come back unchanged. Claude
+  to `hook.py`, which runs `command_guard.py` in the same interpreter, so the payload arrives intact and
+  the guard's stdout and exit status come back unchanged. Claude
   Code's `if` matcher separates git and gh from other Bash commands. U3 verifies that matcher with
   the launcher unavailable, and the plugin guard ships only on a version where it holds.
 - **The registered wrapper writes the observation**, with the engine identity and the git directory.
@@ -887,7 +914,7 @@ What gets built: the launcher, the cache fill and fast path, `where`, `init` wit
 - [ ] Entry: `specs/pinned-engine-live-proofs.json` has a `u1` section that passes the validator, its `candidate_commit` is an ancestor of `HEAD`, `git diff --quiet <candidate_commit> <this unit's base commit> -- studio` succeeds, and this unit's diff does not touch the file.
 - [ ] Against a local bare `STUDIO_REMOTE`, an annotated tag and a lightweight tag each resolve to their `^{commit}` and run side by side from two fixture repositories; `where` reports each one's own `tag`, `commit` and every documented field; the marker holds exactly `tag`, `commit`, `remote` and `engine_api`; and `python3 <checkout>/studio/plugin/claude/bin/motora where` succeeds in a pinned fixture with only system directories on `PATH` and no plugin.
 - [ ] With the fixture remote reachable, a tag it lacks exits 72 `tag_not_found`; after the remote is deleted, a cached tag runs with no git process started and an uncached tag exits 72 `fetch_failed`; two concurrent fills of one tag both succeed and leave one entry; an abandoned `.tmp-*` directory does not affect the next fill; and a modified cached file makes `where` exit 4 with `verified:false`.
-- [ ] Tests trigger exits 70, 71, 73 (through a fake `STUDIO_PYTHON`), 74 and 75, each with one `studio: <reason>: <fix>` stderr line and empty stdout; under a pin an inherited `STUDIO_ROOT` does not change `engine_dir`; `init` from a nested directory writes the pin at the git top level, and refuses with exit 2 and zero writes when already pinned, outside git, in the source checkout, or when git would ignore the pin.
+- [ ] Tests trigger exits 70, 71, 73 (through a fake `STUDIO_PYTHON`), 74 and 75, each with one `motora: <reason>: <fix>` stderr line and empty stdout; under a pin an inherited `STUDIO_ROOT` does not change `engine_dir`; `init` from a nested directory writes the pin at the git top level, and refuses with exit 2 and zero writes when already pinned, outside git, in the source checkout, or when git would ignore the pin.
 - [ ] `forge --work-dir` at a worktree pinned to another tag exits 2 with `pin_mismatch` and launches nothing; with two worktrees pinned to the same tag and different `.studio/implementation_loop.toml` and persona overrides, a forge run from A targeting B with a stub role runtime gives the host and the role `STUDIO_PROJECT_ROOT` equal to B, a `run_phase.py` command run by the role reads B's gate and persona overrides and writes only under B, and A's tree is byte-identical afterwards; the source checkout reports `source:"source-checkout"` and creates no cache entry.
 - [ ] Config loading and the standalone readers import `tomllib` only, and a test runs them with `tomli` imports blocked; `studio/pyproject.toml` requires Python 3.11 or newer; CI runs on Python 3.11 with no `tomli` install and runs the Node tests from `studio/workflows/tests/`.
 

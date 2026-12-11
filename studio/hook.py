@@ -1,5 +1,5 @@
 import os
-import subprocess
+import runpy
 import sys
 
 ENGINE = os.path.dirname(os.path.abspath(__file__))
@@ -18,49 +18,54 @@ def engine_file(*parts):
     return os.path.join(ENGINE, *parts)
 
 
-def session_start_command():
+def run_script(script, *arguments):
+    sys.argv = [script, *arguments]
+    runpy.run_path(script, run_name="__main__")
+
+
+def run_session_start():
     if os.path.exists(project_file("update-check.off")):
-        return None
-    return [sys.executable, engine_file("run_phase.py"), "check-updates", "--target", project_root()]
+        return
+    run_script(engine_file("run_phase.py"), "check-updates", "--target", project_root())
 
 
-def stop_command():
-    return [sys.executable, engine_file("finish_check.py")]
+def run_stop():
+    run_script(engine_file("finish_check.py"))
 
 
-def post_tool_use_command():
+def run_post_tool_use():
     if not os.path.isfile(project_file("board.json")):
-        return None
-    return ["node", engine_file("board", "capture.mjs")]
+        return
+    import subprocess
+    try:
+        subprocess.call(["node", engine_file("board", "capture.mjs")])
+    except OSError:
+        pass
 
 
 SILENT_EVENTS = {
-    "session-start": session_start_command,
-    "stop": stop_command,
-    "post-tool-use": post_tool_use_command,
+    "session-start": run_session_start,
+    "stop": run_stop,
+    "post-tool-use": run_post_tool_use,
 }
 
 
 def run_silent_event(event):
-    command = SILENT_EVENTS[event]()
-    if command is None:
-        return 0
     try:
-        subprocess.call(command)
-    except OSError:
+        SILENT_EVENTS[event]()
+    except SystemExit:
         pass
+    except Exception:
+        import traceback
+        traceback.print_exc()
     return 0
-
-
-def run_guard():
-    guard = engine_file("command_guard.py")
-    os.execv(sys.executable, [sys.executable, guard])
 
 
 def main(arguments):
     event = arguments[0] if arguments else ""
     if event == GUARD_EVENT:
-        run_guard()
+        run_script(engine_file("command_guard.py"))
+        return 0
     if event in SILENT_EVENTS:
         return run_silent_event(event)
     return 0

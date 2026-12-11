@@ -100,7 +100,7 @@ def run(args):
     running = pin.engine_identity(Path(__file__).resolve().parent)
     target_pin = pin.pinned_identity(cwd)
     if running != target_pin:
-        print(f"studio: pin_mismatch: running {running}, target pins {target_pin}; "
+        print(f"motora: pin_mismatch: running {running}, target pins {target_pin}; "
               f"run /motora:forge from {cwd}", file=sys.stderr)
         raise SystemExit(2)
     unit = resolve_unit(args, cwd)
