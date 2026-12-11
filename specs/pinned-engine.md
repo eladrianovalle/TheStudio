@@ -782,6 +782,18 @@ side-by-side against the old install found each one; the owner reviews them on t
   stops `finalize` from reminding. `uncertain` is a verdict a subagent gives after reading the code.
 - **The plugin command file template lives in its test.** The engine carried a renderer no code
   called; the test already builds every file from its own copy of the template.
+- **The launcher's lines start with `motora:`**, the program a person types, and an unwritable cache
+  (Codex's default sandbox, or any read-only cache root) is exit 72 `cache_unwritable` with one line
+  naming the fix instead of a Python traceback. `fetch_failed` names the tag and the remote.
+- **Hooks got cheaper without changing what they decide.** Measured on a machine where `python3` is
+  a pyenv shim, every git or gh command cost about 200 ms through the guard and every MCP call in
+  every repository about 130 ms. Now the non-guard hooks look for a project in the shell and exit 0
+  outside one (the board capture also without `.studio/board.json`); hooks run the launcher with the
+  interpreter it recorded in `<cache>/hook-python`, falling back to `python3`; `hook.py` runs each
+  script in its own interpreter with `runpy`; the launcher imports lazily; the guard rewrites its
+  observation only when it changed; `where --engine-dir` prints the path without verifying; and a
+  fill refreshes the entry's git index after making its files read-only. The guard drops to about
+  75 ms and an MCP call outside a board project to under 10 ms.
 
 **Rejected in the debate:** probing uv inside the sandbox; copying only the comment checker into the
 worktree; accepting a transcript mention as proof; asking the plan preview for the attempt path;

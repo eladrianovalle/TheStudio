@@ -165,6 +165,7 @@ def test_the_launcher_and_the_engine_agree_on_a_pin():
     assert not launcher.PIN_PATTERN.fullmatch("a" * 101)
     assert not launcher.PIN_PATTERN.fullmatch("-v1")
     assert not launcher.PIN_PATTERN.fullmatch("v1 beta")
+    assert launcher.PIN_IGNORED_FIX == pin.PIN_IGNORED_FIX
 
 
 def test_an_annotated_and_a_lightweight_tag_run_side_by_side(release, machine, tmp_path):
