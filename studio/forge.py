@@ -21,6 +21,12 @@ from stats import parse_frontmatter
 
 
 UNBOUND_IN_THE_HOST = ("STUDIO_ARTIFACT_ROOT", "STUDIO_ROOT")
+TAGLESS_TARGETS = {
+    pin.NO_PIN: ("has no pin", "merge the commit that pinned Studio into its branch"),
+    pin.LEGACY_PIN: ("still has the legacy install",
+                     "merge the commit that pinned Studio into its branch, or run `motora migrate` there"),
+    pin.BAD_PIN: ("has a .studio/VERSION that is not one release tag", "make it one line naming one tag"),
+}
 
 
 def add_parser(subparsers):
@@ -92,16 +98,26 @@ def host_environment(work_dir):
     return environment
 
 
+def pin_mismatch(running, target):
+    identity = pin.pinned_identity(target)
+    if identity == running:
+        return None
+    if identity in TAGLESS_TARGETS:
+        if running == pin.SOURCE_CHECKOUT:
+            return None
+        problem, fix = TAGLESS_TARGETS[identity]
+        return f"running {running}, target {target} {problem}; {fix}"
+    return f"running {running}, target pins {identity}; run /motora:forge from {target}"
+
+
 def run(args):
     root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
     cwd = validate_work_dir(args.work_dir or root, root)
     if Path(subprocess.check_output(["git", "-C", cwd, "rev-parse", "--show-toplevel"], text=True).strip()) != cwd:
         raise ValueError("--work-dir must name the worktree root")
-    running = pin.engine_identity(Path(__file__).resolve().parent)
-    target_pin = pin.pinned_identity(cwd)
-    if running != target_pin:
-        print(f"motora: pin_mismatch: running {running}, target pins {target_pin}; "
-              f"run /motora:forge from {cwd}", file=sys.stderr)
+    mismatch = pin_mismatch(pin.engine_identity(Path(__file__).resolve().parent), cwd)
+    if mismatch is not None:
+        print(f"motora: pin_mismatch: {mismatch}", file=sys.stderr)
         raise SystemExit(2)
     unit = resolve_unit(args, cwd)
     try:

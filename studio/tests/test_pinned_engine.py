@@ -249,3 +249,30 @@ def test_init_leaves_an_agents_md_that_is_not_a_regular_file_alone_and_says_so(t
         "motora init: agents_md_skipped: AGENTS.md is a link or not a regular file, so init left it alone; "
         f"add this line to the file Codex reads: {pin.AGENTS_LINE}\n"
     )
+
+
+@pytest.mark.parametrize("version, problem, fix", [
+    (None, "has no pin", "merge the commit that pinned Studio into its branch"),
+    ('{"installed_at": "2026-11-30T00:00:00Z"}\n', "still has the legacy install",
+     "merge the commit that pinned Studio into its branch, or run `motora migrate` there"),
+    ("v1\nv2\n", "has a .studio/VERSION that is not one release tag", "make it one line naming one tag"),
+])
+def test_forge_names_why_a_target_without_a_tag_pin_is_refused_and_what_fixes_it(engine, pinned, version, problem,
+                                                                                    fix):
+    main, worktree = pinned
+    nested = main / "worktrees" / "old"
+    _git(main, "worktree", "add", "-q", "-b", "old", str(nested))
+    if version is None:
+        (nested / ".studio" / "VERSION").unlink()
+    else:
+        (nested / ".studio" / "VERSION").write_text(version, encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(engine / "run_phase.py"), "forge", "Write hello", "--plan",
+         "--work-dir", str(nested), "--writer-runtime", "claude"],
+        cwd=nested, env=clean_env(), capture_output=True, text=True,
+    )
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr == f"motora: pin_mismatch: running {PINNED_TAG}, target {nested} {problem}; {fix}\n"

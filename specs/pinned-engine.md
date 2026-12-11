@@ -471,6 +471,13 @@ It keeps the forge branch lock, which stops a role from switching branches while
 
 `motora: pin_mismatch: running <a>, target pins <b>; run /motora:forge from <target>`
 
+A target with no tag pin that is not a source checkout gets a line that names its state and its fix
+instead, because running `/motora:forge` from a worktree nested in a pinned checkout finds that
+checkout's pin again: `target <target> has no pin; merge the commit that pinned Studio into its
+branch`, `target <target> still has the legacy install; ...` (or run `motora migrate` there), or
+`target <target> has a .studio/VERSION that is not one release tag; ...`. The source checkout's own
+engine accepts any target without a tag pin.
+
 When the identities match, `forge.py` starts the host with `cwd` and `STUDIO_PROJECT_ROOT` both set
 to the validated `--work-dir`, and with `STUDIO_ARTIFACT_ROOT` and `STUDIO_ROOT` removed. The host's
 children, the roles included, inherit that binding. A role command therefore reads the target's

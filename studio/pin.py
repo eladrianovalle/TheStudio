@@ -12,6 +12,9 @@ from pathlib import Path
 PIN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 PIN_FILE = Path(".studio") / "VERSION"
 SOURCE_CHECKOUT = "source-checkout"
+NO_PIN = "no-pin"
+LEGACY_PIN = "legacy-pin"
+BAD_PIN = "bad-pin"
 UNVERIFIED_EXIT = 4
 REFUSED_EXIT = 2
 DEFAULT_REMOTE = "https://github.com/eladrianovalle/TheStudio.git"
@@ -100,7 +103,18 @@ def engine_identity(engine_dir: Path) -> str:
 
 
 def pinned_identity(work_dir: Path) -> str:
-    return tag_pin(work_dir) or SOURCE_CHECKOUT
+    tag = tag_pin(work_dir)
+    if tag is not None:
+        return tag
+    if is_source_checkout(work_dir):
+        return SOURCE_CHECKOUT
+    try:
+        content = (Path(work_dir) / PIN_FILE).read_bytes()
+    except FileNotFoundError:
+        return NO_PIN
+    except OSError:
+        return BAD_PIN
+    return LEGACY_PIN if content.startswith(b"{") else BAD_PIN
 
 
 def is_source_checkout(top_level: Path) -> bool:
