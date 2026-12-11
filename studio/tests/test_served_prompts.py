@@ -36,6 +36,7 @@ OLD_LAUNCHER_FLAG = re.compile(r"(?:^|[`(;&|\"'])\s*studio (--?[a-z][a-z-]*)", r
 ENTRY_POINT_CALL = re.compile(r"(\S*run_phase\.py)[\"'`]?\s+(--[a-z][a-z-]*|[a-z][a-z-]*)")
 NODE_HELPER = re.compile(r"""node\s+("[^"\n]+\.mjs"|\S+\.mjs)""")
 FENCED_COMMANDS = re.compile(r"```bash\n\s*(motora [^\n]*)\n\s*```")
+COMMAND_IN_A_PATH = re.compile(r"[\w>}.-]/(motora:[a-z-]+)")
 COMMAND_FILE = re.compile(r"(?<![\w/.-])(" + "|".join(re.escape(name) for name in SERVED) + r")\.md\b")
 
 
@@ -240,6 +241,8 @@ def _convention_problems(text: str) -> list[str]:
             problems.append(f"studio {subcommand} calls the launcher by its old name")
     for flag in OLD_LAUNCHER_FLAG.findall(text):
         problems.append(f"studio {flag} calls the launcher by its old name")
+    for command in COMMAND_IN_A_PATH.findall(text):
+        problems.append(f"a path names the command {command}")
     for helper in NODE_HELPER.findall(text):
         ships_with_studio = any(helper.strip('"').endswith(name) for name in ENGINE_NODE_HELPERS)
         if ships_with_studio and not helper.startswith(ENGINE_DIR_CALL):
@@ -260,6 +263,7 @@ def _string_constants(module: Path) -> list[str]:
     ("Run `studio forge --plan`", "studio forge calls the launcher by its old name"),
     ("CLI ground truth is `studio --help`", "studio --help calls the launcher by its old name"),
     ("`node board/cli.mjs status`", "node helper board/cli.mjs is not reached through motora where --engine-dir"),
+    ("`git worktree add <mktemp -d>/motora:sprint-review`", "a path names the command motora:sprint-review"),
 ])
 def test_the_convention_check_catches_each_legacy_form(sample, problem):
     assert problem in _convention_problems(sample)
