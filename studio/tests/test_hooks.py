@@ -434,6 +434,8 @@ def test_the_registered_guard_blocks_when_the_launcher_is_missing(machine, tmp_p
 
 
 def _stray_manifest(directory: Path) -> Path:
+    (directory / ".git").mkdir(parents=True)
+    _write(directory / "studio" / "run_phase.py", "")
     _write(directory / "studio" / "studio.manifest.json", "{}")
     return directory
 

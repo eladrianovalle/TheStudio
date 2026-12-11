@@ -32,6 +32,7 @@ ANNOTATED = "v1.0.0"
 LIGHTWEIGHT = "v2.0.0"
 BEFORE_ENGINE_API = "v0.9.0"
 ABSENT = "v9.9.9"
+NO_DISPATCHER = "v3.0.0"
 SYSTEM_PATH = "/usr/bin:/bin"
 NODE = shutil.which("node")
 WHERE_FIELDS = {"schema", "source", "tag", "commit", "engine_dir", "python", "project_root", "output_root",
@@ -72,6 +73,11 @@ def release(tmp_path_factory):
     _commit_all(source, "release two")
     git(source, "tag", LIGHTWEIGHT)
     git(source, "tag", launcher.RECOMMENDED_TAG)
+    git(source, "switch", "-q", "-c", "no-dispatcher")
+    (source / "studio" / "hook.py").unlink()
+    _commit_all(source, "no hook dispatcher")
+    git(source, "tag", NO_DISPATCHER)
+    git(source, "switch", "-q", "main")
     remote = root / "remote.git"
     git(root, "clone", "-q", "--bare", str(source), str(remote))
     commits = {tag: git(source, "rev-parse", f"refs/tags/{tag}^{{commit}}")
@@ -447,6 +453,34 @@ def test_a_studio_python_older_than_3_11_exits_73(machine, tmp_path, fake):
     assert "STUDIO_PYTHON" in line
 
 
+def _interpreters_on_path(monkeypatch, folder: Path, *names: str) -> Path:
+    folder.mkdir()
+    for name in names:
+        stub = folder / name
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(folder))
+    monkeypatch.delenv("STUDIO_PYTHON", raising=False)
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(version_info=(3, 9, 6), executable=str(folder / "python3")))
+    return folder
+
+
+def test_a_launcher_on_an_older_python_finds_the_newest_engine_python_on_path(monkeypatch, tmp_path):
+    folder = _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3", "python3.11", "python3.13")
+
+    assert launcher.engine_python() == str(folder / "python3.13")
+
+
+def test_a_launcher_on_an_older_python_with_no_engine_python_on_path_exits_73(monkeypatch, tmp_path):
+    _interpreters_on_path(monkeypatch, tmp_path / "bin", "python3", "python3.10")
+
+    with pytest.raises(launcher.LauncherError) as raised:
+        launcher.engine_python()
+
+    assert (raised.value.exit_code, raised.value.reason) == (73, "no_python")
+    assert "STUDIO_PYTHON" in raised.value.fix
+
+
 def test_a_studio_python_that_reports_3_11_is_used(machine, tmp_path):
     project = _pinned(tmp_path / "game", ANNOTATED)
     python = _fake_python(tmp_path / "fake", "3 11")
@@ -668,6 +702,18 @@ def test_a_hook_whose_engine_cannot_run_blocks_only_the_guard(machine, tmp_path)
     assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", guard.stderr)
     assert (stop.returncode, stop.stdout, stop.stderr) == (0, "", "")
     assert (role.returncode, role.stdout, role.stderr) == (0, "", "")
+
+
+def test_an_engine_without_a_hook_dispatcher_blocks_only_the_guard(machine, tmp_path):
+    project = _pinned(tmp_path / "game", NO_DISPATCHER)
+
+    silent = {event: machine.run(project, "hook", event, stdin="{}") for event in SILENT_EVENTS}
+    guard = machine.run(project, "hook", "pre-tool-use", stdin="{}")
+
+    for event, result in silent.items():
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), event
+    assert (guard.returncode, guard.stdout) == (2, "")
+    assert guard.stderr == "Studio guard (unavailable): bad_pin: this engine has no hook dispatcher. Run motora where.\n"
 
 
 def _gate_toml(command: str) -> str:
