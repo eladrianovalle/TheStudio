@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -382,6 +383,19 @@ def test_the_agents_line_and_the_bridge_template_carry_the_convention():
     assert "\n" not in pin.AGENTS_LINE
     assert f"- {pin.STUDIO_CONVENTION}\n" in bridge
     assert _convention_problems(bridge[bridge.index("## 2."):bridge.index("## 3.")]) == []
+
+
+def test_the_bridge_templates_gitignore_keeps_the_pin_and_specs_tracked_and_the_output_ignored(tmp_path):
+    bridge = (STUDIO / "docs" / "STUDIO_BRIDGE_TEMPLATE.md").read_text(encoding="utf-8")
+    snippet = re.search(r"```gitignore\n(.*?)```", bridge, re.DOTALL).group(1)
+    project = _fresh_repository(tmp_path / "game")
+    (project / ".gitignore").write_text(textwrap.dedent(snippet), encoding="utf-8")
+
+    ignored = git(project, "check-ignore", "--no-index", ".studio/VERSION", ".studio/specs/board-1.md",
+                  ".studio/output/run.json")
+
+    assert pin.pin_eligibility(project) is None
+    assert ignored.split() == [".studio/output/run.json"]
 
 
 def test_a_session_with_no_plugin_follows_the_convention_from_the_prompt_to_the_plan(release, machine, tmp_path):

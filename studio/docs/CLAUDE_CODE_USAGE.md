@@ -402,7 +402,7 @@ Design and rationale: `specs/shipped-finish-check.md`.
 
 ### The plugin's hooks (pinned repositories)
 
-The Studio plugin registers five hooks, and each runs the release pinned by the repository the
+The Studio plugin registers the hooks below, and each runs the release pinned by the repository the
 session is working in. That is the directory the hook runs in, so a session that enters a linked
 worktree gets that worktree's pin, messages and policy. Outside a pinned repository, and in a legacy
 install, every one of them does nothing.

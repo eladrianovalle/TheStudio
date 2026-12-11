@@ -219,7 +219,7 @@ shallow-merges over (mirrors `persona_overrides.py` and `role_overrides.py`).
 - **Editor mandate** = the debate contrarian's mandate, pointed at code: default to deletion, name
   the specific cut (not "this is complex"), collapse rather than accumulate, guard the essence. The
   loop script prints it into the editor's prompt in full (`editorMandate()` in
-  `implementation-loop.js`), so the editor reads no file to find it. Those are the lines of
+  `forge_loop.mjs`), so the editor reads no file to find it. Those are the lines of
   `CONTRARIAN_MANDATE` that come before its FINDING-block format, which the editor has nowhere to
   put, and a test fails if the two copies differ by one character. `forge.editor_model` reads the
   selected provider's pin from `[editor]` in `implementation_loop.toml` unless `--editor-model`
@@ -396,22 +396,13 @@ point as that interpreter plus the engine's `run_phase.py`. A writer can then ru
 engine checkout outside its worktree, and that run reads the worktree's own `.studio/` overrides,
 because the project is found from the current directory, not from where the engine lives.
 
-### Cadence evaluation and the generated Claude Workflow
+### Cadence evaluation
 
 Evaluation and test callers can import `runLoop` directly and supply their own `agent`, `phase`
 and `log` callbacks. For example, the gate tests return recorded writer and editor handoffs and
 inspect which role the loop requests next. The shared prompts and fallback calls describe commits
 and recovery in terms of that callback. In production, the host adapts the prompts and records the
 commit or recovery it performed before it returns the handoff to `runLoop`.
-
-The generated `.claude/workflows/implementation-loop.js` retains the prompt, schema and gate
-definitions used by the evaluation tools. The generator stops copying before the `runLoop`
-export. Invoking the generated file always throws before any agent dispatch and directs the
-caller to `/motora:forge` or `run_phase.py forge`.
-The JavaScript shell tests extract `concernsDir`, `concernsPath` and `gitIn` from the generated
-workflow with a single-line pattern. They load `concernsDir` before `concernsPath` and extract
-longer definitions such as `editorMandate()` and `concernsDisplayPath()` by function name.
-A separate test matches the one-line `EDITOR_MODEL` declaration in `forge_loop.mjs`.
 
 ### Building in a git worktree (`--work-dir`)
 
