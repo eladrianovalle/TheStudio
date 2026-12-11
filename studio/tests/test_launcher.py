@@ -241,6 +241,33 @@ def test_a_tag_the_remote_lacks_is_not_found(machine, tmp_path):
     assert list(machine.engines().iterdir()) == []
 
 
+SILENT_EVENTS = ("session-start", "stop", "post-tool-use")
+
+
+def test_an_unwritable_cache_is_one_launcher_error_and_blocks_only_the_guard(machine, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes anywhere")
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    machine.cache.mkdir()
+    machine.cache.chmod(0o555)
+    try:
+        where = machine.run(project, "where")
+        silent = {event: machine.run(project, "hook", event, stdin="{}") for event in SILENT_EVENTS}
+        guard = machine.run(project, "hook", "pre-tool-use", stdin="{}")
+    finally:
+        machine.cache.chmod(0o755)
+
+    line = _assert_launcher_error(where, 72, "cache_unwritable")
+    assert str(machine.cache) in line
+    assert "set STUDIO_CACHE to a writable directory" in line
+    assert "outside the sandbox" in line
+    for event, result in silent.items():
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), event
+    assert (guard.returncode, guard.stdout) == (2, "")
+    assert re.fullmatch(r"Studio guard \(unavailable\): cache_unwritable: .*\. Run motora where\.\n", guard.stderr)
+    assert list(machine.cache.iterdir()) == []
+
+
 def _own_remote(release, tmp_path) -> Path:
     remote = tmp_path / "own-remote.git"
     shutil.copytree(release.remote, remote)

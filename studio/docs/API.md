@@ -174,7 +174,7 @@ A malformed `--to` for `migrate` exits 75 under a tag pin too. When it cannot ru
 | --- | --- |
 | 70 | `no_project`: no `.studio/VERSION` above the current directory. |
 | 71 | `legacy_pin`: `.studio/VERSION` is the old installer's JSON record. |
-| 72 | `tag_not_found`: the remote has no such tag. `fetch_failed`: the fetch failed, with git's last line. |
+| 72 | `tag_not_found`: the remote has no such tag. `fetch_failed`: the fetch failed, with git's last line. `cache_unwritable`: the cache cannot be written, as inside a sandbox; set `STUDIO_CACHE` to a writable directory, or run any `motora` command once outside the sandbox. |
 | 73 | `no_python`: no Python 3.11 or newer. |
 | 74 | `cache_invalid`: the cache entry's marker is unreadable or names another tag. Delete the path it prints. |
 | 75 | `bad_pin`: the pin is not one tag line, or the tag's `studio.manifest.json` has no supported `engine_api`. |
@@ -200,6 +200,7 @@ repository's plugin commands ask for cannot run.
 
 **The `motora` convention.** Studio's instructions write every Studio command as `motora <arguments>`. Run it as written when `motora` is on your PATH. Otherwise run `python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/motora" <arguments>`. If that file is missing, first run `git clone --depth 1 https://github.com/eladrianovalle/TheStudio.git "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.
 The same text is in the bridge template and in `pin.AGENTS_LINE`, the line for a repository's `AGENTS.md`.
+A sandboxed agent, such as Codex in its default sandbox, can neither fill the cache nor clone the launcher, so cache the pinned release once outside the sandbox, by running any `motora` command there, before an agent works in the repository.
 
 `hook <event>` runs the engine's `hook.py`. It exits 0 in silence outside a pinned project, on a legacy pin
 and when `STUDIO_FORGE_ROLE` is set. `hook pre-tool-use` exits 2 with `Studio guard (unavailable): ...` when

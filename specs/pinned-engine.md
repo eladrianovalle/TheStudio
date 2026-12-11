@@ -228,7 +228,7 @@ launcher error prints one stderr line, `motora: <reason>: <fix>`, and nothing on
 | 2 | `hook pre-tool-use` in a pinned project whose engine cannot run: `Studio guard (unavailable): <reason>. Run motora where.` |
 | 70 | `no_project`: no `.studio/VERSION` above the start directory. |
 | 71 | `legacy_pin`: run `motora migrate --to <RECOMMENDED_TAG>`. |
-| 72 | `tag_not_found` (the fetch reports that the remote has no such ref) or `fetch_failed: <git's last stderr line>`. |
+| 72 | `tag_not_found` (the fetch reports that the remote has no such ref), `fetch_failed: <git's last stderr line>`, or `cache_unwritable`: the cache cannot be written; set `STUDIO_CACHE` to a writable directory or run any `motora` command once outside the sandbox. |
 | 73 | `no_python`: no Python 3.11 or newer; set `STUDIO_PYTHON`. |
 | 74 | `cache_invalid`: the cache entry fails the fast check, or the winner of a concurrent fill fails validation; delete `<path>`. |
 | 75 | `bad_pin`: the pin is malformed, or the tag has no `engine_api`. |
@@ -608,6 +608,7 @@ unused. Nothing tracked in a consuming repository names a machine path.
 | Failure | Behavior |
 |---|---|
 | Offline, tag not cached | Exit 72 `fetch_failed`. The guard blocks git and gh with "unavailable". Other hooks are silent. |
+| Cache not writable, as in Codex's default sandbox | Exit 72 `cache_unwritable`. The guard blocks git and gh with "unavailable". Other hooks are silent. A tag cached outside the sandbox runs on the fast path. |
 | Offline, tag cached | Works on the fast path. |
 | Tag deleted upstream | Machines that cached it keep working. New machines get `tag_not_found`. |
 | Cache entry edited by hand | The fast path does not notice. `where` reports `verified:false` and exits 4. Delete the entry. |

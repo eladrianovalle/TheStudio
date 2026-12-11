@@ -235,11 +235,20 @@ def fetch_tag(temporary, tag, remote):
     make_files_read_only(temporary)
 
 
+def cache_unwritable(error):
+    return LauncherError(FETCH, "cache_unwritable",
+                         "cannot write %s (%s); set STUDIO_CACHE to a writable directory, "
+                         "or run any motora command once outside the sandbox" % (cache_root(), error.strerror))
+
+
 def fill(entry, tag, remote):
     engines = os.path.dirname(entry)
-    os.makedirs(engines, exist_ok=True)
     temporary = os.path.join(engines, ".tmp-%d-%s" % (os.getpid(), secrets.token_hex(4)))
-    os.mkdir(temporary)
+    try:
+        os.makedirs(engines, exist_ok=True)
+        os.mkdir(temporary)
+    except OSError as error:
+        raise cache_unwritable(error)
     try:
         fetch_tag(temporary, tag, remote)
         try:
