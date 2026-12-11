@@ -5,7 +5,7 @@ The tag, board, adapter and status comment prefix come from `.studio/board.json`
 
 ## Choose a note
 
-Run `/board` to see the numbered table. Find your note by its text or id. Its status
+Run `/motora:board` to see the numbered table. Find your note by its text or id. Its status
 comes from a fresh board read, open pull requests and the build record on the main branch.
 
 - **Covers nothing** means the note sits outside a region.

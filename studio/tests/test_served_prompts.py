@@ -32,6 +32,7 @@ ENGINE_NODE_HELPERS = sorted(path.relative_to(STUDIO).as_posix() for path in STU
                              if "tests" not in path.parts)
 LAUNCHER_CALL = re.compile(r"(?<![\w./-])motora ([a-z][a-z-]*)")
 OLD_LAUNCHER_CALL = re.compile(r"(?<![\w./-])studio ([a-z][a-z-]*)")
+OLD_LAUNCHER_FLAG = re.compile(r"(?:^|[`(;&|\"'])\s*studio (--?[a-z][a-z-]*)", re.MULTILINE)
 ENTRY_POINT_CALL = re.compile(r"(\S*run_phase\.py)[\"'`]?\s+(--[a-z][a-z-]*|[a-z][a-z-]*)")
 NODE_HELPER = re.compile(r"""node\s+("[^"\n]+\.mjs"|\S+\.mjs)""")
 FENCED_COMMANDS = re.compile(r"```bash\n\s*(motora [^\n]*)\n\s*```")
@@ -257,6 +258,8 @@ def _convention_problems(text: str) -> list[str]:
     for subcommand in OLD_LAUNCHER_CALL.findall(text):
         if subcommand in SUBCOMMANDS:
             problems.append(f"studio {subcommand} calls the launcher by its old name")
+    for flag in OLD_LAUNCHER_FLAG.findall(text):
+        problems.append(f"studio {flag} calls the launcher by its old name")
     for helper in NODE_HELPER.findall(text):
         ships_with_studio = any(helper.strip('"').endswith(name) for name in ENGINE_NODE_HELPERS)
         if ships_with_studio and not helper.startswith(ENGINE_DIR_CALL):
@@ -275,6 +278,7 @@ def _string_constants(module: Path) -> list[str]:
     ('python "run_phase.py" --help', 'relative call to "run_phase.py --help'),
     ("Run `motora teleport --now`", "motora teleport is not a subcommand"),
     ("Run `studio forge --plan`", "studio forge calls the launcher by its old name"),
+    ("CLI ground truth is `studio --help`", "studio --help calls the launcher by its old name"),
     ("`node board/cli.mjs status`", "node helper board/cli.mjs is not reached through motora where --engine-dir"),
 ])
 def test_the_convention_check_catches_each_legacy_form(sample, problem):
@@ -295,6 +299,10 @@ def test_the_convention_check_accepts_the_forms_served_bodies_use():
 def test_each_served_body_follows_the_motora_convention(name):
     assert _convention_problems(_body_of((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))) == []
 
+
+
+def test_this_checkouts_agents_file_carries_the_line_the_engine_writes():
+    assert pin.AGENTS_LINE in (REPO / "AGENTS.md").read_text(encoding="utf-8")
 
 def test_the_board_body_reaches_its_node_helper_through_the_engine_directory():
     body = _body_of((COMMANDS / "board.md").read_text(encoding="utf-8"))
@@ -380,7 +388,7 @@ def test_a_session_with_no_plugin_follows_the_convention_from_the_prompt_to_the_
         command = run_as_written.replace("<arguments>", arguments)
         return subprocess.run(["sh", "-c", command], cwd=project, env=environment, capture_output=True, text=True)
 
-    assert shutil.which("studio", path=SYSTEM_PATH) is None
+    assert shutil.which("motora", path=SYSTEM_PATH) is None
     assert not launcher_file.exists()
     cloned = subprocess.run(["sh", "-c", clone.replace(pin.DEFAULT_REMOTE, shlex.quote(str(release.remote)))],
                             cwd=project, env=environment, capture_output=True, text=True)

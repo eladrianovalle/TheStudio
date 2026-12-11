@@ -42,7 +42,7 @@ Use whatever keys are present; fall back to detection (below) for anything the f
 
 For `doc_globs`, default to `README.md`, `CHANGELOG.md`, `CLAUDE.md`, `AGENTS.md`, and everything under `docs/`, regardless of stack.
 
-**3. Studio source repo.** If you detected the Studio source case, audit Studio precisely: modules are `studio/*.py`, CLI ground truth is `studio --help`, and the role list comes from `studio.manifest.json`. The Studio-specific cross-references in Agent 4 apply only here.
+**3. Studio source repo.** If you detected the Studio source case, audit Studio precisely: modules are `studio/*.py`, CLI ground truth is `motora --help`, and the role list comes from `studio.manifest.json`. The Studio-specific cross-references in Agent 4 apply only here.
 
 **State the resolved profile** (stack, test command, source/doc globs, whether config was used) in one short block before continuing, so the user can see what's being audited.
 
@@ -102,7 +102,7 @@ Check that docs which state the same fact agree with each other. If the profile 
 - Config schemas documented in one doc vs the fields the code actually reads/writes
 - Any "list of things" (roles, commands, modules, phases) duplicated across docs
 
-*Studio source repo only:* also check `CLAUDE.md` CLI vs `studio --help` vs `API.md`; module descriptions vs `ARCHITECTURE.md`; `run.json` schema across `API.md`/`README.md` vs what `run_phase.py` writes; role list in `README.md` vs `studio.manifest.json`.
+*Studio source repo only:* also check `CLAUDE.md` CLI vs `motora --help` vs `API.md`; module descriptions vs `ARCHITECTURE.md`; `run.json` schema across `API.md`/`README.md` vs what `run_phase.py` writes; role list in `README.md` vs `studio.manifest.json`.
 
 #### Agent 5: Project Tracking Audit
 

@@ -22,6 +22,7 @@ JUDGE = "studio/forge_loop.mjs::editorPrompt"
 RULE = "A unit passes only when every acceptance criterion of its spec holds in the code."
 INSTRUCTION_TELLS = (
     "editor_measure", "forge_editor", "measure the /forge editor", "measures the /forge editor",
+    "measure the /motora:forge editor", "measures the /motora:forge editor",
     "blind measurement", "benchmark", "rubric", "arena",
 )
 SPILL_FOLDER = "tool-results"

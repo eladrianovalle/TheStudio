@@ -19,7 +19,7 @@ fi
 
 unavailable=
 if [ ! -f "$launcher" ]; then
-  unavailable="the plugin launcher is missing; reinstall the studio plugin."
+  unavailable="the plugin launcher is missing; reinstall the motora plugin."
 elif ! command -v python3 >/dev/null 2>&1; then
   unavailable="python3 not found."
 fi
