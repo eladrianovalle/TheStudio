@@ -394,7 +394,8 @@ finish-check asks at the one moment they are concrete and countable.
   Nothing spots the global one for you, so it has to go by hand.
 - **Where it lives.** The plugin registers it and it runs from the pinned
   release, reading `.studio/finish-check.txt` and `.studio/finish-check.off` in the repository the
-  session is working in. Customise the paragraph, not the script.
+  session is working in, or in the main worktree when a linked worktree has no copy. Customise the
+  paragraph, not the script.
 - **It can't break a session.** Every path that isn't a clean "block this once" — unreadable input,
   an unwritable temp directory, any unexpected error — lets the stop through and exits 0.
 
@@ -409,11 +410,13 @@ install, every one of them does nothing.
 
 - **Session brief** and **finish-check**: described above.
 - **Command guard.** Runs before every `git` and `gh` command and applies the rules in
-  `.studio/guard.toml`. It fails closed: when the plugin's launcher is missing, `python3` is not on
-  `PATH`, or the pinned release cannot run, the command is stopped with a `Studio guard` message
-  instead of going through unchecked. After each verdict it writes `studio-guard-observed` in the
-  worktree's git directory, naming the release and that git directory, as the record that the guard
-  works there.
+  `.studio/guard.toml`, or the main worktree's when a linked worktree has none. It fails closed: when
+  the plugin's launcher is missing, `python3` is not on `PATH`, or the pinned release is not cached
+  yet or cannot run, the command is stopped with a `Studio guard` message instead of going through
+  unchecked; any `motora` command, such as `motora where`, caches the release. After each verdict it
+  writes `studio-guard-observed` in the worktree's git directory, naming the release and that git
+  directory, as the record that the guard works there. A checkout of a commit from before the pin
+  keeps the guard: it runs the release that record names, in that worktree or the main one.
 - **Board capture.** Runs after an MCP tool call, only when `.studio/board.json` exists.
 
 `/motora:forge` roles run none of these: the host sets `STUDIO_FORGE_ROLE=1` in each role's environment and
