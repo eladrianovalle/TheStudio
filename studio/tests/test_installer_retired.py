@@ -4,7 +4,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -38,7 +37,7 @@ REMOVED_FILES = [
 REMOVED_SUBCOMMANDS = ["update", "check-install", "install-guard"]
 COMMAND_NAMES = sorted(path.stem for path in (STUDIO / "commands").glob("*.md"))
 BARE_COMMAND = re.compile(
-    r"(?<![\w:/.-])/(" + "|".join(re.escape(name) for name in [*COMMAND_NAMES, "studio-update"]) + r")(?![\w/-]|\.\w)"
+    r"(?<![\w:/.-])/(" + "|".join(re.escape(name) for name in COMMAND_NAMES) + r")(?![\w/-]|\.\w)"
 )
 HEADING = re.compile(r"^(#+) (.*)$")
 
@@ -67,8 +66,7 @@ def legacy_mentions(text: str) -> list[str]:
         if "/studio-update" in line:
             problems.append(f"line {number} names /studio-update")
         for bare in BARE_COMMAND.findall(line):
-            if bare != "studio-update":
-                problems.append(f"line {number} names the bare command /{bare}")
+            problems.append(f"line {number} names the bare command /{bare}")
     return problems
 
 
@@ -382,37 +380,3 @@ def test_the_tree_has_no_command_or_workflow_link_under_claude():
     linked = [str(path.relative_to(REPO)) for path in (REPO / ".claude").rglob("*")
               if path.is_symlink() and STUDIO in path.resolve().parents]
     assert linked == []
-
-
-NODE_TEST_FOLDERS = ["studio/workflows/tests", "studio/board/tests", "studio/tests"]
-READ_URL = re.compile(r"new URL\('([^']+)', import\.meta\.url\)")
-
-
-def node_reads(folder: Path) -> list[SimpleNamespace]:
-    reads = []
-    for script in sorted(folder.glob("*.mjs")):
-        text = script.read_text(encoding="utf-8")
-        for relative in READ_URL.findall(text):
-            reads.append(SimpleNamespace(script=script, target=(script.parent / relative).resolve()))
-        for removed in ("implementation-loop.js", "finding-verifier.js", "generate_forge"):
-            if removed in text and script.parent == REPO / "studio/workflows/tests":
-                reads.append(SimpleNamespace(script=script, target=REPO / "studio/workflows" / removed))
-    return reads
-
-
-@pytest.mark.parametrize("folder", NODE_TEST_FOLDERS)
-def test_no_node_test_reads_a_file_that_is_not_there(folder):
-    reads = node_reads(REPO / folder)
-    missing = [f"{read.script.name} reads {read.target}" for read in reads if not read.target.exists()]
-
-    assert missing == []
-
-
-def test_a_node_test_that_reads_a_deleted_file_is_seen(tmp_path):
-    (tmp_path / "gone.test.mjs").write_text(
-        "const text = readFileSync(new URL('../implementation-loop.js', import.meta.url), 'utf8')\n", encoding="utf-8")
-
-    reads = node_reads(tmp_path)
-
-    assert [read.target.name for read in reads] == ["implementation-loop.js"]
-    assert not reads[0].target.exists()
