@@ -391,16 +391,16 @@ Each non-guard handler's command makes the guard's project walk, described below
 Studio project it exits 0 without starting Python, which matters because `PostToolUse` fires after every MCP
 call in every repository, and so does a working directory that cannot be resolved. Inside one it runs the
 launcher with the hook interpreter the launcher recorded, or with `python3` when there is no record, and exits
-0 when neither is found. With `<event>` one of `session-start` and `stop`:
+0 when neither is found or the launcher file is missing. With `<event>` one of `session-start` and `stop`:
 
 ```sh
-d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f "${CLAUDE_PLUGIN_ROOT}/bin/motora" ] || exit 0; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>
 ```
 
 The `post-tool-use` handler also exits 0 before starting Python when the project has no `.studio/board.json`:
 
 ```sh
-d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; [ -f "$d/.studio/board.json" ] || exit 0; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook post-tool-use
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; [ -f "$d/.studio/board.json" ] || exit 0; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f "${CLAUDE_PLUGIN_ROOT}/bin/motora" ] || exit 0; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook post-tool-use
 ```
 
 The guard handler's command checks for a Studio project before it depends on any plugin file. It
@@ -643,7 +643,7 @@ unused. Nothing tracked in a consuming repository names a machine path.
 | Cache entry edited by hand | The fast path does not notice. `where` reports `verified:false` and exits 4. Delete the entry. |
 | Concurrent first use | One rename wins. The loser validates the winner or exits 74. |
 | System `python3` older than 3.11 | The launcher searches, then exits 73. The guard fails closed for git and gh only. |
-| Launcher missing, or no recorded hook interpreter and no `python3` | The guard wrapper exits 2, for git and gh in Studio projects only. |
+| Launcher missing, or no recorded hook interpreter and no `python3` | The guard wrapper exits 2, for git and gh in Studio projects only. Every other hook exits 0. |
 | Newer plugin, older pin | An unknown command exits 3 and lists the names. An unknown hook event exits 0. |
 | Legacy repository with the plugin installed | Plugin hooks exit 0. Plugin commands print the 71 message. |
 | Worktree pins differ | `/forge` refuses with `pin_mismatch`. |

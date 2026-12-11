@@ -452,6 +452,18 @@ def test_the_registered_guard_blocks_when_the_launcher_is_missing(machine, tmp_p
     assert not _observation(project_root).exists()
 
 
+@pytest.mark.parametrize("event", ["session-start", "stop", "post-tool-use"])
+def test_every_other_registered_event_exits_0_when_the_launcher_is_missing(machine, tmp_path, event):
+    project_root = _pinned(tmp_path / "game", ONE)
+    _board_config(project_root)
+    plugin = _plugin_without_launcher(tmp_path / "plugin")
+    stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload()}.get(event, "")
+
+    result = machine.registered(event, project_root, stdin, plugin=plugin)
+
+    assert _silent(result)
+
+
 def _stray_manifest(directory: Path) -> Path:
     (directory / ".git").mkdir(parents=True)
     _write(directory / "studio" / "run_phase.py", "")
