@@ -22,8 +22,12 @@ except ModuleNotFoundError:
     import tomli as tomllib
 
 import gate_routes
+import spec_rules
+from stats import build_plan_section, parse_frontmatter
 
 RUN_TIMEOUT_SECONDS = 600
+SPEC_DIRECTORIES = ("specs", ".studio/specs")
+NO_NEW_BEHAVIOR_LINE = re.compile(r"^\s*[-*]\s+\*\*No new behavior:\*\*(.*)$")
 SNAPSHOT_PREFIX = "studio-replay-"
 ORPHAN_PATTERN = re.compile(rf"^{SNAPSHOT_PREFIX}(\d+)-")
 
@@ -560,6 +564,11 @@ def assess_added(entry: dict, context: dict) -> dict:
     proof, reason = _control_reason(control)
     if reason is not None:
         return {"reason": reason}
+    return _assess_on_base(entry, context, proof)
+
+
+def _assess_on_base(entry: dict, context: dict, proof: set) -> dict:
+    root, runner_name, runner = context["root"], entry["runner"], context["config"]["runners"][entry["runner"]]
     base = run_in_snapshot(
         root, context["unit_base"], context["overlay"], runner_name, runner, entry["path"],
         context["unit_id"], context["scratch_root"],
@@ -596,7 +605,20 @@ def assess_edited(entry: dict, context: dict) -> dict:
     for label, result in (("on base", before), ("at the pin", control)):
         if result.report.duplicates:
             return {"reason": f"{DUPLICATE_IDENTITY}: {label}, {', '.join(sorted(set(result.report.duplicates)))}"}
-    return {"new_cases": _names(set(control.report.outcomes) - set(before.report.outcomes))}
+    before_errors = _base_errors(before.report, set())
+    if before_errors:
+        return {"reason": f"{BASE_ERROR}: before the unit, {'; '.join(sorted(before_errors))}"}
+    new_identities = set(control.report.outcomes) - set(before.report.outcomes)
+    new_cases = _names(new_identities)
+    if not new_identities:
+        return {"new_cases": new_cases}
+    proof, reason = _control_reason(control)
+    if reason is not None:
+        return {"new_cases": new_cases, "reason": reason}
+    new_proof = proof & new_identities
+    if not new_proof:
+        return {"new_cases": new_cases, "reason": f"{ALL_SKIPPED}: at the pin, every new case was skipped"}
+    return {"new_cases": new_cases, **_assess_on_base(entry, context, new_proof)}
 
 
 def _reason_before_running(entry: dict, context: dict) -> str | None:
@@ -629,7 +651,7 @@ def _file_result(entry: dict, context: dict) -> dict:
         result.update({"red": [], "passed_on_base": [], "reason": None})
         assess = assess_added
     else:
-        result.update({"new_cases": [], "reason": None})
+        result.update({"new_cases": [], "red": [], "passed_on_base": [], "reason": None})
         assess = assess_edited
     reason = _reason_before_running(entry, context)
     if reason is not None:
@@ -646,7 +668,9 @@ def _verdict(files: list[dict]) -> str:
         return NOT_ASSESSED
     if any(entry["red"] for entry in files):
         return RED
-    return PASS_ON_BASE
+    if any(entry["passed_on_base"] for entry in files):
+        return PASS_ON_BASE
+    return NO_TEST_CHANGES
 
 
 def _overlay(root: Path, pin: str | None, eligible: list[dict]) -> dict:
@@ -675,14 +699,13 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         "dependencies": dependency_changes(root, unit_base, pin) if pin is not None else [],
     }
     results = [_file_result(entry, context) for entry in eligible]
-    files = [entry for entry in results if entry["kind"] == ADDED]
     return {
-        "verdict": _verdict(files),
+        "verdict": _verdict(results),
         "unit_base": _short(unit_base),
         "pin": _short(pin),
-        "files": files,
+        "files": [entry for entry in results if entry["kind"] == ADDED],
         "edited": [entry for entry in results if entry["kind"] == EDITED],
-        "mixed": any(entry["red"] for entry in files) and any(entry["passed_on_base"] for entry in files),
+        "mixed": any(entry["red"] for entry in results) and any(entry["passed_on_base"] for entry in results),
         "pinned_changed": pinned_changes(root, unit_base, pin, config) if pin is not None else [],
         "orphans": orphans,
     }
@@ -690,6 +713,38 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
 
 def not_run(reason: str) -> dict:
     return {"verdict": NOT_RUN, "reason": reason}
+
+
+def _approved_spec_entries(root: Path, commit: str, unit_id: str) -> list[spec_rules.UnitEntry]:
+    listing = _git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", *SPEC_DIRECTORIES)
+    entries = []
+    for path in _null_separated(listing):
+        if str(PurePosixPath(path).parent) not in SPEC_DIRECTORIES or not path.endswith(".md"):
+            continue
+        text = _git(root, "show", f"{commit}:{path}")
+        if parse_frontmatter(text).get("status") != "approved":
+            continue
+        build_plan = build_plan_section(text) or ""
+        entries.extend(entry for entry in spec_rules.unit_entries(build_plan) if entry.unit_id == unit_id)
+    return entries
+
+
+def no_new_behavior_reason(root: Path, record: dict) -> str | None:
+    try:
+        unit_base = find_unit_base(root, record["base_sha"], record["unit_id"])
+        entries = _approved_spec_entries(root, unit_base, record["unit_id"])
+    except ReplayError:
+        return None
+    if len(entries) != 1:
+        return None
+    declarations = [
+        match.group(1).strip()
+        for line in entries[0].body.splitlines()
+        if (match := NO_NEW_BEHAVIOR_LINE.match(line)) is not None
+    ]
+    if len(declarations) != 1 or not declarations[0]:
+        return None
+    return declarations[0]
 
 
 def replay(root: Path, record: dict, scratch_root: Path | None = None, config: dict | None = None) -> dict:

@@ -261,6 +261,24 @@ ENFORCED: list[EnforcedRule] = [
         retired_prose="`editor_enabled` is `false`, STOP",
     ),
     EnforcedRule(
+        rule="A unit whose new tests all pass on the commit it started from is not clean, unless its spec entry declares no new behavior.",
+        stated_in=".claude/commands/forge.md",
+        enforcer="studio/impl_loop.py::_replay_problems",
+        proof="studio/tests/test_base_replay_deadline.py::test_a_unit_whose_new_tests_pass_on_base_is_held",
+    ),
+    EnforcedRule(
+        rule="A unit whose new or edited test files Studio could not replay on the commit it started from is not clean.",
+        stated_in=".claude/commands/forge.md",
+        enforcer="studio/impl_loop.py::_replay_problems",
+        proof="studio/tests/test_new_tests_must_fail_on_base.py::test_a_test_file_no_runner_covers_holds_the_unit_as_not_replayed_beside_a_red_file",
+    ),
+    EnforcedRule(
+        rule="A unit that declares no new behavior is not clean when one of its new tests fails on the commit it started from.",
+        stated_in=".claude/commands/forge.md",
+        enforcer="studio/impl_loop.py::_replay_problems",
+        proof="studio/tests/test_new_tests_must_fail_on_base.py::test_a_declared_unit_with_a_red_case_is_declared_no_behavior_tests_red",
+    ),
+    EnforcedRule(
         rule="No worktree removal deletes run artifacts that exist nowhere else.",
         stated_in="specs/enforcement-layer.md",
         enforcer="studio/command_guard.py::worktree_artifacts_message",

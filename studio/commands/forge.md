@@ -34,4 +34,6 @@ Use the Build Plan template in `spec.md` for unit IDs and acceptance criteria. I
 
 The host validates `--work-dir`, protects `main` and `master`, checks for existing edits, and runs the repository's configured gates. Use a linked worktree to limit the blast radius of edits. Report any preflight refusal and the remedy printed by the command.
 
+The check after the loop also runs the unit's new tests on the commit it started from, where they must fail. A unit is not clean when its new tests all pass there (`tests-pass-on-base`), when Studio could not run them there (`tests-not-replayed`, which names each file and why, such as no `[gate.replay]` runner covering it), or when its spec entry declares `- **No new behavior:** <reason>` and a new test fails there anyway (`declared-no-behavior-tests-red`). The declaration counts only from the approved spec as it stood when the unit started. A test file changed after the first writer commit is listed for the user to read; it does not hold the unit.
+
 Report the writer's escalation if present, the editor's edits and MVI verdict, the grade and evidence for each acceptance criterion, reverted edits and reviewer concerns. Point to the attempt record under `.studio/output/impl_loop/<unit_id>/`. Lead with any change to the gate configuration or failed gate. A flagged unit needs the user's judgment.
