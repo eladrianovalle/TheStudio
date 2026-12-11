@@ -771,18 +771,19 @@ def _nearest_unit_commit(start: Commit, unit_shas: set, by_sha: dict) -> tuple[s
     return None, True
 
 
-def _split_chains(roots: list[Commit], unit_shas: set, by_sha: dict) -> str:
+def _split_chains(roots: list[Commit], unit_shas: set, by_sha: dict, linked_parents: set) -> str:
     unlinked = 0
-    reached = []
     through_merge = False
     for root_commit in roots:
         found, merged = _nearest_unit_commit(root_commit, unit_shas, by_sha)
         if found is None:
             unlinked += 1
             continue
-        reached.append(found)
+        if found in linked_parents:
+            return SEVERAL_CHAINS
+        linked_parents.add(found)
         through_merge = through_merge or merged
-    if unlinked != 1 or len(set(reached)) != len(reached):
+    if unlinked != 1:
         return SEVERAL_CHAINS
     if through_merge:
         return MERGE_IN_CHAIN
@@ -794,16 +795,20 @@ def _classify_history(unit_commits: list[Commit], by_sha: dict) -> tuple[str | N
         return MERGE_IN_CHAIN, []
     unit_shas = {commit.sha for commit in unit_commits}
     children = {}
+    roots = []
     for commit in unit_commits:
-        children.setdefault(commit.parents[0], []).append(commit)
-    if any(len(following) > 1 for parent, following in children.items() if parent in unit_shas):
-        return SEVERAL_CHAINS, []
-    roots = [commit for commit in unit_commits if commit.parents[0] not in unit_shas]
+        parent = commit.parents[0]
+        if parent not in unit_shas:
+            roots.append(commit)
+            continue
+        if parent in children:
+            return SEVERAL_CHAINS, []
+        children[parent] = commit
     if len(roots) != 1:
-        return _split_chains(roots, unit_shas, by_sha), []
+        return _split_chains(roots, unit_shas, by_sha, set(children)), []
     chain = [roots[0]]
     while chain[-1].sha in children:
-        chain.append(children[chain[-1].sha][0])
+        chain.append(children[chain[-1].sha])
     if not any(_is_writer(commit) for commit in chain):
         return NO_WRITER, chain
     return None, chain
@@ -1005,12 +1010,8 @@ def summary_lines(document: dict) -> list[str]:
     units = document["units"]
     totals = document["totals"]
     alarms = [alarm for unit in units for alarm in unit["alarms"]]
-    replay_alarms = [alarm for alarm in alarms if alarm["kind"] == REPLAY_ALARM]
-    pin_alarms = [alarm for alarm in alarms if alarm["kind"] == PIN_ALARM]
-    false_alerts = [alarm for alarm in alarms if alarm["classification"] in FALSE_ALERTS]
-    false_replay_alerts = [alarm for alarm in replay_alarms if alarm["classification"] in FALSE_ALERTS]
-    false_pin_alerts = [alarm for alarm in pin_alarms if alarm["classification"] in FALSE_ALERTS]
-    characterizations = [alarm for alarm in alarms if alarm["classification"] == CHARACTERIZATION]
+    false_alerts = Counter(alarm["kind"] for alarm in alarms if alarm["classification"] in FALSE_ALERTS)
+    characterizations = sum(1 for alarm in alarms if alarm["classification"] == CHARACTERIZATION)
     held = [unit for unit in units if would_hold(unit["outcome"])]
     needless = [unit for unit in held if not any(alarm["classification"] in TRUE_ALERTS for alarm in unit["alarms"])]
     added_units = [unit for unit in units if unit["outcome"].get("files")]
@@ -1025,11 +1026,11 @@ def summary_lines(document: dict) -> list[str]:
         f"assessed: {totals['assessed_files']}",
         *_counted_lines("not assessed", totals["not_assessed"]),
         f"units the replay could not run: {totals['units_not_replayed']}",
-        f"replay alerts: {len(replay_alarms)}, of them false alerts: {len(false_replay_alerts)}",
-        f"pin alerts: {len(pin_alarms)}, of them false alerts: {len(false_pin_alerts)}",
-        f"characterization, counted apart from false alerts: {len(characterizations)}",
+        f"replay alerts: {totals['replay_alarms']}, of them false alerts: {false_alerts[REPLAY_ALARM]}",
+        f"pin alerts: {totals['pin_alarms']}, of them false alerts: {false_alerts[PIN_ALARM]}",
+        f"characterization, counted apart from false alerts: {characterizations}",
         f"units that would hold, with choice (a) for both open rules: {len(held)}",
-        f"false-alert share: {_share(len(false_alerts), len(alarms), 'alerts')}",
+        f"false-alert share: {_share(false_alerts.total(), len(alarms), 'alerts')}",
         f"needless-hold share: {_share(len(needless), len(held), 'held units')}",
         f"population, added test files: {len(added_units)} units, {added_files} files",
         f"population, new cases in edited test files: {len(edited_units)} units, {new_cases} cases",

@@ -1,4 +1,3 @@
-import copy
 import json
 import os
 import subprocess
@@ -58,12 +57,12 @@ class History:
         git(self.repo, *arguments, environment=environment)
         return git(self.repo, "rev-parse", "HEAD")
 
-    def build_red_unit(self, unit_id: str = "door") -> dict:
+    def build_red_unit(self) -> dict:
         self.write("app.py", "VALUE = 1\n\n\ndef open_door():\n    return True\n")
         self.write("tests/test_door.py", DOOR_TEST)
-        writer = self.commit(f"writer: {unit_id}")
-        self.commit(f"editor: {unit_id}")
-        tip = self.commit(f"editor: {unit_id}")
+        writer = self.commit("writer: door")
+        self.commit("editor: door")
+        tip = self.commit("editor: door")
         return {"pin": writer, "tip": tip}
 
     def backfill(self, rev: str = "HEAD") -> dict:
@@ -118,7 +117,14 @@ def test_backfill_reads_the_replay_tables_at_the_endpoint_not_at_the_unit(histor
     door = history.build_red_unit()
     history.write(red_on_base.BACKFILL_GATE_CONFIG, GATE_CONFIG_TEXT)
     endpoint = history.commit("bring the runners back")
-    document = history.backfill(endpoint)
+    history.write(red_on_base.BACKFILL_GATE_CONFIG, '[gate]\ntest_command = "true"\n')
+    completed = subprocess.run(
+        [sys.executable, str(STUDIO_ROOT / "red_on_base.py"), "backfill", "--rev", endpoint],
+        cwd=history.repo, env={**os.environ, "TMPDIR": str(history.scratch)}, capture_output=True, text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    document = json.loads((history.repo / red_on_base.BACKFILL_PATH).read_text())
+    assert document["rev"] == endpoint
     assert unit_named(document, "door")["tip"] == door["tip"]
     assert unit_named(document, "door")["outcome"]["verdict"] == red_on_base.RED
 
@@ -155,6 +161,13 @@ def build_every_ambiguous_history(history: History) -> None:
     history.commit("side work")
     git(history.repo, "checkout", "-q", "main")
     git(history.repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    fork_point = history.commit("writer: branched")
+    history.commit("editor: branched")
+    git(history.repo, "checkout", "-q", "-b", "branch-with-gap", fork_point)
+    history.commit("an unrelated fix")
+    history.commit("editor: branched")
+    git(history.repo, "checkout", "-q", "main")
+    git(history.repo, "merge", "-q", "--no-ff", "-m", "merge branch with gap", "branch-with-gap")
     history.commit("writer: bridged")
     git(history.repo, "checkout", "-q", "-b", "other", history.initial)
     history.commit("other work")
@@ -174,18 +187,12 @@ EXPECTED_KINDS = {
     "squashy": red_on_base.SQUASHED,
     "weave": red_on_base.INTERLEAVED,
     "forked": red_on_base.SEVERAL_CHAINS,
+    "branched": red_on_base.SEVERAL_CHAINS,
     "bridged": red_on_base.MERGE_IN_CHAIN,
     "joined": red_on_base.MERGE_IN_CHAIN,
     "lonely": red_on_base.NO_WRITER,
     "stuck_only": red_on_base.NO_WRITER,
 }
-
-
-def test_each_ambiguous_history_is_listed_under_its_kind(history):
-    build_every_ambiguous_history(history)
-    chains, ambiguous = history.units()
-    assert chains == []
-    assert {entry["unit_id"]: entry["kind"] for entry in ambiguous} == EXPECTED_KINDS
 
 
 def test_ambiguous_histories_are_never_replayed(history, monkeypatch):
@@ -201,10 +208,11 @@ def test_ambiguous_histories_are_never_replayed(history, monkeypatch):
     monkeypatch.setattr(red_on_base, "replay", watched_replay)
     document = history.backfill()
     assert replayed == ["door"]
+    assert [unit["unit_id"] for unit in document["units"]] == ["door"]
     assert {entry["unit_id"]: entry["kind"] for entry in document["ambiguous"]} == EXPECTED_KINDS
     assert document["totals"]["ambiguous"] == {
         red_on_base.INTERLEAVED: 1, red_on_base.MERGE_IN_CHAIN: 2, red_on_base.NO_WRITER: 2,
-        red_on_base.SEVERAL_CHAINS: 1, red_on_base.SQUASHED: 1,
+        red_on_base.SEVERAL_CHAINS: 2, red_on_base.SQUASHED: 1,
     }
 
 
@@ -383,9 +391,8 @@ def test_a_rerun_of_the_backfill_keeps_classifications_the_file_already_holds(hi
     first = history.backfill()
     value_unit = unit_named(first, "value")
     assert [alarm["case"] for alarm in value_unit["alarms"]] == ["tests.test_value::test_value"]
-    edited = copy.deepcopy(first)
-    unit_named(edited, "value")["alarms"][0].update(classification="vacuous-test", note="asserts an old constant")
-    (history.repo / red_on_base.BACKFILL_PATH).write_text(json.dumps(edited))
+    value_unit["alarms"][0].update(classification="vacuous-test", note="asserts an old constant")
+    (history.repo / red_on_base.BACKFILL_PATH).write_text(json.dumps(first))
     second = history.backfill()
     assert unit_named(second, "value")["alarms"][0]["classification"] == "vacuous-test"
     assert unit_named(second, "value")["alarms"][0]["note"] == "asserts an old constant"
