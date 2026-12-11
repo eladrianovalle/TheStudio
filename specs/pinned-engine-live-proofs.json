@@ -19,8 +19,8 @@
     }
   },
   "u2": {
-    "candidate_commit": "8746acd1901830a0c87832a11f5b80cf83ad29f2",
-    "recorded_on": "2026-12-10",
+    "candidate_commit": "692ff4c581f81d42c76f92028557b9919612e06e",
+    "recorded_on": "2026-12-11",
     "claude_code_version": "2.1.341 (Claude Code)",
     "command_form": "bang-line",
     "checks": {
