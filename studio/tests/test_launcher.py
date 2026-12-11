@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -200,6 +201,34 @@ def test_engine_dir_alone_is_printed_on_request(machine, tmp_path):
     result = machine.run(project, "where", "--engine-dir")
     assert result.returncode == 0, result.stderr
     assert result.stdout == str(machine.entry(ANNOTATED) / "studio") + "\n"
+
+
+def test_engine_dir_starts_no_git(machine, tmp_path):
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    _where(machine, project)
+    git_log = tmp_path / "git-calls.log"
+    _refusing_git(tmp_path / "no-git", git_log)
+
+    result = machine.run(project, "where", "--engine-dir", PATH=str(tmp_path / "no-git") + os.pathsep + os.environ["PATH"])
+
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout == str(machine.entry(ANNOTATED) / "studio") + "\n"
+    assert not git_log.exists()
+
+
+def test_a_filled_entry_has_a_fresh_index_even_when_read_only_lands_a_second_later(release, machine, monkeypatch):
+    entry = machine.entry(ANNOTATED)
+    make_files_read_only = launcher.make_files_read_only
+
+    def a_second_later(root):
+        time.sleep(1.1)
+        make_files_read_only(root)
+
+    monkeypatch.setattr(launcher, "make_files_read_only", a_second_later)
+
+    launcher.fill(str(entry), ANNOTATED, str(release.remote))
+
+    assert git(entry, "diff-files", "--name-only") == ""
 
 
 def test_cached_files_are_read_only(machine, tmp_path):

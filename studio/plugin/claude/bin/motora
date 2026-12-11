@@ -240,6 +240,7 @@ def fetch_tag(temporary, tag, remote):
     with open(os.path.join(temporary, ".git", "studio-engine.json"), "w", encoding="utf-8") as handle:
         json.dump(marker, handle)
     make_files_read_only(temporary)
+    git(temporary, "update-index", "-q", "--refresh")
 
 
 def cache_unwritable(error):

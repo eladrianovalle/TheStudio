@@ -2857,13 +2857,13 @@ def recompute_clarity(args: argparse.Namespace) -> None:
 
 
 def _do_where(args: argparse.Namespace) -> int:
-    import pin
     studio_root = get_studio_root().resolve()
-    report, exit_code = pin.where(studio_root, project_root(studio_root), get_output_root())
     if args.engine_dir:
-        print(report["engine_dir"])
-    else:
-        print(json.dumps(report))
+        print(studio_root)
+        return 0
+    import pin
+    report, exit_code = pin.where(studio_root, project_root(studio_root), get_output_root())
+    print(json.dumps(report))
     return exit_code
 
 

@@ -250,7 +250,8 @@ The cache key is the first 12 hex characters of the sha256 of the remote URL, as
 4. Run `git checkout --detach <commit>`.
 5. Check that `studio/studio.manifest.json` has a supported `engine_api`.
 6. Write `.git/studio-engine.json` as `{"tag", "commit", "remote", "engine_api"}` and no other key.
-7. Make the files read-only.
+7. Make the files read-only, then run `git update-index -q --refresh`, so the index holds the files'
+   new status times and a later `git status` does not read every file again.
 8. `os.rename` the temporary directory to `<tag>/`. If the rename loses a race, discard the
    temporary copy and validate the winner. Its marker must parse, its tag must match, and `HEAD`
    must equal the marker's commit. Otherwise exit 74.
@@ -282,7 +283,7 @@ tags are published once and never moved.
   `problems`.
 - In a source checkout, `tag` is null, `commit` is the checkout's `HEAD`, `verified` is null, and
   the exit is 0.
-- `--engine-dir` prints only `engine_dir`. Served bodies use it to reach node helpers, for example
+- `--engine-dir` prints only `engine_dir`, runs no verification and exits 0. Served bodies use it to reach node helpers, for example
   `node "$(motora where --engine-dir)/board/cli.mjs"`.
 
 #### `motora prompt <name>` and the plugin command file
