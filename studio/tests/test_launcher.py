@@ -717,6 +717,10 @@ def test_init_refuses_when_git_would_ignore_the_pin(machine, tmp_path):
     result = machine.run(project, "init", "--to", ANNOTATED)
 
     _assert_refused(result, "pin_ignored")
+    assert result.stderr == f"motora init: pin_ignored: {launcher.PIN_IGNORED_FIX}\n"
+    for advice in ("Ignore `.studio/*` instead of `.studio/`", "add `!.studio/VERSION` after it",
+                   ".gitignore or .git/info/exclude", "`git check-ignore -v .studio/VERSION`"):
+        assert advice in launcher.PIN_IGNORED_FIX
     assert _everything(project) == before
     assert not machine.cache.exists()
 

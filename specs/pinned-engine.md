@@ -344,7 +344,9 @@ directories.
 - Success prints `{"schema":1,"status":"pinned","pin":"<tag>","project_root":"<top>"}` and exits 0.
 - A refusal prints `{"schema":1,"status":"refused","refused_because":"<reason>"}`, exits 2 and
   writes nothing. The reasons are `already_pinned`, `not_a_git_repository`, `source_checkout` and
-  `pin_ignored`.
+  `pin_ignored`. With `pin_ignored` one stderr line, `motora init: pin_ignored: <fix>`, says to ignore
+  `.studio/*` instead of `.studio/`, add `!.studio/VERSION` after it, in `.gitignore` or
+  `.git/info/exclude`, wherever `git check-ignore -v .studio/VERSION` finds the rule.
 - Until unit 7, `init --target <dir>` still runs the legacy installer. Unit 7 removes `--target`.
 
 #### First setup
