@@ -283,7 +283,7 @@ def temporary_engine(project, cleanup):
     raise LauncherError(FETCH, "fetch_failed", "set TMPDIR to a writable directory outside the project")
 
 
-def cached_engine(tag, *, announce=True, project=None, cleanup=None):
+def cached_engine(tag, *, announce, project, cleanup):
     remote = os.environ.get("STUDIO_REMOTE") or DEFAULT_REMOTE
     key = hashlib.sha256(remote.encode("utf-8")).hexdigest()[:12]
     entry = os.path.join(cache_root(), "engines", key, tag)
@@ -352,7 +352,7 @@ def main(arguments, cleanup):
     try:
         if command == "init":
             options = {argument.split("=", 1)[0] for argument in arguments[1:]}
-            if not options.intersection(("--target", "-h", "--help")):
+            if not options.intersection(("-h", "--help")):
                 reason = init_refusal()
                 if reason is not None:
                     print(json.dumps({"schema": 1, "status": "refused", "refused_because": reason}))
