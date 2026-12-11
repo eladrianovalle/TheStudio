@@ -26,6 +26,10 @@ def git_output(repository: Path, *arguments: str) -> str:
     ).stdout.strip()
 
 
+def is_merge(repository: Path, commit: str) -> bool:
+    return git_succeeds(repository, "rev-parse", "--verify", "--quiet", f"{commit}^2")
+
+
 def integration_time(repository: Path, commit: str, spec_path: str) -> datetime:
     if not git_succeeds(repository, "cat-file", "-e", f"{commit}^{{commit}}"):
         pytest.fail(
@@ -36,9 +40,13 @@ def integration_time(repository: Path, commit: str, spec_path: str) -> datetime:
         repository, "cat-file", "-e", f"{commit}^1:{spec_path}",
     )
     on_first_parent_history = commit in git_output(repository, "rev-list", "--first-parent", "HEAD").split()
-    if not (first_appearance and on_first_parent_history):
+    merged_into_head = is_merge(repository, commit) and git_succeeds(
+        repository, "merge-base", "--is-ancestor", commit, "HEAD",
+    )
+    if not (first_appearance and (on_first_parent_history or merged_into_head)):
         pytest.fail(
-            f"{commit} is not where {spec_path} first appears on the first-parent history of HEAD. "
+            f"{commit} is not where {spec_path} first appears on the first-parent history of HEAD, "
+            "nor a merge that brought it into HEAD. "
             "Fix: run `git fetch --unshallow`, or name the commit that merged the spec."
         )
     return datetime.fromtimestamp(int(git_output(repository, "show", "-s", "--format=%ct", commit)), timezone.utc)
@@ -94,7 +102,7 @@ def merged_draft(tmp_path):
     draft = commit_at("2026-01-02T00:00:00+00:00", "commit", "-q", "-m", "Spec draft")
     git_output(repository, "checkout", "-q", "main")
     merge = commit_at("2026-03-01T12:00:00+00:00", "merge", "-q", "--no-ff", "-m", "Merge the spec", "spec")
-    return {"repository": repository, "draft": draft, "merge": merge}
+    return {"repository": repository, "draft": draft, "merge": merge, "commit_at": commit_at}
 
 
 def test_the_dated_test_fails_without_the_integration_commit(merged_draft):
@@ -119,6 +127,22 @@ def test_the_gate_is_due_exactly_at_the_deadline_and_not_a_second_before(tmp_pat
 
 def test_the_deadline_counts_from_the_merge_for_an_older_draft(merged_draft):
     repository = merged_draft["repository"]
+
+    integrated_at = integration_time(repository, merged_draft["merge"], SPEC_PATH)
+
+    assert integrated_at == datetime(2026, 3, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with pytest.raises(pytest.fail.Exception, match="first-parent history"):
+        integration_time(repository, merged_draft["draft"], SPEC_PATH)
+
+
+def test_a_branch_that_merged_main_in_still_counts_from_the_spec_merge(merged_draft):
+    repository = merged_draft["repository"]
+    commit_at = merged_draft["commit_at"]
+    git_output(repository, "checkout", "-q", "-b", "feature", f"{merged_draft['merge']}^1")
+    (repository / "feature.txt").write_text("feature\n")
+    git_output(repository, "add", "-A")
+    commit_at("2026-03-02T00:00:00+00:00", "commit", "-q", "-m", "Feature work")
+    commit_at("2026-03-03T00:00:00+00:00", "merge", "-q", "--no-ff", "-m", "Merge main into feature", "main")
 
     integrated_at = integration_time(repository, merged_draft["merge"], SPEC_PATH)
 
