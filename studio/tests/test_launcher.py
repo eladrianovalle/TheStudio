@@ -341,7 +341,7 @@ def test_an_unwritable_cache_is_one_launcher_error_and_blocks_only_the_guard(mac
     for event, result in silent.items():
         assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), event
     assert (guard.returncode, guard.stdout) == (2, "")
-    assert re.fullmatch(r"Studio guard \(unavailable\): cache_unwritable: .*\. Run motora where\.\n", guard.stderr)
+    assert re.fullmatch(r"Studio guard \(unavailable\): not_cached: .*\. Run motora where\.\n", guard.stderr)
     assert list(machine.cache.iterdir()) == []
 
 
@@ -431,11 +431,20 @@ def test_a_fill_that_loses_to_an_invalid_winner_is_cache_invalid(release, machin
     assert [path.name for path in machine.engines().iterdir()] == [ANNOTATED]
 
 
-def test_an_abandoned_temporary_directory_does_not_affect_the_next_fill(release, machine, tmp_path):
-    abandoned = machine.engines() / ".tmp-4242-deadbeef"
-    (abandoned / "studio").mkdir(parents=True)
-    (abandoned / "studio" / "run_phase.py").write_text("raise SystemExit(99)\n", encoding="utf-8")
-    left_behind = tree_digests(abandoned)
+def _temporary_fill(machine: Machine, pid: int) -> Path:
+    temporary = machine.engines() / f".tmp-{pid}-deadbeef"
+    (temporary / "studio").mkdir(parents=True)
+    (temporary / "studio" / "run_phase.py").write_text("raise SystemExit(99)\n", encoding="utf-8")
+    (temporary / "studio" / "run_phase.py").chmod(0o444)
+    return temporary
+
+
+def test_the_next_fill_removes_a_temporary_directory_whose_process_is_gone(release, machine, tmp_path):
+    finished = subprocess.Popen(["true"])
+    finished.wait()
+    abandoned = _temporary_fill(machine, finished.pid)
+    in_progress = _temporary_fill(machine, os.getpid())
+    left_in_progress = tree_digests(in_progress)
     project = _pinned(tmp_path / "game", ANNOTATED)
 
     report = _where(machine, project)
@@ -443,8 +452,9 @@ def test_an_abandoned_temporary_directory_does_not_affect_the_next_fill(release,
     assert report["commit"] == release.commits[ANNOTATED]
     assert report["verified"] is True
     assert report["engine_dir"] == str(machine.entry(ANNOTATED) / "studio")
-    assert tree_digests(abandoned) == left_behind
-    assert sorted(path.name for path in machine.engines().iterdir()) == [abandoned.name, ANNOTATED]
+    assert not abandoned.exists()
+    assert tree_digests(in_progress) == left_in_progress
+    assert sorted(path.name for path in machine.engines().iterdir()) == [in_progress.name, ANNOTATED]
 
 
 def test_a_modified_cached_file_makes_where_unverified(machine, tmp_path):
@@ -779,6 +789,7 @@ def test_the_source_checkout_reports_itself_and_creates_no_cache_entry(release, 
 
 def test_a_hook_reaches_the_engines_dispatcher_with_stdin_unread(release, machine, tmp_path):
     project = _pinned(tmp_path / "game", LIGHTWEIGHT)
+    _where(machine, project)
 
     result = machine.run(project / "src", "hook", "stop", stdin='{"payload": true}',
                          STUDIO_ROOT=str(release.source / "studio"))
@@ -809,7 +820,8 @@ def test_a_hook_whose_engine_cannot_run_blocks_only_the_guard(machine, tmp_path)
 
     assert guard.returncode == 2
     assert guard.stdout == ""
-    assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", guard.stderr)
+    assert re.fullmatch(r"Studio guard \(unavailable\): not_cached: .*\. Run motora where\.\n", guard.stderr)
+
     assert (stop.returncode, stop.stdout, stop.stderr) == (0, "", "")
     assert (role.returncode, role.stdout, role.stderr) == (0, "", "")
 

@@ -14,6 +14,8 @@ SUPPORTED_ENGINE_APIS = (1,)
 PIN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ENGINE_PYTHON_NAME = re.compile(r"python3\.(\d+)")
 GUARD_EVENT = "pre-tool-use"
+FILLING_HOOK_EVENT = "session-start"
+TEMPORARY_FILL_NAME = re.compile(r"\.tmp-(\d+)-[0-9a-f]+")
 UNPINNED_COMMANDS = ("init", "prompt")
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
 HOOK_INTERPRETER_RECORD = "hook-python"
@@ -270,12 +272,31 @@ def cache_unwritable(error):
                          "or run any motora command once outside the sandbox" % (cache_root(), error.strerror))
 
 
+def process_is_gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def remove_abandoned_fills(engines):
+    import shutil
+    for name in os.listdir(engines):
+        matched = TEMPORARY_FILL_NAME.fullmatch(name)
+        if matched and process_is_gone(int(matched.group(1))):
+            shutil.rmtree(os.path.join(engines, name), ignore_errors=True)
+
+
 def fill(entry, tag, remote):
     import shutil
     engines = os.path.dirname(entry)
     temporary = os.path.join(engines, ".tmp-%d-%s" % (os.getpid(), os.urandom(4).hex()))
     try:
         os.makedirs(engines, exist_ok=True)
+        remove_abandoned_fills(engines)
         os.mkdir(temporary)
     except OSError as error:
         raise cache_unwritable(error)
@@ -313,12 +334,14 @@ def temporary_engine(project, cleanup):
     raise LauncherError(FETCH, "fetch_failed", "set TMPDIR to a writable directory outside the project")
 
 
-def cached_engine(tag, *, announce, project, cleanup):
+def cached_engine(tag, *, announce, project, cleanup, fetch):
     remote = os.environ.get("STUDIO_REMOTE") or DEFAULT_REMOTE
     key = hashlib.sha256(remote.encode("utf-8")).hexdigest()[:12]
     entry = os.path.join(cache_root(), "engines", key, tag)
     temporary = False
     if not os.path.isdir(entry):
+        if not fetch:
+            raise LauncherError(FETCH, "not_cached", "tag %s is not cached yet; any motora command fetches it" % tag)
         if cleanup is not None and in_project(os.path.dirname(entry), project):
             entry = temporary_engine(project, cleanup)
             fetch_tag(entry, tag, remote)
@@ -383,6 +406,7 @@ def prepare_engine(command, arguments, cleanup):
     python = engine_python()
     entry, commit, temporary = cached_engine(
         tag, announce=command != "hook", project=project, cleanup=cleanup if command == "migrate" else None,
+        fetch=command != "hook" or arguments[1:2] == [FILLING_HOOK_EVENT],
     )
     if not temporary:
         record_hook_interpreter()

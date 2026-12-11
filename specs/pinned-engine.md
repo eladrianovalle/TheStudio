@@ -214,6 +214,12 @@ never reads a hook payload.
 - `hook` exits 0 with no output.
 - Everything else exits 70.
 
+**Hooks fetch only at session start.** Every other hook whose tag is not cached gives `not_cached`
+instead of fetching, so no git or gh command waits on the network inside the guard's 10-second budget.
+`hook pre-tool-use` prints `Studio guard (unavailable): not_cached: tag <tag> is not cached yet; any motora
+command fetches it. Run motora where.` and exits 2; `stop` and `post-tool-use` exit 0. `hook session-start`
+and every other command fill the cache.
+
 **Legacy pin.** A `VERSION` whose content starts with `{` is the legacy record. `hook` exits 0.
 `migrate` runs the engine of `--to`, or of `RECOMMENDED_TAG`. Everything else exits 71.
 
@@ -231,7 +237,7 @@ launcher error prints one stderr line, `motora: <reason>: <fix>`, and nothing on
 
 | Exit | Meaning |
 |---|---|
-| 0 | `hook` with no project, a legacy pin, `STUDIO_FORGE_ROLE` set, or a non-guard event whose engine failed. |
+| 0 | `hook` with no project, a legacy pin, `STUDIO_FORGE_ROLE` set, or a non-guard event whose engine failed or whose tag is not cached. |
 | 2 | `hook pre-tool-use` in a pinned project whose engine cannot run: `Studio guard (unavailable): <reason>. Run motora where.` |
 | 70 | `no_project`: no `.studio/VERSION` above the start directory. |
 | 71 | `legacy_pin`: run `motora migrate --to <RECOMMENDED_TAG>`. |
@@ -256,8 +262,9 @@ The cache key is the first 12 hex characters of the sha256 of the remote URL, as
    temporary copy and validate the winner. Its marker must parse, its tag must match, and `HEAD`
    must equal the marker's commit. Otherwise exit 74.
 
-The launcher ignores leftover `.tmp-*` directories. It never fetches a cached tag again. Release
-tags are published once and never moved.
+Before a fill, the launcher deletes each `.tmp-<pid>-*` directory whose process no longer runs, which a
+fill killed mid-fetch leaves behind, and leaves every other one alone. It never fetches a cached tag
+again. Release tags are published once and never moved.
 
 **Fast path**, on every call: the entry exists, the marker parses, its tag equals the pin, and its
 `engine_api` is supported. No git process runs and no network is used.
@@ -624,7 +631,7 @@ A section passes when every listed check is present and true.
 <worktree git dir>/studio-guard-observed       engine identity and git dir, written by the guard wrapper
 <cache>/engines/<key>/<tag>/                   read-only detached checkout
 <cache>/engines/<key>/<tag>/.git/studio-engine.json   {"tag","commit","remote","engine_api"}
-<cache>/engines/<key>/.tmp-<pid>-<random>/     fill in progress; ignored if abandoned
+<cache>/engines/<key>/.tmp-<pid>-<random>/     fill in progress; deleted by a later fill once its process is gone
 <cache>/hook-python                            the interpreter the hook commands run the launcher with
 ${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/   optional launcher checkout for the studio convention
 ```
@@ -636,8 +643,8 @@ unused. Nothing tracked in a consuming repository names a machine path.
 
 | Failure | Behavior |
 |---|---|
-| Offline, tag not cached | Exit 72 `fetch_failed`. The guard blocks git and gh with "unavailable". Other hooks are silent. |
-| Cache not writable, as in Codex's default sandbox | Exit 72 `cache_unwritable`. The guard blocks git and gh with "unavailable". Other hooks are silent. A tag cached outside the sandbox runs on the fast path. |
+| Offline, tag not cached | Exit 72 `fetch_failed`. The guard blocks git and gh with "unavailable": `not_cached`, naming the fix. Other hooks are silent. No hook but SessionStart fetches. |
+| Cache not writable, as in Codex's default sandbox | Exit 72 `cache_unwritable`. The guard blocks git and gh with "unavailable": `not_cached`. Other hooks are silent. A tag cached outside the sandbox runs on the fast path. |
 | Offline, tag cached | Works on the fast path. |
 | Tag deleted upstream | Machines that cached it keep working. New machines get `tag_not_found`. |
 | Cache entry edited by hand | The fast path does not notice. `where` reports `verified:false` and exits 4. Delete the entry. |

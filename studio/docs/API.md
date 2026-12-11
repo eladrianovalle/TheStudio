@@ -204,7 +204,10 @@ A sandboxed agent, such as Codex in its default sandbox, can neither fill the ca
 
 `hook <event>` runs the engine's `hook.py`. It exits 0 in silence outside a pinned project, on a legacy pin
 and when `STUDIO_FORGE_ROLE` is set. `hook pre-tool-use` exits 2 with `Studio guard (unavailable): ...` when
-a pinned project's engine cannot run.
+a pinned project's engine cannot run. Only `hook session-start` and the other `motora` commands fetch a tag
+that is not cached. Every other hook gives `not_cached` instead: `stop` and `post-tool-use` exit 0, and
+`pre-tool-use` exits 2 with `Studio guard (unavailable): not_cached: tag <tag> is not cached yet; any motora
+command fetches it. Run motora where.`
 
 | Event | What the engine runs | Project control |
 | --- | --- | --- |

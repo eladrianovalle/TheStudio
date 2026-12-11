@@ -84,9 +84,17 @@ def release(tmp_path_factory):
     return SimpleNamespace(source=source, remote=remote, root=root)
 
 
+def _cached(machine: HookMachine, *tags: str) -> HookMachine:
+    for tag in tags:
+        project_root = _pinned(machine.cache.parent / "fills" / tag, tag)
+        filled = machine.run(project_root, "where")
+        assert filled.returncode == 0, filled.stderr
+    return machine
+
+
 @pytest.fixture(scope="module")
 def machine(release):
-    return HookMachine(release.root / "cache", release.remote)
+    return _cached(HookMachine(release.root / "cache", release.remote), ONE, TWO)
 
 
 @pytest.fixture
@@ -522,15 +530,32 @@ def test_the_registered_guard_blocks_when_the_engine_fails(machine, tmp_path, so
     assert not _observation(project_root).exists()
 
 
-def test_the_registered_guard_blocks_when_the_pinned_engine_cannot_be_fetched(machine, tmp_path):
-    project_root = _pinned(tmp_path / "game", ABSENT)
+@pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
+def test_only_session_start_fetches_an_engine_and_the_guard_names_the_fix_until_then(release, tmp_path):
+    machine = HookMachine(tmp_path / "cache", release.remote)
+    project_root = _pinned(tmp_path / "game", ONE)
+    _board_config(project_root)
 
-    result = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root))
+    guard = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root))
+    observed_after_the_refusal = _observation(project_root).exists()
+    stop = machine.registered("stop", project_root, _stop_payload())
+    capture = machine.registered("post-tool-use", project_root, _board_payload())
+    entries_before_session_start = _engine_entries(machine)
+    session_start = machine.registered("session-start", project_root)
+    guard_after_session_start = machine.registered("pre-tool-use", project_root,
+                                                   _bash_payload("git status", project_root))
 
-    assert result.returncode == 2
-    assert result.stdout == ""
-    assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", result.stderr)
-    assert not _observation(project_root).exists()
+    assert (guard.returncode, guard.stdout) == (2, "")
+    assert guard.stderr == (f"Studio guard (unavailable): not_cached: tag {ONE} is not cached yet; any motora "
+                            "command fetches it. Run motora where.\n")
+    assert not observed_after_the_refusal
+    assert _silent(stop)
+    assert _silent(capture)
+    assert _captures(project_root) == []
+    assert entries_before_session_start == set()
+    assert session_start.returncode == 0, session_start.stderr
+    assert _engine_entries(machine) == {ONE}
+    assert _silent(guard_after_session_start)
 
 
 def _labelled_python(path: Path, label: str, trace: Path) -> Path:
@@ -543,7 +568,7 @@ def _labelled_python(path: Path, label: str, trace: Path) -> Path:
 
 
 def test_a_hook_starts_python_only_in_a_project_and_prefers_the_recorded_interpreter(release, tmp_path):
-    machine = HookMachine(tmp_path / "cache", release.remote)
+    machine = _cached(HookMachine(tmp_path / "cache", release.remote), ONE)
     plain = tmp_path / "plain"
     plain.mkdir()
     init_repository(plain)
