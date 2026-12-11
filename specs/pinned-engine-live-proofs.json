@@ -31,8 +31,8 @@
     }
   },
   "u3": {
-    "candidate_commit": "8746acd1901830a0c87832a11f5b80cf83ad29f2",
-    "recorded_on": "2026-12-10",
+    "candidate_commit": "6ee925191280cd14e308fc5a54e57ce4961d0d12",
+    "recorded_on": "2026-12-11",
     "claude_code_version": "2.1.341 (Claude Code)",
     "checks": {
       "matcher_blocks_git_with_launcher_unavailable": true,
