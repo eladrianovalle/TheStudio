@@ -3,12 +3,13 @@ from pathlib import Path
 
 import pytest
 
-import install
+import served_prompts
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "sprint-review.md"
+COMMAND_FILE = REPO_ROOT / "studio" / "commands" / "sprint-review.md"
 SPEC_FILE = REPO_ROOT / "specs" / "sprint-review.md"
-SPEC_COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "spec.md"
+SPEC_COMMAND_FILE = REPO_ROOT / "studio" / "commands" / "spec.md"
 
 STOP_MESSAGES_BY_STEP = [
     (1, "Opening the batch needs the GitHub CLI signed in. Run `gh auth login` and try again."),
@@ -80,9 +81,9 @@ def hold_writes():
     return section[section.index("- **hold**"):]
 
 
-def test_command_file_exists_and_is_registered():
+def test_command_file_exists_and_is_served():
     assert COMMAND_FILE.is_file()
-    assert "sprint-review.md" in install.SLASH_COMMANDS
+    assert "sprint-review" in served_prompts.served_names(COMMAND_FILE.parent.parent)
 
 
 def test_steps_one_to_five_appear_once_each_in_order():
@@ -185,7 +186,7 @@ def test_a_hold_points_at_the_spec_command_skeleton_instead_of_copying_it():
 @pytest.mark.parametrize("doc", ["README.md", "studio/docs/CLAUDE_CODE_USAGE.md"])
 def test_the_command_tables_list_sprint_review(doc):
     text = (REPO_ROOT / doc).read_text(encoding="utf-8")
-    assert re.search(r"^\| `/sprint-review` \|", text, re.MULTILINE)
+    assert re.search(r"^\| `/studio:sprint-review` \|", text, re.MULTILINE)
 
 
 @pytest.mark.parametrize(
@@ -194,30 +195,30 @@ def test_the_command_tables_list_sprint_review(doc):
         (
             "studio/docs/CLAUDE_CODE_USAGE.md",
             "is silenced by the edit it is asking for",
-            "A spec left at `approved` with all its work done points at `/sprint-review`",
+            "A spec left at `approved` with all its work done points at `/studio:sprint-review`",
         ),
         (
             "studio/docs/CLAUDE_CODE_USAGE.md",
             "When you flip a spec to `status: shipped`",
-            "`/sprint-review` goes through it with you and flips it to `status: shipped`",
+            "`/studio:sprint-review` goes through it with you and flips it to `status: shipped`",
         ),
         (
             "studio/docs/API.md",
             "A completed spec can flip to `status: shipped`",
-            "waits for `/sprint-review`",
+            "waits for `/studio:sprint-review`",
         ),
         (
             "studio/docs/API.md",
             "for a spec whose frontmatter or evidence file is what is owed",
-            "`/sprint-review` for a finished spec still at `approved`",
+            "`/studio:sprint-review` for a finished spec still at `approved`",
         ),
         (
             "studio/docs/ARCHITECTURE.md",
             "completed specs ready for a status flip",
-            "completed specs still at `approved`, which point at `/sprint-review`",
+            "completed specs still at `approved`, which point at `/studio:sprint-review`",
         ),
         (
-            ".claude/commands/spec.md",
+            "studio/commands/spec.md",
             "You set it to `shipped` when you fill the file in",
             "`/sprint-review` flips it to `shipped` with the human",
         ),

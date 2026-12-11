@@ -20,8 +20,8 @@ A file board needs no calls: its reads are made by the board tool itself.
 
 **When the same reads come back.** If a step asks again for a read you already made since its last
 request, the hook did not save it. Write nothing and stop. Tell the person to run `/board` again, and
-first `/studio-update` if the board was declared since Studio was last installed or updated: the
-capture hook is installed only in a repository that declares a board.
+first to check that the Studio plugin is installed and enabled here: the plugin's capture hook is what
+saves each read.
 
 **On exit 2,** report the one line it printed and stop. If that line says the repository has no
 `.studio/board.json`, tell the person this repository declares no board and stop.

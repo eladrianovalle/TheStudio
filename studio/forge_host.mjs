@@ -263,9 +263,9 @@ function protectedPath(unit, path, listed) {
   if (target && insideRepo(target) && target !== '.claude' && !target.startsWith('.claude/')) {
     return listed ? 'edit and list the file it points to: `' + target + '`' : null
   }
-  if (unit.studio_owned?.includes(path)) return 'this file is installed by Studio; fix it in Studio, then run studio-update'
+  if (unit.studio_owned?.includes(path)) return 'this file was installed by Studio; fix it in Studio, and run studio migrate to retire the installed copy'
   if (path.startsWith('.claude/commands/') || path.startsWith('.claude/skills/')) {
-    return 'run /studio-setup and accept moving your commands and skills out of .claude/, then run /forge again'
+    return 'run /studio:studio-setup and accept moving your commands and skills out of .claude/, then run /studio:forge again'
   }
   return '/forge roles cannot edit files under .claude/; make this change yourself'
 }

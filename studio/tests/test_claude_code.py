@@ -9,8 +9,8 @@ import run_phase
 from conftest import record_fixture_roles, make_prepare_args, make_finalize_args
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "run-phase.md"
-STUDIO_COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "run-studio-phase.md"
+COMMAND_FILE = REPO_ROOT / "studio" / "commands" / "run-phase.md"
+STUDIO_COMMAND_FILE = REPO_ROOT / "studio" / "commands" / "run-studio-phase.md"
 
 
 class TestSlashCommand:

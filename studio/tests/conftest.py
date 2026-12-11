@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,16 +14,9 @@ os.environ.pop("STUDIO_PROJECT_ROOT", None)
 
 
 @pytest.fixture
-def installed_project(tmp_path, monkeypatch):
-    from install import SOURCE_FILES
-
-    studio = Path(__file__).resolve().parents[1]
-    source = tmp_path / ".studio/source"
-    for name in SOURCE_FILES:
-        dest = source / name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(studio / name, dest)
-    shutil.copytree(studio / "role_packs", source / "role_packs")
+def pinned_project(tmp_path, monkeypatch):
+    (tmp_path / ".studio").mkdir()
+    (tmp_path / ".studio" / "VERSION").write_text("v1.0.0\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("STUDIO_ROOT", raising=False)
     monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)

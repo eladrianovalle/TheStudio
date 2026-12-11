@@ -122,7 +122,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _WORK_DIR_DOCS = (
     "CHANGELOG.md",
-    ".claude/commands/forge.md",
+    "studio/commands/forge.md",
     "studio/docs/IMPLEMENTATION_LOOP_SPEC.md",
     "studio/docs/CLAUDE_CODE_USAGE.md",
 )
@@ -139,7 +139,7 @@ _HOW_TO_RUN_DOCS = (
     *_WORK_DIR_DOCS,
     "README.md",
     "CLAUDE.md",
-    ".claude/workflows/implementation-loop.js",
+    "studio/forge_loop.mjs",
 )
 
 
@@ -199,12 +199,8 @@ _ARTIFACT_ROOT_BRANCHES = [
         "**`STUDIO_PROJECT_ROOT` is set**",
     ),
     (
-        "if cwd.is_relative_to(studio_root):",
-        "**cwd is inside `studio/` itself**",
-    ),
-    (
-        "if snapshot_repo is None and cwd.is_relative_to(studio_root.parent):",
-        "**cwd is elsewhere in the source repo**",
+        "if cwd.is_relative_to(studio_root.parent):",
+        "**cwd is inside the source repo**",
     ),
     (
         "for directory in [cwd, *cwd.parents]:",
@@ -283,7 +279,7 @@ class TestCodingPrinciplesMirror:
 
 
 class TestFinishCheckIsDocumented:
-    FINISH_CHECK_NAMES = ["--no-finish-check", "finish-check.off", "finish-check.txt"]
+    FINISH_CHECK_NAMES = ["finish-check.off", "finish-check.txt"]
 
     @pytest.mark.parametrize("doc", [
         "../../README.md", "CLAUDE_CODE_USAGE.md", "API.md", "ARCHITECTURE.md",

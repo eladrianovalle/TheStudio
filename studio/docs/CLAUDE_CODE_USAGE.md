@@ -5,7 +5,7 @@ Run Studio phase debates natively in Claude Code using slash commands.
 ## Quick Start
 
 ```
-/run-phase --phase market --text "A cozy farming sim with social deduction mechanics"
+/studio:run-phase --phase market --text "A cozy farming sim with social deduction mechanics"
 ```
 
 This triggers the full advocate/contrarian loop:
@@ -29,8 +29,8 @@ The **Contrarian is an editor by default**: alongside flaws and edge cases it ca
 ## Options
 
 ```
-/run-phase --phase tech --text "Build multiplayer lobby system" --max-iterations 5
-/run-phase --phase design --text "A cozy farming sim" --mode questions
+/studio:run-phase --phase tech --text "Build multiplayer lobby system" --max-iterations 5
+/studio:run-phase --phase design --text "A cozy farming sim" --mode questions
 ```
 
 - `--phase`: Required. One of: market, design, tech
@@ -94,8 +94,8 @@ Decision points are automatically injected into `instructions.md` during `prepar
 Use `--mode questions` as a pre-flight reconnaissance step, a "what don't I know yet?" workflow before committing to a full deliverables run. This is especially useful when an idea is too early for specs and you need to identify the key decisions first.
 
 ```
-/run-phase --phase design --text "A cozy farming sim with social deduction" --mode questions
-/run-studio-phase --text "Add AI critique engine" --roles +product +design --mode questions
+/studio:run-phase --phase design --text "A cozy farming sim with social deduction" --mode questions
+/studio:run-studio-phase --text "Add AI critique engine" --roles +product +design --mode questions
 ```
 
 ### What changes in question mode
@@ -147,7 +147,7 @@ All your decisions accumulate in `{run_dir}/decisions.md` throughout the run. La
 4. Contrarian reads `decisions.md`, treats turn-based as a constraint
 5. Subsequent iterations build on your decision
 
-This works in both single-phase (`/run-phase`) and multi-role (`/run-studio-phase`) runs. In scoped runs:
+This works in both single-phase (`/studio:run-phase`) and multi-role (`/studio:run-studio-phase`) runs. In scoped runs:
 - **S1 (Alignment):** Run advocates in parallel, then run their contrarians in parallel after the advocates finish and the owner answers any held questions.
 - **S2 (Depth):** Run one role at a time so later roles can use the earlier answers.
 - **S3 (Polish) + Integrator:** Receive all accumulated decisions as constraints
@@ -190,7 +190,7 @@ python studio/run_phase.py recompute-clarity --phase studio --run-id run_studio_
 
 The agent **verdict** (APPROVED/REJECTED) tells you what the debate concluded. It doesn't tell you whether the run led anywhere. Studio used to ask you to type that in — a 1-5 rating, a "did it ship" flag — and in five months across ten repos nobody ever did, so all of that is gone. Nothing on the dashboard is a number a person has to remember to supply.
 
-**What replaced it:** the one question worth answering — *did this feature ship, and what did it change?* — is answered in the feature's own spec, at the moment you know it. When a spec's work is finished, `/sprint-review` goes through it with you and flips it to `status: shipped` along with two more lines of its frontmatter:
+**What replaced it:** the one question worth answering — *did this feature ship, and what did it change?* — is answered in the feature's own spec, at the moment you know it. When a spec's work is finished, `/studio:sprint-review` goes through it with you and flips it to `status: shipped` along with two more lines of its frontmatter:
 
 ```yaml
 status: shipped
@@ -198,7 +198,7 @@ shipped_impact: major          # none | minor | major
 shipped_changed: cut the lobby scope from 6 screens to 2
 ```
 
-`stats` reads those straight off `specs/*.md` (or `.studio/specs/*.md` in a repo that installed Studio). The spec-verification test refuses a `shipped` claim while either line is blank, so the record can't quietly rot.
+`stats` reads those straight off `specs/*.md` (or `.studio/specs/*.md` in a repo that pins Studio). The spec-verification test refuses a `shipped` claim while either line is blank, so the record can't quietly rot.
 
 **Be realistic about reach:** today this is effectively a Studio-source-repo feature. Every spec in the consuming repos is still at `approved`, so those repos print one line saying nothing has shipped yet, and will keep printing it until someone flips a spec there.
 
@@ -255,30 +255,23 @@ A repo with no shipped specs sees one line instead of that block: `No shipped fe
 
 Studio can be invoked from any external repository. Artifacts land in the calling repo, not in Studio.
 
-### Setup
+### Setup: the Studio plugin (`/studio:*`)
 
-1. Set `STUDIO_ROOT` in your shell profile or `.env`:
-   ```bash
-   export STUDIO_ROOT="/absolute/path/to/TheGameStudio/studio"
-   ```
-
-2. Run any Studio command from your repo. On first use, Studio auto-creates:
-   - `.studio/output/` and `.studio/knowledge/` directories
-   - `docs/studio-bridge.md`: pre-filled with your `STUDIO_ROOT` path
-
-3. Optionally copy slash commands for convenience:
-   ```bash
-   mkdir -p .claude/commands
-   # See studio/docs/BRIDGE_COMMANDS_TEMPLATE.md for command templates
-   ```
-
-### The Studio plugin (`/studio:*`)
-
-A repository that pins a release in `.studio/VERSION` gets its slash commands from the Studio plugin for Claude Code, not from files copied into `.claude/commands/`. Add the Studio repository as a plugin marketplace, install `studio` at user scope, and the commands appear in every repository as `/studio:run-phase`, `/studio:spec`, `/studio:forge` and so on. Each one asks the pinned release for its prompt (`studio prompt <name>`), so two repositories pinned to different releases each run their own.
+A repository that pins a release in `.studio/VERSION` gets its slash commands from the Studio plugin for Claude Code; nothing is copied into the repository. Add the Studio repository as a plugin marketplace, install `studio` at user scope, and the commands appear in every repository as `/studio:run-phase`, `/studio:spec`, `/studio:forge` and so on. Each one asks the pinned release for its prompt (`studio prompt <name>`), so two repositories pinned to different releases each run their own.
 
 `/studio:studio-setup` is the first command to run in a new repository. It runs `studio where`, pins the repository with `studio init` when it has no pin, and then configures it; with `--status` in a repository that is not set up it only says so and writes nothing.
 
 Outside Claude Code (a terminal, CI, Codex), follow the `studio` convention in the bridge doc: run `studio <arguments>` through the launcher, and run `studio prompt <name>` to read a command's instructions.
+
+The first run in a repository creates `.studio/output/` and `.studio/knowledge/`, and writes `docs/studio-bridge.md` from the bridge template.
+
+### Migrating a legacy install
+
+A repository set up by the old installer holds a copy of Studio under `.studio/source`, command files under `.claude/commands/` and `.claude/workflows/`, a JSON `.studio/VERSION`, and hooks in `.claude/settings.local.json`. That installer, its `/studio-update` command and the bare command names (`/forge`, `/spec` and the rest) are gone. Run `studio migrate` inside the repository to move it to a pin.
+
+`studio migrate` writes the pin first, then retires the old hooks and deletes the installed files you have not changed; your specs, runs, overrides and `CLAUDE.md` are never touched. It keeps the old command guard until the plugin's guard has run once in this checkout, and keeps every legacy file while a command or workflow you customized still needs them, reporting `pending` and what it waits for. Run it again after that and it finishes. `studio migrate --dry-run` prints what a run would delete, keep and wait for, and writes nothing.
+
+Until a legacy repository migrates, the plugin's hooks do nothing there and its commands tell you to migrate. The session brief names the migration while an old hook is still registered.
 
 ### Explicit artifact routing
 
@@ -293,21 +286,15 @@ Priority: `--artifact-root` flag > `STUDIO_ARTIFACT_ROOT` env > `STUDIO_PROJECT_
 
 ### The session brief (automatic, at session start)
 
-You don't have to go looking for work an approved spec planned and nobody built. In a pinned
-repository the Studio plugin registers a **SessionStart hook**; in a legacy install `studio init`
-(or `update`) writes one into your project's `.claude/settings.local.json`. At the start of each
+You don't have to go looking for work an approved spec planned and nobody built. The Studio plugin
+registers a **SessionStart hook**. At the start of each
 Claude Code session it runs `check-updates`, which has four things it might tell you — and says
 nothing at all when it has none of them. It never checks for a newer Studio: a pinned repository
 changes release when someone edits `.studio/VERSION`.
 
 **1. An old Studio hook is still registered.** In a pinned repository whose
-`.claude/settings.local.json` still holds a hook the legacy installer wrote, one line tells you to
-run `studio migrate`. It retires the old hooks and deletes the installed files you have not changed;
-your specs, runs, overrides and `CLAUDE.md` are never touched. It keeps the old command guard until
-the plugin's guard has run once in this checkout, and keeps every legacy file while a command or
-workflow you customized still needs them, reporting `pending` and what it waits for. Run it again
-after that and it finishes. `studio migrate --dry-run` prints what a run would delete, keep and wait
-for, and writes nothing.
+`.claude/settings.local.json` still holds a hook the old installer wrote, one line tells you to
+run `studio migrate`. See [Migrating a legacy install](#migrating-a-legacy-install).
 
 **2. Something this repository owes.** It works out everything unfinished — a unit an `approved`
 spec planned that nothing built, a spec whose work is all done while its frontmatter still says
@@ -323,7 +310,7 @@ that unit in the spec:
 ```
 
 Both the date and the reason are required — a bare "dropped" is a way to silence the nudge without
-deciding anything. A spec left at `approved` with all its work done points at `/sprint-review`, which
+deciding anything. A spec left at `approved` with all its work done points at `/studio:sprint-review`, which
 reviews every finished spec with you and flips the ones you approve in one pull request; leave its
 frontmatter alone until then. Built work is
 read from **all** branches, unmerged ones included, so a teammate who hasn't fetched can see a
@@ -348,48 +335,14 @@ Studio cannot read is reported the same way.
   `[packs]` table it can't parse can't take the other parts down with it.
 - **Not latched.** The obligation line names the same thing every session until somebody
   discharges it or closes it on purpose.
-- **Turn it off.** In a pinned repository an empty `.studio/update-check.off` file silences the
-  whole brief. In a legacy install, `studio init --no-hook` / `studio update --no-hook` skips (or
-  removes) the hook.
-- **One caveat worth knowing.** The check only works on the machine that ran `studio init` — the
-  one that has the Studio source on disk. A teammate who clones your project but never had Studio
-  source gets a safe no-op, never a false nudge. The hook lives in `settings.local.json` (per-user,
-  gitignored) precisely so it isn't committed and inflicted on teammates.
-
-Because it's machine-local, add `.studio/update-check.json` to your `.gitignore` if it isn't
-already covered.
-
-### Let update catch your source up for you (opt-in)
-
-There's a recurring friction if you *develop* Studio in one repo and *use* it from others: you merge
-a change on GitHub (the remote moves ahead), but the source checkout on your machine — the one every
-consumer reads from — never gets pulled. So the next `/studio-update` in any project correctly sees
-the source is behind, installs the newer code straight from the remote, and reminds you to
-`git -C <source> pull` by hand. You don't, and it recurs.
-
-You can tell Studio to just do that pull for you. Set it once, on your **source** checkout:
-
-```toml
-# <your-studio-source>/.studio/update.toml
-[update]
-auto_pull_source = true
-```
-
-From then on, `/studio-update` (from any consumer on that machine) will **fast-forward your source
-checkout** to the latest before installing, whenever it's safe — so the source stays current and the
-nag stops. Prefer a one-off instead of the config? Pass `studio update --pull-source`.
-
-It is deliberately careful, because it's touching your git repo: **fast-forward only**, and only
-when the source is clean, sitting on its default branch, and simply behind the remote. If anything is
-off — uncommitted changes, you're on a feature branch, your local work has diverged — it changes
-nothing and falls back to today's behavior (install from the remote, print the manual-pull hint). It
-never does a merge, a force, or a rebase. The `update.toml` lives in the source repo's gitignored
-`.studio/`, so it's a per-machine preference — one line covers all your consumer repos.
+- **Turn it off.** An empty `.studio/update-check.off` file silences the whole brief.
+- **One caveat worth knowing.** The brief runs only where the Studio plugin is installed. A teammate
+  who clones your project without the plugin gets no brief and no error.
 
 ### The finish-check (automatic, at the end of a turn)
 
-`init` and `update` install a second hook, separate from the session brief above and with its own
-switches. This one runs at the *end* of a turn, and it **holds the first stop open once** unless the final
+The plugin registers a second hook, separate from the session brief above and with its own
+switch. This one runs at the *end* of a turn, and it **holds the first stop open once** unless the final
 message is under 600 characters. It hands the assistant one paragraph asking it to re-read the
 message it just wrote for work it said it would do and then didn't — work nothing was blocking — and
 the turn continues. Then the second stop goes through, so a turn is never held up more than once.
@@ -406,25 +359,19 @@ finish-check asks at the one moment they are concrete and countable.
   length: a final message under 600 characters goes through unchecked, because across 731 checks
   those turns almost never turned up deferred work. It never reads the message for meaning, because a
   keyword matcher is a worse judge of what was left undone than the model re-reading its own session.
-- **Turn it off** two ways, and neither touches the session brief: `studio init --no-finish-check` /
-  `studio update --no-finish-check` skips (or removes) the hook, and an empty
-  `.studio/finish-check.off` file disables it durably, even when a later `update` would otherwise
-  re-add it.
+- **Turn it off** without touching the session brief: an empty `.studio/finish-check.off` file
+  disables it for that repository.
 - **Reword it for one repo.** Write the paragraph you want in `.studio/finish-check.txt`. Studio
   never writes that file and never overwrites it; when it is missing, empty or unreadable the shipped
-  paragraph is used instead, and that shipped one improves with each update.
+  paragraph is used instead, and that shipped one improves with each release.
 - **Before you roll it out, remove any global registration.** If you wired this hook up by hand for
   every project — a `hooks.Stop` entry in `~/.claude/settings.json`, which is how it ran before
   Studio shipped it — delete that entry *first*. Otherwise both copies fire on the same stop: two
-  processes racing the same marker file, one writing it while the other reads it and deletes it. The
-  installer cannot spot the global one for you (the old path spells the name with a hyphen,
-  `finish-check.py`, and the shipped one with an underscore), so it has to go by hand.
-- **Where it lives.** In a pinned repository the plugin registers it and it runs from the pinned
+  processes racing the same marker file, one writing it while the other reads it and deletes it.
+  Nothing spots the global one for you, so it has to go by hand.
+- **Where it lives.** The plugin registers it and it runs from the pinned
   release, reading `.studio/finish-check.txt` and `.studio/finish-check.off` in the repository the
-  session is working in. In a legacy install the script installs at `.studio/source/finish_check.py` and the entry at
-  `.claude/settings.local.json` (per-user and gitignored, like the session brief's). Unlike every
-  other installed file, the script is recorded in no manifest: editing it in place never blocks an
-  update, and every `update` overwrites it. Customise the paragraph, not the script.
+  session is working in. Customise the paragraph, not the script.
 - **It can't break a session.** Every path that isn't a clean "block this once" — unreadable input,
   an unwritable temp directory, any unexpected error — lets the stop through and exits 0.
 
@@ -446,7 +393,7 @@ install, every one of them does nothing.
   works there.
 - **Board capture.** Runs after an MCP tool call, only when `.studio/board.json` exists.
 
-`/forge` roles run none of these: the host sets `STUDIO_FORGE_ROLE=1` in each role's environment and
+`/studio:forge` roles run none of these: the host sets `STUDIO_FORGE_ROLE=1` in each role's environment and
 the launcher's `hook` exits at once when it is set. Roles keep the command guard through a hook the
 host writes into each Claude role's own settings, so a role still cannot switch its loop's branch or
 open a pull request against the wrong base.
@@ -487,7 +434,7 @@ python "$STUDIO_ROOT/run_phase.py" finalize --phase market --run-id run_market_.
 For multi-role studio phase runs with role packs and integrator duels:
 
 ```
-/run-studio-phase --text "Add AI critique engine" --roles +marketing +engineering
+/studio:run-studio-phase --text "Add AI critique engine" --roles +marketing +engineering
 ```
 
 Options:
@@ -516,12 +463,12 @@ Override keys replace the base; unspecified keys inherit from the manifest. Vali
 
 ---
 
-## Implementation Loop (`/forge`)
+## Implementation Loop (`/studio:forge`)
 
-In an installed project, run
-`python .studio/source/run_phase.py forge --spec <slug> --unit <unit_id>`
+In a pinned project, run
+`studio forge --spec <slug> --unit <unit_id>`
 to build using the current host as writer and the opposite runtime as editor. In the source checkout
-use `studio/run_phase.py`. Set `--runtime` to select the starting host explicitly.
+`python studio/run_phase.py forge` does the same. Set `--runtime` to select the starting host explicitly.
 Forge reads the editor's pin from `[editor]` in `implementation_loop.toml`. The defaults are
 `claude_model = "opus"` and `codex_model = "gpt-6.2-sol"`. Use `--editor-model` to override the
 selected provider's pin for one run. The writer uses its runtime's default unless you supply
@@ -557,30 +504,30 @@ even if it reports that the unit failed. When the host made commits, the next li
 stopped tip on a branch, checks the current branch and tip, and runs `reset --keep` to the original
 base before relaunching. If the guard or reset fails, the recipe prints `not resumed`.
 
-The Claude Code `/forge` command calls the same portable host.
+The Claude Code `/studio:forge` command calls the same portable host.
 
 Brings the advocate/contrarian cadence into **implementation**, the writer/editor analogue of the planning-phase debate. One agent writes a complete unit; a fresh editor agent refines it; then it's delivered.
 
 ```
-/forge Users can create and view a profile (hardcoded storage)
-/forge --spec unit-acceptance-criteria --unit criteria_contract
+/studio:forge Users can create and view a profile (hardcoded storage)
+/studio:forge --spec unit-acceptance-criteria --unit criteria_contract
 ```
 
 The host resolves the unit and verbatim criteria, checks the worktree and branch, and starts the writer. It runs the routed tests on the writer's changes before committing a passing checkpoint. The other provider receives the writer's handoff, diff and criteria. The host tests the editor's changes and can restore the verified writer checkpoint if an edit breaks a gate. The attempt records each grade, its evidence, reviewer concerns and the final checkpoint. An unverified or failing criterion flags the unit.
 
-With `--work-dir` the worktree is validated before the loop starts. The host reports `missing`, `not-a-worktree`, `different-repo` or `unquotable` for an invalid path. Both CLIs and their tests start in the selected worktree. A linked worktree limits the blast radius of edits. The worktree must pin the release that is running: if its `.studio/VERSION` names another tag, `/forge` prints `studio: pin_mismatch: running <a>, target pins <b>; run /studio:forge from <target>`, exits 2 and launches nothing. When they match, the host, its gate and both roles run with `STUDIO_PROJECT_ROOT` set to that worktree, so they read its `.studio/` overrides and write only under it.
+With `--work-dir` the worktree is validated before the loop starts. The host reports `missing`, `not-a-worktree`, `different-repo` or `unquotable` for an invalid path. Both CLIs and their tests start in the selected worktree. A linked worktree limits the blast radius of edits. The worktree must pin the release that is running: if its `.studio/VERSION` names another tag, `/studio:forge` prints `studio: pin_mismatch: running <a>, target pins <b>; run /studio:forge from <target>`, exits 2 and launches nothing. When they match, the host, its gate and both roles run with `STUDIO_PROJECT_ROOT` set to that worktree, so they read its `.studio/` overrides and write only under it.
 
-**Config**: `implementation_loop.toml` (override at `.studio/implementation_loop.toml`): `mandate = "off"` stops Forge at preflight; `read_scope` and `output_budget` tune the editor. Knobs reach the workflow by running the module as a script (`python .studio/source/impl_loop.py`, or `python studio/impl_loop.py` in the Studio source repo).
+**Config**: `implementation_loop.toml` (override at `.studio/implementation_loop.toml`): `mandate = "off"` stops Forge at preflight; `read_scope` and `output_budget` tune the editor. Knobs reach the workflow by running the module as a script (`python "$(studio where --engine-dir)/impl_loop.py"`, or `python studio/impl_loop.py` in the Studio source repo).
 
-**The gate commands come from your repository's own file, and from nowhere else.** Studio ships no `[gate]` table and works nothing out at run time: `.studio/implementation_loop.toml` is the one thing that says how `/forge` gates this repo, and a `[gate]` key you leave out of it is empty — never another language's default. If that file isn't there, or its `test_command` is blank, `/forge` **refuses to start** and says which of the two it is, names the file, and gives the exact lines to write — instead of running a command that was never going to work here and failing your unit for a reason that has nothing to do with your code. Set `[gate] test_command` — plus `static_checks`, `require_mutation_check`, `mutation_command`, `observe_command` if you need them — in that file. `static_checks` holds **commands**, not tool names: every one of them runs and they all have to pass. Write `{paths}` where you want the paths the unit is scoped to substituted in (`"ruff check {paths}"`), and leave the token out when the command already names its own target (`"make lint"`, `"npm run lint"`) — that one runs exactly as written. A leftover bare name like `"ruff"` is refused at load, with the line to write instead, rather than quietly running nothing. `/studio-setup` always leaves that file behind, so the commands are somewhere you can read and edit them: filled in from your repo's marker files when it recognises the stack — `pytest -q` + `ruff check {paths}` for a Python project, `npm test` + `npm run lint` for a Node one that declares those scripts — and blank when it doesn't, every key the wizard writes present (it does not write the optional `observe_command`), with the sentence saying what it found and why it's no help, and a marker on the one line you have to write. The mutation gate is the one thing it will not assume for you: `mutmut run` is written either way, but `require_mutation_check` is turned on only if your repo sets mutmut's `paths_to_mutate` — without that, `mutmut run` goes looking for a `src/` directory you may not have and fails your unit over its own configuration. Everywhere else the gate is off and the file tells you what to add to switch it on. That guess happens once, at setup, where a wrong one costs you an edit rather than a mis-gated build. It signs the first line so a later run can tell its own untouched template from your file, and it never overwrites one you already wrote.
+**The gate commands come from your repository's own file, and from nowhere else.** Studio ships no `[gate]` table and works nothing out at run time: `.studio/implementation_loop.toml` is the one thing that says how `/studio:forge` gates this repo, and a `[gate]` key you leave out of it is empty — never another language's default. If that file isn't there, or its `test_command` is blank, `/studio:forge` **refuses to start** and says which of the two it is, names the file, and gives the exact lines to write — instead of running a command that was never going to work here and failing your unit for a reason that has nothing to do with your code. Set `[gate] test_command` — plus `static_checks`, `require_mutation_check`, `mutation_command`, `observe_command` if you need them — in that file. `static_checks` holds **commands**, not tool names: every one of them runs and they all have to pass. Write `{paths}` where you want the paths the unit is scoped to substituted in (`"ruff check {paths}"`), and leave the token out when the command already names its own target (`"make lint"`, `"npm run lint"`) — that one runs exactly as written. A leftover bare name like `"ruff"` is refused at load, with the line to write instead, rather than quietly running nothing. `/studio:studio-setup` always leaves that file behind, so the commands are somewhere you can read and edit them: filled in from your repo's marker files when it recognises the stack — `pytest -q` + `ruff check {paths}` for a Python project, `npm test` + `npm run lint` for a Node one that declares those scripts — and blank when it doesn't, every key the wizard writes present (it does not write the optional `observe_command`), with the sentence saying what it found and why it's no help, and a marker on the one line you have to write. The mutation gate is the one thing it will not assume for you: `mutmut run` is written either way, but `require_mutation_check` is turned on only if your repo sets mutmut's `paths_to_mutate` — without that, `mutmut run` goes looking for a `src/` directory you may not have and fails your unit over its own configuration. Everywhere else the gate is off and the file tells you what to add to switch it on. That guess happens once, at setup, where a wrong one costs you an edit rather than a mis-gated build. It signs the first line so a later run can tell its own untouched template from your file, and it never overwrites one you already wrote.
 
-**Letting `/forge` look at the running product (`[gate] observe_command`).** Optional; empty or absent means off, and `/forge` never refuses over it. Set it to your repo's own command that captures the running product, say a screenshot of a named scene or a timing readout, and both agents are told to run it: the writer while it builds, the editor while it grades. The agent appends arguments it reads from your repo's docs (usually its `CLAUDE.md`), so say there which scene or state to load and how. The command observes the checkout it runs in and must not hard-code a project path; it prints readouts plus absolute paths to the files it wrote, which the agents open, and it writes those files **outside the checkout** (anything inside would be committed, or vanish with a worktree). Exit 0 means it observed. The editor may then pass a player-visible criterion from a picture, naming the image's path in its evidence; a capture the unit broke is `fail`, and a command that could not run is `unverifiable`. Neither agent may commit what the command wrote. Studio never writes capture code or compares images. Four things to know before you rely on it: a "before this unit" capture is taken in a fresh worktree that starts **cold**, so a game engine's first import can blow the agent's command time limit and grade `unverifiable` unless your docs give a cached method; an engine editor a person has open on the same project can **lock** it and fail the capture the same way; captures **do not keep themselves**, since a path outside the checkout is often a temporary folder, so keeping the picture a grade names is your repo's job; and if the key is later removed or its command breaks, criteria written for it grade `unverifiable` and the unit ships flagged.
+**Letting `/studio:forge` look at the running product (`[gate] observe_command`).** Optional; empty or absent means off, and `/studio:forge` never refuses over it. Set it to your repo's own command that captures the running product, say a screenshot of a named scene or a timing readout, and both agents are told to run it: the writer while it builds, the editor while it grades. The agent appends arguments it reads from your repo's docs (usually its `CLAUDE.md`), so say there which scene or state to load and how. The command observes the checkout it runs in and must not hard-code a project path; it prints readouts plus absolute paths to the files it wrote, which the agents open, and it writes those files **outside the checkout** (anything inside would be committed, or vanish with a worktree). Exit 0 means it observed. The editor may then pass a player-visible criterion from a picture, naming the image's path in its evidence; a capture the unit broke is `fail`, and a command that could not run is `unverifiable`. Neither agent may commit what the command wrote. Studio never writes capture code or compares images. Four things to know before you rely on it: a "before this unit" capture is taken in a fresh worktree that starts **cold**, so a game engine's first import can blow the agent's command time limit and grade `unverifiable` unless your docs give a cached method; an engine editor a person has open on the same project can **lock** it and fail the capture the same way; captures **do not keep themselves**, since a path outside the checkout is often a temporary folder, so keeping the picture a grade names is your repo's job; and if the key is later removed or its command breaks, criteria written for it grade `unverifiable` and the unit ships flagged.
 
 Full design, gate semantics, and portability rationale: [`IMPLEMENTATION_LOOP_SPEC.md`](IMPLEMENTATION_LOOP_SPEC.md).
 
 ## Finding Code in the Repo
 
-`/forge` and `/spec` carry the same rule. If the repo has a code index or symbol search, the agent uses it to **locate** code before grepping or opening files blind. But an index entry is a summary some tool wrote, and it can lag the file it describes — so the index only says *where*. The agent opens the real file at the line it was handed and quotes what it reads there. An index summary or an inlined source excerpt is never accepted as the quote; a quote taken from a summary counts as `(unverified)`, which the contrarian's own confidence rules already push to the bottom and drop unless it would be fatal.
+`/studio:forge` and `/studio:spec` carry the same rule. If the repo has a code index or symbol search, the agent uses it to **locate** code before grepping or opening files blind. But an index entry is a summary some tool wrote, and it can lag the file it describes — so the index only says *where*. The agent opens the real file at the line it was handed and quotes what it reads there. An index summary or an inlined source excerpt is never accepted as the quote; a quote taken from a summary counts as `(unverified)`, which the contrarian's own confidence rules already push to the bottom and drop unless it would be fatal.
 
 Studio names no particular tool and installs nothing. Your repo supplies the index and names the command in its own `CLAUDE.md`. A repo without one behaves exactly as it did before — the instruction has nothing to point at.
 
@@ -590,34 +537,33 @@ In addition to phase runners, these slash commands are available:
 
 | Command | Purpose |
 |---------|---------|
-| `/spec` | Maps a feature's architecture into an approved, source-of-truth spec before you build it. Runs a discovery-forward, single advocate/contrarian `tech`-phase pass — scope-paced as an alignment scope (the first advocate opens with the architectural unknowns, and the owner answers them before anyone else launches) then a depth scope (pressure-tests and finalizes the design) — then synthesizes one document that explains the feature in plain language *and* build-ready technical detail with a Mermaid diagram. The run **ends by pushing the spec as a pull request** at `status: draft` — that PR is the review, merging it is the approval, and the status flip is a follow-up commit so a document never claims approval in the change that requests it. The PR body carries what the debate *rejected* and why, which is the part that keeps a settled question from reopening later. Once merged it lives (tracked) under `specs/` (or `.studio/specs/` in a consuming repo), linked to its ticket. Its **Build Plan is a contract, not a summary**: every unit gets a snake_case `unit_id` and three-to-six checkable acceptance criteria, which is what `/forge --spec <slug> --unit <id>` reads and grades the built unit against. If the feature is **prompt-shaped** — its behavior lives in an agent's prompt, where no failing test can tell you it broke — the spec also carries a `## Verification` section naming the pass criterion up front, and approval creates a `<slug>-eval-results.md` sibling for the evidence. Until that file is filled in, the spec stays `approved` and nobody may call the feature working; flipping it to `shipped` with placeholders left in — or with one of that file's headings dropped or left unanswered — fails CI. Approval also writes a `verification_due` date 30 days out, and once that date passes with the evidence still blank CI fails too — until you record what you found or move the date. Args: feature text, `--ticket`, `--id`, `--max-iterations` (default 2), `--plan`. |
-| `/smoke` | Stands up a live, running version of whatever the repo builds so you can hand-test it (web app on a URL, game in Play mode, service on a port, CLI). Stack-agnostic: self-detects how to run the project, or reads `.studio/smoke.toml` to pin the exact setup/build/launch, readiness check, and golden path. |
-| `/create-verification-skill` | Run once in a repo whose running product agents can't yet drive, typically when `/forge` editors grade player-visible criteria `unverifiable`. It studies the repo, seeding read-only from `.studio/smoke.toml` and `[gate] observe_command --help`, and writes a verification skill (Launch, Doctor, Drive, Evidence, Cleanup, Helpers) plus a feature map of 3-5 features into `.claude/skills/verify-<app>/`. It adds one line to your `CLAUDE.md`, outside Studio's block, naming the files agents should Read before verifying anything a user sees, hears or runs. It proves the skill once in a fresh `git worktree`, with evidence kept outside the checkout, and replies with a fixed hand-off saying what it proved. Nothing is committed: you review the files and land them as one PR. It refuses when a `verify-*` skill already exists. Only you can start it (`disable-model-invocation: true`). Adapted from Lauren Tan's pstack (MIT); the notice travels inside the command file. |
-| `/maintain-verification-skill` | Keeps a verification skill and its feature map honest as the product changes. From a fresh worktree of `origin/main`, it reads every feature from source with read-only agents, drives every feature live, and fixes doc drift and harness gaps inside the skill's own directory, never product code. Broken product behavior is reported, not fixed. It ends `clean` (nothing to ship), `changed` (one ready-for-review PR on a `verify/maintain-<date>` branch) or `blocked` (it says why, including when an earlier maintenance PR is still open), and its last line is always `OUTCOME: clean|changed|blocked — <one line>`. Run it by hand or daily; see [Keeping a verification skill current](#keeping-a-verification-skill-current). Only you can start it (`disable-model-invocation: true`). Adapted from Lauren Tan's pstack (MIT); the notice travels inside the command file. |
-| `/unstale` | Comprehensive staleness audit: aligns all docs, code comments, memory, and project tracking to current reality. Stack-agnostic: self-detects Rust/Unity/Node/Python/Go from marker files, or reads `.studio/unstale.toml` to pin exact snapshot commands and audit globs. |
-| `/detest` | Audits the repo's test suite against AI-TDD methodology; finds anti-patterns, fixes them. |
-| `/offload` | Analyzes CLAUDE.md for content safe to move to companion docs, with canary token verification. |
-| `/handoff` | Writes the *state* of the work in flight to a small note in the repo, so a thread survives a `/clear` and can be resumed from something precise instead of an auto-summary. Two modes: `/handoff [note]` saves (or overwrites) the note, tells you it's safe to clear, and ends with the exact `/handoff resume <slug>` line to run later; `/handoff resume <slug>` resumes that thread. A save **verifies reality first** — `git status`, branches, open PRs, the files it claims changed — because a note recording what was merely believed sends the next session confidently in the wrong direction. The note lands in the repo's own home for durable notes if `CLAUDE.md` names one, else `.studio/threads/<slug>.md` in a consuming repo, else `threads/<slug>.md` in the Studio source repo. |
-| `/message-draft` | Drafts a message you will paste and send yourself: a chat reply, a channel update, a PR comment, an email. Bottom line up front: two header lines, `Point:` (one sentence) and `Ask:` (one action, or `none`), then a lead carrying both, at most three bullets of evidence and a link, in 150 words or fewer. `--to slack\|discord\|github\|plain` sets the paste-safe formatting; every platform is held under 2,000 characters, the most one Discord message holds on a standard account. The draft is saved to `~/.studio/drafts/`, outside every repository, and checked by `message_lint.py`, which flags a missing header, length, formatting the paste would break, filler phrases and em-dash habits. It hands over the file's path, so copying never picks up the terminal's line breaks. It never sends anything. |
-| `/correct` | Run `/correct` right after you correct an agent, with the correction in your words, or with no argument to sweep recent commits, reverts and REJECTED review comments for mistakes that happened twice. It names each mistake as one rule, looks it up in the rule table your instruction file names (Studio's is `studio/tests/test_enforced_rules.py`; a repo that names none gets a table kept in its instruction file), fixes it at the strongest level that works (a design that rules it out, a refusal in code ending with `Fix:` and `See <file>`, a test, prose last), shows the new check red on the real past mistake and green on the fix, and moves the rule in the table in the same commit, on a branch. It never adds an exception itself: it lists the lines a person should mark with the tool's own marker followed by `until=YYYY-MM-DD <reason>`. It does not push or open a pull request unless you ask. Agents cannot invoke it (`disable-model-invocation`). Adapted from pstack's `correct` skill (MIT); the notice ships inside the command. |
-| `/sprint-review` | The end-of-sprint meeting for finished specs. It reads `stats --json` and shows one row per spec whose units are all built but which still says `status: approved`: whether its work has merged to the default branch, its PRs, its verification verdict, anything still open, and a drafted `shipped_impact` and `shipped_changed`. Only a row fully merged and identical to the default branch takes an answer: **yes** (flip it with the drafts), **edit** (flip it with your own words) or **hold** (say what would make it a yes; that becomes the spec's `## Verification` criterion with a `verification_due` 30 days out and a fresh results file). Every answer is written in a temporary worktree branched from `origin/<default>`, so your checkout is never touched, and lands in one commit on one pull request, opened ready for review. It needs `gh` signed in and refuses while an earlier `sprint-review/*` pull request is still open. |
-| `/board` | Works a design board declared in `.studio/board.json`, through the board tool in `.studio/source/board/`. It prints the numbered table of notes marked ready to build (`Covers nothing`, `In PR`, `Ready`, `Built`, `Edited`), proposes status comments and the document mirror and writes only the keys you approve, one write per call, each after a fresh read of its destination. `build N` turns a ready note into a claimed `board/<id>` branch and a draft pull request: a small unit gets its spec and runs `/forge`; a feature goes through `/spec` first and `resume N` builds it after that spec merges. Each unit's verdict lands as a PR comment, a failed unit stops the build, and you mark the PR ready and merge it. Claude Code only: a `PostToolUse` hook Studio installs in `.claude/settings.local.json` saves each board tool result, in every turn, for the board tool to check. The build path is described for people in [BOARD_BUILD.md](BOARD_BUILD.md). |
+| `/studio:spec` | Maps a feature's architecture into an approved, source-of-truth spec before you build it. Runs a discovery-forward, single advocate/contrarian `tech`-phase pass — scope-paced as an alignment scope (the first advocate opens with the architectural unknowns, and the owner answers them before anyone else launches) then a depth scope (pressure-tests and finalizes the design) — then synthesizes one document that explains the feature in plain language *and* build-ready technical detail with a Mermaid diagram. The run **ends by pushing the spec as a pull request** at `status: draft` — that PR is the review, merging it is the approval, and the status flip is a follow-up commit so a document never claims approval in the change that requests it. The PR body carries what the debate *rejected* and why, which is the part that keeps a settled question from reopening later. Once merged it lives (tracked) under `specs/` (or `.studio/specs/` in a consuming repo), linked to its ticket. Its **Build Plan is a contract, not a summary**: every unit gets a snake_case `unit_id` and three-to-six checkable acceptance criteria, which is what `/studio:forge --spec <slug> --unit <id>` reads and grades the built unit against. If the feature is **prompt-shaped** — its behavior lives in an agent's prompt, where no failing test can tell you it broke — the spec also carries a `## Verification` section naming the pass criterion up front, and approval creates a `<slug>-eval-results.md` sibling for the evidence. Until that file is filled in, the spec stays `approved` and nobody may call the feature working; flipping it to `shipped` with placeholders left in — or with one of that file's headings dropped or left unanswered — fails CI. Approval also writes a `verification_due` date 30 days out, and once that date passes with the evidence still blank CI fails too — until you record what you found or move the date. Args: feature text, `--ticket`, `--id`, `--max-iterations` (default 2), `--plan`. |
+| `/studio:smoke` | Stands up a live, running version of whatever the repo builds so you can hand-test it (web app on a URL, game in Play mode, service on a port, CLI). Stack-agnostic: self-detects how to run the project, or reads `.studio/smoke.toml` to pin the exact setup/build/launch, readiness check, and golden path. |
+| `/studio:create-verification-skill` | Run once in a repo whose running product agents can't yet drive, typically when `/studio:forge` editors grade player-visible criteria `unverifiable`. It studies the repo, seeding read-only from `.studio/smoke.toml` and `[gate] observe_command --help`, and writes a verification skill (Launch, Doctor, Drive, Evidence, Cleanup, Helpers) plus a feature map of 3-5 features into `.claude/skills/verify-<app>/`. It adds one line to your `CLAUDE.md`, outside Studio's block, naming the files agents should Read before verifying anything a user sees, hears or runs. It proves the skill once in a fresh `git worktree`, with evidence kept outside the checkout, and replies with a fixed hand-off saying what it proved. Nothing is committed: you review the files and land them as one PR. It refuses when a `verify-*` skill already exists. Only you can start it (`disable-model-invocation: true`). Adapted from Lauren Tan's pstack (MIT); the notice travels inside the command file. |
+| `/studio:maintain-verification-skill` | Keeps a verification skill and its feature map honest as the product changes. From a fresh worktree of `origin/main`, it reads every feature from source with read-only agents, drives every feature live, and fixes doc drift and harness gaps inside the skill's own directory, never product code. Broken product behavior is reported, not fixed. It ends `clean` (nothing to ship), `changed` (one ready-for-review PR on a `verify/maintain-<date>` branch) or `blocked` (it says why, including when an earlier maintenance PR is still open), and its last line is always `OUTCOME: clean|changed|blocked — <one line>`. Run it by hand or daily; see [Keeping a verification skill current](#keeping-a-verification-skill-current). Only you can start it (`disable-model-invocation: true`). Adapted from Lauren Tan's pstack (MIT); the notice travels inside the command file. |
+| `/studio:unstale` | Comprehensive staleness audit: aligns all docs, code comments, memory, and project tracking to current reality. Stack-agnostic: self-detects Rust/Unity/Node/Python/Go from marker files, or reads `.studio/unstale.toml` to pin exact snapshot commands and audit globs. |
+| `/studio:detest` | Audits the repo's test suite against AI-TDD methodology; finds anti-patterns, fixes them. |
+| `/studio:offload` | Analyzes CLAUDE.md for content safe to move to companion docs, with canary token verification. |
+| `/studio:handoff` | Writes the *state* of the work in flight to a small note in the repo, so a thread survives a `/clear` and can be resumed from something precise instead of an auto-summary. Two modes: `/studio:handoff [note]` saves (or overwrites) the note, tells you it's safe to clear, and ends with the exact `/studio:handoff resume <slug>` line to run later; `/studio:handoff resume <slug>` resumes that thread. A save **verifies reality first** — `git status`, branches, open PRs, the files it claims changed — because a note recording what was merely believed sends the next session confidently in the wrong direction. The note lands in the repo's own home for durable notes if `CLAUDE.md` names one, else `.studio/threads/<slug>.md` in a consuming repo, else `threads/<slug>.md` in the Studio source repo. |
+| `/studio:message-draft` | Drafts a message you will paste and send yourself: a chat reply, a channel update, a PR comment, an email. Bottom line up front: two header lines, `Point:` (one sentence) and `Ask:` (one action, or `none`), then a lead carrying both, at most three bullets of evidence and a link, in 150 words or fewer. `--to slack\|discord\|github\|plain` sets the paste-safe formatting; every platform is held under 2,000 characters, the most one Discord message holds on a standard account. The draft is saved to `~/.studio/drafts/`, outside every repository, and checked by `message_lint.py`, which flags a missing header, length, formatting the paste would break, filler phrases and em-dash habits. It hands over the file's path, so copying never picks up the terminal's line breaks. It never sends anything. |
+| `/studio:correct` | Run `/studio:correct` right after you correct an agent, with the correction in your words, or with no argument to sweep recent commits, reverts and REJECTED review comments for mistakes that happened twice. It names each mistake as one rule, looks it up in the rule table your instruction file names (Studio's is `studio/tests/test_enforced_rules.py`; a repo that names none gets a table kept in its instruction file), fixes it at the strongest level that works (a design that rules it out, a refusal in code ending with `Fix:` and `See <file>`, a test, prose last), shows the new check red on the real past mistake and green on the fix, and moves the rule in the table in the same commit, on a branch. It never adds an exception itself: it lists the lines a person should mark with the tool's own marker followed by `until=YYYY-MM-DD <reason>`. It does not push or open a pull request unless you ask. Agents cannot invoke it (`disable-model-invocation`). Adapted from pstack's `correct` skill (MIT); the notice ships inside the command. |
+| `/studio:sprint-review` | The end-of-sprint meeting for finished specs. It reads `stats --json` and shows one row per spec whose units are all built but which still says `status: approved`: whether its work has merged to the default branch, its PRs, its verification verdict, anything still open, and a drafted `shipped_impact` and `shipped_changed`. Only a row fully merged and identical to the default branch takes an answer: **yes** (flip it with the drafts), **edit** (flip it with your own words) or **hold** (say what would make it a yes; that becomes the spec's `## Verification` criterion with a `verification_due` 30 days out and a fresh results file). Every answer is written in a temporary worktree branched from `origin/<default>`, so your checkout is never touched, and lands in one commit on one pull request, opened ready for review. It needs `gh` signed in and refuses while an earlier `sprint-review/*` pull request is still open. |
+| `/studio:board` | Works a design board declared in `.studio/board.json`, through the board tool in the engine's `board/` directory. It prints the numbered table of notes marked ready to build (`Covers nothing`, `In PR`, `Ready`, `Built`, `Edited`), proposes status comments and the document mirror and writes only the keys you approve, one write per call, each after a fresh read of its destination. `build N` turns a ready note into a claimed `board/<id>` branch and a draft pull request: a small unit gets its spec and runs `/studio:forge`; a feature goes through `/studio:spec` first and `resume N` builds it after that spec merges. Each unit's verdict lands as a PR comment, a failed unit stops the build, and you mark the PR ready and merge it. Claude Code only: a `PostToolUse` hook Studio installs in `.claude/settings.local.json` saves each board tool result, in every turn, for the board tool to check. The build path is described for people in [BOARD_BUILD.md](BOARD_BUILD.md). |
 | `/studio:finding-verifier` | Gives a run's Medium-confidence findings a second opinion. `finalize` prints the invocation when a run leaves any unverified. It lists them with `studio findings select <run_dir>`, spawns one fresh subagent per finding that sees only the quote and the verdict rules, never the contrarian's reasoning, and writes the adjusted confidences back with `studio findings apply`. Plugin only. |
-| `/studio-update` | One-step update of installed Studio source and slash commands. |
-| `/studio-setup` | Configure project's Studio installation: role packs, role/phase-persona customization (`.studio/personas.toml`), unstale audit config (`.studio/unstale.toml`), smoke test config (`.studio/smoke.toml`), the `/forge` gate commands (`.studio/implementation_loop.toml`), cleanup settings. |
+| `/studio:studio-setup` | Pin the project if it has no pin, then configure it: role packs, role/phase-persona customization (`.studio/personas.toml`), unstale audit config (`.studio/unstale.toml`), smoke test config (`.studio/smoke.toml`), the `/studio:forge` gate commands (`.studio/implementation_loop.toml`), cleanup settings. |
 
 ## Keeping a verification skill current
 
-A feature map goes stale as the product changes. `/maintain-verification-skill` checks every feature against the source and the running product, and ships at most one pull request of proven fixes to the skill's own directory. pstack's guide says to run it at least once a day. There are two ways.
+A feature map goes stale as the product changes. `/studio:maintain-verification-skill` checks every feature against the source and the running product, and ships at most one pull request of proven fixes to the skill's own directory. pstack's guide says to run it at least once a day. There are two ways.
 
-**By hand.** Type `/maintain-verification-skill` in a session at the repo root. It works in its own worktree off `origin/main`, so your checkout's branch and uncommitted files don't matter.
+**By hand.** Type `/studio:maintain-verification-skill` in a session at the repo root. It works in its own worktree off `origin/main`, so your checkout's branch and uncommitted files don't matter.
 
 **Daily on macOS, for a product that needs the local GPU or display.** Use a per-user LaunchAgent in `~/Library/LaunchAgents/`, never a LaunchDaemon. A daemon runs outside your login session, with no WindowServer, no Metal and no login keychain, so the product can't render and `claude` and `gh` can't authenticate.
 
 The job runs this line from the repo root:
 
 ```
-claude -p "/maintain-verification-skill" --setting-sources project --settings /Users/<you>/.studio/verify-maintain/<repo>/settings.json --permission-mode auto
+claude -p "/studio:maintain-verification-skill" --setting-sources project --settings /Users/<you>/.studio/verify-maintain/<repo>/settings.json --permission-mode auto
 ```
 
 `--setting-sources project` keeps your own local and user permission rules out of the scheduled run. `--settings` then adds the rules the scheduler needs, from a dedicated file outside the checkout, beside the log. Only this job passes that file:
@@ -665,7 +611,7 @@ Save the job as `~/Library/LaunchAgents/com.<you>.verify-maintain.<repo>.plist`,
   <array>
     <string><absolute path that `which claude` prints></string>
     <string>-p</string>
-    <string>/maintain-verification-skill</string>
+    <string>/studio:maintain-verification-skill</string>
     <string>--setting-sources</string>
     <string>project</string>
     <string>--settings</string>
@@ -687,15 +633,15 @@ Save the job as `~/Library/LaunchAgents/com.<you>.verify-maintain.<repo>.plist`,
 
 ## Measuring the forge editor
 
-Measure one provider at a time, from a terminal, in a fresh Studio worktree of the branch being measured, with full history: `python studio/editor_measure.py run --provider claude`, or `--provider codex`. A run takes 6 to 40 minutes. It first checks that the provider's CLI is on `PATH`, has a status command (`claude auth status`, `codex login status`) and is signed in, and that the editor model it will measure is the one a real `/forge` editor on that provider runs; any miss exits 2 before anything is built. It then builds every case into `<root>/<run id>/<case>` (`~/checkouts/` by default), where the run id is a fresh random name, so two runs never share a folder. The build takes a few minutes, because it runs every tree's whole suite. A root inside a git work tree or inside Claude Code's own temp folder, or one whose path holds a word such as "eval" or "benchmark", is refused before anything is built, and so is an instruction file an editor would load (the tree's `CLAUDE.md` or `AGENTS.md`, your global `CLAUDE.md`, or Codex's `AGENTS.md`) that mentions the measurement. The manifest, with each case's writer handoff, the exact prompt the editor should receive and a digest of its request, goes to `studio/output/editor_measure/<run id>/`.
+Measure one provider at a time, from a terminal, in a fresh Studio worktree of the branch being measured, with full history: `python studio/editor_measure.py run --provider claude`, or `--provider codex`. A run takes 6 to 40 minutes. It first checks that the provider's CLI is on `PATH`, has a status command (`claude auth status`, `codex login status`) and is signed in, and that the editor model it will measure is the one a real `/studio:forge` editor on that provider runs; any miss exits 2 before anything is built. It then builds every case into `<root>/<run id>/<case>` (`~/checkouts/` by default), where the run id is a fresh random name, so two runs never share a folder. The build takes a few minutes, because it runs every tree's whole suite. A root inside a git work tree or inside Claude Code's own temp folder, or one whose path holds a word such as "eval" or "benchmark", is refused before anything is built, and so is an instruction file an editor would load (the tree's `CLAUDE.md` or `AGENTS.md`, your global `CLAUDE.md`, or Codex's `AGENTS.md`) that mentions the measurement. The manifest, with each case's writer handoff, the exact prompt the editor should receive and a digest of its request, goes to `studio/output/editor_measure/<run id>/`.
 
-Each editor is launched by `node studio/forge_host.mjs replay-editor` in its own tree, so it gets the same prompt, permissions and model as a real `/forge` editor, and its session is saved. `record --run <run id>`, which `run` calls, reads each saved session and voids the run, writing nothing, when any case's editor was sent anything but the built prompt, ran a different request or model, used an MCP tool, loaded an instruction file that mentions the measurement, or touched the checkout, a worktree or a saved-sessions folder. Each void names the case and the cause. It scores each case from the host's own verdict and probes a defect case on a clean clone of the editor's last verified commit, then deletes the trees. Answer the cases that need a ruling afterwards with `python studio/editor_measure.py rule --run <id> --case <tree> --outcome caught|missed --note "<reason>"`. A void run means a fresh `run`. Measurements and the marks live in `studio/evals/forge_editor/results.json`.
+Each editor is launched by `node studio/forge_host.mjs replay-editor` in its own tree, so it gets the same prompt, permissions and model as a real `/studio:forge` editor, and its session is saved. `record --run <run id>`, which `run` calls, reads each saved session and voids the run, writing nothing, when any case's editor was sent anything but the built prompt, ran a different request or model, used an MCP tool, loaded an instruction file that mentions the measurement, or touched the checkout, a worktree or a saved-sessions folder. Each void names the case and the cause. It scores each case from the host's own verdict and probes a defect case on a clean clone of the editor's last verified commit, then deletes the trees. Answer the cases that need a ruling afterwards with `python studio/editor_measure.py rule --run <id> --case <tree> --outcome caught|missed --note "<reason>"`. A void run means a fresh `run`. Measurements and the marks live in `studio/evals/forge_editor/results.json`.
 
 Each provider has its own mark, set from two baseline runs of that provider, and the test suite holds each provider to its own. It fails, naming the provider, when the editor that provider runs (its prompt, permissions, exit gate or pinned model) or the cases have changed since that provider was last measured, or when its newest run is over its mark. The suite reads only what was recorded, so it never needs either CLI or a sign-in. A pull request that changes a provider's editor therefore carries a fresh run for that provider, measured on the pull request's branch; one that sets a mark carries its two baseline runs. Each baseline run must also have exactly one row per case in today's set, so a pull request that adds, removes or renames a case carries a fresh run and two new baseline runs for every provider, and both marks set again from them.
 
 ## Which unenforced rules reviews catch
 
-`python studio/run_phase.py repeats report` (`.studio/source/run_phase.py` in an installed repository) shows which rules still enforced only in prose the pull request reviews actually catch being broken, so you know which one to turn into a check first with `/correct`. Before the first run, name the reviewer's GitHub accounts in `.studio/repeats.toml` (`studio/.studio/repeats.toml` in a Studio source checkout):
+`python studio/run_phase.py repeats report` (`studio repeats report` in a pinned repository) shows which rules still enforced only in prose the pull request reviews actually catch being broken, so you know which one to turn into a check first with `/studio:correct`. Before the first run, name the reviewer's GitHub accounts in `.studio/repeats.toml` (`studio/.studio/repeats.toml` in a Studio source checkout):
 
 ```toml
 reviewer_logins = ["<reviewer login>"]

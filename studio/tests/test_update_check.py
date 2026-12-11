@@ -5,9 +5,7 @@ import types
 from datetime import date
 from pathlib import Path
 
-import install
 import run_phase
-from install import compute_update_check
 from run_phase import _do_check_updates
 
 
@@ -16,14 +14,6 @@ def _git(repo, *args):
         ["git", "-C", str(repo), *args],
         check=True, capture_output=True, text=True,
     )
-
-
-def _head(repo):
-    result = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"],
-        capture_output=True, text=True, check=True,
-    )
-    return result.stdout.strip()
 
 
 def _make_source(tmp_path, name="src", push=True):
@@ -48,168 +38,14 @@ def _make_source(tmp_path, name="src", push=True):
     return repo, remote
 
 
-def _advance_origin(tmp_path, remote, commits=1, clone_name="advancer"):
-    clone = tmp_path / clone_name
-    subprocess.run(["git", "clone", "-q", str(remote), str(clone)], check=True)
-    _git(clone, "config", "user.email", "t@t")
-    _git(clone, "config", "user.name", "t")
-    for index in range(commits):
-        name = f"{clone_name}_c{index}"
-        (clone / f"{name}.txt").write_text(f"{name}\n", encoding="utf-8")
-        _git(clone, "add", "-A")
-        _git(clone, "commit", "-qm", name)
-    _git(clone, "push", "-q", "origin", "main")
-    return _head(clone)
-
-
-def _make_target(tmp_path, source_dir, installed_commit, monkeypatch, name="proj"):
-    target = tmp_path / name
-    studio = target / ".studio"
-    studio.mkdir(parents=True)
-    (studio / "VERSION").write_text(
-        json.dumps({"commit": installed_commit, "source_path": str(source_dir)}),
-        encoding="utf-8",
-    )
-    snapshot = (studio / "source").resolve()
-    monkeypatch.setattr(install, "_get_studio_root", lambda: snapshot)
-    return target
-
-
-def _write_cache(target, cache):
-    (target / ".studio" / "update-check.json").write_text(
-        json.dumps(cache), encoding="utf-8"
-    )
-
-
-def _read_cache(target):
-    return json.loads(
-        (target / ".studio" / "update-check.json").read_text(encoding="utf-8")
-    )
-
-
-def _cache_exists(target):
-    return (target / ".studio" / "update-check.json").exists()
-
-
-def test_an_available_update_notifies_the_check_and_the_handler_stays_silent(tmp_path, monkeypatch, capsys):
-    source, remote = _make_source(tmp_path)
-    installed = _head(source)
-    _advance_origin(tmp_path, remote)
-    target = _make_target(tmp_path, source, installed, monkeypatch)
-
-    result = compute_update_check(target, now=1000.0)
-    assert result.should_notify is True
-
-    (target / ".studio" / "update-check.json").unlink()
-    _do_check_updates(types.SimpleNamespace(target=str(target)))
-
-    assert capsys.readouterr().out == ""
-    assert not _cache_exists(target)
-
-
-def test_up_to_date_is_silent(tmp_path, monkeypatch, capsys):
-    source, _ = _make_source(tmp_path)
-    installed = _head(source)
-    target = _make_target(tmp_path, source, installed, monkeypatch)
-
-    result = compute_update_check(target, now=1000.0)
-    assert result.should_notify is False
-
-    _do_check_updates(types.SimpleNamespace(target=str(target)))
-    assert capsys.readouterr().out == ""
-
-
-def test_offline_fallback_is_silent(tmp_path, monkeypatch):
-    source, _ = _make_source(tmp_path, push=False)
-    installed = _head(source)
-    target = _make_target(tmp_path, source, installed, monkeypatch)
-    monkeypatch.setattr(install, "_git_fetch", lambda *a, **k: False)
-
-    result = compute_update_check(target, now=1000.0)
-
-    assert result.should_notify is False
-    assert not _cache_exists(target)
-
-
-def test_ttl_cache_hit_skips_fetch(tmp_path, monkeypatch):
-    source, remote = _make_source(tmp_path)
-    installed = _head(source)
-    upstream = _advance_origin(tmp_path, remote)
-    target = _make_target(tmp_path, source, installed, monkeypatch)
-
-    def _boom(*a, **k):
-        raise AssertionError("fetch must not be called on a fresh cache")
-
-    monkeypatch.setattr(install, "_git_fetch", _boom)
-    _write_cache(target, {"last_check": 1000.0, "source_commit": upstream,
-                          "notified_commit": None})
-
-    result = compute_update_check(target, now=1000.0)
-
-    assert result.should_notify is True
-
-
-def test_notify_once(tmp_path, monkeypatch):
-    source, remote = _make_source(tmp_path)
-    installed = _head(source)
-    _advance_origin(tmp_path, remote)
-    target = _make_target(tmp_path, source, installed, monkeypatch)
-
-    first = compute_update_check(target, now=1000.0)
-    assert first.should_notify is True
-
-    second = compute_update_check(target, now=1000.0)
-    assert second.should_notify is False
-
-
-def test_rearm_on_new_commit(tmp_path, monkeypatch):
-    source, remote = _make_source(tmp_path)
-    installed = _head(source)
-    _advance_origin(tmp_path, remote, clone_name="adv1")
-    target = _make_target(tmp_path, source, installed, monkeypatch)
-
-    first = compute_update_check(target, now=1000.0)
-    assert first.should_notify is True
-
-    _advance_origin(tmp_path, remote, clone_name="adv2")
-    later = 1000.0 + install.UPDATE_CHECK_TTL_SECONDS + 1
-    third = compute_update_check(target, now=later)
-    assert third.should_notify is True
-
-
-def test_updated_inside_ttl_clears(tmp_path, monkeypatch):
-    source, remote = _make_source(tmp_path)
-    installed = _head(source)
-    upstream = _advance_origin(tmp_path, remote)
-    target = _make_target(tmp_path, source, installed, monkeypatch)
-
-    def _boom(*a, **k):
-        raise AssertionError("fetch must not be called on a fresh cache")
-
-    monkeypatch.setattr(install, "_git_fetch", _boom)
-    _write_cache(target, {"last_check": 1000.0, "source_commit": upstream,
-                          "notified_commit": upstream})
-    (target / ".studio" / "VERSION").write_text(
-        json.dumps({"commit": upstream, "source_path": str(source)}),
-        encoding="utf-8",
-    )
-
-    result = compute_update_check(target, now=1000.0)
-
-    assert result.should_notify is False
-
-
 def test_handler_exit_zero_on_garbage_target(tmp_path, capsys):
     garbage = tmp_path / "does-not-exist"
 
     _do_check_updates(types.SimpleNamespace(target=str(garbage)))
     assert capsys.readouterr().out == ""
 
-    import sys
-    from pathlib import Path
-    studio_dir = Path(install.__file__).resolve().parent
     proc = subprocess.run(
-        [sys.executable, str(studio_dir / "run_phase.py"),
+        [sys.executable, str(_STUDIO_DIR / "run_phase.py"),
          "check-updates", "--target", str(garbage)],
         capture_output=True, text=True,
     )
@@ -217,31 +53,7 @@ def test_handler_exit_zero_on_garbage_target(tmp_path, capsys):
     assert proc.stdout.strip() == ""
 
 
-def test_load_update_cache_discards_bad_last_check(tmp_path):
-    from install import _load_update_cache, UPDATE_CHECK_CACHE
-
-    studio = tmp_path / ".studio"
-    studio.mkdir(parents=True)
-    (studio / UPDATE_CHECK_CACHE).write_text(
-        json.dumps({"last_check": "not-a-number", "source_commit": "abc123"}),
-        encoding="utf-8",
-    )
-    assert _load_update_cache(tmp_path) == {}
-
-
-def test_load_update_cache_discards_non_string_commit(tmp_path):
-    from install import _load_update_cache, UPDATE_CHECK_CACHE
-
-    studio = tmp_path / ".studio"
-    studio.mkdir(parents=True)
-    (studio / UPDATE_CHECK_CACHE).write_text(
-        json.dumps({"last_check": 123.0, "source_commit": ["not", "a", "str"]}),
-        encoding="utf-8",
-    )
-    assert _load_update_cache(tmp_path) == {}
-
-
-_STUDIO_DIR = Path(install.__file__).resolve().parent
+_STUDIO_DIR = Path(run_phase.__file__).resolve().parent
 
 
 def _init_repo(path):
@@ -343,25 +155,6 @@ def test_two_specs_sharing_a_slug_each_keep_their_own_path(tmp_path, capsys):
     assert "this repository owes 2 obligations" in context
 
 
-def test_an_available_update_adds_no_nudge_to_the_unfinished_work(tmp_path, monkeypatch, capsys):
-    source, remote = _make_source(tmp_path)
-    installed = _head(source)
-    _advance_origin(tmp_path, remote)
-    target = _make_target(tmp_path, source, installed, monkeypatch)
-    _init_repo(target)
-    _seed_spec(target, _TWO_OWED)
-    _git(target, "commit", "-q", "--allow-empty", "-m", "writer: already_built")
-
-    _do_check_updates(types.SimpleNamespace(target=str(target)))
-    out = capsys.readouterr().out
-
-    assert out.count("hookSpecificOutput") == 1
-    unfinished = json.loads(out)["hookSpecificOutput"]["additionalContext"]
-    assert install.UPDATE_ADDITIONAL_CONTEXT not in unfinished
-    assert unfinished.startswith("Unfinished work:")
-    assert "/forge --spec specs/a-feature.md --unit also_owed" in unfinished
-
-
 def test_no_news_prints_nothing_and_exits_zero(tmp_path, capsys):
     target = _init_repo(tmp_path / "quiet")
     _seed_spec(
@@ -395,21 +188,6 @@ def test_a_broken_ledger_prints_nothing_and_does_not_raise(tmp_path, monkeypatch
     _do_check_updates(types.SimpleNamespace(target=str(target)))
 
     assert capsys.readouterr().out == ""
-
-
-def test_the_session_brief_never_runs_the_update_check(tmp_path, monkeypatch, capsys):
-    target = _brief(tmp_path, _TWO_OWED, "already_built")
-
-    def _explode(*args, **kwargs):
-        raise AssertionError("the session brief ran the update check")
-
-    monkeypatch.setattr(install, "compute_update_check", _explode)
-    monkeypatch.setattr(install, "_git_fetch", _explode)
-    _do_check_updates(types.SimpleNamespace(target=str(target)))
-
-    context = _context(capsys)
-    assert context.startswith("Unfinished work:")
-    assert install.UPDATE_ADDITIONAL_CONTEXT not in context
 
 
 def test_dropping_a_unit_moves_the_brief_on_and_then_to_the_frontmatter(tmp_path, capsys):

@@ -11,7 +11,7 @@ import sys
 
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
-from install import studio_owned_claude_paths
+from claude_paths import studio_owned_claude_paths
 from impl_loop import (CheckError, check_command, check_loop, gate_command, load_knobs, load_loop_config,
                        no_grader_message, open_loop_record, pack_check_command, project_config_root, runtime_knobs,
                        validate_work_dir)

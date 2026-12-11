@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { invoke, repository } from './support.mjs'
 
-const text = readFileSync(new URL('../../../.claude/commands/board.md', import.meta.url), 'utf8')
+const text = readFileSync(new URL('../../commands/board.md', import.meta.url), 'utf8')
 const [, frontmatter, body] = text.split(/^---\n/m)
 
 function assertInOrder(source, steps) {
@@ -75,5 +75,5 @@ test('every board step the command names parses as the board tool expects', asyn
 })
 
 test('a read the hook did not save stops the run instead of looping', () => {
-  assertInOrder(body, ['asks again for a read you already made', 'Write nothing and stop', 'run `/board` again', '`/studio-update`'])
+  assertInOrder(body, ['asks again for a read you already made', 'Write nothing and stop', 'run `/board` again', 'the Studio plugin is installed and enabled'])
 })

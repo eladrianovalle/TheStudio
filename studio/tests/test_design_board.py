@@ -17,8 +17,8 @@ _DESIGN_LEDGER = _DOCS / "DESIGN_LEDGER.md"
 _CODING_PRINCIPLES = _DOCS / "CODING_PRINCIPLES.md"
 _DOCS_INDEX = _DOCS / "INDEX.md"
 
-_SPEC_COMMAND = Path(__file__).resolve().parents[2] / ".claude" / "commands" / "spec.md"
-_BOARD_COMMAND = Path(__file__).resolve().parents[2] / ".claude" / "commands" / "board.md"
+_SPEC_COMMAND = Path(__file__).resolve().parents[2] / "studio" / "commands" / "spec.md"
+_BOARD_COMMAND = Path(__file__).resolve().parents[2] / "studio" / "commands" / "board.md"
 _BOARD_COMMAND_HOST_SENTENCE = (
     "This command runs only in Claude Code, where the capture hook Studio installs saves each board tool result for the board tool to check."
 )

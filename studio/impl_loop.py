@@ -262,7 +262,7 @@ def _detected_line(profile: StackProfile, root: Path) -> str:
     return f"{named[0]}. Studio ships no test command for {stack.capitalize()}."
 
 
-FORGE_RULES_FILE = ".claude/commands/forge.md"
+FORGE_RULES_FILE = "studio/commands/forge.md"
 
 
 def _with_fix(message: str, fix: str) -> str:
@@ -407,24 +407,14 @@ class LoopConfig:
 PROJECT_ROOT_ENV = "STUDIO_PROJECT_ROOT"
 
 
-def _snapshot_repo(studio_root: Path) -> Path | None:
-    if studio_root.name == "source" and studio_root.parent.name == ".studio":
-        return studio_root.parent.parent
-    return None
-
-
 def project_root(studio_root: Path) -> Path | None:
     configured = os.environ.get(PROJECT_ROOT_ENV)
     if configured:
         return Path(configured).expanduser().resolve()
     studio_root = studio_root.resolve()
     cwd = Path.cwd().resolve()
-    snapshot_repo = _snapshot_repo(studio_root)
 
-    if cwd.is_relative_to(studio_root):
-        return snapshot_repo if snapshot_repo is not None else studio_root.parent
-
-    if snapshot_repo is None and cwd.is_relative_to(studio_root.parent):
+    if cwd.is_relative_to(studio_root.parent):
         return studio_root.parent
 
     for directory in [cwd, *cwd.parents]:
@@ -434,7 +424,7 @@ def project_root(studio_root: Path) -> Path | None:
     if (cwd / ".studio").is_dir():
         return cwd
 
-    return snapshot_repo
+    return None
 
 
 def artifact_root_of(project: Path, studio_root: Path) -> Path:

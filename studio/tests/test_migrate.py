@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import install
 import migrate
 import pin
+from legacy_install_support import command_guard_command, legacy_handlers, legacy_install
 from pinned_engine_support import REPO, copy_engine, git, init_repository, write_marker
 from test_launcher import Machine, _assert_launcher_error, _commit_all, _pinned
 
@@ -61,7 +61,7 @@ def _legacy(root: Path) -> Path:
     (root / ".studio" / "guard.toml").write_text('pr_base = "main"\n', encoding="utf-8")
     (root / ".studio" / "specs").mkdir()
     (root / ".studio" / "specs" / "lantern.md").write_text("# Lantern\n", encoding="utf-8")
-    install.install_studio(root, STUDIO)
+    legacy_install(root, STUDIO)
     init_repository(root)
     _commit_all(root, "legacy install")
     return root.resolve()
@@ -395,21 +395,6 @@ def test_the_old_guard_handlers_stay_until_the_plugin_guard_was_observed(machine
     assert report["kept_unknown"] == UNMANIFESTED_SCRIPTS
 
 
-def _installer_handlers(target: Path) -> list[tuple[str, str | None, dict]]:
-    script = target / ".studio" / "source" / "command_guard.py"
-    guard = install._command_guard_command(target, script)
-    return [
-        ("SessionStart", None, {"type": "command", "command": install._hook_command()}),
-        ("Stop", None, {"type": "command", "command": install._finish_check_command(), "timeout": 10,
-                        "statusMessage": "Finish-check: anything left undone?"}),
-        ("PostToolUse", "mcp__.*", {"type": "command", "command": install._board_capture_command()}),
-        ("PreToolUse", "Bash", {"type": "command", "command": guard, "if": "Bash(git *)", "timeout": 10,
-                                "onFailure": "block"}),
-        ("PreToolUse", "Bash", {"type": "command", "command": guard, "if": "Bash(gh *)", "timeout": 10,
-                                "onFailure": "block"}),
-    ]
-
-
 @pytest.mark.parametrize("interpreter, target", [
     ("/usr/bin/python3", "/home/dev/game"),
     ("/opt/my tools/python 3.12/bin/python3", "/home/dev/my game"),
@@ -417,12 +402,12 @@ def _installer_handlers(target: Path) -> list[tuple[str, str | None, dict]]:
 ])
 def test_every_handler_the_installer_writes_matches_a_template(monkeypatch, interpreter, target):
     monkeypatch.setattr(sys, "executable", interpreter)
-    for event, matcher, handler in _installer_handlers(Path(target)):
+    for event, matcher, handler in legacy_handlers(Path(target)):
         assert migrate.matching_template(event, matcher, handler) is not None, handler["command"]
 
 
 def test_a_handler_that_strays_from_its_template_is_not_studios():
-    handlers = _installer_handlers(Path("/home/dev/game"))
+    handlers = legacy_handlers(Path("/home/dev/game"))
     for event, matcher, handler in handlers:
         assert migrate.matching_template(event, "Other", handler) is None
         assert migrate.matching_template("Notification", matcher, handler) is None
@@ -436,7 +421,7 @@ def test_a_handler_that_strays_from_its_template_is_not_studios():
     guard = handlers[3][2]
     assert migrate.matching_template("PreToolUse", "Bash", {**guard, "if": "Bash(rm *)"}) is None
     assert migrate.matching_template("PreToolUse", "Bash", {**guard, "onFailure": "allow"}) is None
-    elsewhere = install._command_guard_command(Path("/home/dev/game"), Path("/home/dev/game/tools/command_guard.py"))
+    elsewhere = command_guard_command(Path("/home/dev/game"), Path("/home/dev/game/tools/command_guard.py"))
     assert migrate.matching_template("PreToolUse", "Bash", {**guard, "command": elsewhere}) is None
     injected = guard["command"].replace(shlex.quote(sys.executable) + " ", "sh -c date; ", 1)
     assert migrate.matching_template("PreToolUse", "Bash", {**guard, "command": injected}) is None
@@ -447,7 +432,7 @@ def test_a_handler_that_strays_from_its_template_is_not_studios():
     f"{shlex.quote(sys.executable)} /other/game/.studio/source/command_guard.py",
 ])
 def test_a_guard_must_execute_the_interpreter_and_script_it_checks(execution):
-    event, matcher, handler = _installer_handlers(Path("/home/dev/game"))[3]
+    event, matcher, handler = legacy_handlers(Path("/home/dev/game"))[3]
     checked = f"{shlex.quote(sys.executable)} /home/dev/game/.studio/source/command_guard.py"
     handler["command"] = handler["command"].replace(f"; {checked} ||", f"; {execution} ||")
     assert migrate.matching_template(event, matcher, handler) is None
@@ -552,11 +537,6 @@ def test_the_agents_line_is_rewritten_only_when_it_is_the_installers_own(machine
         (project / "AGENTS.md").write_text(content, encoding="utf-8")
     _observe(project, ONE)
     assert _planned(machine, project, "--to", ONE)["agents_md"] == expected
-
-
-def test_the_installers_agents_line_is_the_one_migrate_recognizes(tmp_path):
-    project = _legacy(tmp_path / "game")
-    assert (project / "AGENTS.md").read_text(encoding="utf-8").splitlines() == [migrate.LEGACY_AGENTS_LINE]
 
 
 def test_a_clone_mid_migration_is_planned_from_its_pin_with_nothing_written(machine, tmp_path):
@@ -1153,7 +1133,7 @@ UNTRACKED_REMNANTS = (".studio/source", ".studio/MANIFEST.json", ".claude/settin
 
 def _legacy_with_untracked_remnants(root: Path) -> Path:
     (root / ".studio").mkdir(parents=True)
-    install.install_studio(root, STUDIO)
+    legacy_install(root, STUDIO)
     ignored = "".join(f"/{path}\n" for path in UNTRACKED_REMNANTS) + "/.studio/output/\n"
     (root / ".gitignore").write_text(ignored, encoding="utf-8")
     init_repository(root)

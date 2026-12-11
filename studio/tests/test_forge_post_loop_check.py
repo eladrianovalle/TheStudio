@@ -446,7 +446,7 @@ def test_a_red_test_command_is_tests_failed_and_tells_the_user_what_to_do(worksp
     assert report["problems"][0]["detail"].startswith("the default test command ")
     assert "tests-failed: " in completed.stderr
     assert "Fix:" in completed.stderr
-    assert "See .claude/commands/forge.md" in completed.stderr
+    assert "See studio/commands/forge.md" in completed.stderr
     record = read_record(repo)
     assert record["checked_at"] is not None
     assert record["problems"][0].startswith("tests-failed: ")

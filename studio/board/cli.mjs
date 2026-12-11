@@ -452,8 +452,7 @@ async function mergedFeatureSpec(run, draft, path) {
 async function commitFeatureApproval({ cwd, git, path, spec, slug, evidencePath, now }) {
   await requireClean(git)
   const { approved, evidence } = featureApproval(spec, slug, now(), () =>
-    optionalFile(join(cwd, '.claude/commands/spec.md')) ??
-    readFileSync(new URL('../../.claude/commands/spec.md', import.meta.url), 'utf8'))
+    readFileSync(new URL('../commands/spec.md', import.meta.url), 'utf8'))
   const files = [[path, approved]]
   if (evidence !== undefined) files.push([evidencePath, evidence])
   const paths = files.map(([name]) => name)

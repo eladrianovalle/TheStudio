@@ -9,11 +9,6 @@ from pathlib import Path
 import pytest
 
 from impl_loop import LOOP_RECORD_NAME, check_command, check_loop, open_loop_record
-from install import (
-    _command_guard_command,
-    install_studio,
-    update_studio,
-)
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX sh and git")
 
@@ -98,246 +93,35 @@ def repository(tmp_path):
     return {"main": main, "worktree": worktree, "elsewhere": elsewhere}
 
 
-@pytest.fixture
-def target_dir(tmp_path):
-    project = tmp_path / "my_game"
-    project.mkdir()
-    return project
-
-
-def settings_of(target: Path) -> dict:
-    return json.loads((target / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
-
-
-def guard_groups(target: Path) -> list:
-    groups = settings_of(target).get("hooks", {}).get("PreToolUse", [])
-    return [
-        group
-        for group in groups
-        if any("Studio guard (failed):" in handler.get("command", "") for handler in group["hooks"])
-    ]
-
-
-def installed_guard(target: Path) -> Path:
-    return target / ".studio" / "source" / "command_guard.py"
-
-
-def test_install_copies_the_guard_outside_the_manifest_and_writes_one_group(target_dir):
-    install_studio(target_dir, STUDIO_DIR)
-
-    assert installed_guard(target_dir).read_bytes() == GUARD_SCRIPT.read_bytes()
-    manifest = (target_dir / ".studio" / "MANIFEST.json").read_text(encoding="utf-8")
-    assert "command_guard" not in manifest
-    groups = guard_groups(target_dir)
-    assert len(groups) == 1
-    assert groups[0]["matcher"] == "Bash"
-    handlers = groups[0]["hooks"]
-    assert [handler["if"] for handler in handlers] == ["Bash(git *)", "Bash(gh *)"]
-    for handler in handlers:
-        assert handler["type"] == "command"
-        assert handler["timeout"] == 10
-        assert handler["onFailure"] == "block"
-        assert str(installed_guard(target_dir)) in handler["command"]
-        assert sys.executable in handler["command"]
-
-
-def test_a_second_install_and_an_update_change_nothing(target_dir):
-    settings_path = target_dir / ".claude" / "settings.local.json"
-    install_studio(target_dir, STUDIO_DIR)
-    first = settings_path.read_bytes()
-
-    install_studio(target_dir, STUDIO_DIR)
-    assert settings_path.read_bytes() == first
-
-    update_studio(target_dir, STUDIO_DIR)
-    assert settings_path.read_bytes() == first
-
-
-def test_other_hooks_and_keys_are_left_as_they_were(target_dir):
-    settings_path = target_dir / ".claude" / "settings.local.json"
-    user_group = {"matcher": "Bash", "hooks": [{"type": "command", "command": "python tools/command_guard.py"}]}
-    user_edit_group = {"matcher": "Edit", "hooks": [{"type": "command", "command": "lint.sh"}]}
-    write(
-        settings_path,
-        json.dumps(
-            {
-                "permissions": {"allow": ["Bash(ls)"]},
-                "hooks": {
-                    "PreToolUse": [user_group],
-                    "PostToolUse": [user_edit_group],
-                },
-            }
-        ),
-    )
-    install_studio(target_dir, STUDIO_DIR)
-    settings = settings_of(target_dir)
-    settings["hooks"]["PreToolUse"].append(user_edit_group)
-    settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-    before = settings_path.read_bytes()
-
-    install_studio(target_dir, STUDIO_DIR)
-
-    assert settings_path.read_bytes() == before
-    settings = settings_of(target_dir)
-    assert settings["permissions"] == {"allow": ["Bash(ls)"]}
-    assert settings["hooks"]["PostToolUse"] == [user_edit_group]
-    pre_tool_use = settings["hooks"]["PreToolUse"]
-    assert pre_tool_use[0] == user_group
-    assert pre_tool_use[2] == user_edit_group
-    assert len(pre_tool_use) == 3
-    assert len(guard_groups(target_dir)) == 1
-
-
-def test_nothing_is_written_when_the_source_has_no_script(target_dir, tmp_path):
-    source = install_studio(tmp_path / "upstream", STUDIO_DIR) / "source"
-    (source / "command_guard.py").unlink()
-    project_script = write(target_dir / "studio" / "command_guard.py", "unrelated")
-
-    install_studio(target_dir, source, install_hook=False, install_finish_check=False)
-    update_studio(target_dir, source, install_hook=False, install_finish_check=False)
-
-    assert project_script.read_text() == "unrelated"
-    assert not installed_guard(target_dir).exists()
-    assert not (target_dir / ".claude" / "settings.local.json").exists()
-
-
-def test_updating_an_otherwise_current_install_restores_a_deleted_script(target_dir):
-    install_studio(target_dir, STUDIO_DIR)
-    installed_guard(target_dir).unlink()
-
-    result = update_studio(target_dir, STUDIO_DIR)
-
-    assert result["updated"] == 0
-    assert installed_guard(target_dir).read_bytes() == GUARD_SCRIPT.read_bytes()
-    assert len(guard_groups(target_dir)) == 1
-
-
-def test_install_guard_registers_the_script_of_a_studio_source_checkout(target_dir):
-    write(installed_guard(target_dir), "old snapshot")
-    source_script = write(target_dir / "studio" / "command_guard.py", GUARD_SCRIPT.read_text())
-
-    completed = subprocess.run(
-        [sys.executable, str(RUN_PHASE), "install-guard", "--target", str(target_dir)],
-        capture_output=True,
-        text=True,
-    )
-
-    assert completed.returncode == 0, completed.stderr
-    assert str(source_script) in completed.stdout
-    groups = guard_groups(target_dir)
-    assert len(groups) == 1
-    for handler in groups[0]["hooks"]:
-        assert str(source_script) in handler["command"]
-        assert "install-guard --target" in handler["command"]
-
-
-def test_install_guard_exits_1_where_it_finds_no_script(target_dir):
-    completed = subprocess.run(
-        [sys.executable, str(RUN_PHASE), "install-guard", "--target", str(target_dir)],
-        capture_output=True,
-        text=True,
-    )
-
-    assert completed.returncode == 1
-    assert "command_guard.py" in completed.stderr
-    assert not (target_dir / ".claude" / "settings.local.json").exists()
-
-
-def registered_command(target: Path) -> str:
-    return guard_groups(target)[0]["hooks"][0]["command"]
-
-
-def run_registered(command: str, stdin: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["sh", "-c", command], input=stdin, capture_output=True, text=True)
+def run_guard_script(script: Path, stdin: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(script)], input=stdin, capture_output=True, text=True)
 
 
 GIT_STATUS_PAYLOAD = json.dumps({"tool_input": {"command": "git status"}, "cwd": "/"})
 
 
-def assert_missing_refusal(completed: subprocess.CompletedProcess, missing_path: str, target: Path):
-    assert completed.returncode == 2
-    assert completed.stderr.startswith("Studio guard (missing): ")
-    assert missing_path in completed.stderr
-    assert "update --target" in completed.stderr
-    assert str(target / ".claude" / "settings.local.json") in completed.stderr
-    assert "command_guard.py" in completed.stderr
-
-
-def test_the_registered_command_refuses_when_the_script_is_missing(target_dir):
-    install_studio(target_dir, STUDIO_DIR)
-    command = registered_command(target_dir)
-    installed_guard(target_dir).unlink()
-
-    completed = run_registered(command, GIT_STATUS_PAYLOAD)
-
-    assert_missing_refusal(completed, str(installed_guard(target_dir)), target_dir)
-
-
-def test_the_registered_command_refuses_when_the_interpreter_is_missing(target_dir, monkeypatch):
-    install_studio(target_dir, STUDIO_DIR)
-    missing_interpreter = str(target_dir / "no-such-python" / "python3")
-    monkeypatch.setattr(sys, "executable", missing_interpreter)
-    command = _command_guard_command(target_dir, installed_guard(target_dir))
-
-    completed = run_registered(command, GIT_STATUS_PAYLOAD)
-
-    assert_missing_refusal(completed, missing_interpreter, target_dir)
-
-
-def test_the_registered_command_passes_a_command_no_rule_names(target_dir):
-    install_studio(target_dir, STUDIO_DIR)
-
-    completed = run_registered(registered_command(target_dir), GIT_STATUS_PAYLOAD)
+def test_the_guard_passes_a_command_no_rule_names():
+    completed = run_guard_script(GUARD_SCRIPT, GIT_STATUS_PAYLOAD)
 
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout == ""
     assert completed.stderr == ""
 
 
-def assert_failed_refusal(completed: subprocess.CompletedProcess, target: Path) -> None:
-    assert completed.returncode == 2
-    assert "Studio guard (failed): " in completed.stderr
-    assert "update --target" in completed.stderr
-    assert str(target / ".claude" / "settings.local.json") in completed.stderr
-
-
-def broken_guard(target: Path, text: str) -> str:
-    script = write(target / "broken" / "command_guard.py", text)
-    return _command_guard_command(target, script)
-
-
-def test_the_registered_command_refuses_when_the_script_raises(target_dir):
-    command = broken_guard(target_dir, "raise RuntimeError('the guard broke')\n")
-
-    completed = run_registered(command, GIT_STATUS_PAYLOAD)
-
-    assert_failed_refusal(completed, target_dir)
-    assert "the guard broke" in completed.stderr
-
-
-def test_the_registered_command_refuses_when_the_script_has_a_syntax_error(target_dir):
-    command = broken_guard(target_dir, "def main(:\n")
-
-    completed = run_registered(command, GIT_STATUS_PAYLOAD)
-
-    assert_failed_refusal(completed, target_dir)
-    assert "SyntaxError" in completed.stderr
-
-
-def test_the_registered_command_refuses_when_the_script_is_killed_by_its_deadline(target_dir):
+def test_the_guard_fails_when_it_is_killed_by_its_deadline(tmp_path):
     original = GUARD_SCRIPT.read_text(encoding="utf-8")
     assert "signal.alarm(8)" in original
     assert "def main() -> None:\n" in original
     hanging = original.replace("signal.alarm(8)", "signal.alarm(1)").replace(
         "def main() -> None:\n", "def main() -> None:\n    import time\n    time.sleep(30)\n"
     )
-    command = broken_guard(target_dir, hanging)
+    script = write(tmp_path / "broken" / "command_guard.py", hanging)
 
     started = time.monotonic()
-    completed = run_registered(command, GIT_STATUS_PAYLOAD)
+    completed = run_guard_script(script, GIT_STATUS_PAYLOAD)
 
     assert time.monotonic() - started < 10
-    assert_failed_refusal(completed, target_dir)
+    assert completed.returncode != 0
 
 
 @pytest.mark.parametrize(
@@ -371,12 +155,11 @@ def test_the_registered_command_refuses_when_the_script_is_killed_by_its_deadlin
         "permission-mode-not-a-string",
     ],
 )
-def test_the_registered_command_refuses_input_that_is_not_the_expected_json(target_dir, stdin, error):
-    install_studio(target_dir, STUDIO_DIR)
+def test_the_guard_fails_on_input_that_is_not_the_expected_json(stdin, error):
+    completed = run_guard_script(GUARD_SCRIPT, stdin)
 
-    completed = run_registered(registered_command(target_dir), stdin)
-
-    assert_failed_refusal(completed, target_dir)
+    assert completed.returncode != 0
+    assert completed.stdout == ""
     assert error in completed.stderr
 
 
@@ -1452,17 +1235,6 @@ def test_a_worktree_with_no_studio_directory_gets_the_main_checkouts_policy(poli
     assert policy_guard(policy_repository, "gh pr merge 12", worktree)["permissionDecision"] == "ask"
     create = policy_guard(policy_repository, "gh pr create --base develop", worktree)
     assert create["permissionDecision"] == "deny"
-
-
-def test_an_installed_guard_reads_the_policy_beside_its_source_directory(policy_repository):
-    main = policy_repository["main"]
-    installed = {
-        "script": write(main / ".studio" / "source" / "command_guard.py", GUARD_SCRIPT.read_text(encoding="utf-8")),
-    }
-    write(main / ".studio" / "guard.toml", BOTH_RULES_ON)
-
-    assert policy_guard(installed, "gh pr merge 12", main)["permissionDecision"] == "ask"
-    assert policy_guard(installed, "gh pr create -B develop", main)["permissionDecision"] == "deny"
 
 
 @pytest.mark.parametrize(

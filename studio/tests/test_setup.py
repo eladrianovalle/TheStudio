@@ -15,8 +15,8 @@ def project(tmp_path: Path) -> Path:
     (dot_studio / "VERSION").write_text("{}", encoding="utf-8")
 
     source_dir = Path(__file__).resolve().parent.parent
-    source_dest = dot_studio / "source"
-    source_dest.mkdir()
+    source_dest = tmp_path / "engine" / "studio"
+    source_dest.mkdir(parents=True)
 
     manifest_src = source_dir / "studio.manifest.json"
     (source_dest / "studio.manifest.json").write_text(
@@ -160,7 +160,7 @@ class TestGetManifestRoles:
         assert "title" in roles["marketing"]
 
     def test_from_project_source(self, project: Path) -> None:
-        studio_dir = project / ".studio" / "source"
+        studio_dir = project / "engine" / "studio"
         roles = setup.get_manifest_roles(studio_dir)
         assert "marketing" in roles
 
@@ -176,7 +176,7 @@ class TestGetAvailablePacks:
             assert "roles" in pack
 
     def test_from_project_source(self, project: Path) -> None:
-        studio_dir = project / ".studio" / "source"
+        studio_dir = project / "engine" / "studio"
         packs = setup.get_available_packs(studio_dir)
         assert any(p["name"] == "studio_core" for p in packs)
 
@@ -766,7 +766,7 @@ HAND_WRITTEN_OVERRIDE = (
 
 def _install_shipped_loop_config(project: Path) -> None:
     shipped = Path(__file__).resolve().parent.parent / "config" / "implementation_loop.toml"
-    config_dir = project / ".studio" / "source" / "config"
+    config_dir = project / "engine" / "studio" / "config"
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "implementation_loop.toml").write_text(
         shipped.read_text(encoding="utf-8"), encoding="utf-8"
@@ -776,7 +776,9 @@ def _install_shipped_loop_config(project: Path) -> None:
 def _resolved_gate(project: Path):
     from impl_loop import load_loop_config
 
-    return load_loop_config(studio_root=project / ".studio" / "source")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_PROJECT_ROOT", str(project))
+        return load_loop_config(studio_root=project / "engine" / "studio")
 
 
 @pytest.fixture
@@ -1067,19 +1069,23 @@ class TestApplyImplementationLoopConfig:
 
         assert "STUDIO_ARTIFACT_ROOT" not in capsys.readouterr().out
 
-    def test_says_so_when_target_points_away_from_the_installs_own_repo(
+    def test_says_so_when_target_points_away_from_the_pinned_repo_it_runs_in(
         self, node_project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture,
     ) -> None:
         import impl_loop
 
-        installed_in = tmp_path / "the-installs-own-repo"
-        monkeypatch.setattr(impl_loop, "STUDIO_ROOT", installed_in / ".studio" / "source")
+        pinned = tmp_path / "another-pinned-repo"
+        (pinned / ".studio").mkdir(parents=True)
+        (pinned / ".studio" / "VERSION").write_text("v1.0.0\n", encoding="utf-8")
+        monkeypatch.setattr(impl_loop, "STUDIO_ROOT", tmp_path / "engine" / "studio")
+        monkeypatch.delenv("STUDIO_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(pinned)
 
         setup.apply_implementation_loop_config(node_project)
 
         printed = capsys.readouterr().out
-        assert f"/forge gates {installed_in}, not {node_project}" in printed
+        assert f"/forge gates {pinned}, not {node_project}" in printed
         assert "STUDIO_ARTIFACT_ROOT" not in printed
 
     def test_no_note_from_a_source_checkout_that_is_installed_nowhere(

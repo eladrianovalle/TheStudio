@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 import pytest
 
-import install
 import pin
 import run_phase
 import served_prompts
@@ -27,7 +26,7 @@ ONE = "v1.0.0"
 TWO = "v2.0.0"
 PROMPT_PERMISSION = "Bash(${CLAUDE_PLUGIN_ROOT}/bin/studio prompt:*)"
 ENGINE_DIR_CALL = '"$(studio where --engine-dir)/'
-SERVED = sorted(path.stem for path in COMMANDS.glob("*.md") if path.stem != "studio-update")
+SERVED = sorted(path.stem for path in COMMANDS.glob("*.md"))
 SUBCOMMANDS = set(run_phase.build_parser()._subparsers._group_actions[0].choices)
 ENGINE_NODE_HELPERS = sorted(path.relative_to(STUDIO).as_posix() for path in STUDIO.rglob("*.mjs")
                              if "tests" not in path.parts)
@@ -166,9 +165,8 @@ def test_each_plugin_files_prompt_call_prints_the_body_of_the_tag_its_repository
             assert result.stdout == _tagged_body(release, tag, name), (name, tag)
 
 
-def test_the_served_set_is_every_command_body_but_the_update_command():
+def test_the_served_set_is_every_command_body_and_has_no_update_command():
     assert "studio-update" not in SERVED
-    assert (COMMANDS / "studio-update.md").is_file()
     assert served_prompts.served_names(STUDIO) == SERVED
     assert "finding-verifier" in SERVED
 
@@ -240,12 +238,6 @@ def test_the_plugin_manifest_and_the_marketplace_parse_and_point_at_the_plugin()
     assert [(entry["name"], entry["source"]) for entry in marketplace["plugins"]] == [
         ("studio", "./studio/plugin/claude")]
     assert (REPO / marketplace["plugins"][0]["source"] / ".claude-plugin" / "plugin.json").is_file()
-
-
-def test_every_command_the_installer_lists_resolves_to_an_existing_body():
-    assert "studio-update.md" in install.SLASH_COMMANDS
-    missing = [name for name in install.SLASH_COMMANDS if not (COMMANDS / name).is_file()]
-    assert missing == []
 
 
 def _convention_problems(text: str) -> list[str]:

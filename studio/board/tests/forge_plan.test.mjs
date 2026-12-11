@@ -7,7 +7,7 @@ import test from 'node:test'
 import { branch, buildRepo, path, play, small } from './build_support.mjs'
 
 const source = fileURLToPath(new URL('../../', import.meta.url))
-const specCommand = readFileSync(new URL('../../../.claude/commands/spec.md', import.meta.url), 'utf8')
+const specCommand = readFileSync(new URL('../../commands/spec.md', import.meta.url), 'utf8')
 const template = specCommand.split('````markdown')[1].split('\n---\n\n#')[0].trimStart() + '\n---\n'
 const criterion = 'The lens works if and only if both hold:\n  - it shines blue\n  - its rim is visible.'
 const verification = '## Verification\n- **Pass criterion.** ' + criterion + '\n- **Baseline.** An unpolished lens.\n'

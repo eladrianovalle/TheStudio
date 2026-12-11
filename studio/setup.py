@@ -9,9 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-import pin
 from config_loading import tomllib
-from install import studio_owned_claude_paths
+from claude_paths import studio_owned_claude_paths
 
 CURRENT_SETUP_VERSION = 6
 
@@ -87,13 +86,7 @@ def _mark_step(state: Dict[str, Any], step_name: str) -> None:
         state["completed_steps"][step_name] = step["introduced_at"]
 
 
-def _find_studio_dir(target: Path) -> Path:
-    if pin.tag_pin(Path(target).resolve()) is not None:
-        return Path(__file__).resolve().parent
-    installed = Path(target).resolve() / ".studio" / "source"
-    if (installed / "studio.manifest.json").exists():
-        return installed
-    return Path(__file__).resolve().parent
+ENGINE_DIR = Path(__file__).resolve().parent
 
 
 def get_manifest_roles(studio_dir: Optional[Path] = None) -> Dict[str, Dict]:
@@ -145,7 +138,7 @@ def apply_role_pack(
     from run_phase_roles import load_manifest, load_role_pack, resolve_role_list
 
     target = Path(target).resolve()
-    studio_dir = _find_studio_dir(target)
+    studio_dir = ENGINE_DIR
     manifest = load_manifest(studio_dir)
 
     pack_data = load_role_pack(studio_dir, pack_name)
@@ -862,7 +855,7 @@ def _answer_claude_sources(target: Path, state: dict, answer: dict) -> None:
 def apply_defaults(target: Path) -> Dict[str, Any]:
     target = Path(target).resolve()
     state = load_setup_state(target)
-    studio_dir = _find_studio_dir(target)
+    studio_dir = ENGINE_DIR
 
     pending = {step["name"] for step in pending_steps(state)}
 

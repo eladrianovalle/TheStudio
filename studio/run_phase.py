@@ -239,7 +239,7 @@ SUBCOMMANDS = {
     "prepare", "finalize", "cleanup", "validate",
     "record-decisions", "check-decisions",
     "extract-decisions", "held-decisions", "inject-context",
-    "where", "init", "prompt", "findings", "check-install", "check-updates", "update",
+    "where", "init", "prompt", "findings", "check-updates",
     "show-clarity", "set-clarity", "recompute-clarity",
     "offload", "setup",
     "stats", "notify",
@@ -1274,12 +1274,7 @@ def _ensure_bridge_doc(artifact_root: Path, studio_root: Path) -> None:
         return
     dest = artifact_root / "docs" / "studio-bridge.md"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    template = template_path.read_text(encoding="utf-8")
-    template = template.replace(
-        'export STUDIO_ROOT="/path/to/studio"',
-        f'export STUDIO_ROOT="{studio_root}"',
-    )
-    dest.write_text(template, encoding="utf-8")
+    dest.write_text(template_path.read_text(encoding="utf-8"), encoding="utf-8")
     print(f"  Created bridge doc: {dest}")
     print("  Fill in the canon table and project summary.")
 
@@ -1555,7 +1550,7 @@ def _final_verdict(
         raise ValueError(
             f"--verdict {requested} does not match the debate's verdict, {debate_verdict}. Nothing was written.\n"
             f"  Fix: drop --verdict to record {debate_verdict}, or finalize with --status stopped.\n"
-            f"  See .claude/commands/run-phase.md"
+            f"  See studio/commands/run-phase.md"
         )
     return debate_verdict
 
@@ -2093,27 +2088,8 @@ def build_parser() -> argparse.ArgumentParser:
         "init", help="Pin this repository to a Studio release tag in .studio/VERSION."
     )
     init_parser.add_argument(
-        "--target",
-        type=Path,
-        help="Run the legacy installer into this project directory.",
-    )
-    init_parser.add_argument(
         "--to",
         help="The release tag to pin. Defaults to the tag of the engine that runs this command.",
-    )
-    init_parser.add_argument(
-        "--no-hook",
-        action="store_true",
-        help="Do not install the SessionStart update-check hook. This covers this "
-             "run only; to keep it off, create .studio/update-check.off.",
-    )
-    init_parser.add_argument(
-        "--no-finish-check",
-        action="store_true",
-        help="Do not install the Stop finish-check hook, which holds the first "
-             "stop of each turn open once to ask whether anything was left undone. This "
-             "covers this run only; to keep it off, create "
-             ".studio/finish-check.off.",
     )
 
     migrate_parser = subparsers.add_parser(
@@ -2150,22 +2126,6 @@ def build_parser() -> argparse.ArgumentParser:
         help='A JSON file holding [{"index": <int>, "verdict": "confirmed" | "unconfirmed" | "uncertain"}].',
     )
 
-    check_install_parser = subparsers.add_parser(
-        "check-install", help="Check if installed Studio is up to date."
-    )
-    check_install_parser.add_argument(
-        "--target",
-        type=Path,
-        required=True,
-        help="Path to the target project directory.",
-    )
-    check_install_parser.add_argument(
-        "--no-fetch",
-        action="store_true",
-        help="Skip the network fetch of the Studio source's remote; compare "
-             "against cached refs only (for offline use).",
-    )
-
     check_updates_parser = subparsers.add_parser(
         "check-updates",
         help="Print the session brief: unfinished work, spec problems, the pack note, "
@@ -2177,61 +2137,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Path to the target project directory.",
-    )
-
-    install_guard_parser = subparsers.add_parser(
-        "install-guard",
-        help="Register the command guard in a repository's .claude/settings.local.json. "
-             "For a Studio source checkout, which has no install step; install and "
-             "update register it everywhere else.",
-    )
-    install_guard_parser.add_argument(
-        "--target",
-        type=Path,
-        required=True,
-        help="Path to the repository whose settings get the guard.",
-    )
-
-    update_parser = subparsers.add_parser(
-        "update", help="Update installed Studio from source."
-    )
-    update_parser.add_argument(
-        "--target",
-        type=Path,
-        required=True,
-        help="Path to the target project directory.",
-    )
-    update_parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Overwrite even locally-modified snapshot files (default: refuse and list them).",
-    )
-    update_parser.add_argument(
-        "--no-fetch",
-        action="store_true",
-        help="Skip the network fetch of the Studio source's remote; compare "
-             "against cached refs only (for offline use).",
-    )
-    update_parser.add_argument(
-        "--no-hook",
-        action="store_true",
-        help="Do not install the SessionStart update-check hook. This covers this "
-             "run only; the next plain update puts it back, so to keep it off "
-             "create .studio/update-check.off.",
-    )
-    update_parser.add_argument(
-        "--no-finish-check",
-        action="store_true",
-        help="Remove (or skip installing) the Stop finish-check hook, which "
-             "holds the first stop of each turn open once to ask whether anything was "
-             "left undone. This covers this run only; the next plain update puts "
-             "it back, so to keep it off create .studio/finish-check.off.",
-    )
-    update_parser.add_argument(
-        "--pull-source",
-        action="store_true",
-        help="Fast-forward your own Studio SOURCE checkout to origin before "
-             "installing, when it is cleanly behind (overrides the source config).",
     )
 
     show_clarity_parser = subparsers.add_parser(
@@ -2996,128 +2901,6 @@ def _do_findings(args: argparse.Namespace) -> int:
     return 0
 
 
-def _do_init(args: argparse.Namespace) -> None:
-    from install import (
-        SLASH_COMMANDS, _get_studio_root, _source_at_default_branch, install_studio,
-    )
-    target = Path(args.target).resolve()
-    if not target.is_dir():
-        raise FileNotFoundError(f"Target directory not found: {target}")
-    source_dir = _get_studio_root()
-    from_snapshot = source_dir.resolve() == (target / ".studio" / "source").resolve()
-    if from_snapshot:
-        print(
-            f"WARNING: running from {target}'s own installed snapshot, so there is no "
-            "upstream to install from — no source file and no slash command is "
-            "refreshed. From the upstream Studio checkout, run "
-            f"studio init --target {shlex.quote(str(target))}\n"
-        )
-    with _source_at_default_branch(source_dir, not from_snapshot) as (effective_dir, note):
-        if note:
-            print(f"Note: {note}.")
-        elif effective_dir != source_dir:
-            print("Note: read Studio source from the committed default branch; "
-                  "uncommitted edits in the source checkout are not installed.")
-        override = source_dir if effective_dir != source_dir else None
-        dot_studio = install_studio(
-            target, effective_dir, source_path_override=override,
-            install_hook=not args.no_hook,
-            install_finish_check=not args.no_finish_check,
-        )
-        commands_src = effective_dir / "commands"
-        shipped_commands = any((commands_src / name).is_file() for name in SLASH_COMMANDS)
-        commands_where = (
-            "in its committed default branch"
-            if effective_dir != source_dir else "beside it"
-        )
-    if from_snapshot:
-        print(f"No source file copied. Left as it was: {dot_studio / 'source'}")
-        return
-    print(f"Studio installed to {dot_studio}")
-    if shipped_commands:
-        print(f"  Slash commands: {target / '.claude' / 'commands'}")
-    print(f"  Source: {dot_studio / 'source'}")
-    if not shipped_commands:
-        print(f"\nWARNING: no slash command was installed — the source this ran from "
-              f"({source_dir}) has no '.claude/commands/' {commands_where}, which is what "
-              "an installed snapshot looks like rather than an upstream checkout. Re-run "
-              "from an upstream Studio repo to get the commands.")
-        return
-    print("\nRun /studio-setup to configure roles, personas, scopes, cleanup, and unstale audit.")
-    print("Then use /run-phase or /run-studio-phase — pause-and-ask included.")
-    print("NOTE: Start a NEW Claude Code session (not just /clear) to discover the commands.")
-
-
-def _installed_display_path(rel: str) -> str:
-    from install import installed_display_path
-    return installed_display_path(rel)
-
-
-def _print_local_edits_preview(locally_modified: list) -> None:
-    if not locally_modified:
-        return
-    print(f"\n⚠️  {len(locally_modified)} installed file(s) have LOCAL EDITS that update would overwrite:")
-    for rel in locally_modified:
-        print(f"   - {_installed_display_path(rel)}")
-    print("   If any is project config, move it to <repo>/.studio/<name>.toml (update never")
-    print("   touches that). update will refuse to clobber these unless run with --force.")
-
-
-def _do_check_install(args: argparse.Namespace) -> None:
-    from install import check_studio, _resolve_source_dir
-    target = Path(args.target).resolve()
-    status = check_studio(target, fetch=not args.no_fetch)
-    if not status["installed"]:
-        print(f"Studio is NOT installed at {target}")
-        print(f"Run: {_entrypoint()} init --target {target}")
-        return
-    if status.get("warning"):
-        print(f"WARNING: {status['warning']}\n")
-    if status.get("source_note"):
-        print(f"Note: {status['source_note']}.")
-
-    staleness = status.get("staleness")
-    if staleness and staleness["is_stale"]:
-        source_dir, _ = _resolve_source_dir(target, None)
-        print(
-            f"Studio source is {staleness['behind']} commit(s) behind "
-            f"{staleness['remote_ref']}; comparing against {staleness['remote_ref']} "
-            f"instead of the stale local copy."
-        )
-        if status["changed"]:
-            print(f"  Changed: {', '.join(status['changed'])}")
-        if status["missing"]:
-            print(f"  Missing: {', '.join(status['missing'])}")
-        if status.get("retired"):
-            print(f"  Retired (update will delete): {', '.join(status['retired'])}")
-        if status.get("orphaned"):
-            print(f"  Left over from an older Studio (delete by hand): {', '.join(status['orphaned'])}")
-        if status.get("claude_md_stale"):
-            print("  CLAUDE.md: coding-principles block is behind the current template")
-        print(f"\nCatch your source up first:  git -C {source_dir} pull")
-        print(f"Then:  {_entrypoint()} update --target {target}")
-        _print_local_edits_preview(status["locally_modified"])
-        sys.exit(1)
-
-    if status["up_to_date"]:
-        print(f"Studio at {target} is up to date.")
-    else:
-        print(f"Studio at {target} needs updating:")
-        if status["changed"]:
-            print(f"  Changed: {', '.join(status['changed'])}")
-        if status["missing"]:
-            print(f"  Missing: {', '.join(status['missing'])}")
-        if status.get("retired"):
-            print(f"  Retired (update will delete): {', '.join(status['retired'])}")
-        if status.get("orphaned"):
-            print(f"  Left over from an older Studio (delete by hand): {', '.join(status['orphaned'])}")
-        if status.get("claude_md_stale"):
-            print("  CLAUDE.md: coding-principles block is behind the current template")
-        print(f"\nRun: {_entrypoint()} update --target {target}")
-
-    _print_local_edits_preview(status["locally_modified"])
-
-
 OBLIGATION_ADDITIONAL_CONTEXT = (
     "Unfinished work: this repository owes {count}, most important first. The top one: "
     "{detail}. {action}{escape}Built work is read from all branches including unmerged ones, "
@@ -3223,10 +3006,8 @@ def _read_text_or_none(path: Path) -> Optional[str]:
         return None
 
 
-def _skeleton_printed_lines(project_root: Path) -> Optional[frozenset]:
-    command_text = _read_text_or_none(project_root / ".claude" / "commands" / "spec.md")
-    if command_text is None:
-        return None
+def _skeleton_printed_lines() -> frozenset:
+    command_text = (Path(__file__).resolve().parent / "commands" / "spec.md").read_text(encoding="utf-8")
     return spec_rules.printed_lines(spec_rules.skeleton_block(command_text))
 
 
@@ -3234,7 +3015,7 @@ def _spec_check_findings(target: Path) -> List[Tuple[str, List[str]]]:
     specs_dir = _specs_dir_for(target)
     if not specs_dir.is_dir():
         return []
-    skeleton_printed_lines = _skeleton_printed_lines(target)
+    skeleton_printed_lines = _skeleton_printed_lines()
 
     problems_by_spec: Dict[str, List[str]] = {}
     readable_specs: List[Tuple[str, str]] = []
@@ -3339,95 +3120,6 @@ def _do_check_updates(args: argparse.Namespace) -> None:
         }))
 
 
-def _do_update(args: argparse.Namespace) -> None:
-    from install import update_studio, _resolve_source_dir
-    target = Path(args.target).resolve()
-    result = update_studio(
-        target,
-        force=getattr(args, "force", False),
-        fetch=not getattr(args, "no_fetch", False),
-        install_hook=not getattr(args, "no_hook", False),
-        install_finish_check=not getattr(args, "no_finish_check", False),
-        pull_source=getattr(args, "pull_source", False),
-    )
-    if result.get("warning"):
-        print(f"WARNING: {result['warning']}\n")
-    if result.get("source_note"):
-        print(f"Note: {result['source_note']}.")
-
-    source_pull = result.get("source_pull")
-    staleness = result.get("staleness")
-    if source_pull and source_pull["pulled"]:
-        print(
-            f"Fast-forwarded your Studio source to {source_pull['new_head']}; "
-            "your local checkout is now current."
-        )
-    else:
-        if source_pull and source_pull["reason"]:
-            print(
-                "Wanted to fast-forward your Studio source but couldn't: "
-                f"{source_pull['reason']}."
-            )
-        if staleness and staleness["is_stale"]:
-            source_dir, _ = _resolve_source_dir(target, None)
-            print(
-                f"Studio source was {staleness['behind']} commit(s) behind "
-                f"{staleness['remote_ref']}; installed from {staleness['remote_ref']} "
-                f"instead of the stale local copy."
-            )
-            print(f"Catch your source up:  git -C {source_dir} pull")
-
-    if result.get("skipped_no_source"):
-        print("Update SKIPPED — nothing was changed, and nothing was deleted.")
-        print("Studio couldn't find the live source to update from, and the copy installed")
-        print("here can't stand in for it: updating from it would delete every installed")
-        print("command. Point VERSION's source_path at your Studio checkout (the warning")
-        print("above says what went wrong), then run this again.")
-        return
-    if result.get("blocked"):
-        mods = result["locally_modified"]
-        print(f"Update BLOCKED: {len(mods)} installed file(s) have local edits that would be overwritten:")
-        for rel in mods:
-            print(f"   - {_installed_display_path(rel)}")
-        print("\nThese are edits to the Studio snapshot (it gets replaced on update). If any is")
-        print("project config, move it to <repo>/.studio/<name>.toml — the project-override location")
-        print(f"update never touches. To overwrite anyway: {_entrypoint()} update --target {target} --force")
-        return
-    if (
-        result["updated"] == 0
-        and result["added"] == 0
-        and result.get("removed", 0) == 0
-        and not result.get("claude_md_refreshed")
-        and not result.get("orphaned")
-    ):
-        print(f"Studio at {target} is already up to date.")
-    else:
-        print(f"Studio updated at {target}:")
-        if result["updated"]:
-            print(f"  Updated: {result['updated']} file(s)")
-        if result["added"]:
-            print(f"  Added: {result['added']} file(s)")
-        if result.get("removed"):
-            print(f"  Removed: {result['removed']} file(s) Studio no longer ships — "
-                  f"{', '.join(result.get('retired', []))}")
-        if result.get("claude_md_refreshed"):
-            print("  CLAUDE.md: refreshed the coding-principles block (your own notes left untouched)")
-        if result.get("orphaned"):
-            print(f"  Left over from an older Studio, delete by hand: {', '.join(result['orphaned'])}")
-            print("    (Studio shipped these once and no longer does. Nothing records that it")
-            print("     wrote them, so update will not remove a file you may have written.)")
-        try:
-            import setup as _setup
-            state = _setup.load_setup_state(target)
-            pend = _setup.pending_steps(state)
-            if pend:
-                labels = ", ".join(s["label"] for s in pend)
-                print(f"\n  New features available: {labels}")
-                print("  Run /studio-setup to configure.")
-        except ImportError:
-            pass
-
-
 def _do_setup(args: argparse.Namespace) -> None:
     import setup as _setup
 
@@ -3529,24 +3221,6 @@ def do_offload(args: argparse.Namespace) -> None:
         print(report)
 
 
-def _do_install_guard(args: argparse.Namespace) -> None:
-    from install import _install_command_guard_hook
-    target = Path(args.target).resolve()
-    script = target / "studio" / "command_guard.py"
-    if not script.is_file():
-        script = target / ".studio" / "source" / "command_guard.py"
-    if not script.is_file():
-        print(
-            f"No command_guard.py in {target / '.studio' / 'source'} or {target / 'studio'}; "
-            "registered nothing.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    if not _install_command_guard_hook(target, script):
-        sys.exit(f"Could not register the command guard in {target / '.claude' / 'settings.local.json'}.")
-    print(f"Registered the command guard: {script}")
-
-
 def _dispatch(args: argparse.Namespace) -> None:
     if args.command == "forge":
         import forge
@@ -3575,21 +3249,13 @@ def _dispatch(args: argparse.Namespace) -> None:
     elif args.command == "where":
         sys.exit(_do_where(args))
     elif args.command == "init":
-        if args.target is None:
-            sys.exit(_do_pin_init(args))
-        _do_init(args)
+        sys.exit(_do_pin_init(args))
     elif args.command == "migrate":
         sys.exit(_do_migrate(args))
     elif args.command == "findings":
         sys.exit(_do_findings(args))
-    elif args.command == "check-install":
-        _do_check_install(args)
     elif args.command == "check-updates":
         _do_check_updates(args)
-    elif args.command == "install-guard":
-        _do_install_guard(args)
-    elif args.command == "update":
-        _do_update(args)
     elif args.command == "show-clarity":
         show_clarity(args)
     elif args.command == "set-clarity":

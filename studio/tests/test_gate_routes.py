@@ -297,12 +297,6 @@ def test_gate_routes_imports_only_the_standard_library():
     assert Path(gate_routes.__file__).resolve() == STUDIO_ROOT / "gate_routes.py"
 
 
-def test_gate_routes_ships_to_installed_repositories():
-    import install
-
-    assert "gate_routes.py" in install.SOURCE_FILES
-
-
 def gate_command_line(repo: Path, gate: object, base: str) -> subprocess.CompletedProcess:
     stdin = gate if isinstance(gate, str) else json.dumps(gate)
     return subprocess.run(

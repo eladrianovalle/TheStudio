@@ -24,59 +24,56 @@ python studio/run_phase.py finalize --phase market --run-id <run_id> --status co
 
 **With Claude Code**, use slash commands instead:
 ```
-/run-phase --phase market --text "A cozy farming sim with time travel"
-/run-phase --phase design --text "A cozy farming sim" --mode questions
-/run-studio-phase --text "Evaluate our multiplayer architecture" --roles +engineering +qa
+/studio:run-phase --phase market --text "A cozy farming sim with time travel"
+/studio:run-phase --phase design --text "A cozy farming sim" --mode questions
+/studio:run-studio-phase --text "Evaluate our multiplayer architecture" --roles +engineering +qa
 ```
 
-**Install into any project** (slash commands + source, no env vars needed):
-```bash
-python studio/run_phase.py init --target /path/to/your-project
-# Then from that project: /run-phase and /run-studio-phase just work
-```
+**Use it in any project:** install the Studio plugin for Claude Code once, then run `/studio:studio-setup`
+in the project. It pins the project to a Studio release and configures it. See
+[Cross-Repo Usage](#cross-repo-usage).
 
 ---
 
 ## Slash Commands
 
-Claude Code exposes Studio’s slash commands directly. In Codex, ask for the same workflow by name. The project’s `AGENTS.md` points to the shared command instructions. `init` installs both into the project.
+Claude Code exposes Studio’s slash commands directly. In Codex, ask for the same workflow by name. The project’s `AGENTS.md` says how to run the same instructions there; `studio init` writes that line.
 
 **Run debates**
 | Command | What it does |
 |---------|--------------|
-| `/run-phase` | Single-phase advocate/contrarian debate (market, design, or tech) |
-| `/run-studio-phase` | Multi-role debate across disciplines (alignment → depth → polish) |
-| `/spec` | Map a feature's architecture into an approved source-of-truth spec (plain language + technical + diagram) before you build it. The run ends by opening the spec as a PR — that PR is the review, and merging it is the approval |
+| `/studio:run-phase` | Single-phase advocate/contrarian debate (market, design, or tech) |
+| `/studio:run-studio-phase` | Multi-role debate across disciplines (alignment → depth → polish) |
+| `/studio:spec` | Map a feature's architecture into an approved source-of-truth spec (plain language + technical + diagram) before you build it. The run ends by opening the spec as a PR — that PR is the review, and merging it is the approval |
 
 **Build**
 | Command | What it does |
 |---------|--------------|
-| `/forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product |
-| `/smoke` | Stand up a live, running version so you can hand-test it (stack-agnostic) |
-| `/create-verification-skill` | Run once when agents can't launch, drive or capture your running product: writes a verification skill and feature map into `.claude/skills/verify-<app>/`, proves it end to end, and leaves it uncommitted for you to review. Adapted from Lauren Tan's pstack (MIT) |
+| `/studio:forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product |
+| `/studio:smoke` | Stand up a live, running version so you can hand-test it (stack-agnostic) |
+| `/studio:create-verification-skill` | Run once when agents can't launch, drive or capture your running product: writes a verification skill and feature map into `.claude/skills/verify-<app>/`, proves it end to end, and leaves it uncommitted for you to review. Adapted from Lauren Tan's pstack (MIT) |
 
 **Keep the project honest**
 | Command | What it does |
 |---------|--------------|
-| `/detest` | Audit your test suite against AI-TDD methodology and fix the violations |
-| `/unstale` | Find and fix stale docs, wrong counts, and dead links (stack-agnostic) |
-| `/maintain-verification-skill` | Keep a verification skill and feature map honest as the product changes: reads every feature from source, drives every feature live from a fresh worktree of `origin/main`, and opens at most one PR of proven corrections. Run it by hand or daily ([schedule](./studio/docs/CLAUDE_CODE_USAGE.md#keeping-a-verification-skill-current)). Adapted from Lauren Tan's pstack (MIT) |
-| `/offload` | Slim a bloated CLAUDE.md by moving reference content into companion docs |
-| `/handoff` | Save the in-flight thread to a durable note so you can `/clear` safely — or resume one |
-| `/message-draft` | Draft a message you'll paste and send (Slack, Discord, GitHub, email): point and ask first, linted, saved to a file so the copy keeps its line breaks |
-| `/correct` | Run `/correct` right after you correct an agent. It names the mistake as one rule, checks whether the rule was already written down, fixes it at the strongest level that works (a design that rules it out, then a refusal in code, then a test, prose last), shows the new check failing on the real past mistake, and records the rule in the repository's rule table. With no argument it sweeps recent history for mistakes that happened twice. Only you can start it; agents can't |
-| `/sprint-review` | Review every finished spec that still says `approved` with you, one row each; answer yes, edit or hold, and the answers land in one ready-for-review pull request |
-| `/board` | In a repository whose `.studio/board.json` declares a design board: see every note marked ready to build with its status, approve status comments back to the board, and say `build N` to take a ready note to a draft pull request built by `/forge`. It writes to the board only after your yes; see [BOARD_BUILD.md](studio/docs/BOARD_BUILD.md) |
+| `/studio:detest` | Audit your test suite against AI-TDD methodology and fix the violations |
+| `/studio:unstale` | Find and fix stale docs, wrong counts, and dead links (stack-agnostic) |
+| `/studio:maintain-verification-skill` | Keep a verification skill and feature map honest as the product changes: reads every feature from source, drives every feature live from a fresh worktree of `origin/main`, and opens at most one PR of proven corrections. Run it by hand or daily ([schedule](./studio/docs/CLAUDE_CODE_USAGE.md#keeping-a-verification-skill-current)). Adapted from Lauren Tan's pstack (MIT) |
+| `/studio:offload` | Slim a bloated CLAUDE.md by moving reference content into companion docs |
+| `/studio:handoff` | Save the in-flight thread to a durable note so you can `/clear` safely — or resume one |
+| `/studio:message-draft` | Draft a message you'll paste and send (Slack, Discord, GitHub, email): point and ask first, linted, saved to a file so the copy keeps its line breaks |
+| `/studio:correct` | Run `/studio:correct` right after you correct an agent. It names the mistake as one rule, checks whether the rule was already written down, fixes it at the strongest level that works (a design that rules it out, then a refusal in code, then a test, prose last), shows the new check failing on the real past mistake, and records the rule in the repository's rule table. With no argument it sweeps recent history for mistakes that happened twice. Only you can start it; agents can't |
+| `/studio:sprint-review` | Review every finished spec that still says `approved` with you, one row each; answer yes, edit or hold, and the answers land in one ready-for-review pull request |
+| `/studio:board` | In a repository whose `.studio/board.json` declares a design board: see every note marked ready to build with its status, approve status comments back to the board, and say `build N` to take a ready note to a draft pull request built by `/studio:forge`. It writes to the board only after your yes; see [BOARD_BUILD.md](studio/docs/BOARD_BUILD.md) |
 
-**Maintain the install**
+**Set a project up**
 | Command | What it does |
 |---------|--------------|
-| `/studio-setup` | Configure roles, personas, the `/forge` gate commands, and cleanup after install |
-| `/studio-update` | Pull the latest Studio source and commands into an installed project |
+| `/studio:studio-setup` | Pin a project to a Studio release if it has no pin, then configure roles, personas, the `/studio:forge` gate commands, and cleanup |
 
-Every command works from any project once you've run `init`. See [CLAUDE_CODE_USAGE.md](./studio/docs/CLAUDE_CODE_USAGE.md) for full arguments.
+Every command works in any project that has a pin, once the plugin is installed. See [CLAUDE_CODE_USAGE.md](./studio/docs/CLAUDE_CODE_USAGE.md) for full arguments.
 
-**Find before you grep.** If your repo has a code index or symbol search, `/forge` and `/spec` reach for it to *locate* code instead of grepping around blind. The index says where, not what — the agent opens the real file at the line it was handed and quotes from there, never from the index's own summary or excerpt, which can lag the code it describes. Studio names no particular tool and installs nothing; your repo brings its own, and a repo without one works exactly as it did before.
+**Find before you grep.** If your repo has a code index or symbol search, `/studio:forge` and `/studio:spec` reach for it to *locate* code instead of grepping around blind. The index says where, not what — the agent opens the real file at the line it was handed and quotes from there, never from the index's own summary or excerpt, which can lag the code it describes. Studio names no particular tool and installs nothing; your repo brings its own, and a repo without one works exactly as it did before.
 
 ---
 
@@ -212,16 +209,15 @@ python studio/run_phase.py forge --spec <slug> --unit <unit_id>
 # Use a Codex writer and a Claude editor, with an optional editor model pin
 python studio/run_phase.py forge --writer-runtime codex --editor-model <model> --spec <slug> --unit <unit_id>
 
-# Cross-repo install
-python studio/run_phase.py init --target /path/to/project
-python studio/run_phase.py check-install --target /path/to/project
-python studio/run_phase.py update --target /path/to/project          # add --force to overwrite files you've edited locally
+# Pin a project to a release, and see which release runs there (run inside the project)
+python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio init --to <tag>
+python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio where
 
 # Preview / execute storage cleanup
 python studio/run_phase.py cleanup --dry-run
 python studio/run_phase.py cleanup
 
-# Setup wizard (configure roles, personas, the /forge gate commands, cleanup)
+# Setup wizard (configure roles, personas, the /studio:forge gate commands, cleanup)
 python studio/run_phase.py setup --target . --status
 python studio/run_phase.py setup --target . --defaults
 
@@ -238,14 +234,7 @@ python studio/run_phase.py notify --run-dir <run_dir> --dry-run  # print payload
 
 ## Cross-Repo Usage
 
-**Recommended:** Install Studio into your project. This copies slash commands and source so `/run-phase` and `/run-studio-phase` work natively with full pause-and-ask support:
-
-```bash
-python studio/run_phase.py init --target ~/my-game-project
-# Then from my-game-project: /run-phase --phase tech --text "Build lobby system"
-```
-
-**Pinned release:** a repository can instead hold one line, `.studio/VERSION`, naming a Studio release tag. The launcher downloads that tag once into `~/.cache/studio` and runs it from there, so two repositories on one machine can run different releases, offline once cached:
+**Pinned release:** a repository holds one line, `.studio/VERSION`, naming a Studio release tag. The launcher downloads that tag once into `~/.cache/studio` and runs it from there, so two repositories on one machine can run different releases, offline once cached:
 
 ```bash
 cd ~/my-game-project
@@ -254,6 +243,8 @@ python3 /path/to/TheGameStudio/studio/plugin/claude/bin/studio where            
 ```
 
 To change release, edit that line. The slash commands for a pinned repository come from the Studio plugin for Claude Code: add this repository as a plugin marketplace and install `studio` at user scope, and every repository gets `/studio:forge`, `/studio:spec`, `/studio:studio-setup` and the rest, each one running the prompt of the release that repository pins. `/studio:studio-setup` pins a repository that has no pin yet. The plugin also registers Studio's hooks (the session brief, the finish-check, the `git`/`gh` command guard, board capture, and a refusal when a model tries to call a command only a person may run), and each one runs the release pinned by the repository the session is working in. See [API.md](./studio/docs/API.md#14-the-launcher).
+
+**Migrating a legacy install:** a repository the old installer set up runs `studio migrate` once to move to a pin. See [Migrating a legacy install](./studio/docs/CLAUDE_CODE_USAGE.md#migrating-a-legacy-install).
 
 **Alternative:** Set `STUDIO_ROOT` and run manually:
 
@@ -266,18 +257,18 @@ python $STUDIO_ROOT/run_phase.py prepare --phase tech --text "Build lobby system
 
 The first run in that project auto-scaffolds its `.studio/` and creates a bridge doc there. Override with `--artifact-root`, the `STUDIO_ARTIFACT_ROOT` env var, or `STUDIO_PROJECT_ROOT` to name the project. Priority: flag > `STUDIO_ARTIFACT_ROOT` > `STUDIO_PROJECT_ROOT` > cwd detection.
 
-Keep installed copies current: `python studio/run_phase.py check-install --target <path>` and `update --target <path>`. `init`/`update` also install a per-user SessionStart hook that opens each session with a short brief: it names one unit an approved spec planned that nothing ever built, with the `/forge` command that continues it. Silent when there is nothing to say — offline-safe, and never able to break a session. The brief no longer checks for a newer Studio; run `check-install` for that. Opt out with `--no-hook` or an empty `.studio/update-check.off`. See [CLAUDE_CODE_USAGE.md](./studio/docs/CLAUDE_CODE_USAGE.md#the-session-brief-automatic-at-session-start). If you develop Studio and consume it elsewhere, set `[update] auto_pull_source = true` in your source repo's `.studio/update.toml` (or pass `update --pull-source`) and `update` will safely fast-forward your source checkout when it's cleanly behind — so it stops nagging you to `git pull` it by hand.
+The plugin's SessionStart hook opens each session with a short brief: it names one unit an approved spec planned that nothing ever built, with the `/studio:forge` command that continues it. Silent when there is nothing to say — offline-safe, and never able to break a session. Nothing checks for a newer Studio: to update, edit the tag in `.studio/VERSION`. Opt out of the brief with an empty `.studio/update-check.off`. See [CLAUDE_CODE_USAGE.md](./studio/docs/CLAUDE_CODE_USAGE.md#the-session-brief-automatic-at-session-start).
 
-`init`/`update` also install a second, separate hook: the **finish-check**. It runs when a turn ends
+The plugin registers a second, separate hook: the **finish-check**. It runs when a turn ends
 and holds the first stop open once: it hands the assistant one paragraph asking it to re-read its own
 message for work it said it would do and then didn't — work nothing is blocking — and the turn
 continues. The second stop goes through, and a turn whose final message is under 600 characters is
 let through without being checked at all. Know
-the cost before you roll it out: **most turns in every repo now take one extra model round-trip.** Opt out with `--no-finish-check` on `init`/`update`, or an empty
+the cost before you roll it out: **most turns in every repo now take one extra model round-trip.** Opt out with an empty
 `.studio/finish-check.off`. To reword the paragraph for one repo, write your own in
 `.studio/finish-check.txt` — Studio never writes or overwrites that file. **If you already have this
 hook registered globally** (a `hooks.Stop` entry in `~/.claude/settings.json`, which is how it ran
-before Studio shipped it), remove that entry *before* the first install, or both copies fire on the
+before Studio shipped it), remove that entry *before* you install the plugin, or both copies fire on the
 same stop and race each other. See
 [CLAUDE_CODE_USAGE.md](./studio/docs/CLAUDE_CODE_USAGE.md#the-finish-check-automatic-at-the-end-of-a-turn).
 
@@ -286,7 +277,7 @@ same stop and race each other. See
 ## Run Directory Anatomy
 
 Runs land under the active output root: `studio/output/` when you run from this repo, and
-`<your-project>/.studio/output/` when you run from a project that installed Studio.
+`<your-project>/.studio/output/` when you run from a project that pins Studio.
 
 ```
 <output root>/
@@ -384,7 +375,7 @@ Configure in `config/studio_settings.toml`. Use `--skip-cleanup` to bypass.
 
 ```
 studio/
-  run_phase.py              # CLI entrypoint: prepare, finalize, validate, cleanup, decision, clarity, stats, install, setup, offload, notify
+  run_phase.py              # CLI entrypoint: prepare, finalize, validate, cleanup, decision, clarity, stats, where, init, migrate, setup, offload, notify
   stats.py                  # Pure cross-run aggregation + formatting + shipped-spec/session-health roll-up (backs `stats`)
   session.py                # Pure builder for the session.json health record finalize writes per run
   plugin/claude/bin/studio  # Launcher: runs the release a repository pins in .studio/VERSION, from a user cache
@@ -403,14 +394,14 @@ studio/
   verifier.py               # Independent finding verifier: re-check Medium findings from only the quote, write back
   clarity.py                # Per-topic Clarity Score tracking and question density control
   question_mode.py          # Pre-flight question surfacing (--mode questions)
-  install.py                # Cross-repo installer (init/check/update)
-  setup.py                  # Setup wizard: project config after install (roles, personas, forge gates, cleanup)
+  claude_paths.py           # Which files under .claude/ a legacy install owns, so forge roles and setup leave them alone
+  setup.py                  # Setup wizard: project config (roles, personas, forge gates, cleanup)
   offload.py                # CLAUDE.md analyzer: section classification, pointer scoring, canary tokens
   cleanup.py                # TTL + budget-based artifact cleanup + loose file removal
   rerun.py                  # Rejection context injection for iterate-on-failure
   verdict.py                # APPROVED/REJECTED extraction
   impl_loop.py              # Implementation writer/editor loop config (LoopConfig; run as a script for knobs)
-  editor_measure.py         # Builds the proved case trees the /forge editor is measured on (not shipped to installs)
+  editor_measure.py         # Builds the proved case trees the /studio:forge editor is measured on (not shipped to installs)
   integrations/             # Outbound run-digest webhooks (slack_digest.py → Slack/n8n)
   validators/               # DocumentValidator + CodeValidator
   studio.manifest.json      # Role definitions
@@ -462,6 +453,6 @@ first pull request.
 
 ## Measuring the forge editor
 
-Measure one provider at a time, from a terminal, in a fresh Studio worktree of the branch being measured: `python studio/editor_measure.py run --provider claude` (or `--provider codex`). It checks that the provider's CLI is installed and signed in, builds the case trees under a new folder with a random name in `~/checkouts/`, starts the real `/forge` host on each tree with only the editor running, and records the run. A case whose editor could have seen the measurement voids the run, and nothing is written. Answer the cases that need a ruling with `python studio/editor_measure.py rule`. Measurements and the marks live in `studio/evals/forge_editor/results.json`.
+Measure one provider at a time, from a terminal, in a fresh Studio worktree of the branch being measured: `python studio/editor_measure.py run --provider claude` (or `--provider codex`). It checks that the provider's CLI is installed and signed in, builds the case trees under a new folder with a random name in `~/checkouts/`, starts the real `/studio:forge` host on each tree with only the editor running, and records the run. A case whose editor could have seen the measurement voids the run, and nothing is written. Answer the cases that need a ruling with `python studio/editor_measure.py rule`. Measurements and the marks live in `studio/evals/forge_editor/results.json`.
 
 Each provider has its own mark, set from two baseline runs of that provider, and the test suite fails, naming the provider, when that provider's editor or the cases changed since its last run, or when that run is over its mark. A pull request that changes a provider's editor (its prompt, permissions, exit gate or pinned model) carries a fresh run for that provider; one that sets a mark carries its two baseline runs. Each baseline run must also have exactly one row per case in today's set, so a pull request that adds, removes or renames a case carries a fresh run and two new baseline runs for every provider, and both marks set again from them.

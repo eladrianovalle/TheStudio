@@ -936,9 +936,3 @@ def test_the_command_exits_2_on_bad_arguments():
         capture_output=True, text=True,
     )
     assert result.returncode == 2
-
-
-def test_the_module_does_not_ship_to_installed_repositories():
-    import install
-
-    assert "editor_measure.py" not in install.SOURCE_FILES

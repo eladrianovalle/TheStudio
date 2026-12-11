@@ -36,8 +36,8 @@ from stats import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPECS_DIR = REPO_ROOT / "specs"
-SPEC_COMMAND = REPO_ROOT / ".claude" / "commands" / "spec.md"
-FORGE_COMMAND = REPO_ROOT / ".claude" / "commands" / "forge.md"
+SPEC_COMMAND = REPO_ROOT / "studio" / "commands" / "spec.md"
+FORGE_COMMAND = REPO_ROOT / "studio" / "commands" / "forge.md"
 
 _TEMPLATE_FIRST_LINE = "feature: <human title>"
 _APPROVAL_EVIDENCE_STEP = "**If the spec carries a `## Verification` section**"
@@ -506,7 +506,7 @@ class TestBuildPlanShape:
 
     def test_no_doc_states_the_retired_uniqueness_rule(self):
         docs = sorted(
-            [*SPECS_DIR.glob("*.md"), *(REPO_ROOT / ".claude" / "commands").glob("*.md"),
+            [*SPECS_DIR.glob("*.md"), *(REPO_ROOT / "studio" / "commands").glob("*.md"),
              *(REPO_ROOT / "studio" / "docs").glob("*.md"),
              REPO_ROOT / "README.md", REPO_ROOT / "CLAUDE.md"]
         )

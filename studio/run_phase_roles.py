@@ -358,7 +358,7 @@ def refusal_message(report, run_dir):
             "Fix: ask the owner every held question in one batch, save the held list with "
             "the answers filled in as answers.json, and run:"
         )
-    lines.append(f"See .claude/commands/{command_doc}")
+    lines.append(f"See studio/commands/{command_doc}")
     if report["held"]:
         lines.append(shlex.join([
             sys.executable, str(Path(__file__).resolve().with_name("run_phase.py")), "record-decisions",

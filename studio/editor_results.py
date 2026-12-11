@@ -15,7 +15,7 @@ from pathlib import Path
 from impl_loop import load_loop_config, runtime_knobs
 
 STUDIO = Path(__file__).resolve().parent
-WORKFLOWS = STUDIO.parent / ".claude/workflows"
+WORKFLOWS = STUDIO / "workflows"
 DATASET = STUDIO / "evals/forge_editor"
 FORGE_HOST = STUDIO / "forge_host.mjs"
 JUDGE = "studio/forge_loop.mjs::editorPrompt"

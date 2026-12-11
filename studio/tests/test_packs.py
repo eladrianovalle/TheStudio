@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import shlex
 import subprocess
 import sys
@@ -11,11 +10,9 @@ from pathlib import Path
 
 import pytest
 
-import install
 import packs
 import pin
 import run_phase
-from install import install_studio
 from packs import Department, binary_asset_problems, load_pack, report_problems, shipped_pack_names
 
 STUDIO_DIR = Path(__file__).resolve().parents[1]
@@ -536,37 +533,6 @@ def test_a_bad_packs_table_cannot_be_checked(repo, tmp_path, table, complaint):
         assert "Shipped packs: game." in result.stderr
 
 
-def test_install_ships_the_module_and_both_pack_files(tmp_path):
-    target = tmp_path / "installed"
-    target.mkdir()
-    install_studio(target, STUDIO_DIR, install_hook=False, install_finish_check=False)
-    source = target / ".studio" / "source"
-    assert (source / "packs.py").read_text() == (STUDIO_DIR / "packs.py").read_text()
-    assert (source / "packs" / "game" / "pack.json").read_text() == (STUDIO_DIR / "packs" / "game" / "pack.json").read_text()
-    assert (source / "packs" / "game" / "ASSET_PIPELINE.md").read_text() == GAME_DOC.read_text()
-
-
-def test_the_installed_check_runs_and_names_the_installed_doc(tmp_path):
-    target = tmp_path / "installed"
-    target.mkdir()
-    git(target, "init", "-q")
-    install_studio(target, STUDIO_DIR, install_hook=False, install_finish_check=False)
-    (target / ".studio" / "implementation_loop.toml").write_text(
-        "[packs.game.art]\n"
-        f"asset_command = {json.dumps(report_command(tmp_path, {'assets': [animation(route='generated')]}))}\n"
-        'routes = ["code-built"]\n'
-    )
-    result = subprocess.run(
-        [sys.executable, str(target / ".studio" / "source" / "run_phase.py"), "check-packs"],
-        cwd=target,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "STUDIO_DEBUG": "1"},
-    )
-    assert result.returncode == 1, result.stderr
-    assert result.stdout.splitlines()[-1] == "See .studio/source/packs/game/ASSET_PIPELINE.md"
-
-
 def test_check_packs_runs_in_process(repo, tmp_path, capsys):
     config = write_config(tmp_path, report_command(tmp_path, CLEAN_REPORT))
     assert packs.check_packs(config, cwd=repo) == 0
@@ -677,26 +643,6 @@ def test_a_clean_saved_result_adds_nothing_to_the_doc_line(repo, tmp_path, capsy
     assert check_packs(repo).returncode == 0
     assert json.loads(saved_result_path(repo).read_text())["problems"] == []
     assert brief(repo, capsys) == DOC_SENTENCE
-
-
-def test_an_installed_repository_is_handed_a_doc_path_that_opens_from_its_root(tmp_path):
-    target = tmp_path / "installed"
-    target.mkdir()
-    git(target, "init", "-q")
-    install_studio(target, STUDIO_DIR, install_hook=False, install_finish_check=False)
-    (target / ".studio" / install.UPDATE_CHECK_SENTINEL).write_text("")
-    declare_game_art(target, "true")
-    result = subprocess.run(
-        [sys.executable, str(target / ".studio" / "source" / "run_phase.py"), "check-updates", "--target", str(target)],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
-    context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
-    doc = ".studio/source/packs/game/ASSET_PIPELINE.md"
-    assert context == f"This repository uses Studio's game pack. Read {doc} before building or changing an asset."
-    assert (target / doc).is_file()
 
 
 def test_saved_problems_add_their_count_and_the_first_one(repo, tmp_path, capsys):

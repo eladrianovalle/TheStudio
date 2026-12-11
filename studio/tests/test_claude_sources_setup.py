@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pytest
 
-import install
+import claude_paths
 import run_phase
 import setup
+
+STUDIO = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -38,10 +40,14 @@ def test_ownership_fallback_and_manifest_are_exact(repo, capsys):
     names = ["forge.md", "team/forge.md", "studio-implement.md", "custom.md"]
     for name in names:
         put(repo, f"commands/{name}")
-    owned = install.studio_owned_claude_paths(repo)
+    owned = claude_paths.studio_owned_claude_paths(repo)
+    shipped_bodies = sorted(path.name for path in (STUDIO / "commands").glob("*.md"))
+    assert claude_paths.command_names() == shipped_bodies
+    assert "forge.md" in shipped_bodies
     assert owned == (
-        {f".claude/commands/{n}" for n in install.SLASH_COMMANDS + install.RETIRED_SLASH_COMMANDS}
-        | {f".claude/workflows/{n}" for n in install.WORKFLOW_FILES}
+        {f".claude/commands/{name}" for name in shipped_bodies}
+        | {".claude/commands/studio-implement.md", ".claude/commands/studio-update.md",
+           ".claude/workflows/implementation-loop.js", ".claude/workflows/finding-verifier.js"}
     )
     manifest = repo / ".studio/MANIFEST.json"
     manifest.parent.mkdir()

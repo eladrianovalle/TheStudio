@@ -19,7 +19,7 @@ ALLOWED_TOOLS_KEY = "allowed-tools:"
 
 
 def served_names(engine_dir: Path) -> list[str]:
-    return sorted(path.stem for path in (engine_dir / "commands").glob("*.md") if path.stem != "studio-update")
+    return sorted(path.stem for path in (engine_dir / "commands").glob("*.md"))
 
 
 def split_frontmatter(text: str) -> tuple[list[str], str]:

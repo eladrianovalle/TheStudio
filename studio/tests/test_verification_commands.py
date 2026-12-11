@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-COMMANDS_DIR = REPO_ROOT / ".claude" / "commands"
+COMMANDS_DIR = REPO_ROOT / "studio" / "commands"
 CREATE_COMMAND = COMMANDS_DIR / "create-verification-skill.md"
 MAINTAIN_COMMAND = COMMANDS_DIR / "maintain-verification-skill.md"
 USAGE_DOC = REPO_ROOT / "studio" / "docs" / "CLAUDE_CODE_USAGE.md"
@@ -227,12 +227,12 @@ class TestTheCreateCommandCarriesTheStudioSteps(unittest.TestCase):
 class TestTheDocsSayWhenToUseIt(unittest.TestCase):
     def test_readme_has_a_row(self):
         readme = read_text(REPO_ROOT / "README.md")
-        self.assertRegex(readme, r"(?m)^\| `/create-verification-skill` \| .{40,}\|$")
+        self.assertRegex(readme, r"(?m)^\| `/studio:create-verification-skill` \| .{40,}\|$")
 
     def test_the_utility_slash_commands_table_has_a_row(self):
         usage = read_text(REPO_ROOT / "studio" / "docs" / "CLAUDE_CODE_USAGE.md")
         table = usage.split("## Utility Slash Commands", 1)[1].split("\n## ", 1)[0]
-        self.assertRegex(table, r"(?m)^\| `/create-verification-skill` \| .{40,}\|$")
+        self.assertRegex(table, r"(?m)^\| `/studio:create-verification-skill` \| .{40,}\|$")
 
 
 PSTACK_OUTCOMES = (
@@ -424,7 +424,7 @@ class TestTheScheduleRecipe(unittest.TestCase):
         self.section = scheduling_section()
 
     def test_it_documents_the_hand_run(self):
-        self.assertIn("/maintain-verification-skill", self.section)
+        self.assertIn("/studio:maintain-verification-skill", self.section)
         self.assertIn("by hand", self.section.lower())
 
     def test_it_is_a_per_user_launch_agent(self):
@@ -446,7 +446,7 @@ class TestTheScheduleRecipe(unittest.TestCase):
         self.assertRegex(self.section, r"<key>PATH</key>\s*<string>[^<]*/opt/homebrew/bin")
 
     def test_it_gives_the_claude_line_with_project_settings_only(self):
-        line = re.search(r'claude -p "/maintain-verification-skill"[^\n`]*', self.section)
+        line = re.search(r'claude -p "/studio:maintain-verification-skill"[^\n`]*', self.section)
         self.assertIsNotNone(line, "the recipe must show the claude -p command it schedules")
         self.assertIn("--setting-sources project ", line.group(0) + " ")
         self.assertRegex(line.group(0), r"--settings \S+")
@@ -495,12 +495,12 @@ class TestTheScheduleRecipe(unittest.TestCase):
 class TestTheMaintainCommandIsListed(unittest.TestCase):
     def test_readme_has_a_row(self):
         readme = read_text(REPO_ROOT / "README.md")
-        self.assertRegex(readme, r"(?m)^\| `/maintain-verification-skill` \| .{40,}\|$")
+        self.assertRegex(readme, r"(?m)^\| `/studio:maintain-verification-skill` \| .{40,}\|$")
 
     def test_the_utility_slash_commands_table_has_a_row(self):
         usage = read_text(USAGE_DOC)
         table = usage.split("## Utility Slash Commands", 1)[1].split("\n## ", 1)[0]
-        self.assertRegex(table, r"(?m)^\| `/maintain-verification-skill` \| .{40,}\|$")
+        self.assertRegex(table, r"(?m)^\| `/studio:maintain-verification-skill` \| .{40,}\|$")
 
 
 if __name__ == "__main__":
