@@ -341,6 +341,8 @@ directories.
 
 - Resolves the git top level of the current directory and writes `<top>/.studio/VERSION`.
 - Creates `<top>/.studio/output/`.
+- Adds the `AGENTS.md` line. An `AGENTS.md` that is a link or not a regular file is left alone, and
+  one stderr line, `motora init: agents_md_skipped: <fix>`, gives the line to add by hand.
 - Success prints `{"schema":1,"status":"pinned","pin":"<tag>","project_root":"<top>"}` and exits 0.
 - A refusal prints `{"schema":1,"status":"refused","refused_because":"<reason>"}`, exits 2 and
   writes nothing. The reasons are `already_pinned`, `not_a_git_repository`, `source_checkout` and

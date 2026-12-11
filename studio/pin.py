@@ -152,6 +152,10 @@ def _refused(reason: str) -> tuple[dict, int]:
 
 def _write_agents_line(project: Path) -> None:
     agents = project / "AGENTS.md"
+    if agents.is_symlink() or (agents.exists() and not agents.is_file()):
+        print("motora init: agents_md_skipped: AGENTS.md is a link or not a regular file, so init left it alone; "
+              f"add this line to the file Codex reads: {AGENTS_LINE}", file=sys.stderr)
+        return
     content = agents.read_text(encoding="utf-8") if agents.exists() else ""
     if AGENTS_LINE in content.splitlines():
         return

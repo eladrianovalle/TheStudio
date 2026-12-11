@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import pin
 from pinned_engine_support import REPO, clean_env, copy_engine, set_writable, tree_digests, write_marker
 
 
@@ -220,3 +221,31 @@ def test_writer_launch_from_the_engine_is_sandboxed_and_names_absolute_engine_pa
     attempts = list((worktree / ".studio" / "output" / "impl_loop").glob("*/attempt-*.json"))
     assert attempts
     assert not (main / ".studio" / "output").exists()
+
+
+@pytest.mark.parametrize("agents_md", ["link to CLAUDE.md", "link outside the repository", "directory"])
+def test_init_leaves_an_agents_md_that_is_not_a_regular_file_alone_and_says_so(tmp_path, capsys, agents_md):
+    project = (tmp_path / "game").resolve()
+    project.mkdir()
+    _git(project, "init", "-q", "-b", "main")
+    claude_md = project / "CLAUDE.md"
+    claude_md.write_text("# Rules\n", encoding="utf-8")
+    shared = tmp_path / "shared-agents.md"
+    shared.write_text("# Shared\n", encoding="utf-8")
+    agents = project / "AGENTS.md"
+    if agents_md == "directory":
+        agents.mkdir()
+    else:
+        agents.symlink_to("CLAUDE.md" if agents_md == "link to CLAUDE.md" else shared)
+
+    report, exit_code = pin.init(REPO / "studio", project, PINNED_TAG)
+
+    assert (report["status"], exit_code) == ("pinned", 0)
+    assert claude_md.read_text(encoding="utf-8") == "# Rules\n"
+    assert shared.read_text(encoding="utf-8") == "# Shared\n"
+    assert agents.is_symlink() or agents.is_dir()
+    assert (project / ".studio" / "VERSION").read_text(encoding="utf-8") == PINNED_TAG + "\n"
+    assert capsys.readouterr().err == (
+        "motora init: agents_md_skipped: AGENTS.md is a link or not a regular file, so init left it alone; "
+        f"add this line to the file Codex reads: {pin.AGENTS_LINE}\n"
+    )
