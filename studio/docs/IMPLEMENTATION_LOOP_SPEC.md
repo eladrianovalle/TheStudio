@@ -545,6 +545,28 @@ failed it does not run, and `base_replay` is `{"verdict": "not-run", "reason": .
 - **`pinned_changed`** names each test file whose delivered content differs from the pin, and as
   `gone` each test file the pin added that the delivered tree lacks.
 
+**The backfill** measures the replay on Studio's own past units before it gates anything.
+`python studio/red_on_base.py backfill --rev <sha>` reads the history up to that fixed commit, groups
+each unit's `writer:`, `writer(stuck):` and `editor:` commits into a chain by their parent links, and
+replays each chain's last commit through the same `replay` routine `--check` uses, with the replay
+tables from `studio/.studio/implementation_loop.toml` as they stand at `<sha>`. A unit whose history is
+unclear is listed under its kind and never replayed: `squashed` (its id only in a commit body),
+`interleaved` (another commit between its own), `several-chains`, `merge-in-chain` and `no-writer`. It
+writes the tracked `studio/evals/red_on_base/backfill.json`. Each new case that passed on base is a
+replay alarm and each changed pinned file a pin alarm; a person classifies each in that file as
+`vacuous-test`, `characterization`, `legitimate-test-fix`, `weakened-test` or `tool-fault`, with a
+`note`. A re-run keeps a classification only while the unit's base, pin, tip and replay outcome are
+unchanged.
+
+`python studio/red_on_base.py summary [file]` exits 1 when the file is empty, an alarm is unclassified,
+or its totals or alarms do not match a recount, and Studio's suite runs it on the tracked file.
+Otherwise it prints the raw counts, the false-alert share (`legitimate-test-fix` and `tool-fault` over
+all alerts, with characterization counted apart) and the needless-hold share (held units with no
+`vacuous-test` or `weakened-test` alarm, over all units that would hold with choice (a) for both open
+rules), each with its denominator or "no estimate" at zero, the units adding test files, the units
+adding cases to edited test files, and the mixed count. The owner decides the spec's two open rules
+from it.
+
 `studio/tests/test_base_replay_deadline.py` names the commit that merged
 `specs/forge-test-integrity.md`; from 14 days after that commit's time it requires `--check` to hold a
 unit whose new tests pass on base, which this report cannot do. It needs full git history, so CI

@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import argparse
 import fnmatch
+import json
 import os
 import re
 import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ElementTree
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -189,6 +193,15 @@ def read_replay_config(root: Path, record: dict, unit_base: str) -> dict:
             data = tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         data = {}
+    runners, test_files = parse_replay_tables(data)
+    try:
+        changed = gate_routes.config_changed(root, unit_base, gate_config, record.get("gate_config_sha256"))
+    except gate_routes.RoutesError as error:
+        raise ReplayError(str(error)) from error
+    return {"runners": runners, "test_files": test_files, "changed": changed, "gate_config": gate_config}
+
+
+def parse_replay_tables(data: dict) -> tuple[dict, list]:
     gate = data.get("gate", {})
     replay_table = gate.get("replay", {}) if isinstance(gate, dict) else {}
     if not isinstance(replay_table, dict):
@@ -202,11 +215,7 @@ def read_replay_config(root: Path, record: dict, unit_base: str) -> dict:
     test_files = replay_table.get("test_files", [])
     if not _valid_text_list(test_files):
         test_files = []
-    try:
-        changed = gate_routes.config_changed(root, unit_base, gate_config, record.get("gate_config_sha256"))
-    except gate_routes.RoutesError as error:
-        raise ReplayError(str(error)) from error
-    return {"runners": runners, "test_files": test_files, "changed": changed, "gate_config": gate_config}
+    return runners, test_files
 
 
 def recognize(path: str, config: dict) -> dict | None:
@@ -647,11 +656,12 @@ def _overlay(root: Path, pin: str | None, eligible: list[dict]) -> dict:
     return {path: _git_bytes(root, "cat-file", "blob", blob) for path, blob in pinned.items()}
 
 
-def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict]) -> dict:
+def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], config: dict | None) -> dict:
     unit_id = record["unit_id"]
     unit_base = find_unit_base(root, record["base_sha"], unit_id)
     pin, history = find_pin(root, unit_base, unit_id)
-    config = read_replay_config(root, record, unit_base)
+    if config is None:
+        config = read_replay_config(root, record, unit_base)
     eligible = eligible_files(root, unit_base, config)
     context = {
         "root": root,
@@ -682,12 +692,391 @@ def not_run(reason: str) -> dict:
     return {"verdict": NOT_RUN, "reason": reason}
 
 
-def replay(root: Path, record: dict, scratch_root: Path | None = None) -> dict:
+def replay(root: Path, record: dict, scratch_root: Path | None = None, config: dict | None = None) -> dict:
     try:
         scratch = Path(scratch_root) if scratch_root is not None else Path(tempfile.gettempdir())
         orphans = find_orphans(root)
-        return _replay(root, record, scratch, orphans)
+        return _replay(root, record, scratch, orphans, config)
     except ReplayError as error:
         return {"verdict": NOT_ASSESSED, "reason": f"the replay could not read git: {error}"}
     except Exception as error:
         return {"verdict": NOT_ASSESSED, "reason": f"the replay could not finish: {error}"}
+
+
+BACKFILL_GATE_CONFIG = "studio/.studio/implementation_loop.toml"
+BACKFILL_PATH = "studio/evals/red_on_base/backfill.json"
+TRACKED_BACKFILL = Path(__file__).resolve().parent / "evals" / "red_on_base" / "backfill.json"
+
+SQUASHED = "squashed"
+INTERLEAVED = "interleaved"
+SEVERAL_CHAINS = "several-chains"
+MERGE_IN_CHAIN = "merge-in-chain"
+NO_WRITER = "no-writer"
+
+REPLAY_ALARM = "replay"
+PIN_ALARM = "pin"
+CHARACTERIZATION = "characterization"
+FALSE_ALERTS = ("legitimate-test-fix", "tool-fault")
+TRUE_ALERTS = ("vacuous-test", "weakened-test")
+CLASSIFICATIONS = (*TRUE_ALERTS, CHARACTERIZATION, *FALSE_ALERTS)
+
+UNIT_SUBJECT = re.compile(r"(writer|writer\(stuck\)|editor): ([A-Za-z0-9_]+)")
+BODY_MENTION = re.compile(r"^\s*(?:[*-]\s+)?(?:writer|writer\(stuck\)|editor): ([A-Za-z0-9_]+)", re.MULTILINE)
+
+
+@dataclass
+class Commit:
+    sha: str
+    parents: list
+    subject: str
+    body: str
+
+
+def read_history(root: Path, rev: str) -> list[Commit]:
+    listing = _git(root, "log", "--format=%H%x00%P%x00%s%x00%b%x1e", rev)
+    commits = []
+    for entry in listing.split("\x1e"):
+        entry = entry.strip("\n")
+        if not entry:
+            continue
+        sha, parents, subject, body = entry.split("\0", 3)
+        commits.append(Commit(sha, parents.split(), subject, body))
+    return commits
+
+
+def _is_writer(commit: Commit) -> bool:
+    match = UNIT_SUBJECT.match(commit.subject)
+    return match is not None and match.group(1) == "writer"
+
+
+def _nearest_unit_commit(start: Commit, unit_shas: set, by_sha: dict) -> tuple[str | None, bool]:
+    current = by_sha.get(start.parents[0])
+    while current is not None and current.sha not in unit_shas and len(current.parents) == 1:
+        current = by_sha.get(current.parents[0])
+    if current is None:
+        return None, False
+    if current.sha in unit_shas:
+        return current.sha, False
+    waiting = list(current.parents)
+    seen = set(waiting)
+    while waiting:
+        sha = waiting.pop()
+        if sha in unit_shas:
+            return sha, True
+        parents = by_sha[sha].parents if sha in by_sha else []
+        for parent in parents:
+            if parent not in seen:
+                seen.add(parent)
+                waiting.append(parent)
+    return None, True
+
+
+def _split_chains(roots: list[Commit], unit_shas: set, by_sha: dict, linked_parents: set) -> str:
+    unlinked = 0
+    through_merge = False
+    for root_commit in roots:
+        found, merged = _nearest_unit_commit(root_commit, unit_shas, by_sha)
+        if found is None:
+            unlinked += 1
+            continue
+        if found in linked_parents:
+            return SEVERAL_CHAINS
+        linked_parents.add(found)
+        through_merge = through_merge or merged
+    if unlinked != 1:
+        return SEVERAL_CHAINS
+    if through_merge:
+        return MERGE_IN_CHAIN
+    return INTERLEAVED
+
+
+def _classify_history(unit_commits: list[Commit], by_sha: dict) -> tuple[str | None, list[Commit]]:
+    if any(len(commit.parents) != 1 for commit in unit_commits):
+        return MERGE_IN_CHAIN, []
+    unit_shas = {commit.sha for commit in unit_commits}
+    children = {}
+    roots = []
+    for commit in unit_commits:
+        parent = commit.parents[0]
+        if parent not in unit_shas:
+            roots.append(commit)
+            continue
+        if parent in children:
+            return SEVERAL_CHAINS, []
+        children[parent] = commit
+    if len(roots) != 1:
+        return _split_chains(roots, unit_shas, by_sha, set(children)), []
+    chain = [roots[0]]
+    while chain[-1].sha in children:
+        chain.append(children[chain[-1].sha])
+    if not any(_is_writer(commit) for commit in chain):
+        return NO_WRITER, chain
+    return None, chain
+
+
+def find_units(commits: list[Commit]) -> tuple[list[dict], list[dict]]:
+    by_sha = {commit.sha: commit for commit in commits}
+    oldest_first = list(reversed(commits))
+    members = {}
+    for commit in oldest_first:
+        match = UNIT_SUBJECT.match(commit.subject)
+        if match is not None:
+            members.setdefault(match.group(2), []).append(commit)
+    chains = []
+    ambiguous = []
+    for unit_id, unit_commits in members.items():
+        kind, chain = _classify_history(unit_commits, by_sha)
+        if kind is not None:
+            ambiguous.append({"unit_id": unit_id, "kind": kind, "commits": [commit.sha for commit in unit_commits]})
+            continue
+        chains.append({
+            "unit_id": unit_id,
+            "unit_base": chain[0].parents[0],
+            "pin": next(commit.sha for commit in chain if _is_writer(commit)),
+            "tip": chain[-1].sha,
+        })
+    mentions = {}
+    for commit in oldest_first:
+        for match in BODY_MENTION.finditer(commit.body):
+            unit_id = match.group(1)
+            if unit_id not in members and commit.sha not in mentions.get(unit_id, []):
+                mentions.setdefault(unit_id, []).append(commit.sha)
+    for unit_id, shas in mentions.items():
+        ambiguous.append({"unit_id": unit_id, "kind": SQUASHED, "commits": shas})
+    return chains, ambiguous
+
+
+def backfill_config(root: Path, rev: str) -> dict:
+    text = _git_bytes(root, "show", f"{rev}:{BACKFILL_GATE_CONFIG}").decode("utf-8")
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ReplayError(f"{BACKFILL_GATE_CONFIG} at {_short(rev)} is not valid TOML ({error})") from error
+    runners, test_files = parse_replay_tables(data)
+    return {"runners": runners, "test_files": test_files, "changed": False, "gate_config": BACKFILL_GATE_CONFIG}
+
+
+def replay_chain(root: Path, chain: dict, config: dict, scratch_root: Path) -> dict:
+    parent = Path(tempfile.mkdtemp(prefix=_snapshot_name(chain["unit_id"]), dir=str(scratch_root))).resolve()
+    tree = parent / "tree"
+    tip = chain["tip"]
+    added = False
+    try:
+        completed = subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet", str(tree), tip],
+            cwd=str(root), capture_output=True, text=True,
+        )
+        if completed.returncode != 0:
+            why = completed.stderr.strip()
+            return {"verdict": NOT_ASSESSED, "reason": f"{SNAPSHOT_FAILED}: `git worktree add` at {_short(tip)}: {why}"}
+        added = True
+        result = replay(tree, {"unit_id": chain["unit_id"], "base_sha": tip}, scratch_root, config)
+    finally:
+        if added:
+            subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=str(root), capture_output=True)
+        shutil.rmtree(parent, ignore_errors=True)
+    return {key: value for key, value in result.items() if key not in ("unit_base", "pin", "orphans")}
+
+
+def alarms_for(outcome: dict) -> list[dict]:
+    alarms = []
+    for entry in outcome.get("files", []):
+        for case in entry["passed_on_base"]:
+            alarms.append({"kind": REPLAY_ALARM, "path": entry["path"], "case": case})
+    for entry in outcome.get("pinned_changed", []):
+        alarms.append({"kind": PIN_ALARM, "path": entry["path"], "case": entry["change"]})
+    return alarms
+
+
+def _alarm_identity(alarm: dict) -> tuple:
+    return alarm["kind"], alarm["path"], alarm["case"]
+
+
+def _unit_key(unit: dict) -> tuple:
+    return unit["unit_id"], unit["unit_base"], unit["pin"], unit["tip"]
+
+
+def carry_classifications(previous_units: list[dict], units: list[dict]) -> None:
+    earlier = {_unit_key(unit): unit for unit in previous_units}
+    for unit in units:
+        match = earlier.get(_unit_key(unit))
+        if match is None or match["outcome"] != unit["outcome"]:
+            continue
+        known = {_alarm_identity(alarm): alarm for alarm in match["alarms"]}
+        for alarm in unit["alarms"]:
+            old = known.get(_alarm_identity(alarm))
+            if old is not None:
+                alarm["classification"] = old.get("classification")
+                alarm["note"] = old.get("note", "")
+
+
+def would_hold(outcome: dict) -> bool:
+    if outcome["verdict"] in (NOT_ASSESSED, PASS_ON_BASE) or outcome.get("pinned_changed"):
+        return True
+    return any(entry["new_cases"] or entry["reason"] for entry in outcome.get("edited", []))
+
+
+def _reason_name(reason: str) -> str:
+    return reason.split(":")[0]
+
+
+def count_totals(units: list[dict], ambiguous: list[dict]) -> dict:
+    files = [entry for unit in units for entry in unit["outcome"].get("files", []) + unit["outcome"].get("edited", [])]
+    alarms = [alarm for unit in units for alarm in alarms_for(unit["outcome"])]
+    not_assessed = Counter(_reason_name(entry["reason"]) for entry in files if entry["reason"])
+    return {
+        "units_replayed": len(units),
+        "eligible_files": len(files),
+        "assessed_files": sum(1 for entry in files if entry["reason"] is None),
+        "not_assessed": dict(sorted(not_assessed.items())),
+        "units_not_replayed": sum(1 for unit in units if "files" not in unit["outcome"]),
+        "ambiguous": dict(sorted(Counter(entry["kind"] for entry in ambiguous).items())),
+        "replay_alarms": sum(1 for alarm in alarms if alarm["kind"] == REPLAY_ALARM),
+        "pin_alarms": sum(1 for alarm in alarms if alarm["kind"] == PIN_ALARM),
+        "units_that_would_hold": sum(1 for unit in units if would_hold(unit["outcome"])),
+        "mixed_units": sum(1 for unit in units if unit["outcome"].get("mixed")),
+    }
+
+
+def _previous_units(path: Path) -> list[dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    units = data.get("units") if isinstance(data, dict) else None
+    if isinstance(units, list):
+        return units
+    return []
+
+
+def backfill(root: Path, rev: str, scratch_root: Path | None = None) -> Path:
+    endpoint = _git(root, "rev-parse", "--verify", f"{rev}^{{commit}}").strip()
+    scratch = Path(scratch_root) if scratch_root is not None else Path(tempfile.gettempdir())
+    config = backfill_config(root, endpoint)
+    chains, ambiguous = find_units(read_history(root, endpoint))
+    units = []
+    for chain in chains:
+        outcome = replay_chain(root, chain, config, scratch)
+        print(f"{chain['unit_id']}: {outcome['verdict']}", file=sys.stderr, flush=True)
+        alarms = [{**alarm, "classification": None, "note": ""} for alarm in alarms_for(outcome)]
+        units.append({**chain, "outcome": outcome, "alarms": alarms})
+    output = root / BACKFILL_PATH
+    carry_classifications(_previous_units(output), units)
+    document = {
+        "rev": endpoint,
+        "gate_config": BACKFILL_GATE_CONFIG,
+        "units": units,
+        "ambiguous": ambiguous,
+        "totals": count_totals(units, ambiguous),
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return output
+
+
+def _share(count: int, denominator: int, noun: str) -> str:
+    if denominator == 0:
+        return f"no estimate (0 {noun})"
+    return f"{count}/{denominator} {noun} ({100 * count / denominator:.0f}%)"
+
+
+def _summary_problems(document: dict) -> list[str]:
+    units = document.get("units")
+    if not isinstance(units, list) or not units:
+        return ["the backfill is empty: it holds no replayed unit"]
+    problems = []
+    for unit in units:
+        listed = [_alarm_identity(alarm) for alarm in unit["alarms"]]
+        derived = [_alarm_identity(alarm) for alarm in alarms_for(unit["outcome"])]
+        if listed != derived:
+            problems.append(f"unreconciled: {unit['unit_id']}'s alarms do not match its outcome")
+        for alarm in unit["alarms"]:
+            if alarm.get("classification") not in CLASSIFICATIONS:
+                problems.append(f"unclassified: {unit['unit_id']} {alarm['kind']} alarm {alarm['path']} {alarm['case']}")
+    recounted = count_totals(units, document.get("ambiguous", []))
+    if document.get("totals") != recounted:
+        problems.append(f"unreconciled: the recorded totals {document.get('totals')} do not match a recount {recounted}")
+    return problems
+
+
+def _counted_lines(heading: str, counts: dict) -> list[str]:
+    lines = [f"{heading}: {sum(counts.values())}"]
+    for name, count in counts.items():
+        lines.append(f"  {name}: {count}")
+    return lines
+
+
+def summary_lines(document: dict) -> list[str]:
+    units = document["units"]
+    totals = document["totals"]
+    alarms = [alarm for unit in units for alarm in unit["alarms"]]
+    false_alerts = Counter(alarm["kind"] for alarm in alarms if alarm["classification"] in FALSE_ALERTS)
+    characterizations = sum(1 for alarm in alarms if alarm["classification"] == CHARACTERIZATION)
+    held = [unit for unit in units if would_hold(unit["outcome"])]
+    needless = [unit for unit in held if not any(alarm["classification"] in TRUE_ALERTS for alarm in unit["alarms"])]
+    added_units = [unit for unit in units if unit["outcome"].get("files")]
+    added_files = sum(len(unit["outcome"]["files"]) for unit in added_units)
+    edited_units = [unit for unit in units if any(entry["new_cases"] for entry in unit["outcome"].get("edited", []))]
+    new_cases = sum(len(entry["new_cases"]) for unit in edited_units for entry in unit["outcome"]["edited"])
+    return [
+        f"backfill to {_short(document['rev'])}",
+        f"units replayed: {totals['units_replayed']}",
+        *_counted_lines("histories not replayed", totals["ambiguous"]),
+        f"eligible test files: {totals['eligible_files']}",
+        f"assessed: {totals['assessed_files']}",
+        *_counted_lines("not assessed", totals["not_assessed"]),
+        f"units the replay could not run: {totals['units_not_replayed']}",
+        f"replay alerts: {totals['replay_alarms']}, of them false alerts: {false_alerts[REPLAY_ALARM]}",
+        f"pin alerts: {totals['pin_alarms']}, of them false alerts: {false_alerts[PIN_ALARM]}",
+        f"characterization, counted apart from false alerts: {characterizations}",
+        f"units that would hold, with choice (a) for both open rules: {len(held)}",
+        f"false-alert share: {_share(false_alerts.total(), len(alarms), 'alerts')}",
+        f"needless-hold share: {_share(len(needless), len(held), 'held units')}",
+        f"population, added test files: {len(added_units)} units, {added_files} files",
+        f"population, new cases in edited test files: {len(edited_units)} units, {new_cases} cases",
+        f"mixed units: {totals['mixed_units']}",
+    ]
+
+
+def summarize(path: Path) -> tuple[int, str]:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        return 1, f"{path}: the backfill is empty: it cannot be read ({error})"
+    except ValueError as error:
+        return 1, f"{path}: the backfill is empty: it is not JSON ({error})"
+    if not isinstance(document, dict):
+        return 1, f"{path}: the backfill is empty: it holds no replayed unit"
+    problems = _summary_problems(document)
+    if problems:
+        return 1, "\n".join(f"{path}: {problem}" for problem in problems)
+    return 0, "\n".join(summary_lines(document))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="red_on_base.py")
+    commands = parser.add_subparsers(dest="command", required=True)
+    backfill_parser = commands.add_parser("backfill", help=f"replay every unit in history and write {BACKFILL_PATH}")
+    backfill_parser.add_argument("--rev", required=True, help="the fixed commit the history is read up to")
+    summary_parser = commands.add_parser("summary", help="check the backfill is classified and print its counts")
+    summary_parser.add_argument("file", nargs="?", default=str(TRACKED_BACKFILL))
+    arguments = parser.parse_args(argv)
+    if arguments.command == "backfill":
+        try:
+            root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+            output = backfill(root, arguments.rev)
+        except ReplayError as error:
+            print(error, file=sys.stderr)
+            return 2
+        print(f"wrote {output}")
+        return 0
+    code, text = summarize(Path(arguments.file))
+    if code == 0:
+        print(text)
+    else:
+        print(text, file=sys.stderr)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
