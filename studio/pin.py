@@ -22,6 +22,11 @@ STUDIO_CONVENTION = (
     "If that file is missing, first run "
     '`git clone --depth 1 ' + DEFAULT_REMOTE + ' "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.'
 )
+PIN_IGNORED_FIX = (
+    "git ignores .studio/VERSION, so the pin cannot be committed. Ignore `.studio/*` instead of `.studio/` "
+    "and add `!.studio/VERSION` after it, in .gitignore or .git/info/exclude, wherever "
+    "`git check-ignore -v .studio/VERSION` finds the rule."
+)
 AGENTS_LINE = (
     "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/motora:spec`, "
     "`/motora:forge`, `/motora:run-phase` and `/motora:run-studio-phase`, run `motora prompt <name>` "
@@ -168,6 +173,7 @@ def init(engine_dir: Path, start: Path, requested_tag: str | None) -> tuple[dict
         return _refused("source_checkout")
     ineligible = pin_eligibility(project)
     if ineligible is not None:
+        print(f"motora init: {ineligible}: {PIN_IGNORED_FIX}", file=sys.stderr)
         return _refused(ineligible)
     tag = resolve_tag("init", requested_tag, engine_dir)
     (project / ".studio" / "output").mkdir(parents=True, exist_ok=True)

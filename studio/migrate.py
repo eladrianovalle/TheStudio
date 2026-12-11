@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import stat
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -455,6 +456,8 @@ def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: st
 
 
 def _refusal_report(project: Path, surveyed: Survey) -> tuple[dict, int]:
+    if surveyed.refusal == "pin_ignored":
+        print(f"motora migrate: pin_ignored: {pin.PIN_IGNORED_FIX}", file=sys.stderr)
     report = _report("refused", surveyed.tag, _agents_md(project, False), refused_because=surveyed.refusal)
     return report, pin.REFUSED_EXIT
 

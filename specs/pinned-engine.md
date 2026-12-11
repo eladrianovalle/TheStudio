@@ -480,7 +480,7 @@ rename.
 | `manifest_invalid` | `MANIFEST.json` exists and is not a JSON object mapping strings to 64-character hex digests. |
 | `manifest_key_invalid:<key>` | A key is empty or absolute, contains a backslash, or has an empty, `.` or `..` component. |
 | `symlinked_ancestor:<path>` | A deletion root, or a directory between a deletion root and a manifest entry inside it, is a symlink. |
-| `pin_ignored` | `pin_eligibility` refuses: the pin is untracked and `git check-ignore` matches it. |
+| `pin_ignored` | `pin_eligibility` refuses: the pin is untracked and `git check-ignore` matches it. One stderr line names the fix: ignore `.studio/*` instead of `.studio/`, add `!.studio/VERSION` after it, and look in `.git/info/exclude` too. |
 | `pin_differs` | `--to` differs from an existing tag pin. |
 | `engine_self_check:<detail>` | The engine fails its self-check: `where` must verify, the output root must be `P/.studio/output`, and `prompt forge` must print a non-empty body. |
 

@@ -222,6 +222,48 @@ def test_a_pin_git_would_ignore_is_refused(machine, tmp_path):
     _assert_refused(machine, project, "pin_ignored", "--to", ONE)
 
 
+def _the_pin_ignored_line(stderr: str, command: str) -> str:
+    prefix = f"motora {command}: pin_ignored: "
+    lines = [line for line in stderr.splitlines() if line.startswith(prefix)]
+    assert len(lines) == 1, stderr
+    return lines[0]
+
+
+def _assert_it_names_the_fix(line: str) -> None:
+    assert "`.studio/*` instead of `.studio/`" in line
+    assert "`!.studio/VERSION`" in line
+    assert ".git/info/exclude" in line
+
+
+@pytest.mark.parametrize("rules", [".gitignore", ".git/info/exclude"])
+def test_a_refused_ignored_pin_names_a_fix_that_works(machine, tmp_path, rules):
+    project = _legacy(tmp_path / "game")
+    git(project, "rm", "-q", "--cached", ".studio/VERSION")
+    with (project / rules).open("a", encoding="utf-8") as handle:
+        handle.write(".studio/\n")
+
+    refused = machine.run(project, "migrate", "--to", ONE, "--dry-run")
+    _assert_it_names_the_fix(_the_pin_ignored_line(refused.stderr, "migrate"))
+    text = (project / rules).read_text(encoding="utf-8")
+    (project / rules).write_text(text.replace(".studio/\n", ".studio/*\n!.studio/VERSION\n"), encoding="utf-8")
+
+    assert json.loads(refused.stdout)["refused_because"] == "pin_ignored"
+    assert pin.pin_eligibility(project) is None
+    assert _planned(machine, project, "--to", ONE)["pin"] == ONE
+
+
+def test_the_engines_init_refusing_an_ignored_pin_names_the_same_fix(tmp_path, capsys):
+    project = tmp_path / "game"
+    project.mkdir()
+    (project / ".gitignore").write_text(".studio/\n", encoding="utf-8")
+    init_repository(project)
+
+    report, exit_code = pin.init(STUDIO, project, ONE)
+
+    assert (report["refused_because"], exit_code) == ("pin_ignored", 2)
+    _assert_it_names_the_fix(_the_pin_ignored_line(capsys.readouterr().err, "init"))
+
+
 def test_a_to_that_differs_from_a_tag_pin_is_refused(machine, tmp_path):
     project = _activated(tmp_path / "game", ONE)
     _assert_refused(machine, project, "pin_differs", "--to", TWO)
