@@ -30,7 +30,7 @@ Pass the user's arguments literally. First run the preview, `motora forge <the u
 
 The starting host writes and the opposite host edits. Use `--runtime claude` or `--runtime codex` to select the writer explicitly. Role-specific selectors and model pins also work. Both CLIs must be authenticated. A provider error stops the build. Keep the host's attempt record and report its last verified checkpoint.
 
-Use the Build Plan template in `spec.md` for unit IDs and acceptance criteria. If the plan reports an unapproved spec, surface the P1 decision and wait for the user's choice. Pass `--allow-draft` only when the user agrees to build against those criteria. For a title-only unit, describe the smallest usable outcome.
+For unit IDs and acceptance criteria, use the Build Plan template in the body that `motora prompt spec` prints. If the plan reports an unapproved spec, surface the P1 decision and wait for the user's choice. Pass `--allow-draft` only when the user agrees to build against those criteria. For a title-only unit, describe the smallest usable outcome.
 
 The host validates `--work-dir`, protects `main` and `master`, checks for existing edits, and runs the repository's configured gates. Use a linked worktree to limit the blast radius of edits. Report any preflight refusal and the remedy printed by the command.
 

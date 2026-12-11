@@ -36,6 +36,7 @@ OLD_LAUNCHER_FLAG = re.compile(r"(?:^|[`(;&|\"'])\s*studio (--?[a-z][a-z-]*)", r
 ENTRY_POINT_CALL = re.compile(r"(\S*run_phase\.py)[\"'`]?\s+(--[a-z][a-z-]*|[a-z][a-z-]*)")
 NODE_HELPER = re.compile(r"""node\s+("[^"\n]+\.mjs"|\S+\.mjs)""")
 FENCED_COMMANDS = re.compile(r"```bash\n\s*(motora [^\n]*)\n\s*```")
+COMMAND_FILE = re.compile(r"(?<![\w/.-])(" + "|".join(re.escape(name) for name in SERVED) + r")\.md\b")
 
 
 def _body_of(text: str) -> str:
@@ -298,6 +299,19 @@ def test_the_convention_check_accepts_the_forms_served_bodies_use():
 @pytest.mark.parametrize("name", SERVED)
 def test_each_served_body_follows_the_motora_convention(name):
     assert _convention_problems(_body_of((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))) == []
+
+
+@pytest.mark.parametrize("name", SERVED)
+def test_no_served_body_sends_the_model_to_a_command_file_a_pinned_repository_lacks(name):
+    body = _body_of((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))
+
+    assert COMMAND_FILE.findall(body) == [], (
+        "a pinned repository has no command files; read a body with `motora prompt <name>` instead")
+
+
+def test_the_command_file_check_sees_a_body_named_by_its_file_and_not_a_lookalike():
+    assert COMMAND_FILE.findall("Use the Build Plan template in `spec.md`.") == ["spec"]
+    assert COMMAND_FILE.findall("Write `build-spec.md`, read studio/commands/spec.md and `motora prompt spec`.") == []
 
 
 
