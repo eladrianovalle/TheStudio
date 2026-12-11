@@ -804,6 +804,19 @@ side-by-side against the old install found each one; the owner reviews them on t
   observation only when it changed; `where --engine-dir` prints the path without verifying; and a
   fill refreshes the entry's git index after making its files read-only. The guard drops to about
   75 ms and an MCP call outside a board project to under 10 ms.
+- **Served bodies run engine helpers through `motora`, never `python3 <engine file>`.** The old form
+  skipped the launcher's choice of interpreter, so `/motora:correct` and `/motora:studio-setup`
+  crashed where `python3` is older than 3.11, and `/motora:message-draft` lost its linter outside a
+  project. They now call `motora check-comments`, `motora lint-message` and `motora setup --suggest`
+  / `--list-roles`; `lint-message` runs outside a project on the recommended release, like `prompt`.
+  `setup` targets the project the launcher found, so a session in a subdirectory configures the root.
+- **`/motora:board` reads the session id from `$CLAUDE_CODE_SESSION_ID`.** `${CLAUDE_SESSION_ID}` is
+  filled in only inside a command file, before the `!` line serves the body, so the first board
+  step got an empty id. Checked live; a test refuses placeholders only command files receive.
+- **The daily verification-skill job passes `--plugin-dir`.** `--setting-sources project` loads no
+  user-scope plugin, so the documented job had no `/motora:maintain-verification-skill` (checked live).
+- **`motora findings apply` refuses an index `select` would not list, or one given twice**, and
+  writes nothing then.
 
 **Rejected in the debate:** probing uv inside the sandbox; copying only the comment checker into the
 worktree; accepting a transcript mention as proof; asking the plan preview for the attempt path;
