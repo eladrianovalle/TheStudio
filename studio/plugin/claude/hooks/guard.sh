@@ -54,6 +54,17 @@ fi
 
 git_directory=$(git -C "$project" rev-parse --absolute-git-dir 2>/dev/null) || exit 0
 observation="$git_directory/studio-guard-observed"
+
+already_observed() {
+  IFS= read -r engine_line && IFS= read -r directory_line || return 1
+  IFS= read -r extra_line && return 1
+  [ -z "$extra_line" ] && [ "$engine_line" = "engine $identity" ] && [ "$directory_line" = "git-dir $git_directory" ]
+}
+
+if { already_observed < "$observation"; } 2>/dev/null; then
+  exit 0
+fi
+
 temporary="$observation.tmp.$$"
 if printf 'engine %s\ngit-dir %s\n' "$identity" "$git_directory" > "$temporary" 2>/dev/null; then
   mv -f "$temporary" "$observation" 2>/dev/null || rm -f "$temporary"

@@ -734,6 +734,29 @@ def test_a_verdict_through_the_registration_leaves_the_observation(machine, tmp_
     assert git(worktree, "status", "--porcelain") == ""
 
 
+def test_a_verdict_rewrites_the_observation_only_when_it_differs(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+    observation = _observation(project_root)
+    expected = f"engine {ONE}\ngit-dir {_git_directory(project_root)}\n"
+    stale = {
+        "another engine": expected.replace(ONE, TWO),
+        "a third line": expected + "extra\n",
+        "no final newline": expected.rstrip("\n"),
+    }
+    rewritten = {}
+
+    for name, content in stale.items():
+        observation.write_text(content, encoding="utf-8")
+        assert _silent(machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root)))
+        rewritten[name] = observation.read_text(encoding="utf-8")
+    matching = observation.stat().st_ino
+    assert _silent(machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root)))
+
+    assert rewritten == {name: expected for name in stale}
+    assert observation.stat().st_ino == matching
+    assert observation.read_text(encoding="utf-8") == expected
+
+
 def test_a_verdict_in_the_source_checkout_names_the_source_checkout(machine, source_checkout):
     cwd = source_checkout / "studio"
 

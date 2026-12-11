@@ -434,7 +434,8 @@ d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavail
    it cannot read as one tag it prints `Studio guard (unavailable): bad_pin: <what to fix>. Run
    motora where.` and exits 2. On a non-zero status, print `Studio guard (failed): see the error
    above.` unless the status was 2, and exit 2.
-6. On a legacy pin exit 0. Otherwise write the observation, then exit 0.
+6. On a legacy pin exit 0. Otherwise write the observation, unless it already holds exactly the two
+   lines it would write, then exit 0.
 
 **The observation.** The wrapper writes `$(git -C "$STUDIO_HOOK_PROJECT" rev-parse --absolute-git-dir)/studio-guard-observed`
 through a temporary file and a rename. It holds exactly two lines:
