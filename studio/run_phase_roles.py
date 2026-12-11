@@ -346,7 +346,7 @@ def launch_refusal(run_dir, artifact):
 
 def refusal_message(report, run_dir):
     phase = _load_run_meta(run_dir).get("phase")
-    command_doc = "run-studio-phase.md" if phase == "studio" else "run-phase.md"
+    command_name = "run-studio-phase" if phase == "studio" else "run-phase"
     lines = []
     if report["held"]:
         lines.append(f"This run has {len(report['held'])} unanswered owner question(s) (P0/P1).")
@@ -358,7 +358,7 @@ def refusal_message(report, run_dir):
             "Fix: ask the owner every held question in one batch, save the held list with "
             "the answers filled in as answers.json, and run:"
         )
-    lines.append(f"See studio/commands/{command_doc}")
+    lines.append(f"See studio/commands/{command_name}.md (`studio prompt {command_name}` prints it)")
     if report["held"]:
         lines.append(shlex.join([
             sys.executable, str(Path(__file__).resolve().with_name("run_phase.py")), "record-decisions",

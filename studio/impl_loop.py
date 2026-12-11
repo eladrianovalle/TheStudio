@@ -266,7 +266,7 @@ FORGE_RULES_FILE = "studio/commands/forge.md"
 
 
 def _with_fix(message: str, fix: str) -> str:
-    return f"{message}\n  Fix: {fix}\n  See {FORGE_RULES_FILE}"
+    return f"{message}\n  Fix: {fix}\n  See {FORGE_RULES_FILE} (`studio prompt forge` prints it)"
 
 
 def _no_test_command_message(config_path: Path) -> str:

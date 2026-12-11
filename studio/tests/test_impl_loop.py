@@ -520,7 +520,7 @@ def test_validate_work_dir_rejects_a_path_that_would_break_the_quoting(tmp_path)
     assert "'\"' " + reason in message
     assert message.splitlines()[-2:] == [
         "  Fix: rename the directory so its path holds only the accepted characters, and pass the new path.",
-        "  See studio/commands/forge.md",
+        "  See studio/commands/forge.md (`studio prompt forge` prints it)",
     ]
 
 
@@ -587,7 +587,7 @@ def test_validate_work_dir_rejects_a_path_that_does_not_exist(tmp_path):
     assert str(absent.resolve()) in str(refused.value)
     assert str(refused.value).splitlines()[-2:] == [
         "  Fix: pass --work-dir the path of an existing worktree of this repository; `git worktree list` shows them.",
-        "  See studio/commands/forge.md",
+        "  See studio/commands/forge.md (`studio prompt forge` prints it)",
     ]
 
 
@@ -601,7 +601,7 @@ def test_validate_work_dir_rejects_a_directory_that_is_not_a_worktree(tmp_path):
     assert str(plain.resolve()) in str(refused.value)
     assert str(refused.value).splitlines()[-2:] == [
         "  Fix: make one with `git worktree add <path> <branch>` and pass that path, or drop --work-dir.",
-        "  See studio/commands/forge.md",
+        "  See studio/commands/forge.md (`studio prompt forge` prints it)",
     ]
 
 
@@ -615,7 +615,7 @@ def test_validate_work_dir_rejects_a_worktree_of_another_repository(tmp_path):
     assert str(stranger.resolve()) in str(refused.value)
     assert str(refused.value).splitlines()[-2:] == [
         "  Fix: pass a worktree of this repository, or run /forge from the repository that path belongs to.",
-        "  See studio/commands/forge.md",
+        "  See studio/commands/forge.md (`studio prompt forge` prints it)",
     ]
 
 
@@ -676,7 +676,7 @@ def test_validate_branch_rejects_a_tree_that_moved_to_another_branch(tmp_path):
     assert "someone-elses-work" in message
     assert message.splitlines()[-2:] == [
         "  Fix: check out the planned branch again, or give the run its own worktree with --work-dir.",
-        "  See studio/commands/forge.md",
+        "  See studio/commands/forge.md (`studio prompt forge` prints it)",
     ]
 
 
@@ -707,7 +707,7 @@ def test_validate_branch_rejects_the_main_branch_even_when_the_tree_is_on_it(tmp
     assert BRANCH_PROTECTED in message
     assert message.splitlines()[-2:] == [
         "  Fix: create a feature branch such as impl/<unit_id>, switch the tree to it, and run /forge again.",
-        "  See studio/commands/forge.md",
+        "  See studio/commands/forge.md (`studio prompt forge` prints it)",
     ]
 
 
@@ -723,7 +723,7 @@ def test_validate_branch_rejects_an_uncommitted_edit_and_names_the_file(tmp_path
     assert "kept.txt" in message
     assert message.splitlines()[-2:] == [
         "  Fix: commit or stash those paths, then run /forge again.",
-        "  See studio/commands/forge.md",
+        "  See studio/commands/forge.md (`studio prompt forge` prints it)",
     ]
 
 
@@ -1022,7 +1022,7 @@ def test_a_leftover_tool_name_is_refused_and_the_message_says_what_to_write(tmp_
     config_file = root / ".studio" / "implementation_loop.toml"
     assert message.splitlines()[-2:] == [
         f'  Fix: replace "{name}" with "{replacement}" in {config_file}.',
-        "  See studio/commands/forge.md",
+        "  See studio/commands/forge.md (`studio prompt forge` prints it)",
     ]
 
 
@@ -1162,7 +1162,7 @@ def test_cli_exits_with_the_refusal_and_no_traceback(tmp_path):
     fix_line, see_line = result.stderr.splitlines()[-2:]
     assert fix_line.startswith("  Fix: write ")
     assert fix_line.endswith(" with a [gate] test_command, or run /studio-setup, which writes it.")
-    assert see_line == "  See studio/commands/forge.md"
+    assert see_line == "  See studio/commands/forge.md (`studio prompt forge` prints it)"
 
 
 def test_refusal_on_three_stacks_lists_all_of_them(tmp_path):
@@ -1229,7 +1229,7 @@ def test_the_refusal_wording_turns_on_whether_the_file_is_there(tmp_path):
     assert "/studio-setup" in missing
     assert missing.splitlines()[-2:] == [
         f"  Fix: write {missing_file} with a [gate] test_command, or run /studio-setup, which writes it.",
-        "  See studio/commands/forge.md",
+        "  See studio/commands/forge.md (`studio prompt forge` prints it)",
     ]
 
 

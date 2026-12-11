@@ -1550,7 +1550,7 @@ def _final_verdict(
         raise ValueError(
             f"--verdict {requested} does not match the debate's verdict, {debate_verdict}. Nothing was written.\n"
             f"  Fix: drop --verdict to record {debate_verdict}, or finalize with --status stopped.\n"
-            f"  See studio/commands/run-phase.md"
+            f"  See studio/commands/run-phase.md (`studio prompt run-phase` prints it)"
         )
     return debate_verdict
 
