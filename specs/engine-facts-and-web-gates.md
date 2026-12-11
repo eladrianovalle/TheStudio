@@ -84,14 +84,14 @@ both on the tree the editor kept.
 
 | File | Change |
 |---|---|
-| `studio/packs/game/pack.json` | kinds `gltf_nodes` (unit 1) and `webgl_page` (unit 3) |
+| `studio/packs/game/pack.json` | kinds `gltf_nodes` (unit 1) and `webgl_page` (unit 4) |
 | `studio/packs/game/tools/gltf_named_nodes.mjs` | new, no dependencies (unit 1) |
-| `studio/packs/game/tools/webgl_smoke.mjs` | new, runs on the game's Playwright (unit 3) |
+| `studio/packs/game/tools/webgl_smoke.mjs` | new, runs on the game's Playwright (unit 4) |
 | `studio/packs.py` | department key `required_kinds` (unit 1) |
-| `studio/packs/game/ASSET_PIPELINE.md` | both kinds, the amended pack rule (units 1, 3) |
+| `studio/packs/game/ASSET_PIPELINE.md` | both kinds, the amended pack rule (units 1, 4) |
 | `studio/engine_facts.py`, `studio/packs/game/ENGINE_FACTS.md` | new: the fact checker and its guide (unit 2) |
-| `studio/run_phase.py` | `check-engine-facts` and a session-brief block (unit 2) |
-| `studio/impl_loop.py`, `studio/forge.py` | record field `fact_check`, run by the final check (unit 2) |
+| `studio/run_phase.py` | `check-engine-facts` (unit 2) and a session-brief block (unit 3) |
+| `studio/impl_loop.py`, `studio/forge.py` | record field `fact_check`, run by the final check (unit 3) |
 | `studio/install.py` | each new `.py` and `.mjs` file in `SOURCE_FILES`; the guide ships by the pack-doc glob |
 
 No prompt, persona, wizard step or line of `forge_host.mjs` changes.
@@ -326,20 +326,34 @@ What gets built: the kind, the tool, `required_kinds`, the amended rule, the `ch
 
 ### 2. `engine_fact_sheet_check` — a repository with a fact sheet fails a change that uses a superseded API or bumps a package without re-verifying its facts, and only warns about drift it inherited
 
-What gets built: `engine_facts.py`, the subcommand, the session block, `fact_check`, the guide, one
-`ENFORCED` row, the `API.md`, `ARCHITECTURE.md` and `CLAUDE_CODE_USAGE.md` entries, and tests.
+What gets built: `engine_facts.py`, the subcommand, the guide, one `ENFORCED` row, the `API.md`,
+`ARCHITECTURE.md` and `CLAUDE_CODE_USAGE.md` entries, and tests.
 
 **Acceptance criteria:**
 - [ ] A match in a file inside a fact's `paths` and outside `exclude`, tracked or untracked, exits 1 printing path, line, fact id, a `Fix:` line with replacement, source, date and version, and a `See` line naming the guide; excluded, out-of-scope and ignored files pass.
-- [ ] Against `--base` in temporary repositories: an unrecorded bump exits 1 naming the package's facts; a fully re-verified bump exits 0; re-verifying one of two sibling facts exits 1 naming the other; a sheet edit that makes a claim false with identical lockfile versions exits 1 without saying the package moved; drift present at base warns and exits 0, even when the change edits another package's fact.
-- [ ] Versions are read from npm `lockfileVersion` 2 and 3, nested and hoisted; a manifest missing from the lockfile exits 2 even when the root has a same-named dependency; a version 1, missing or non-npm lockfile and a missing or invalid sheet exit 2 with `not assessed:`, the path and the cause.
-- [ ] A launch with a `static_checks` entry ending in `check-engine-facts` records `fact_check`; in a portable-host test a fake editor adding the only bump makes `/forge` exit non-zero with `facts-failed`, a bump committed before the unit only warns, and a record without the field checks as before.
-- [ ] `check-updates` adds nothing without a sheet, names the package and fact ids when a claim is wrong, exits 0 on a malformed sheet and keeps its other lines; a fact older than `max_age_days` warns and exits 0.
+- [ ] Against `--base` in temporary repositories: an unrecorded bump exits 1 naming the package's facts; a fully re-verified bump exits 0; re-verifying one of two sibling facts exits 1 naming the other.
+- [ ] A sheet edit that makes a claim false with identical lockfile versions exits 1 without saying the package moved; drift present at base warns and exits 0, even when the change edits another package's fact; a fact older than `max_age_days` warns and exits 0.
+- [ ] Versions are read from npm `lockfileVersion` 2 and 3, nested and hoisted; a manifest missing from the lockfile exits 2 even when the root has a same-named dependency.
+- [ ] A version 1, missing or non-npm lockfile and a missing or invalid sheet each exit 2 with `not assessed:`, the path and the cause.
 - [ ] `install` ships `engine_facts.py` and the guide, the installed command runs in a temporary consuming repo, and a new `ENFORCED` row cites the guide with a proof asserting the `Fix:` and `See` lines, leaving `REFUSALS_WITHOUT_FIX_COUNT` unchanged.
 
-**Out of scope:** other package managers' lockfiles; lockfiles outside the root; reading `node_modules`; shipped facts; automatic registration.
+**Out of scope:** the rerun after the editor and the session brief (unit 3); other package managers' lockfiles; lockfiles outside the root; reading `node_modules`; shipped facts; automatic registration.
 
-### 3. `webgl_page_smoke_kind` — a three.js game's gate fails when its built page throws, draws nothing, or stops drawing after a context loss
+### 3. `fact_check_reruns_on_kept_tree` — a bump the editor adds fails the unit, and a session starts knowing which facts have drifted
+
+Depends on unit 2. What gets built: the `fact_check` record field in both launch paths, its run in
+the final check, the session-brief block, their `CLAUDE_CODE_USAGE.md` entries, and tests.
+
+**Acceptance criteria:**
+- [ ] A launch with a `static_checks` entry ending in `check-engine-facts` records `fact_check` on both launch paths; a launch without one records none.
+- [ ] In a portable-host test a fake editor adding the only bump makes `/forge` exit non-zero with `facts-failed`.
+- [ ] A bump committed before the unit only warns at the final check, and a record without the field checks as before.
+- [ ] `check-updates` adds nothing without a sheet, and names the package and fact ids when a claim is wrong.
+- [ ] `check-updates` exits 0 on a malformed sheet and keeps its other lines.
+
+**Out of scope:** rerunning any other static check after the editor; a refusal at session start; changes to `forge_host.mjs`.
+
+### 4. `webgl_page_smoke_kind` — a three.js game's gate fails when its built page throws, draws nothing, or stops drawing after a context loss
 
 Depends on unit 1. What gets built: the kind, the tool, its `ASSET_PIPELINE.md` section, and tests on
 a fake browser and fake canvases.
