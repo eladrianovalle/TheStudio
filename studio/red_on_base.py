@@ -12,12 +12,8 @@ import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib
-
 import gate_routes
+from config_loading import tomllib
 
 RUN_TIMEOUT_SECONDS = 600
 SNAPSHOT_PREFIX = "studio-replay-"
