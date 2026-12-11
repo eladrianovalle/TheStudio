@@ -174,3 +174,4 @@ def init_repository(root: Path) -> None:
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "user.name", "Fixture")
     git(root, "config", "user.email", "fixture@example.test")
+    git(root, "config", "maintenance.auto", "false")

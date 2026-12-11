@@ -64,6 +64,12 @@ def _legacy(root: Path) -> Path:
     return root.resolve()
 
 
+def test_a_fixture_repository_starts_no_background_maintenance(tmp_path):
+    init_repository(tmp_path)
+
+    assert git(tmp_path, "config", "--get", "maintenance.auto") == "false"
+
+
 def _activated(root: Path, tag: str) -> Path:
     project = _legacy(root)
     (project / ".studio" / "VERSION").write_text(tag + "\n", encoding="utf-8")
