@@ -1271,6 +1271,44 @@ def test_the_session_brief_names_an_unrecognized_hook_to_remove_by_hand(machine,
     assert ".claude/settings.local.json" in alone
 
 
+def _link_the_settings(project: Path, tmp_path: Path) -> None:
+    settings = project / ".claude" / "settings.local.json"
+    shared = tmp_path / "shared-settings.json"
+    shared.write_bytes(settings.read_bytes())
+    settings.unlink()
+    settings.symlink_to(shared)
+
+
+def _link_the_workflows(project: Path, tmp_path: Path) -> None:
+    workflows = project / ".claude" / "workflows"
+    shared = tmp_path / "shared-workflows"
+    workflows.rename(shared)
+    workflows.symlink_to(shared)
+
+
+def _break_the_manifest(project: Path, tmp_path: Path) -> None:
+    (project / ".studio" / "MANIFEST.json").write_text("[]", encoding="utf-8")
+
+
+@pytest.mark.parametrize("change, reason", [
+    (_link_the_settings, "settings_symlinked"),
+    (_link_the_workflows, "symlinked_ancestor:.claude/workflows"),
+    (_break_the_manifest, "manifest_invalid"),
+])
+def test_the_session_brief_says_how_to_fix_what_makes_migrate_refuse(machine, tmp_path, change, reason):
+    project = _activated(tmp_path / "game", ONE)
+    change(project, tmp_path)
+
+    line = run_phase._old_handler_context(project)
+    refused = machine.run(project, "migrate")
+
+    assert json.loads(refused.stdout)["refused_because"] == reason
+    kind, _separator, detail = reason.partition(":")
+    assert line == migrate.REFUSED_CONTEXT.format(reason=reason,
+                                                  fix=migrate.REFUSAL_FIXES[kind].format(detail=detail))
+    assert "Then run `motora migrate`." in line
+
+
 def test_the_session_brief_leaves_a_users_hook_that_only_mentions_check_updates_alone(tmp_path):
     project = _pinned(tmp_path / "game", ONE)
     (project / ".claude").mkdir()

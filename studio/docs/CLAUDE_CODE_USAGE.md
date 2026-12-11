@@ -278,7 +278,7 @@ A repository set up by the old installer holds a copy of Studio under `.studio/s
 
 `motora migrate` writes the pin first, then retires the old hooks and deletes the installed files you have not changed; your specs, runs, overrides and `CLAUDE.md` are never touched. `motora migrate --dry-run` prints what a run would delete, keep and wait for, and writes nothing.
 
-**It takes two runs, in every repository.** The first run writes the pin and retires the old hooks it can, but deletes nothing: it waits until the plugin's own guard has run once in this checkout, whether or not the repository had the old command guard. So run `motora migrate`, then let a Claude Code session in the repository run any `git` or `gh` command, then run `motora migrate` again. The first run reports `pending` with `plugin_guard_observation` in `waiting_for`; the second finishes. Until it is done, the session brief says what the migration waits for.
+**It takes two runs, in every repository.** The first run writes the pin and retires the old hooks it can, but deletes nothing: it waits until the plugin's own guard has run once in this checkout, whether or not the repository had the old command guard. So run `motora migrate`, then let a Claude Code session in the repository run any `git` or `gh` command, then run `motora migrate` again. The first run reports `pending` with `plugin_guard_observation` in `waiting_for`; the second finishes. Until it is done, the session brief says what the migration waits for. If something makes `motora migrate` refuse, such as a `.claude/settings.local.json` that is a link, the brief names the refusal and how to fix it instead.
 
 The second run also stays `pending`, and deletes nothing, while something of yours still depends on the legacy copy:
 

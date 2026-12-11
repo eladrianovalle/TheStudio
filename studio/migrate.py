@@ -56,6 +56,23 @@ ENTRY_POINT_WAIT_CONTEXT = (
     "{paths}. Tell the user: port or delete each one, then run `motora migrate`."
 )
 FINISH_CONTEXT = "Studio's migration in this checkout is unfinished. Tell the user: run `motora migrate` to finish it."
+REFUSED_CONTEXT = (
+    "Studio's migration in this checkout is unfinished, and `motora migrate` refuses to run here with "
+    "{reason}. Tell the user: {fix} Then run `motora migrate`."
+)
+REFUSAL_FIXES = {
+    "settings_symlinked": (
+        "migrate never writes through a link, so remove Studio's old hooks by hand from the file "
+        ".claude/settings.local.json links to, and put a regular file in place of the link."
+    ),
+    "settings_not_json": ".claude/settings.local.json is not valid JSON; fix it.",
+    "manifest_invalid": ".studio/MANIFEST.json is not the installer's manifest; restore it from git.",
+    "manifest_key_invalid": ".studio/MANIFEST.json is not the installer's manifest; restore it from git.",
+    "symlinked_ancestor": (
+        "{detail} is a link, and migrate never deletes through one; put a regular directory in its place."
+    ),
+    "pin_ignored": pin.PIN_IGNORED_FIX,
+}
 STUDIO_HANDLER_MARKERS = (
     ".studio/source/", "check-updates", "finish_check.py", "board/capture.mjs", "command_guard.py",
     "Studio guard",
@@ -386,8 +403,23 @@ def observation_matches(project: Path, tag: str) -> bool:
     return lines == [f"engine {tag}", f"git-dir {git_directory}"]
 
 
+def _refusal_fix(refusal: str) -> str:
+    kind, _separator, detail = refusal.partition(":")
+    return REFUSAL_FIXES[kind].format(detail=detail)
+
+
 def session_note(project: Path, tag: str) -> str:
     project = Path(project)
+    note = _waiting_note(project, tag)
+    if not note:
+        return ""
+    _settings, _manifest, refusal = _preflight(project)
+    if refusal is None:
+        return note
+    return REFUSED_CONTEXT.format(reason=refusal, fix=_refusal_fix(refusal))
+
+
+def _waiting_note(project: Path, tag: str) -> str:
     handlers = classify_handlers(pin._read_json_object(project / SETTINGS_FILE))
     if handlers.non_guard:
         return OLD_HANDLER_CONTEXT
@@ -455,10 +487,7 @@ class Survey:
         return waiting + [UNRECOGNIZED_HANDLER_WAIT + locator for locator in self.handlers.unrecognized_naming_source]
 
 
-def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> Survey:
-    pinned_tag = pin.tag_pin(project)
-    tag = pin.resolve_tag("migrate", requested_tag or pinned_tag, engine_dir)
-
+def _preflight(project: Path) -> tuple[object, dict, str | None]:
     settings, settings_refusal = _settings_refusal(project)
     manifest, manifest_refusal = _manifest_refusal(project)
     refusal = (
@@ -467,6 +496,17 @@ def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: st
         or _key_refusal(manifest)
         or _symlink_refusal(project, manifest)
         or pin.pin_eligibility(project)
+    )
+    return settings, manifest, refusal
+
+
+def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> Survey:
+    pinned_tag = pin.tag_pin(project)
+    tag = pin.resolve_tag("migrate", requested_tag or pinned_tag, engine_dir)
+
+    settings, manifest, refusal = _preflight(project)
+    refusal = (
+        refusal
         or ("pin_differs" if pinned_tag is not None and tag != pinned_tag else None)
         or engine_self_check(Path(engine_dir), project, output_root, tag)
     )
