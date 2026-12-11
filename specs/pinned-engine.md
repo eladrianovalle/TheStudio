@@ -372,7 +372,9 @@ Under a pin, `setup` reads shipped inputs (manifest, role packs) from `E` and pr
 These wrap `verifier.select_rows_for_run` and `verifier.apply_verdicts_to_run`.
 
 - `select` prints `[{"index": <int>, "quote": "<text>"}]` for the Medium-confidence findings.
-- `apply` writes adjusted confidences and prints `{"schema":1,"updated":<int>}`.
+- `apply` writes adjusted confidences and prints `{"schema":1,"updated":<int>}`, the number of
+  findings it judged. A verdict for an index `select` would not list, or a second verdict for the
+  same index, is refused with nothing written.
 - Both exit 2 when `findings.json` is missing.
 
 The served body `finding-verifier` spawns one fresh subagent per finding and gives it only the quote

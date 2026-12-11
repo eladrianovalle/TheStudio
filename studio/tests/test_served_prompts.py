@@ -562,6 +562,25 @@ def test_findings_exits_2_without_a_findings_file(tmp_path, step):
     assert sorted(path.name for path in tmp_path.iterdir()) == ["verdicts.json"]
 
 
+@pytest.mark.parametrize("verdicts, refusal", [
+    ([{"index": 1, "verdict": "confirmed"}, {"index": 0, "verdict": "confirmed"}],
+     "index 0 is not a finding select offers"),
+    ([{"index": 1, "verdict": "confirmed"}, {"index": 1, "verdict": "unconfirmed"}], "index 1 appears twice"),
+])
+def test_findings_apply_refuses_a_verdict_select_would_not_ask_for_and_counts_nothing(
+        run_with_findings, verdicts, refusal):
+    verdicts_file = run_with_findings / "verdicts.json"
+    verdicts_file.write_text(json.dumps(verdicts), encoding="utf-8")
+    before = (run_with_findings / "findings.json").read_bytes()
+
+    result = _engine("findings", "apply", str(run_with_findings), str(verdicts_file))
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert refusal in result.stderr
+    assert (run_with_findings / "findings.json").read_bytes() == before
+
+
 def test_the_finding_verifier_body_gives_each_fresh_subagent_only_its_quote_and_the_demote_rules():
     body = _body_of((COMMANDS / "finding-verifier.md").read_text(encoding="utf-8"))
     prompt = "\n".join(line.removeprefix(">").strip() for line in body.splitlines() if line.startswith(">"))
