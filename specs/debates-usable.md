@@ -3,7 +3,7 @@ feature: Make Studio's debate commands usable again
 slug: debates-usable
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20261205_162653
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -14,8 +14,8 @@ verification_due: 2027-01-04
 # satisfy the gate having edited nothing.
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
-shipped_impact:
-shipped_changed:
+shipped_impact: major
+shipped_changed: Debates ask the owner far fewer questions, cost about half the tokens, hold every launch on open questions, and end with a stated hand-off.
 ---
 
 # Make Studio's Debate Commands Usable Again — Architecture Spec

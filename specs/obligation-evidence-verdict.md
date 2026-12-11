@@ -2,10 +2,10 @@
 feature: Let the measured verdict guide the obligation queue
 slug: obligation-evidence-verdict
 ticket: https://github.com/eladrianovalle/TheStudio/issues/225
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20261122_220644
-shipped_impact:
-shipped_changed:
+shipped_impact: minor
+shipped_changed: The obligation queue reads the results file's verdict and recommends shipping only when it says "criterion met".
 ---
 
 # Let the measured verdict guide the obligation queue

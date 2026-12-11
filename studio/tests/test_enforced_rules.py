@@ -327,7 +327,7 @@ NOT_YET_ENFORCED: list[str] = [
     "A spec is not written from a debate that ended REJECTED without the user's go-ahead on record.",
     "A spec has every required section, including the plain-language one and a diagram.",
     "A spec that is not shipped has empty `shipped_*` fields.",
-    "A spec becomes approved only in a commit that changes nothing else, after its pull request merged.",
+    "A spec becomes approved only in a commit that changes nothing else, on the branch that builds its first unit, after its pull request merged.",
     "The pass criterion in an evidence file is the spec's own sentence.",
     "An evidence file is tracked by git, not ignored.",
     "A `/spec` run's debate is finalized before its spec is committed.",
