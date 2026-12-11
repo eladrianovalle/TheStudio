@@ -9,9 +9,9 @@ This command runs only in Claude Code, where the capture hook Studio installs sa
 
 Every step below runs the board tool. `board <step> [arguments]` here means
 `node "$(motora where --engine-dir)/board/cli.mjs" <step> --session "$CLAUDE_CODE_SESSION_ID" [arguments]`: the session always comes
-right after the step, and any arguments after the session. Claude Code sets `CLAUDE_CODE_SESSION_ID` in every Bash call to the
-session id the hook files the results under, so pass the variable as written and never change it within a run. Where a path
-below names `<session>`, use the id `printenv CLAUDE_CODE_SESSION_ID` prints. The board tool decides every board call.
+right after the step, and any arguments after the session. Every shell command you run has `CLAUDE_CODE_SESSION_ID` set
+to the session id the hook files the results under, so pass the variable as written and never change it within a run. Where a
+path below names `<session>`, use the id `printenv CLAUDE_CODE_SESSION_ID` prints. The board tool decides every board call.
 You make only the calls it prints, exactly as printed, and nothing else on the board.
 
 **Making requested reads.** When a step exits 1, it printed one line per read: the region's name,
