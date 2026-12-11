@@ -172,31 +172,44 @@ def test_help_lists_no_installer_subcommand_and_init_takes_no_target():
     assert "unrecognized arguments: --target" in refused.stderr
 
 
-def _engine(cwd: Path, *arguments: str) -> subprocess.CompletedProcess:
+def _engine(checkout: Path, *arguments: str) -> subprocess.CompletedProcess:
     environment = clean_env()
     for name in ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CLAUDECODE"):
         environment.pop(name, None)
-    return subprocess.run([sys.executable, str(STUDIO / "run_phase.py"), *arguments], cwd=cwd, env=environment,
-                          capture_output=True, text=True)
+    return subprocess.run([sys.executable, str(checkout / "studio" / "run_phase.py"), *arguments], cwd=checkout,
+                          env=environment, capture_output=True, text=True)
 
 
-def test_forge_plan_and_setup_run_in_the_source_checkout_with_its_roots_unchanged(monkeypatch):
-    planned = _engine(REPO, "forge", "--spec", "pinned-engine", "--unit", "retire_installer", "--plan")
+def _source_checkout_on_a_feature_branch(root: Path) -> Path:
+    root.mkdir()
+    copy_engine(root)
+    (root / "specs").mkdir()
+    (root / "specs" / "demo.md").write_text(SPEC, encoding="utf-8")
+    init_repository(root)
+    _commit_all(root, "source")
+    git(root, "checkout", "-q", "-b", "feature")
+    return root.resolve()
+
+
+def test_forge_plan_and_setup_run_in_the_source_checkout_with_its_roots_unchanged(tmp_path, monkeypatch):
+    checkout = _source_checkout_on_a_feature_branch(tmp_path / "checkout")
+
+    planned = _engine(checkout, "forge", "--spec", "demo", "--unit", "demo_unit", "--plan")
     assert planned.returncode == 0, planned.stderr
     plan = json.loads(planned.stdout)
-    assert plan["unit_id"] == "retire_installer"
-    assert Path(plan["spec"]) == REPO / "specs" / "pinned-engine.md"
+    assert plan["unit_id"] == "demo_unit"
+    assert Path(plan["spec"]) == checkout / "specs" / "demo.md"
     assert plan["gate"]["test_command"] == "cd studio && python -m pytest tests/ -q"
 
-    status = _engine(REPO, "setup", "--target", ".", "--status")
+    status = _engine(checkout, "setup", "--target", ".", "--status")
     assert status.returncode == 0, status.stderr
     assert status.stdout.strip()
 
-    located = _engine(REPO, "where")
+    located = _engine(checkout, "where")
     assert located.returncode == 0, located.stderr
     report = json.loads(located.stdout)
     assert report["source"] == "source-checkout"
-    assert Path(report["output_root"]) == STUDIO / "output"
+    assert Path(report["output_root"]) == checkout / "studio" / "output"
 
     monkeypatch.chdir(REPO)
     monkeypatch.delenv("STUDIO_ROOT", raising=False)
