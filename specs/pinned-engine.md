@@ -220,7 +220,7 @@ never reads a hook payload.
 **`STUDIO_FORGE_ROLE`.** When it is set, `hook` exits 0 with no output before any other work.
 
 Tag errors are launcher errors for every subcommand, `migrate --to` and `init --to` included. Every
-launcher error prints one stderr line, `studio: <reason>: <fix>`, and nothing on stdout.
+launcher error prints one stderr line, `motora: <reason>: <fix>`, and nothing on stdout.
 
 | Exit | Meaning |
 |---|---|
@@ -443,7 +443,7 @@ It keeps the forge branch lock, which stops a role from switching branches while
 `source-checkout` when `E` has no marker. If the target's identity differs from the running engine's,
 `forge` exits 2 before it launches anything:
 
-`studio: pin_mismatch: running <a>, target pins <b>; run /motora:forge from <target>`
+`motora: pin_mismatch: running <a>, target pins <b>; run /motora:forge from <target>`
 
 When the identities match, `forge.py` starts the host with `cwd` and `STUDIO_PROJECT_ROOT` both set
 to the validated `--work-dir`, and with `STUDIO_ARTIFACT_ROOT` and `STUDIO_ROOT` removed. The host's
@@ -852,7 +852,7 @@ What gets built: the launcher, the cache fill and fast path, `where`, `init` wit
 - [ ] Entry: `specs/pinned-engine-live-proofs.json` has a `u1` section that passes the validator, its `candidate_commit` is an ancestor of `HEAD`, `git diff --quiet <candidate_commit> <this unit's base commit> -- studio` succeeds, and this unit's diff does not touch the file.
 - [ ] Against a local bare `STUDIO_REMOTE`, an annotated tag and a lightweight tag each resolve to their `^{commit}` and run side by side from two fixture repositories; `where` reports each one's own `tag`, `commit` and every documented field; the marker holds exactly `tag`, `commit`, `remote` and `engine_api`; and `python3 <checkout>/studio/plugin/claude/bin/motora where` succeeds in a pinned fixture with only system directories on `PATH` and no plugin.
 - [ ] With the fixture remote reachable, a tag it lacks exits 72 `tag_not_found`; after the remote is deleted, a cached tag runs with no git process started and an uncached tag exits 72 `fetch_failed`; two concurrent fills of one tag both succeed and leave one entry; an abandoned `.tmp-*` directory does not affect the next fill; and a modified cached file makes `where` exit 4 with `verified:false`.
-- [ ] Tests trigger exits 70, 71, 73 (through a fake `STUDIO_PYTHON`), 74 and 75, each with one `studio: <reason>: <fix>` stderr line and empty stdout; under a pin an inherited `STUDIO_ROOT` does not change `engine_dir`; `init` from a nested directory writes the pin at the git top level, and refuses with exit 2 and zero writes when already pinned, outside git, in the source checkout, or when git would ignore the pin.
+- [ ] Tests trigger exits 70, 71, 73 (through a fake `STUDIO_PYTHON`), 74 and 75, each with one `motora: <reason>: <fix>` stderr line and empty stdout; under a pin an inherited `STUDIO_ROOT` does not change `engine_dir`; `init` from a nested directory writes the pin at the git top level, and refuses with exit 2 and zero writes when already pinned, outside git, in the source checkout, or when git would ignore the pin.
 - [ ] `forge --work-dir` at a worktree pinned to another tag exits 2 with `pin_mismatch` and launches nothing; with two worktrees pinned to the same tag and different `.studio/implementation_loop.toml` and persona overrides, a forge run from A targeting B with a stub role runtime gives the host and the role `STUDIO_PROJECT_ROOT` equal to B, a `run_phase.py` command run by the role reads B's gate and persona overrides and writes only under B, and A's tree is byte-identical afterwards; the source checkout reports `source:"source-checkout"` and creates no cache entry.
 - [ ] Config loading and the standalone readers import `tomllib` only, and a test runs them with `tomli` imports blocked; `studio/pyproject.toml` requires Python 3.11 or newer; CI runs on Python 3.11 with no `tomli` install and runs the Node tests from `studio/workflows/tests/`.
 

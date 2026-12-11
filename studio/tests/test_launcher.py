@@ -130,7 +130,7 @@ def _assert_launcher_error(result: subprocess.CompletedProcess, exit_code: int, 
     assert result.stdout == ""
     lines = result.stderr.splitlines()
     assert len(lines) == 1, result.stderr
-    assert re.fullmatch(rf"studio: {reason}: \S.*", lines[0]), lines[0]
+    assert re.fullmatch(rf"motora: {reason}: \S.*", lines[0]), lines[0]
     return lines[0]
 
 
@@ -484,7 +484,7 @@ def test_a_filled_cache_announces_itself_once_on_stderr(machine, tmp_path):
     project = _pinned(tmp_path / "game", ANNOTATED)
     first = machine.run(project, "where")
     second = machine.run(project, "where")
-    assert first.stderr == f"studio: cached {ANNOTATED} at {machine.entry(ANNOTATED)}\n"
+    assert first.stderr == f"motora: cached {ANNOTATED} at {machine.entry(ANNOTATED)}\n"
     assert second.stderr == ""
 
 
@@ -713,7 +713,7 @@ def test_forge_at_a_worktree_pinned_to_another_tag_is_a_pin_mismatch_and_launche
 
     assert result.returncode == 2, result.stdout + result.stderr
     assert result.stdout == ""
-    assert (f"studio: pin_mismatch: running {ANNOTATED}, target pins {LIGHTWEIGHT}; "
+    assert (f"motora: pin_mismatch: running {ANNOTATED}, target pins {LIGHTWEIGHT}; "
             f"run /motora:forge from {there}\n") in result.stderr
     assert not stubs.role.exists()
     assert not stubs.node.exists()

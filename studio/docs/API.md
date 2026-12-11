@@ -168,7 +168,7 @@ launcher sets `STUDIO_PROJECT_ROOT`, `STUDIO_ENGINE_SOURCE`, `STUDIO_PIN_TAG`, `
 run the tag in `--to`, or the launcher's recommended tag, and so does `migrate` on a legacy pin. If
 `migrate` would fill a cache inside the project, it uses a temporary engine outside the project instead.
 A malformed `--to` for `migrate` exits 75 under a tag pin too. When it cannot run the engine it prints one line,
-`studio: <reason>: <fix>`, on stderr and nothing on stdout:
+`motora: <reason>: <fix>`, on stderr and nothing on stdout:
 
 | Exit | Reason |
 | --- | --- |

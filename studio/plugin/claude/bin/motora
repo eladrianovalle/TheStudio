@@ -283,7 +283,7 @@ def cached_engine(tag, *, announce=True, project=None, cleanup=None):
             fetch_tag(entry, tag, remote)
             temporary = True
         elif fill(entry, tag, remote) and announce:
-            print("studio: cached %s at %s" % (tag, entry), file=sys.stderr)
+            print("motora: cached %s at %s" % (tag, entry), file=sys.stderr)
     marker = checked_marker(entry, tag)
     return entry, marker["commit"], temporary
 
@@ -356,7 +356,7 @@ def main(arguments, cleanup):
             return 2
         if is_hook:
             return 0
-        print("studio: %s: %s" % (error.reason, error.fix), file=sys.stderr)
+        print("motora: %s: %s" % (error.reason, error.fix), file=sys.stderr)
         return error.exit_code
     if engine is None:
         return 0
