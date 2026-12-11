@@ -614,31 +614,24 @@ def test_the_registered_guard_blocks_when_the_engine_fails(machine, tmp_path, so
 
 
 @pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
-def test_only_session_start_fetches_an_engine_and_the_guard_names_the_fix_until_then(release, tmp_path):
+def test_stop_and_capture_never_fetch_an_engine_and_the_guard_fetches_its_own(release, tmp_path):
     machine = HookMachine(tmp_path / "cache", release.remote)
     project_root = _pinned(tmp_path / "game", ONE)
     _board_config(project_root)
 
-    guard = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root))
-    observed_after_the_refusal = _observation(project_root).exists()
     stop = machine.registered("stop", project_root, _stop_payload())
     capture = machine.registered("post-tool-use", project_root, _board_payload())
-    entries_before_session_start = _engine_entries(machine)
-    session_start = machine.registered("session-start", project_root)
-    guard_after_session_start = machine.registered("pre-tool-use", project_root,
-                                                   _bash_payload("git status", project_root))
+    entries_before_the_guard = _engine_entries(machine)
+    guard = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root))
 
-    assert (guard.returncode, guard.stdout) == (2, "")
-    assert guard.stderr == (f"Studio guard (unavailable): not_cached: tag {ONE} is not cached yet; any motora "
-                            "command fetches it. Run motora where.\n")
-    assert not observed_after_the_refusal
     assert _silent(stop)
     assert _silent(capture)
     assert _captures(project_root) == []
-    assert entries_before_session_start == set()
-    assert session_start.returncode == 0, session_start.stderr
+    assert entries_before_the_guard == set()
+    assert _silent(guard)
     assert _engine_entries(machine) == {ONE}
-    assert _silent(guard_after_session_start)
+    git_directory = _git_directory(project_root)
+    assert (git_directory / OBSERVATION).read_text(encoding="utf-8") == f"engine {ONE}\ngit-dir {git_directory}\n"
 
 
 def _labelled_python(path: Path, label: str, trace: Path) -> Path:

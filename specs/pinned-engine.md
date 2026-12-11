@@ -219,11 +219,13 @@ never reads a hook payload.
 - `hook` exits 0 with no output.
 - Everything else exits 70.
 
-**Hooks fetch only at session start.** Every other hook whose tag is not cached gives `not_cached`
-instead of fetching, so no git or gh command waits on the network inside the guard's 10-second budget.
-`hook pre-tool-use` prints `Studio guard (unavailable): not_cached: tag <tag> is not cached yet; any motora
-command fetches it. Run motora where.` and exits 2; `stop` and `post-tool-use` exit 0. `hook session-start`
-and every other command fill the cache.
+**Stop and PostToolUse never fetch, and the guard fetches within a limit.** `hook stop` and
+`hook post-tool-use` exit 0 when their tag is not cached. `hook pre-tool-use` fetches it, so a session
+that enters a worktree on another pin keeps its guard, but gives the fetch at most 6 seconds of its
+10-second budget: a slower fetch is stopped, its partial fill removed, and the guard exits 2 with
+`Studio guard (unavailable): not_cached: fetching tag <tag> from <remote> took longer than 6 seconds; any
+motora command fetches it. Run motora where.` `hook session-start` and every other command fill the cache
+with no limit.
 
 **Legacy pin.** A `VERSION` whose content starts with `{` is the legacy record. `hook` exits 0.
 `migrate` runs the engine of `--to`, or of `RECOMMENDED_TAG`. Everything else exits 71.
@@ -701,8 +703,8 @@ unused. Nothing tracked in a consuming repository names a machine path.
 
 | Failure | Behavior |
 |---|---|
-| Offline, tag not cached | Exit 72 `fetch_failed`. The guard blocks git and gh with "unavailable": `not_cached`, naming the fix. Other hooks are silent. No hook but SessionStart fetches. |
-| Cache not writable, as in Codex's default sandbox | Exit 72 `cache_unwritable`. The guard blocks git and gh with "unavailable": `not_cached`. Other hooks are silent. A tag cached outside the sandbox runs on the fast path. |
+| Offline, tag not cached | Exit 72 `fetch_failed`. The guard blocks git and gh with "unavailable": `fetch_failed`, or `not_cached` when the fetch outlasts its 6 seconds, naming the fix. Stop and PostToolUse are silent and never fetch. |
+| Cache not writable, as in Codex's default sandbox | Exit 72 `cache_unwritable`. The guard blocks git and gh with "unavailable": `cache_unwritable`. Other hooks are silent. A tag cached outside the sandbox runs on the fast path. |
 | Offline, tag cached | Works on the fast path. |
 | Tag deleted upstream | Machines that cached it keep working. New machines get `tag_not_found`. |
 | Cache entry edited by hand | The fast path does not notice. `where` reports `verified:false` and exits 4. Delete the entry. |
@@ -890,9 +892,12 @@ side-by-side against the old install found each one; the owner reviews them on t
   and gh command passed unguarded. The guard now runs the engine named in the checkout's (or the
   main worktree's) `studio-guard-observed`, found with shell builtins; when that engine cannot
   start, the command passes rather than locking `git checkout` out.
-- **Only SessionStart and `motora` commands fetch an engine.** A guard on an uncached tag blocks with
-  `not_cached` and says any `motora` command fetches it, instead of fetching inside its 10-second
-  budget; Stop and PostToolUse exit 0. A fill clears the `.tmp-*` directories of dead fills.
+- **The guard's fetch has a limit, and Stop and PostToolUse never fetch.** A guard fetching a tag it
+  had not cached could be killed at its 10-second budget, blocking the command with no remedy and
+  leaving a partial fill behind. It now gives the fetch 6 seconds, then blocks with `not_cached` and
+  says any `motora` command fetches it; Stop and PostToolUse exit 0. A first cut that never fetched
+  in the guard broke the live proof that hooks follow a worktree entered mid-session, so the guard
+  still fetches. A fill clears the `.tmp-*` directories of dead fills.
 - **Hooks exit 0 again when the plugin's launcher file is gone** (the guard still fails closed), and a
   launcher on an older `python3` runs every `python3.N` with N of 11 or more, newest first, and takes
   the first that works.

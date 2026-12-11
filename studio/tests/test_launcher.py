@@ -341,7 +341,7 @@ def test_an_unwritable_cache_is_one_launcher_error_and_blocks_only_the_guard(mac
     for event, result in silent.items():
         assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), event
     assert (guard.returncode, guard.stdout) == (2, "")
-    assert re.fullmatch(r"Studio guard \(unavailable\): not_cached: .*\. Run motora where\.\n", guard.stderr)
+    assert re.fullmatch(r"Studio guard \(unavailable\): cache_unwritable: .*\. Run motora where\.\n", guard.stderr)
     assert list(machine.cache.iterdir()) == []
 
 
@@ -831,7 +831,7 @@ def test_a_hook_whose_engine_cannot_run_blocks_only_the_guard(machine, tmp_path)
 
     assert guard.returncode == 2
     assert guard.stdout == ""
-    assert re.fullmatch(r"Studio guard \(unavailable\): not_cached: .*\. Run motora where\.\n", guard.stderr)
+    assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", guard.stderr)
 
     assert (stop.returncode, stop.stdout, stop.stderr) == (0, "", "")
     assert (role.returncode, role.stdout, role.stderr) == (0, "", "")
@@ -976,3 +976,35 @@ def test_the_suite_drops_a_project_root_inherited_from_a_forge_gate(tmp_path):
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert list(bound.iterdir()) == []
+
+
+def test_a_guard_fetch_that_outlasts_its_limit_is_not_cached_and_leaves_no_partial_fill(
+        release, tmp_path, monkeypatch):
+    real_git = shutil.which("git")
+    slow = tmp_path / "slow-bin"
+    slow.mkdir()
+    (slow / "git").write_text(
+        "#!/bin/sh\n"
+        'for argument in "$@"; do [ "$argument" = fetch ] && exec sleep 30; done\n'
+        f'exec "{real_git}" "$@"\n', encoding="utf-8")
+    (slow / "git").chmod(0o755)
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("PATH", f"{slow}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("STUDIO_CACHE", str(cache))
+    monkeypatch.setenv("STUDIO_REMOTE", str(release.remote))
+    monkeypatch.setenv("STUDIO_PYTHON", sys.executable)
+    monkeypatch.setattr(launcher, "GUARD_FETCH_SECONDS", 1)
+    monkeypatch.chdir(project)
+
+    started = time.monotonic()
+    with pytest.raises(launcher.LauncherError) as refused:
+        launcher.prepare_engine("hook", ["hook", "pre-tool-use"], None)
+    waited = time.monotonic() - started
+
+    assert refused.value.reason == "not_cached"
+    assert "took longer than 1 seconds" in refused.value.fix
+    assert waited < 10
+    assert not Path(launcher.engine_entry(ANNOTATED)[1]).exists()
+    assert list(cache.rglob(".tmp-*")) == []
+

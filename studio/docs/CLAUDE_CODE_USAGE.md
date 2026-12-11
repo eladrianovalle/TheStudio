@@ -412,8 +412,8 @@ install, every one of them does nothing.
 - **Session brief** and **finish-check**: described above.
 - **Command guard.** Runs before every `git` and `gh` command and applies the rules in
   `.studio/guard.toml`, or the main worktree's when a linked worktree has none. It fails closed: when
-  the plugin's launcher is missing, `python3` is not on `PATH`, or the pinned release is not cached
-  yet or cannot run, the command is stopped with a `Studio guard` message instead of going through
+  the plugin's launcher is missing, `python3` is not on `PATH`, or the pinned release cannot be
+  fetched within a few seconds or cannot run, the command is stopped with a `Studio guard` message instead of going through
   unchecked; any `motora` command, such as `motora where`, caches the release. After each verdict it
   writes `studio-guard-observed` in the worktree's git directory, naming the release and that git
   directory, as the record that the guard works there. A checkout of a commit from before the pin

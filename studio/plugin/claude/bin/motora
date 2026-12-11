@@ -15,6 +15,7 @@ PIN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ENGINE_PYTHON_NAME = re.compile(r"python3\.(\d+)")
 GUARD_EVENT = "pre-tool-use"
 FILLING_HOOK_EVENT = "session-start"
+GUARD_FETCH_SECONDS = 6
 TEMPORARY_FILL_NAME = re.compile(r"\.tmp-(\d+)-[0-9a-f]+")
 UNPINNED_COMMANDS = ("init", "prompt", "lint-message")
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
@@ -181,13 +182,13 @@ def cache_root():
     return os.path.join(base, "studio")
 
 
-def git(directory, *arguments):
+def git(directory, *arguments, timeout=None):
     import subprocess
     environment = {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARIABLES}
     environment["LC_ALL"] = "C"
     try:
         return subprocess.run(["git", "-C", directory, *arguments], capture_output=True, text=True,
-                              env=environment)
+                              env=environment, timeout=timeout)
     except OSError:
         raise LauncherError(FETCH, "fetch_failed", "git is not installed")
 
@@ -249,10 +250,16 @@ def checked_marker(entry, tag):
     return marker
 
 
-def fetch_tag(temporary, tag, remote):
+def fetch_tag(temporary, tag, remote, fetch_seconds=None):
+    import subprocess
     reference = "refs/tags/%s" % tag
     checked_git(temporary, "init", "--quiet")
-    fetched = git(temporary, "fetch", "--depth", "1", "--no-tags", remote, "+%s:%s" % (reference, reference))
+    try:
+        fetched = git(temporary, "fetch", "--depth", "1", "--no-tags", remote, "+%s:%s" % (reference, reference),
+                      timeout=fetch_seconds)
+    except subprocess.TimeoutExpired:
+        raise LauncherError(FETCH, "not_cached", "fetching tag %s from %s took longer than %d seconds; "
+                            "any motora command fetches it" % (tag, remote, fetch_seconds))
     if fetched.returncode != 0:
         if "couldn't find remote ref" in fetched.stderr:
             raise LauncherError(FETCH, "tag_not_found", "%s has no tag %s; name a published tag" % (remote, tag))
@@ -296,7 +303,7 @@ def remove_abandoned_fills(engines):
             shutil.rmtree(os.path.join(engines, name), ignore_errors=True)
 
 
-def fill(entry, tag, remote):
+def fill(entry, tag, remote, fetch_seconds=None):
     import shutil
     engines = os.path.dirname(entry)
     temporary = os.path.join(engines, ".tmp-%d-%s" % (os.getpid(), os.urandom(4).hex()))
@@ -307,7 +314,7 @@ def fill(entry, tag, remote):
     except OSError as error:
         raise cache_unwritable(error)
     try:
-        fetch_tag(temporary, tag, remote)
+        fetch_tag(temporary, tag, remote, fetch_seconds)
         try:
             os.rename(temporary, entry)
         except OSError:
@@ -346,7 +353,7 @@ def engine_entry(tag):
     return remote, os.path.join(cache_root(), "engines", key, tag)
 
 
-def cached_engine(tag, *, announce, project, cleanup, fetch):
+def cached_engine(tag, *, announce, project, cleanup, fetch, fetch_seconds=None):
     remote, entry = engine_entry(tag)
     temporary = False
     if not os.path.isdir(entry):
@@ -356,7 +363,7 @@ def cached_engine(tag, *, announce, project, cleanup, fetch):
             entry = temporary_engine(project, cleanup)
             fetch_tag(entry, tag, remote)
             temporary = True
-        elif fill(entry, tag, remote) and announce:
+        elif fill(entry, tag, remote, fetch_seconds) and announce:
             print("motora: cached %s at %s" % (tag, entry), file=sys.stderr)
     marker = checked_marker(entry, tag)
     return entry, marker["commit"], temporary
@@ -420,9 +427,11 @@ def prepare_engine(command, arguments, cleanup):
     if tag is None:
         tag = unpinned_tag(kind, command, arguments)
     python = engine_python()
+    event = arguments[1] if command == "hook" and len(arguments) > 1 else None
     entry, commit, temporary = cached_engine(
         tag, announce=command != "hook", project=project, cleanup=cleanup if command == "migrate" else None,
-        fetch=command != "hook" or arguments[1:2] == [FILLING_HOOK_EVENT],
+        fetch=command != "hook" or event in (FILLING_HOOK_EVENT, GUARD_EVENT),
+        fetch_seconds=GUARD_FETCH_SECONDS if event == GUARD_EVENT else None,
     )
     if not temporary:
         record_hook_interpreter()
