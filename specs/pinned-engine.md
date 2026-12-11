@@ -727,6 +727,35 @@ unused. Nothing tracked in a consuming repository names a machine path.
   `STUDIO_*` variables, the cache folder and the product name Studio keep their names; renaming them
   is a separate decision.
 
+**Changed in the finalize pass** (2026-12-11; a trial on copies of the real legacy installs and a
+side-by-side against the old install found each one; the owner reviews them on the pull request):
+
+- **The session-start line follows a migration until it is finished, and says what it waits for.**
+  The line used to fire only while a handler naming `.studio/source/` remained. Migrate's first run
+  removes the old non-guard handlers, and most installs have no old guard, so a half-finished
+  migration went silent; where the line did fire it said "run `motora migrate`" even when migrate
+  could not finish yet. `migrate.session_note` now picks one line: a recognized old handler, an
+  unrecognized one that still runs the legacy copy (remove it by hand), waiting for the plugin
+  guard's observation, customized entry points, or "run `motora migrate` to finish".
+- **Cleanup waits while an unrecognized handler still runs the legacy copy.** An older installer
+  wrote a SessionStart handler that matches no template. Migrate kept it, finished, deleted the
+  file it runs, and every later session failed. Such a handler now appears in `waiting_for` as
+  `unrecognized_handler:<locator>`. An unrecognized handler that does not name `.studio/source`
+  still never holds cleanup.
+- **A `pin_ignored` refusal names its fix.** Several installs ignore `.studio/` as a whole folder,
+  where `!.studio/VERSION` alone cannot re-include the pin. Migrate and init print one line: ignore
+  `.studio/*` instead, add `!.studio/VERSION`, and check `.git/info/exclude` too.
+- **No manifest means Studio owns nothing under `.claude/`.** The command-name list unit 7 derives
+  from `studio/commands/` only fed the no-manifest case, where it claimed a project's own
+  `.claude/commands/spec.md` in a repository `motora init` set up, so `/motora:forge` roles were
+  refused edits to it. The list is gone; a surviving legacy manifest still decides ownership. This
+  retires the no-manifest rule `specs/forge-role-permissions.md` wrote for the installer.
+- **A finding-verifier subagent that fails leaves its finding unverified.** The served body had
+  counted a failure as `uncertain`, which writes the original confidence back as verified and
+  stops `finalize` from reminding. `uncertain` is a verdict a subagent gives after reading the code.
+- **The plugin command file template lives in its test.** The engine carried a renderer no code
+  called; the test already builds every file from its own copy of the template.
+
 **Rejected in the debate:** probing uv inside the sandbox; copying only the comment checker into the
 worktree; accepting a transcript mention as proof; asking the plan preview for the attempt path;
 deleting files that match any historical release (`legacy_blobs.json`, a full-history hash walk);
