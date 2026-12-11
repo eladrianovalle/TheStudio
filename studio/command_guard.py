@@ -669,9 +669,9 @@ def control_file(project: Path, relative: Path) -> Path:
 def policy_path() -> Path:
     project = selected_project()
     if project is not None:
-        if (project / ".studio" / "VERSION").is_file():
-            return control_file(project, Path(".studio") / POLICY_FILE_NAME)
-        return control_file(project, Path("studio") / ".studio" / POLICY_FILE_NAME)
+        if (project / "studio" / "run_phase.py").is_file() and not (project / ".studio" / "VERSION").is_file():
+            return control_file(project, Path("studio") / ".studio" / POLICY_FILE_NAME)
+        return control_file(project, Path(".studio") / POLICY_FILE_NAME)
     script_directory = Path(__file__).resolve().parent
     if script_directory.name == "source" and script_directory.parent.name == ".studio":
         return script_directory.parent / POLICY_FILE_NAME

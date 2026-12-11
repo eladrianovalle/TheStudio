@@ -231,7 +231,10 @@ without that file it uses `python3`. The guard entry runs
 `hooks/guard.sh`, which stops a `git` or `gh` command with exit 2 when the launcher is missing, neither the
 recorded interpreter nor `python3` is found, the pin is not one tag or the engine fails, and after a verdict
 writes `studio-guard-observed` in the worktree's git directory: `engine <tag or source-checkout>` and
-`git-dir <absolute git directory>`. A direct `motora hook pre-tool-use` call writes nothing.
+`git-dir <absolute git directory>`. A direct `motora hook pre-tool-use` call writes nothing. A checkout with
+no tag pin, such as a commit from before the pin or a legacy pin, keeps the guard when its worktree or the main
+worktree has an observation: the guard runs the engine that observation names, and lets the command through
+when that engine is not cached or cannot start. It writes no observation there.
 
 ### 1.5 Migrating a legacy install
 

@@ -224,6 +224,11 @@ and every other command fill the cache.
 **Legacy pin.** A `VERSION` whose content starts with `{` is the legacy record. `hook` exits 0.
 `migrate` runs the engine of `--to`, or of `RECOMMENDED_TAG`. Everything else exits 71.
 
+**Observed tag.** Under a legacy pin or no pin, `hook pre-tool-use` with `STUDIO_OBSERVED_TAG` set,
+which only the guard wrapper sets, runs that tag's engine for the project the wrapper names in
+`STUDIO_HOOK_PROJECT`, when the tag is cached, and exits 0 with no output when it is not. A malformed
+tag is `bad_pin`.
+
 **`STUDIO_FORGE_ROLE`.** When it is set, `hook` exits 0 with no output before any other work.
 
 **The hook interpreter.** After it runs a pinned engine on Python 3.11 or newer, the launcher writes its
@@ -401,7 +406,8 @@ worktree `git worktree list` names; under `.studio/*` with `!.studio/VERSION` a 
 none of them. Its own copy wins. A guard copy that an old registration runs from `.studio/source/`
 reads `.studio/guard.toml` beside that folder, as the installer's guard did.
 
-Each non-guard handler's command makes the guard's project walk, described below, in the shell. Outside a
+Each non-guard handler's command makes the guard's project walk, described below, in the shell,
+but not its look for an earlier observation. Outside a
 Studio project it exits 0 without starting Python, which matters because `PostToolUse` fires after every MCP
 call in every repository, and so does a working directory that cannot be resolved. Inside one it runs the
 launcher with the hook interpreter the launcher recorded, or with `python3` when there is no record, and exits
@@ -425,14 +431,18 @@ checkout: a `.git` entry with no `.git/studio-engine.json`, `studio/run_phase.py
 answer is the same in every session. It is the launcher's own test, so the two never disagree.
 Nothing else ends the walk, so a stray `studio/studio.manifest.json` below a pinned project is
 passed over and the pinned project's policy still runs. The nearest pin or source checkout is the
-project, as it is for the launcher. When the walk reaches `/` without a match, the command exits 0
-before any plugin file is opened. When the working directory cannot be resolved, it prints
-`Studio guard (unavailable): the working directory cannot be resolved.` and exits 2. It hands the
-directory it finds
-to the wrapper:
+project, as it is for the launcher. When the walk reaches `/` without a match, the command looks for
+a guard this checkout ran before, still with shell builtins only: it walks up again to the first
+directory with a `.git` entry, takes the git directory that entry is or names, and looks for
+`studio-guard-observed` there, then in the common git directory the git directory's `commondir` file
+names. With none it exits 0 before any plugin file is opened. With one, that directory is the
+project and the file goes to the wrapper in `STUDIO_HOOK_OBSERVATION`, so a checkout of a commit from
+before the pin, in any worktree, keeps the guard its repository last ran. When the working directory
+cannot be resolved, it prints `Studio guard (unavailable): the working directory cannot be
+resolved.` and exits 2. It hands the directory it finds to the wrapper:
 
 ```sh
-d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavailable): the working directory cannot be resolved." >&2; exit 2; }; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ ! -e "$d/.git/studio-engine.json" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; STUDIO_HOOK_PROJECT=$d exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavailable): the working directory cannot be resolved." >&2; exit 2; }; s=$d; o=; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ ! -e "$d/.git/studio-engine.json" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && { d=$s; until [ -e "$d/.git" ]; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; g=$d/.git; [ -d "$g" ] || { IFS= read -r g < "$g"; g=${g#gitdir: }; [ "${g#/}" != "$g" ] || g=$d/$g; } 2>/dev/null; o=$g/studio-guard-observed; [ -f "$o" ] || { c=; IFS= read -r c < "$g/commondir"; [ "${c#/}" != "$c" ] || c=$g/$c; o=$c/studio-guard-observed; [ -f "$o" ]; } 2>/dev/null || exit 0; break; }; d=${d%/*}; d=${d:-/}; done; STUDIO_HOOK_PROJECT=$d STUDIO_HOOK_OBSERVATION=$o exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
 ```
 
 **The guard wrapper** `hooks/guard.sh` does these steps in order. Every path in them is relative to
@@ -442,18 +452,29 @@ d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavail
 2. Find the engine identity. With no `.studio/VERSION` it is `source-checkout`. Otherwise it is the
    first line of `.studio/VERSION`, and a first line that starts with `{` marks a legacy pin. The
    wrapper does not judge the pin. The launcher does, in step 5.
-3. If the launcher file is missing: on a legacy pin exit 0; otherwise print `Studio guard
+3. Find the observed tag, for a checkout with no tag pin. On a legacy pin the wrapper asks git for
+   the worktree's git directory and the common one and takes the first `studio-guard-observed` it
+   finds there; with none it exits 0. With no pin the observation is the file in
+   `STUDIO_HOOK_OBSERVATION`. The observed tag is the value of its `engine` line; when the file has
+   no such line, or it names no tag, the wrapper exits 0. An observation from Studio's own checkout
+   says `source-checkout`, which is never a cached tag, so it passes in step 6.
+4. If the launcher file is missing: with an observed tag exit 0; otherwise print `Studio guard
    (unavailable): the plugin launcher is missing; reinstall the motora plugin.` and exit 2.
-4. Pick the interpreter: the one named in `<cache>/hook-python` when that is an executable file,
-   otherwise `python3`. If it cannot be found: on a legacy pin exit 0; otherwise print `Studio guard
-   (unavailable): python3 not found.` and exit 2.
-5. Run `<interpreter> "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook pre-tool-use`. Its stdout is the guard's
-   decision JSON and passes through. On a legacy pin the launcher exits 0 with no output. On a pin
-   it cannot read as one tag it prints `Studio guard (unavailable): bad_pin: <what to fix>. Run
-   motora where.` and exits 2. On a non-zero status, print `Studio guard (failed): see the error
+5. Pick the interpreter: the one named in `<cache>/hook-python` when that is an executable file,
+   otherwise `python3`. If it cannot be found: with an observed tag exit 0; otherwise print `Studio
+   guard (unavailable): python3 not found.` and exit 2.
+6. Run `STUDIO_OBSERVED_TAG=<observed tag> <interpreter> "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook
+   pre-tool-use`. Its stdout is the guard's decision JSON and passes through. With an observed tag
+   the launcher runs that tag's engine when it is cached and exits 0 with no output when it is not.
+   On a pin it cannot read as one tag it prints `Studio guard (unavailable): bad_pin: <what to fix>.
+   Run motora where.` and exits 2. On a non-zero status, print `Studio guard (failed): see the error
    above.` unless the status was 2, and exit 2.
-6. On a legacy pin exit 0. Otherwise write the observation, unless it already holds exactly the two
-   lines it would write, then exit 0.
+7. With an observed tag exit 0, writing nothing. Otherwise write the observation, unless it already
+   holds exactly the two lines it would write, then exit 0.
+
+A checkout with no tag pin guards best-effort: when the engine it last observed cannot start, git and
+gh pass, as they did before the migration, because a block there would hold every `git checkout`
+back to a pinned commit.
 
 **The observation.** The wrapper writes `$(git -C "$STUDIO_HOOK_PROJECT" rev-parse --absolute-git-dir)/studio-guard-observed`
 through a temporary file and a rename. It holds exactly two lines:
@@ -591,7 +612,10 @@ runs the same steps from S1, using whatever manifest and settings survive locall
 
 If a tracked `.studio/source` deletion reaches a clone whose old guard is still registered, that
 guard fails closed with "missing". The plugin guard still runs there and writes its observation, and
-the next `motora migrate` retires the old handler. No state has zero guards.
+the next `motora migrate` retires the old handler. A checkout of a commit from before the pin
+commit, in any worktree of a clone whose old guard migrate has retired, runs the engine the plugin
+guard last observed in that worktree or the main one. No state has zero guards while that engine is
+cached.
 
 #### Live proof records
 
@@ -666,6 +690,9 @@ unused. Nothing tracked in a consuming repository names a machine path.
 | Customized legacy command | Kept, with every legacy command, workflow and source file. Status `pending`. |
 | Plugin never installed or trusted in a clone | The old guard stays: `pending`, `waiting_for: plugin_guard_observation`. |
 | Stale observation (old tag, or another worktree's git dir) | Does not match. The old guard stays. |
+| Checkout of a commit from before the pin, after migrate retired the old guard | The guard runs the engine the worktree's or the main worktree's observation names. If that tag is not cached, git and gh pass. |
+| Plugin disabled after its guard wrote an observation | The observation still matches, so migrate can retire the old guard with no plugin guard running. Studio cannot see that a plugin was disabled. |
+| Repository that removed its pin for good | The guard keeps running the observed engine there until `studio-guard-observed` is deleted from its git directory. |
 | Pin ignored by git | `init` and `migrate` refuse with zero writes. |
 | Malformed manifest key or symlinked ancestor | `migrate` refuses with zero writes. |
 | Migration interrupted | A re-run resumes from the tree. No state has zero guards. |

@@ -222,10 +222,9 @@ def test_the_registration_matches_the_spec():
         assert handler["command"] == guard_line
         assert handler["timeout"] == 10
         assert handler["onFailure"] == "block"
-    project_walk = guard_line.split("exit 2; }; ", 1)[1].split("STUDIO_HOOK_PROJECT=", 1)[0]
-    assert project_walk.startswith("until ")
+    project_test = guard_line.split("until ", 1)[1].split("; do ", 1)[0]
     for event in ("session-start", "stop", "post-tool-use"):
-        assert project_walk in REGISTERED[event]
+        assert f'until {project_test}; do [ "$d" = / ] && exit 0; d=${{d%/*}}; d=${{d:-/}}; done; ' in REGISTERED[event]
     assert set(HOOKS) == {"SessionStart", "Stop", "PreToolUse", "PostToolUse"}
     assert [group.get("matcher") for group in HOOKS["PreToolUse"]] == ["Bash"]
 
@@ -425,6 +424,60 @@ def test_a_linked_worktree_without_its_own_control_files_uses_the_main_checkouts
     assert _context(own_message, "Stop") == "message of the worktree"
 
 
+def _migrated(root: Path, pin_before: str | None) -> tuple[Path, str]:
+    root.mkdir(parents=True)
+    init_repository(root)
+    if pin_before is None:
+        _write(root / ".gitignore", ".studio/\n")
+    else:
+        _write(root / ".studio" / "VERSION", pin_before)
+    _write(root / "src" / "keep.txt", "keep\n")
+    _commit_all(root, "before the pin")
+    before_the_pin = git(root, "rev-parse", "HEAD")
+    _write(root / ".gitignore", ".studio/*\n!.studio/VERSION\n")
+    _write(root / ".studio" / "VERSION", ONE + "\n")
+    _commit_all(root, "pin")
+    _write(root / ".studio" / "guard.toml", 'pr_base = "main"\n')
+    return root.resolve(), before_the_pin
+
+
+@pytest.mark.parametrize("pin_before", [None, LEGACY_PIN], ids=["no pin", "legacy pin"])
+def test_a_checkout_from_before_the_pin_keeps_the_guard_its_repository_last_ran(machine, tmp_path, pin_before):
+    project_root, before_the_pin = _migrated(tmp_path / "game", pin_before)
+    machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root))
+    observation = _observation(project_root).read_text(encoding="utf-8")
+    git(project_root, "checkout", "-q", before_the_pin)
+    sibling = tmp_path / "game-old"
+    git(project_root, "worktree", "add", "-q", "--detach", str(sibling), before_the_pin)
+    places = (project_root, project_root / "src", sibling.resolve() / "src")
+
+    results = {cwd: machine.registered("pre-tool-use", cwd, _bash_payload("gh pr create --base other", cwd))
+               for cwd in places}
+
+    assert (project_root / ".studio" / "VERSION").exists() == (pin_before is not None)
+    for cwd, result in results.items():
+        assert _decision(result)["permissionDecision"] == "deny", cwd
+    assert _observation(project_root).read_text(encoding="utf-8") == observation
+    assert not _observation(sibling).exists()
+
+
+@pytest.mark.parametrize("engine_line", [f"engine {ABSENT}", "engine source-checkout", "engine ", ""],
+                         ids=["not cached", "source checkout", "no tag", "empty"])
+@pytest.mark.parametrize("pin_before", [None, LEGACY_PIN], ids=["no pin", "legacy pin"])
+def test_a_checkout_from_before_the_pin_passes_when_its_observed_engine_cannot_run(
+        machine, tmp_path, pin_before, engine_line):
+    project_root, before_the_pin = _migrated(tmp_path / "game", pin_before)
+    git(project_root, "checkout", "-q", before_the_pin)
+    observation = _observation(project_root)
+    observation.write_text(f"{engine_line}\ngit-dir {_git_directory(project_root)}\n", encoding="utf-8")
+
+    result = machine.registered("pre-tool-use", project_root,
+                                _bash_payload("gh pr create --base other", project_root))
+
+    assert _silent(result)
+    assert observation.read_text(encoding="utf-8") == f"{engine_line}\ngit-dir {_git_directory(project_root)}\n"
+
+
 def _guard_payloads(cwd: Path) -> dict[str, str]:
     return {
         "pr base denied": _bash_payload("gh pr create --base other", cwd),
@@ -602,6 +655,9 @@ def test_a_hook_starts_python_only_in_a_project_and_prefers_the_recorded_interpr
     plain = tmp_path / "plain"
     plain.mkdir()
     init_repository(plain)
+    _write(plain / "README", "plain\n")
+    _commit_all(plain, "start")
+    plain_worktree = _linked_worktree(plain, tmp_path / "plain-feature", "feature")
     project_root = _pinned(tmp_path / "game", ONE)
     trace = tmp_path / "interpreter-calls.txt"
     record = machine.cache / "hook-python"
@@ -613,6 +669,8 @@ def test_a_hook_starts_python_only_in_a_project_and_prefers_the_recorded_interpr
              "pre-tool-use": _bash_payload("git status", plain)}
 
     outside = {event: machine.registered(event, plain, stdin.get(event, ""), PATH=tools) for event in EVENTS}
+    outside_worktree = machine.registered("pre-tool-use", plain_worktree, _bash_payload("git status", plain_worktree),
+                                          PATH=tools)
     no_board = machine.registered("post-tool-use", project_root, _board_payload(), PATH=tools)
     calls_before_the_project = trace.read_text(encoding="utf-8") if trace.exists() else ""
     guard = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), PATH=tools)
@@ -622,6 +680,7 @@ def test_a_hook_starts_python_only_in_a_project_and_prefers_the_recorded_interpr
 
     for event, result in outside.items():
         assert _silent(result), event
+    assert _silent(outside_worktree)
     assert _silent(no_board)
     assert calls_before_the_project == ""
     assert _silent(guard)
@@ -1051,7 +1110,7 @@ def test_only_roles_carry_the_role_flag_and_each_claude_role_keeps_the_guard(
     monkeypatch.delenv("STUDIO_FORGE_ROLE", raising=False)
     gate = f"echo gate=${{STUDIO_FORGE_ROLE:-unset}} >> {records.gate}"
     _write(project / ".studio" / "implementation_loop.toml", f"[gate]\ntest_command = {json.dumps(gate)}\n")
-    _write(project / "studio" / ".studio" / "guard.toml", 'pr_base = "main"\n')
+    _write(project / ".studio" / "guard.toml", 'pr_base = "main"\n')
     command(project, "git", "add", ".", check=True)
     command(project, "git", "commit", "-qm", "gate and policy", check=True)
 

@@ -340,10 +340,14 @@ def temporary_engine(project, cleanup):
     raise LauncherError(FETCH, "fetch_failed", "set TMPDIR to a writable directory outside the project")
 
 
-def cached_engine(tag, *, announce, project, cleanup, fetch):
+def engine_entry(tag):
     remote = os.environ.get("STUDIO_REMOTE") or DEFAULT_REMOTE
     key = hashlib.sha256(remote.encode("utf-8")).hexdigest()[:12]
-    entry = os.path.join(cache_root(), "engines", key, tag)
+    return remote, os.path.join(cache_root(), "engines", key, tag)
+
+
+def cached_engine(tag, *, announce, project, cleanup, fetch):
+    remote, entry = engine_entry(tag)
     temporary = False
     if not os.path.isdir(entry):
         if not fetch:
@@ -405,9 +409,15 @@ def prepare_engine(command, arguments, cleanup):
     tag = read_pin(project) if kind == "pin" else None
     if command == "migrate" and tag is not None:
         requested_tag(arguments)
-    if tag is None:
-        if command == "hook":
+    if tag is None and command == "hook":
+        observed = os.environ.get("STUDIO_OBSERVED_TAG") if arguments[1:2] == [GUARD_EVENT] else None
+        if not observed:
             return None, None, False
+        tag = checked_tag(observed, "studio-guard-observed")
+        if not os.path.isdir(engine_entry(tag)[1]):
+            return None, None, False
+        project = project or os.environ.get("STUDIO_HOOK_PROJECT")
+    if tag is None:
         tag = unpinned_tag(kind, command, arguments)
     python = engine_python()
     entry, commit, temporary = cached_engine(

@@ -7,14 +7,39 @@ project=$STUDIO_HOOK_PROJECT
 launcher="${CLAUDE_PLUGIN_ROOT}/bin/motora"
 pin="$project/.studio/VERSION"
 identity=source-checkout
-legacy=
+observation=$STUDIO_HOOK_OBSERVATION
+
+observation_in_git() {
+  git_directory=$(git -C "$project" rev-parse --absolute-git-dir 2>/dev/null) || return 0
+  common_directory=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  for directory in "$git_directory" "$common_directory"; do
+    if [ -f "$directory/studio-guard-observed" ]; then
+      echo "$directory/studio-guard-observed"
+      return 0
+    fi
+  done
+}
 
 if [ -f "$pin" ]; then
   identity=
   { IFS= read -r identity < "$pin"; } 2>/dev/null || true
   case $identity in
-    "{"*) legacy=yes ;;
+    "{"*)
+      observation=$(observation_in_git)
+      if [ -z "$observation" ]; then
+        exit 0
+      fi
+      ;;
   esac
+fi
+
+observed_tag=
+if [ -n "$observation" ]; then
+  field=
+  { IFS=' ' read -r field observed_tag < "$observation"; } 2>/dev/null
+  if [ "$field" != engine ] || [ -z "$observed_tag" ]; then
+    exit 0
+  fi
 fi
 
 cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}
@@ -32,14 +57,14 @@ elif ! command -v "$python" >/dev/null 2>&1; then
 fi
 
 if [ -n "$unavailable" ]; then
-  if [ -n "$legacy" ]; then
+  if [ -n "$observed_tag" ]; then
     exit 0
   fi
   echo "Studio guard (unavailable): $unavailable" >&2
   exit 2
 fi
 
-"$python" "$launcher" hook pre-tool-use
+STUDIO_OBSERVED_TAG=$observed_tag "$python" "$launcher" hook pre-tool-use
 status=$?
 if [ "$status" -ne 0 ]; then
   if [ "$status" -ne 2 ]; then
@@ -48,7 +73,7 @@ if [ "$status" -ne 0 ]; then
   exit 2
 fi
 
-if [ -n "$legacy" ]; then
+if [ -n "$observed_tag" ]; then
   exit 0
 fi
 
