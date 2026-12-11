@@ -43,7 +43,7 @@ flowchart TD
     subgraph Repo["Consuming repo"]
         Sheet[".studio/engine-facts.toml"]
         Lock["package.json and package-lock.json"]
-        AssetCmd["its asset command<br/>builds, serves, merges reports"]
+        AssetCmd["its asset command<br/>runs the tool, passes its report on"]
         Names["required-nodes list"]
     end
     subgraph Studio["Studio"]
