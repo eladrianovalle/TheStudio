@@ -26,6 +26,12 @@ def _sample() -> dict:
             "command_form": "bang-line",
             "checks": {name: True for name in SECTION_CHECKS["u2"]},
         },
+        "u3": {
+            "candidate_commit": COMMIT,
+            "recorded_on": "2026-12-11",
+            "claude_code_version": "2.1.0 (Claude Code)",
+            "checks": {name: True for name in SECTION_CHECKS["u3"]},
+        },
     }
 
 
@@ -37,7 +43,10 @@ def test_committed_live_proofs_pass_the_validator():
 
 
 def test_a_complete_sample_passes():
-    assert live_proof_problems(_sample()) == []
+    sample = _sample()
+
+    assert set(sample) == {"schema", *SECTION_CHECKS}
+    assert live_proof_problems(sample) == []
 
 
 @pytest.mark.parametrize("name, edit, expected", [
@@ -45,6 +54,12 @@ def test_a_complete_sample_passes():
      "u1.checks.writer_probe_denied is not true"),
     ("missing check", lambda d: d["u2"]["checks"].pop("literal_arguments"),
      "u2.checks.literal_arguments is missing"),
+    ("false u3 check", lambda d: d["u3"]["checks"].update(hook_runs_in_entered_worktree=False),
+     "u3.checks.hook_runs_in_entered_worktree is not true"),
+    ("missing u3 check", lambda d: d["u3"]["checks"].pop("forge_writer_runs_no_studio_hook"),
+     "u3.checks.forge_writer_runs_no_studio_hook is missing"),
+    ("u3 without a version", lambda d: d["u3"].pop("claude_code_version"),
+     "u3.claude_code_version is missing"),
     ("absolute path", lambda d: d["u1"].update(claude_code_version="2.1.0 at /Users/someone/bin/claude"),
      "absolute or home-relative path"),
     ("home-relative path", lambda d: d["u2"].update(command_form="fallback", note="~/repo"),

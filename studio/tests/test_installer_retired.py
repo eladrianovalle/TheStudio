@@ -94,13 +94,18 @@ def test_no_tracked_python_file_imports_install():
     assert importers == []
 
 
-def test_a_planted_import_of_install_is_seen(tmp_path):
-    for statement in ("import install\n", "from install import update_studio\n", "import os, install.helpers\n"):
-        planted = tmp_path / "planted.py"
-        planted.write_text(statement, encoding="utf-8")
-        assert "install" in imported_modules(planted), statement
-    planted.write_text("import installer\nfrom .install import x\n", encoding="utf-8")
-    assert "install" not in imported_modules(planted)
+@pytest.mark.parametrize(("statement", "imports_install"), [
+    ("import install\n", True),
+    ("from install import update_studio\n", True),
+    ("import os, install.helpers\n", True),
+    ("import installer\n", False),
+    ("from .install import x\n", False),
+])
+def test_a_planted_import_of_install_is_seen(tmp_path, statement, imports_install):
+    planted = tmp_path / "planted.py"
+    planted.write_text(statement, encoding="utf-8")
+
+    assert ("install" in imported_modules(planted)) is imports_install
 
 
 @pytest.mark.parametrize("relative_path", REMOVED_FILES)
