@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "u1": {
-    "candidate_commit": "42ec7002edb58fc17182b1da661393c92c7ffeee",
-    "recorded_on": "2026-12-10",
+    "candidate_commit": "474d9cb5a3d3b42337e49c5da50f0d04353821ad",
+    "recorded_on": "2026-12-11",
     "claude_code_version": "2.1.341 (Claude Code)",
-    "engine_commit": "42ec7002edb58fc17182b1da661393c92c7ffeee",
-    "attempt_record": ".studio/output/impl_loop/live_u1/attempt-3fc378b9-10c0-46c7-a2a6-73b313f7222f.json",
+    "engine_commit": "474d9cb5a3d3b42337e49c5da50f0d04353821ad",
+    "attempt_record": ".studio/output/impl_loop/live_u1/attempt-85822565-3109-4139-8821-36ef5f2a17b3.json",
     "checks": {
       "engine_commit_is_peeled_tag": true,
       "writer_ran_engine": true,
@@ -19,7 +19,7 @@
     }
   },
   "u2": {
-    "candidate_commit": "692ff4c581f81d42c76f92028557b9919612e06e",
+    "candidate_commit": "474d9cb5a3d3b42337e49c5da50f0d04353821ad",
     "recorded_on": "2026-12-11",
     "claude_code_version": "2.1.341 (Claude Code)",
     "command_form": "bang-line",
@@ -31,7 +31,7 @@
     }
   },
   "u3": {
-    "candidate_commit": "460b8b4bb58cd46b67665f136e9d0fdd98212044",
+    "candidate_commit": "474d9cb5a3d3b42337e49c5da50f0d04353821ad",
     "recorded_on": "2026-12-11",
     "claude_code_version": "2.1.341 (Claude Code)",
     "checks": {
