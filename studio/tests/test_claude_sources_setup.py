@@ -8,8 +8,6 @@ import claude_paths
 import run_phase
 import setup
 
-STUDIO = Path(__file__).resolve().parents[1]
-
 
 @pytest.fixture
 def repo(tmp_path):
@@ -26,6 +24,12 @@ def put(repo, name):
     return path
 
 
+def record_installed(repo, *names):
+    manifest = repo / ".studio" / "MANIFEST.json"
+    manifest.parent.mkdir(exist_ok=True)
+    manifest.write_text(json.dumps({f".claude/{name}": "hash" for name in names}))
+
+
 def convert(repo):
     return setup.apply_from_answers(repo, {"claude_sources": {"convert": True}})
 
@@ -36,19 +40,15 @@ def preview(repo, capsys):
     return capsys.readouterr().out
 
 
-def test_ownership_fallback_and_manifest_are_exact(repo, capsys):
+def test_no_manifest_owns_nothing_and_a_manifest_owns_exactly_its_keys(repo, capsys):
     names = ["forge.md", "team/forge.md", "studio-implement.md", "custom.md"]
     for name in names:
         put(repo, f"commands/{name}")
-    owned = claude_paths.studio_owned_claude_paths(repo)
-    shipped_bodies = sorted(path.name for path in (STUDIO / "commands").glob("*.md"))
-    assert claude_paths.command_names() == shipped_bodies
-    assert "forge.md" in shipped_bodies
-    assert owned == (
-        {f".claude/commands/{name}" for name in shipped_bodies}
-        | {".claude/commands/studio-implement.md", ".claude/commands/studio-update.md",
-           ".claude/workflows/implementation-loop.js", ".claude/workflows/finding-verifier.js"}
-    )
+    assert claude_paths.studio_owned_claude_paths(repo) == set()
+    candidates, excluded = preview(repo, capsys).split("Excluded")
+    for name in names:
+        key = f".claude/commands/{name}"
+        assert key in candidates and key not in excluded
     manifest = repo / ".studio/MANIFEST.json"
     manifest.parent.mkdir()
     manifest.write_text(json.dumps({".claude/commands/custom.md": "hash", "install.py": "hash"}))
@@ -68,6 +68,7 @@ def test_cli_moves_only_candidates_and_reruns_without_moving(repo, capsys):
     excluded = ["commands/forge.md", "settings.json", "hooks/hook", "workflows/main.js", "agents/bot.md"]
     for name in commands + [skill_file] + excluded:
         put(repo, name)
+    record_installed(repo, "commands/forge.md")
     link = repo / ".claude/commands/link.md"
     link.symlink_to("forge.md")
     candidates, skipped = preview(repo, capsys).split("Excluded")
@@ -136,6 +137,7 @@ def test_preflight_rejects_whole_batch(repo, obstacle):
 
 def test_preflight_rejects_a_skill_link_the_move_would_break(repo):
     put(repo, "commands/forge.md")
+    record_installed(repo, "commands/forge.md")
     put(repo, "skills/demo/SKILL.md")
     rules = repo / ".claude/skills/demo/rules.md"
     rules.symlink_to("../../commands/forge.md")

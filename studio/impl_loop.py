@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from config_loading import tomllib
 import gate_routes
+import pin
 import spec_rules
 from stats import parse_frontmatter
 import argparse
@@ -418,7 +419,7 @@ def project_root(studio_root: Path) -> Path | None:
         return studio_root.parent
 
     for directory in [cwd, *cwd.parents]:
-        if (directory / ".studio" / "VERSION").is_file():
+        if (directory / pin.PIN_FILE).is_file():
             return directory
 
     if (cwd / ".studio").is_dir():

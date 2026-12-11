@@ -499,9 +499,9 @@ class TestBuildPlanShape:
             f"Point at the shape {SPEC_COMMAND.name}'s template defines instead of restating a "
             "format in its own words."
         )
-        assert SPEC_COMMAND.name in forge, (
-            f"{FORGE_COMMAND.name} no longer names {SPEC_COMMAND.name} as where the Build Plan "
-            "entry shape is defined, so a reader following it has nowhere to look it up."
+        assert "`motora prompt spec`" in forge, (
+            f"{FORGE_COMMAND.name} no longer names `motora prompt spec`, which prints where the Build "
+            "Plan entry shape is defined, so a reader following it has nowhere to look it up."
         )
 
     def test_no_doc_states_the_retired_uniqueness_rule(self):

@@ -36,6 +36,7 @@ OLD_LAUNCHER_FLAG = re.compile(r"(?:^|[`(;&|\"'])\s*studio (--?[a-z][a-z-]*)", r
 ENTRY_POINT_CALL = re.compile(r"(\S*run_phase\.py)[\"'`]?\s+(--[a-z][a-z-]*|[a-z][a-z-]*)")
 NODE_HELPER = re.compile(r"""node\s+("[^"\n]+\.mjs"|\S+\.mjs)""")
 FENCED_COMMANDS = re.compile(r"```bash\n\s*(motora [^\n]*)\n\s*```")
+COMMAND_FILE = re.compile(r"(?<![\w/.-])(" + "|".join(re.escape(name) for name in SERVED) + r")\.md\b")
 
 
 def _body_of(text: str) -> str:
@@ -181,7 +182,8 @@ def test_the_plugin_has_exactly_one_command_file_per_served_body():
 def test_each_plugin_file_equals_the_template_for_the_recorded_form(name):
     engine_text = (COMMANDS / f"{name}.md").read_text(encoding="utf-8")
     frontmatter = _frontmatter_of(engine_text)
-    assert not any(line.startswith("allowed-tools:") for line in frontmatter)
+    assert not any(line.startswith("allowed-tools:") for line in frontmatter), (
+        f"{name}.md allows tools; extend this template so the prompt call joins that allowed-tools line")
     prompt_call = {
         "bang-line": f'!`"${{CLAUDE_PLUGIN_ROOT}}/bin/motora" prompt {name}`',
         "fallback": f"Run `motora prompt {name}` and follow what it prints.",
@@ -192,7 +194,6 @@ def test_each_plugin_file_equals_the_template_for_the_recorded_form(name):
     shipped = (PLUGIN_COMMANDS / f"{name}.md").read_text(encoding="utf-8")
 
     assert shipped == expected
-    assert served_prompts.plugin_command_file(name, engine_text, _command_form()) == expected
     plugin_frontmatter = _frontmatter_of(shipped)
     assert [line for line in plugin_frontmatter if not line.startswith("allowed-tools:")] == frontmatter
 
@@ -201,27 +202,6 @@ def test_correct_keeps_model_invocation_disabled_in_the_plugin():
     assert "disable-model-invocation: true" in _frontmatter_of((COMMANDS / "correct.md").read_text(encoding="utf-8"))
     assert "disable-model-invocation: true" in _frontmatter_of(
         (PLUGIN_COMMANDS / "correct.md").read_text(encoding="utf-8"))
-
-
-def test_the_fallback_form_replaces_only_the_prompt_line():
-    engine_text = (COMMANDS / "forge.md").read_text(encoding="utf-8")
-
-    bang_line = served_prompts.plugin_command_file("forge", engine_text, "bang-line").splitlines()
-    fallback = served_prompts.plugin_command_file("forge", engine_text, "fallback").splitlines()
-
-    changed = [index for index, (left, right) in enumerate(zip(bang_line, fallback)) if left != right]
-    assert len(bang_line) == len(fallback)
-    assert changed == [bang_line.index('!`"${CLAUDE_PLUGIN_ROOT}/bin/motora" prompt forge`')]
-    assert fallback[changed[0]] == "Run `motora prompt forge` and follow what it prints."
-
-
-def test_an_engine_body_that_already_allows_tools_gains_the_prompt_call_on_that_line():
-    engine_text = '---\ndescription: "A body"\nallowed-tools: Read, Bash(git status:*)\n---\nBody\n'
-
-    rendered = served_prompts.plugin_command_file("sample", engine_text, "bang-line")
-
-    assert _frontmatter_of(rendered) == [
-        'description: "A body"', f"allowed-tools: Read, Bash(git status:*), {PROMPT_PERMISSION}"]
 
 
 def test_a_body_without_frontmatter_is_served_whole():
@@ -298,6 +278,19 @@ def test_the_convention_check_accepts_the_forms_served_bodies_use():
 @pytest.mark.parametrize("name", SERVED)
 def test_each_served_body_follows_the_motora_convention(name):
     assert _convention_problems(_body_of((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))) == []
+
+
+@pytest.mark.parametrize("name", SERVED)
+def test_no_served_body_sends_the_model_to_a_command_file_a_pinned_repository_lacks(name):
+    body = _body_of((COMMANDS / f"{name}.md").read_text(encoding="utf-8"))
+
+    assert COMMAND_FILE.findall(body) == [], (
+        "a pinned repository has no command files; read a body with `motora prompt <name>` instead")
+
+
+def test_the_command_file_check_sees_a_body_named_by_its_file_and_not_a_lookalike():
+    assert COMMAND_FILE.findall("Use the Build Plan template in `spec.md`.") == ["spec"]
+    assert COMMAND_FILE.findall("Write `build-spec.md`, read studio/commands/spec.md and `motora prompt spec`.") == []
 
 
 
@@ -583,3 +576,26 @@ def test_the_finding_verifier_body_gives_each_fresh_subagent_only_its_quote_and_
         assert re.search(rf"- `{verdict}`: [^\n]*{effect}", prompt), verdict
     for withheld in ("flaw", "impact", "contrarian", "findings.json", "run_dir"):
         assert withheld not in prompt, withheld
+
+
+def test_a_subagent_that_fails_leaves_its_finding_out_of_the_verdicts():
+    body = _body_of((COMMANDS / "finding-verifier.md").read_text(encoding="utf-8"))
+    flattened = " ".join(body.split())
+
+    assert "counts as `uncertain`" not in flattened
+    assert "If a subagent fails or returns no verdict, leave its finding out of `verdicts.json`." in flattened
+    assert "one entry per finding whose subagent returned a verdict" in flattened
+
+
+def test_a_finding_left_out_of_the_verdicts_keeps_finalize_reminding(run_with_findings, capsys):
+    verdicts = run_with_findings / "verdicts.json"
+    verdicts.write_text(json.dumps([{"index": 1, "verdict": "confirmed"}, {"index": 3, "verdict": "uncertain"}]),
+                        encoding="utf-8")
+    applied = _engine("findings", "apply", str(run_with_findings), str(verdicts))
+    assert applied.returncode == 0, applied.stderr
+
+    run_phase._report_unverified_findings(run_with_findings / "findings.json", run_with_findings)
+
+    reminder = capsys.readouterr().out
+    assert "1 medium-confidence finding(s) have had no second opinion" in reminder
+    assert f"/motora:finding-verifier {run_with_findings}" in reminder

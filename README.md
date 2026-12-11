@@ -81,7 +81,7 @@ Every command works in any project that has a pin, once the plugin is installed.
 
 Studio isn't only a debate runner. It's a way to hold AI agents to a standard. Install it and these travel with your project:
 
-- **Coding principles**: seven rules that counter common LLM failure modes, from "think before coding" and "make surgical changes" to writing docs, code, and progress updates for a human reader, and getting a feature's architecture approved before building it. `init` injects them into your project's CLAUDE.md. See [CLAUDE.md](./CLAUDE.md#coding-principles).
+- **Coding principles**: seven rules that counter common LLM failure modes, from "think before coding" and "make surgical changes" to writing docs, code, and progress updates for a human reader, and getting a feature's architecture approved before building it. Neither `motora init` nor `/motora:studio-setup` writes them into your project's CLAUDE.md; to hold your own agents to them, copy [CODING_PRINCIPLES.md](./studio/docs/CODING_PRINCIPLES.md) there.
 - **MVI (Minimum Viable Interaction)**: every increment ends in something usable. "Build a skateboard, not a wheel." The Product, Engineering, and Design contrarians enforce it. See [MVI_METHODOLOGY.md](./studio/docs/MVI_METHODOLOGY.md).
 - **AI-TDD**: scenario-first tests, humans own the assertions, and mutation verification proves the tests actually bite. The Test Engineer role enforces it. See [AI_TDD_METHODOLOGY.md](./studio/docs/AI_TDD_METHODOLOGY.md).
 
@@ -391,7 +391,7 @@ studio/
   plugin/claude/commands/   # The plugin's command files: each asks the pinned release for its prompt
   pin.py                    # Engine side of a pin: where, init, pin eligibility, engine identity
   migrate.py                # motora migrate: moves a legacy install to its pin; --dry-run reports without writing
-  served_prompts.py         # `prompt`: serves each command body, and renders the plugin's command files from them
+  served_prompts.py         # `prompt`: serves each command body to the plugin's command files
   config_loading.py         # Shared TOML loader (the built-in tomllib), used by every config reader
   run_phase_roles.py        # Role system: manifest, packs, dependencies, file naming
   role_overrides.py         # Project-local role customization (.studio/roles/*.json)
@@ -430,7 +430,7 @@ studio/
 cd studio && python -m pytest tests/ -v
 ```
 
-The tests cover prepare/finalize lifecycle, role resolution with dependency injection, TTL/budget cleanup with boundary conditions, loose file cleanup, scope allocation, rerun detection, fresh-run/cross-phase context reset, verdict extraction, document validation, code validation, decision point parsing, contrarian FINDING-block parsing and the independent finding verifier, the design-phase critique guide (AI-slop blacklist + Goodwill Reservoir) gating, doc-parity (CLI/config docs vs source), installer ship-list parity (every slash command and workflow on disk is one the installer actually copies, so a new command can't work here and nowhere else), the spec-verification convention (a prompt-shaped spec may not be called shipped while its evidence file is unfilled, or has one of its headings dropped or left unanswered, every hand-copy of the evidence skeleton's rules must still match the live one, and an approved spec whose `verification_due` date has passed reds the suite without any `shipped` claim at all), clarity scoring, role overrides, phase persona overrides, cross-repo artifact routing, install/update workflows (incl. stale-snapshot resolution), CLAUDE.md principles injection, cross-run stats, the shipped-features block read off spec frontmatter, session-health records, CLAUDE.md offload analysis, unstale audit configuration, smoke test configuration, setup wizard configuration, and Slack/n8n run-digest webhooks.
+The tests cover prepare/finalize lifecycle, role resolution with dependency injection, TTL/budget cleanup with boundary conditions, loose file cleanup, scope allocation, rerun detection, fresh-run/cross-phase context reset, verdict extraction, document validation, code validation, decision point parsing, contrarian FINDING-block parsing and the independent finding verifier, the design-phase critique guide (AI-slop blacklist + Goodwill Reservoir) gating, doc-parity (CLI/config docs vs source), the spec-verification convention (a prompt-shaped spec may not be called shipped while its evidence file is unfilled, or has one of its headings dropped or left unanswered, every hand-copy of the evidence skeleton's rules must still match the live one, and an approved spec whose `verification_due` date has passed reds the suite without any `shipped` claim at all), clarity scoring, role overrides, phase persona overrides, cross-repo artifact routing, cross-run stats, the shipped-features block read off spec frontmatter, session-health records, CLAUDE.md offload analysis, unstale audit configuration, smoke test configuration, setup wizard configuration, and Slack/n8n run-digest webhooks.
 
 Python 3.11+ required. stdlib only (see `pyproject.toml`).
 

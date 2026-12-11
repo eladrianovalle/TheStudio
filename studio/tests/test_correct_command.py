@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from claude_paths import command_names
+from served_prompts import served_names
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMMAND = REPO_ROOT / "studio" / "commands" / "correct.md"
@@ -157,8 +157,8 @@ def test_no_shipped_command_starts_a_branch_only_from_main():
     only_main = re.compile(r"on `main`(?!/`master`)")
     offenders = [
         f"{name}:{number}"
-        for name in command_names()
-        for number, line in enumerate((REPO_ROOT / "studio" / "commands" / name).read_text().splitlines(), 1)
+        for name in served_names(REPO_ROOT / "studio")
+        for number, line in enumerate((REPO_ROOT / "studio" / "commands" / f"{name}.md").read_text().splitlines(), 1)
         if only_main.search(line)
     ]
 

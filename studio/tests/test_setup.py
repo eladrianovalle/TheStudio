@@ -1165,39 +1165,31 @@ class TestIsWizardTemplate:
 
         assert not setup.is_wizard_template(config_path)
 
-    def test_false_for_a_hand_written_file(self, project: Path) -> None:
-        config_path = project / ".studio" / "implementation_loop.toml"
-        config_path.write_text(HAND_WRITTEN_OVERRIDE, encoding="utf-8")
-
-        assert not setup.is_wizard_template(config_path)
-
-    def test_false_for_a_hand_written_file_with_a_blank_command(
-        self, project: Path
+    @pytest.mark.parametrize(
+        ("written", "is_template"),
+        [
+            pytest.param(HAND_WRITTEN_OVERRIDE, False, id="a hand-written file"),
+            pytest.param('[gate]\ntest_command = ""\n', False, id="a hand-written file with a blank command"),
+            pytest.param(
+                setup.WIZARD_STAMP.format(date="2024-01-31") + '\n\n[gate]\ntest_command = ""\n',
+                True,
+                id="a stamp of any date",
+            ),
+            pytest.param(
+                "# Written by /studio-setup on 2026-11-02. Edit freely — setup never overwrites this file."
+                + '\n\n[gate]\ntest_command = ""\n',
+                True,
+                id="a stamp written before the plugin was renamed",
+            ),
+        ],
+    )
+    def test_only_a_stamped_file_with_a_blank_command_is_a_template(
+        self, project: Path, written: str, is_template: bool
     ) -> None:
         config_path = project / ".studio" / "implementation_loop.toml"
-        config_path.write_text('[gate]\ntest_command = ""\n', encoding="utf-8")
+        config_path.write_text(written, encoding="utf-8")
 
-        assert not setup.is_wizard_template(config_path)
-
-    def test_the_stamps_date_does_not_matter(self, project: Path) -> None:
-        config_path = project / ".studio" / "implementation_loop.toml"
-        config_path.write_text(
-            setup.WIZARD_STAMP.format(date="2024-01-31")
-            + '\n\n[gate]\ntest_command = ""\n',
-            encoding="utf-8",
-        )
-
-        assert setup.is_wizard_template(config_path)
-
-    def test_a_stamp_written_before_the_plugin_was_renamed_still_counts(self, project: Path) -> None:
-        config_path = project / ".studio" / "implementation_loop.toml"
-        config_path.write_text(
-            "# Written by /studio-setup on 2026-11-02. Edit freely — setup never overwrites this file."
-            + '\n\n[gate]\ntest_command = ""\n',
-            encoding="utf-8",
-        )
-
-        assert setup.is_wizard_template(config_path)
+        assert setup.is_wizard_template(config_path) is is_template
 
     def test_false_for_a_file_that_is_not_there(self, project: Path) -> None:
         assert not setup.is_wizard_template(project / ".studio" / "nope.toml")
