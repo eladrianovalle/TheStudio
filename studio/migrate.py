@@ -30,11 +30,13 @@ PRESERVED_DOCUMENT = "CLAUDE.md"
 PLANNED_EXIT = 0
 POST_CHECK_FAILED_EXIT = 1
 DIGEST_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
-LEGACY_AGENTS_LINE = (
+LEGACY_AGENTS_LINES = (
     "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/spec`, `/forge`, "
     "`/run-phase` and `/run-studio-phase`, follow the matching file in `.claude/commands/` and use "
     "`.studio/source/run_phase.py`. Those files are a local Studio install: if they are missing, "
-    "Studio is not set up in this checkout."
+    "Studio is not set up in this checkout.",
+    "For Studio's `/spec`, `/forge`, `/run-phase` and `/run-studio-phase`, follow the matching "
+    "file in `.claude/commands/` and use `.studio/source/run_phase.py`.",
 )
 OLD_HANDLER_CONTEXT = (
     "An old Studio hook is still registered in .claude/settings.local.json. "
@@ -54,6 +56,23 @@ ENTRY_POINT_WAIT_CONTEXT = (
     "{paths}. Tell the user: port or delete each one, then run `motora migrate`."
 )
 FINISH_CONTEXT = "Studio's migration in this checkout is unfinished. Tell the user: run `motora migrate` to finish it."
+REFUSED_CONTEXT = (
+    "Studio's migration in this checkout is unfinished, and `motora migrate` refuses to run here with "
+    "{reason}. Tell the user: {fix} Then run `motora migrate`."
+)
+REFUSAL_FIXES = {
+    "settings_symlinked": (
+        "migrate never writes through a link, so remove Studio's old hooks by hand from the file "
+        ".claude/settings.local.json links to, and put a regular file in place of the link."
+    ),
+    "settings_not_json": ".claude/settings.local.json is not valid JSON; fix it.",
+    "manifest_invalid": ".studio/MANIFEST.json is not the installer's manifest; restore it from git.",
+    "manifest_key_invalid": ".studio/MANIFEST.json is not the installer's manifest; restore it from git.",
+    "symlinked_ancestor": (
+        "{detail} is a link, and migrate never deletes through one; put a regular directory in its place."
+    ),
+    "pin_ignored": pin.PIN_IGNORED_FIX,
+}
 STUDIO_HANDLER_MARKERS = (
     ".studio/source/", "check-updates", "finish_check.py", "board/capture.mjs", "command_guard.py",
     "Studio guard",
@@ -323,20 +342,51 @@ def classify(project: Path, entries: dict) -> Classification:
     return found
 
 
-def _names_legacy_studio(path: Path, names: set) -> bool:
+_PATH_START = r"(?<![A-Za-z0-9._-])"
+_FILE_NAME_START = r"(?<![A-Za-z0-9._/-])"
+_NAME_END = r"(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_-])"
+
+
+def _legacy_reference_pattern(owned: list[str]) -> re.Pattern:
+    references = [re.escape(SOURCE_ROOT), re.escape("run_phase.py")]
+    for path in owned:
+        file_name = path.rsplit("/", 1)[1]
+        references.append(_PATH_START + re.escape(path) + _NAME_END)
+        references.append(_FILE_NAME_START + re.escape(file_name) + _NAME_END)
+    return re.compile("|".join(references))
+
+
+def _names_legacy_studio(path: Path, references: re.Pattern) -> bool:
+    if path.is_dir():
+        for directory, _subdirectories, files in os.walk(path):
+            for name in files:
+                if _names_legacy_studio(Path(directory) / name, references):
+                    return True
+        return False
     if not path.is_file():
         return False
     text = path.read_bytes().decode("utf-8", errors="replace")
-    return any(name in text for name in names)
+    return references.search(text) is not None
+
+
+def _reaches_deletable_files(project: Path, path: str, deletable: list) -> bool:
+    try:
+        target = Path(os.path.realpath(project / path)).relative_to(project.resolve()).as_posix()
+    except ValueError:
+        return False
+    return any(deleted == target or deleted.startswith(target + "/") for deleted in deletable)
 
 
 def customized_entry_points(project: Path, entries: dict, found: Classification) -> list[str]:
     owned = [path for path in entries if path.startswith(ENTRY_POINT_ROOTS)]
-    names = {SOURCE_ROOT, "run_phase.py", *owned, *(path.rsplit("/", 1)[1] for path in owned)}
+    references = _legacy_reference_pattern(owned)
     held = found.kept_modified + found.kept_unsafe
     customized = [path for path in held if path.startswith(ENTRY_POINT_ROOTS)]
     for path in found.kept_unknown:
-        if path.startswith(ENTRY_POINT_ROOTS) and _names_legacy_studio(project / path, names):
+        if not path.startswith(ENTRY_POINT_ROOTS):
+            continue
+        reaches_deletable = _reaches_deletable_files(project, path, found.deletable)
+        if reaches_deletable or _names_legacy_studio(project / path, references):
             customized.append(path)
     return sorted(customized)
 
@@ -353,8 +403,23 @@ def observation_matches(project: Path, tag: str) -> bool:
     return lines == [f"engine {tag}", f"git-dir {git_directory}"]
 
 
+def _refusal_fix(refusal: str) -> str:
+    kind, _separator, detail = refusal.partition(":")
+    return REFUSAL_FIXES[kind].format(detail=detail)
+
+
 def session_note(project: Path, tag: str) -> str:
     project = Path(project)
+    note = _waiting_note(project, tag)
+    if not note:
+        return ""
+    _settings, _manifest, refusal = _preflight(project)
+    if refusal is None:
+        return note
+    return REFUSED_CONTEXT.format(reason=refusal, fix=_refusal_fix(refusal))
+
+
+def _waiting_note(project: Path, tag: str) -> str:
     handlers = classify_handlers(pin._read_json_object(project / SETTINGS_FILE))
     if handlers.non_guard:
         return OLD_HANDLER_CONTEXT
@@ -385,7 +450,7 @@ def _agents_md(project: Path, cleanup_runs: bool) -> str:
         return "absent"
     if pin.AGENTS_LINE in lines:
         return "rewritten"
-    if LEGACY_AGENTS_LINE not in lines:
+    if not any(legacy_line in lines for legacy_line in LEGACY_AGENTS_LINES):
         return "unrecognized"
     return "rewritten" if cleanup_runs else "waiting"
 
@@ -422,10 +487,7 @@ class Survey:
         return waiting + [UNRECOGNIZED_HANDLER_WAIT + locator for locator in self.handlers.unrecognized_naming_source]
 
 
-def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> Survey:
-    pinned_tag = pin.tag_pin(project)
-    tag = pin.resolve_tag("migrate", requested_tag or pinned_tag, engine_dir)
-
+def _preflight(project: Path) -> tuple[object, dict, str | None]:
     settings, settings_refusal = _settings_refusal(project)
     manifest, manifest_refusal = _manifest_refusal(project)
     refusal = (
@@ -434,6 +496,17 @@ def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: st
         or _key_refusal(manifest)
         or _symlink_refusal(project, manifest)
         or pin.pin_eligibility(project)
+    )
+    return settings, manifest, refusal
+
+
+def survey(project: Path, engine_dir: Path, output_root: Path, requested_tag: str | None) -> Survey:
+    pinned_tag = pin.tag_pin(project)
+    tag = pin.resolve_tag("migrate", requested_tag or pinned_tag, engine_dir)
+
+    settings, manifest, refusal = _preflight(project)
+    refusal = (
+        refusal
         or ("pin_differs" if pinned_tag is not None and tag != pinned_tag else None)
         or engine_self_check(Path(engine_dir), project, output_root, tag)
     )
@@ -503,7 +576,9 @@ def preserved_digests(project: Path) -> dict[str, str]:
             elif _is_regular_file(path):
                 digests[relative] = file_digest(path)
     document = project / PRESERVED_DOCUMENT
-    if document.is_file():
+    if document.is_symlink():
+        digests[PRESERVED_DOCUMENT] = "link to " + os.readlink(document)
+    elif document.is_file():
         digests[PRESERVED_DOCUMENT] = file_digest(document)
     return digests
 
@@ -620,7 +695,7 @@ def _rewrite_agents_line(project: Path) -> None:
     rewritten = []
     for line in lines:
         text = line.rstrip("\r\n")
-        if text == LEGACY_AGENTS_LINE:
+        if text in LEGACY_AGENTS_LINES:
             line = pin.AGENTS_LINE + line[len(text):]
         rewritten.append(line)
     if rewritten != lines:

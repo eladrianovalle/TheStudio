@@ -87,17 +87,17 @@ export function roleGuardCommand(unit) {
   return `${run} || { echo ${shellQuote(roleGuardFailed)} >&2; exit 2; }`
 }
 
-function studioEntryPoint() {
-  return `"${forgePython()}" "${fileURLToPath(new URL('./run_phase.py', import.meta.url))}"`
+function studioEntryPoint(unit) {
+  return `"${forgePython()}" "${unit.studio_entry_point}"`
 }
 
-function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
+function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, studioCommand) {
   if (stage === 'writer') {
     prompt = prompt.slice(0, prompt.indexOf('- When (and only when) tests pass, COMMIT'))
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
     prompt += '\nUse the full current base SHA for BOTH base_sha and writer_sha: ' + checkpoint
     prompt += '\nDo not edit files under .claude/. When one is a link, edit the file it points to and list that path.'
-    prompt += '\nTo run Studio itself, run ' + studioEntryPoint() + ' followed by its arguments.'
+    prompt += '\nTo run Studio itself, run ' + studioCommand + ' followed by its arguments.'
   } else {
     prompt = prompt.slice(0, prompt.indexOf('Deliver: if you KEPT'))
       .replace(/- If an edit breaks tests[\s\S]*?Never deliver red code from an edit\./,
@@ -162,7 +162,8 @@ function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkp
   const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
     properties: {handoff: transportSchema(loopSchema), changes: changesSchema}}
   const claude = runtime === 'claude'
-  let prompt = rolePrompt(loopPrompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit))
+  let prompt = rolePrompt(loopPrompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit),
+    studioEntryPoint(unit))
   if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
     prompt += '\nThe host expands and runs static checks containing {paths}. ' +
       'Run any other configured static checks yourself.'
@@ -746,7 +747,7 @@ async function debateRole(runtime, prompt, record) {
     usage: record.usage ?? null}
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const input = readFileSync(0, 'utf8')
     if (process.argv[2] === 'debate-role') {

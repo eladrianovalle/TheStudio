@@ -428,11 +428,17 @@ def project_root(studio_root: Path) -> Path | None:
     return None
 
 
+def is_source_package(directory: Path) -> bool:
+    return directory.name == "studio" and pin.is_source_checkout(directory.parent)
+
+
 def artifact_root_of(project: Path, studio_root: Path) -> Path:
     project = project.resolve()
     studio_root = studio_root.resolve()
     if project == studio_root.parent:
         return studio_root
+    if pin.is_source_checkout(project):
+        return project / "studio"
     return project
 
 

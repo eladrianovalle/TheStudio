@@ -305,35 +305,36 @@ def get_artifact_root() -> Path:
     return cwd
 
 
+def _is_studio_package(artifact_root: Path) -> bool:
+    from impl_loop import is_source_package
+    return artifact_root == get_studio_root().resolve() or is_source_package(artifact_root)
+
+
 def get_output_root() -> Path:
     artifact_root = get_artifact_root().resolve()
-    studio_root = get_studio_root().resolve()
-    if artifact_root == studio_root:
-        return studio_root / "output"
+    if _is_studio_package(artifact_root):
+        return artifact_root / "output"
     return artifact_root / ".studio" / "output"
 
 
 def get_knowledge_log_path() -> Path:
     artifact_root = get_artifact_root().resolve()
-    studio_root = get_studio_root().resolve()
-    if artifact_root == studio_root:
-        return studio_root / "knowledge" / "run_log.md"
+    if _is_studio_package(artifact_root):
+        return artifact_root / "knowledge" / "run_log.md"
     return artifact_root / ".studio" / "knowledge" / "run_log.md"
 
 
 def _project_name() -> str:
     artifact_root = get_artifact_root().resolve()
-    studio_root = get_studio_root().resolve()
-    if artifact_root == studio_root:
-        return studio_root.parent.name
+    if _is_studio_package(artifact_root):
+        return artifact_root.parent.name
     return artifact_root.name
 
 
 def get_specs_dir() -> Path:
     artifact_root = get_artifact_root().resolve()
-    studio_root = get_studio_root().resolve()
-    if artifact_root == studio_root:
-        return studio_root.parent / "specs"
+    if _is_studio_package(artifact_root):
+        return artifact_root.parent / "specs"
     return artifact_root / ".studio" / "specs"
 
 

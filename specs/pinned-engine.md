@@ -145,7 +145,8 @@ Each path has one meaning.
   `P` supplies `.studio/` overrides, specs, threads and writable outputs.
 - **Artifact root** keeps today's precedence: `--artifact-root`, then `STUDIO_ARTIFACT_ROOT`, then
   derived from `P`. A pinned `P` has artifact root `P` and output root `P/.studio/output`. A source
-  checkout keeps artifact root `P/studio`, output `P/studio/output` and specs in `P/specs/`.
+  checkout keeps artifact root `P/studio`, output `P/studio/output` and specs in `P/specs/`, also
+  when `P` is a linked worktree of it named by `STUDIO_PROJECT_ROOT` and another checkout's engine runs.
 
 A function `project_root()` implements this. It replaces `_installed_repo_root` in `run_phase.py`
 and the separate resolver in `impl_loop.project_artifact_root`.
@@ -163,7 +164,8 @@ and the separate resolver in `impl_loop.project_artifact_root`.
 5. `forge.py` starts `node E/forge_host.mjs` with a Python 3.11+ interpreter and
    `STUDIO_PROJECT_ROOT` set to the validated `--work-dir`.
 6. The host starts the sandboxed writer in that worktree. It passes absolute `E` paths for the
-   checker and for the entry point.
+   checker and for the entry point. When the worktree is a source checkout, the entry point is that
+   worktree's own `studio/run_phase.py`, so the writer runs the branch's code.
 7. Attempt records land in `<work-dir>/.studio/output/impl_loop/<unit>/`. Nothing writes to `E`.
 
 **Hooks.** Claude Code runs the registered command. The command runs the launcher, the launcher runs
@@ -348,6 +350,8 @@ directories.
 
 - Resolves the git top level of the current directory and writes `<top>/.studio/VERSION`.
 - Creates `<top>/.studio/output/`.
+- Adds the `AGENTS.md` line. An `AGENTS.md` that is a link or not a regular file is left alone, and
+  one stderr line, `motora init: agents_md_skipped: <fix>`, gives the line to add by hand.
 - Success prints `{"schema":1,"status":"pinned","pin":"<tag>","project_root":"<top>"}` and exits 0.
 - A refusal prints `{"schema":1,"status":"refused","refused_because":"<reason>"}`, exits 2 and
   writes nothing. The reasons are `already_pinned`, `not_a_git_repository`, `source_checkout` and
@@ -479,6 +483,13 @@ It keeps the forge branch lock, which stops a role from switching branches while
 
 `motora: pin_mismatch: running <a>, target pins <b>; run /motora:forge from <target>`
 
+A target with no tag pin that is not a source checkout gets a line that names its state and its fix
+instead, because running `/motora:forge` from a worktree nested in a pinned checkout finds that
+checkout's pin again: `target <target> has no pin; merge the commit that pinned Studio into its
+branch`, `target <target> still has the legacy install; ...` (or run `motora migrate` there), or
+`target <target> has a .studio/VERSION that is not one release tag; ...`. The source checkout's own
+engine accepts any target without a tag pin.
+
 When the identities match, `forge.py` starts the host with `cwd` and `STUDIO_PROJECT_ROOT` both set
 to the validated `--work-dir`, and with `STUDIO_ARTIFACT_ROOT` and `STUDIO_ROOT` removed. The host's
 children, the roles included, inherit that binding. A role command therefore reads the target's
@@ -501,7 +512,7 @@ rename.
 | A | **Activate.** If `VERSION` is the legacy record, replace it with the tag. The plugin goes live while the old handlers and files remain, so both guards are active. | `VERSION` |
 | S1 | Remove Studio's old non-guard handlers (`SessionStart` `check-updates`, `Stop` `finish_check.py`, `PostToolUse` `board/capture.mjs`) from `settings.local.json`. | settings |
 | S2 | **Only if** the observation matches this worktree and the target tag: remove Studio's old guard handlers. | settings |
-| S3 | **Only if** S2 is done, no customized entry point is waiting **and** no unrecognized handler names `.studio/source`: delete every file classified `deletable` under the three deletion roots, then empty directories inside those roots. Rewrite the `AGENTS.md` line only if it equals the last installer release's generated text exactly; otherwise report it. An `AGENTS.md` that is a symlink is left alone and reported as `unrecognized`. | files |
+| S3 | **Only if** S2 is done, no customized entry point is waiting **and** no unrecognized handler names `.studio/source`: delete every file classified `deletable` under the three deletion roots, then empty directories inside those roots. Rewrite the `AGENTS.md` line only if it equals, exactly, a line the installer generated: the last release's, or the shorter one releases up to `rc-2026-11-30` wrote; otherwise report it. An `AGENTS.md` that is a symlink is left alone and reported as `unrecognized`. | files |
 | S4 | When S3 is complete: delete `.studio/MANIFEST.json` and `.studio/update-check.json`. | files |
 | Q | Hash the preserved set again. Any difference exits 1 with `post-check-failed`. | none |
 
@@ -535,7 +546,11 @@ every file under those roots one class:
 A **customized entry point** is a `kept_modified` file under `.claude/commands/` or
 `.claude/workflows/`, or a `kept_unknown` file there that names `.studio/source`, `run_phase.py`, or
 the path or file name of any manifest-owned file under `.claude/commands/` or `.claude/workflows/`.
-A user command that runs `node .claude/workflows/implementation-loop.js` is one.
+A path or file name counts only whole: `docs/api-spec.md`, `dashboard.md` and `docs/forge.md` do not
+name `spec.md`, `board.md` or `forge.md`. A user command that runs
+`node .claude/workflows/implementation-loop.js` is one. A link there is one when it points at a file
+S3 would delete or a directory holding one, and a linked directory is one when any file inside it
+names the legacy copy that way.
 While one is waiting, S3 deletes nothing. The legacy commands, workflows and source stay together, so
 a customized command keeps working with everything it calls. Once the owner ports it, by deleting it
 or restoring its shipped bytes, a re-run completes cleanup.
@@ -556,7 +571,8 @@ deleting the source would leave that handler failing every time it runs. Once th
 removes it by hand, a re-run completes cleanup.
 
 **The preserved set** is everything under `.studio/` except `source/**`, `MANIFEST.json`, `VERSION`
-and `update-check.json`, plus `CLAUDE.md`.
+and `update-check.json`, plus `CLAUDE.md`. A link in the set is compared as the link, not through it,
+so a `CLAUDE.md` that links to `AGENTS.md` lets S3 rewrite the `AGENTS.md` line.
 
 **Dry run** runs P and C, reports what the real run would do now, and writes nothing in any state,
 an already-pinned clone included. In a dry run, `deleted` and `settings_removed` list what the real

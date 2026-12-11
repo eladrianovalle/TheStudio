@@ -837,3 +837,16 @@ def test_resume_recipe_preserves_the_stop_and_reviews_from_the_original_base(pro
         assert command(project, 'git', 'rev-parse', 'HEAD').stdout == before
         if after_stop == 'dirty':
             assert (project / 'hello.txt').read_text() == 'unsaved'
+
+
+def test_the_host_runs_when_launched_through_a_linked_engine_directory(tmp_path):
+    import shutil
+    if not shutil.which('node'):
+        pytest.skip('portable Forge requires Node')
+    linked = tmp_path / 'engine'
+    linked.symlink_to(STUDIO, target_is_directory=True)
+
+    result = command(tmp_path, 'node', str(linked / 'forge_host.mjs'), 'render-editor', input='[]')
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == []

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import pin
 from pinned_engine_support import REPO, clean_env, copy_engine, set_writable, tree_digests, write_marker
 
 
@@ -220,3 +221,110 @@ def test_writer_launch_from_the_engine_is_sandboxed_and_names_absolute_engine_pa
     attempts = list((worktree / ".studio" / "output" / "impl_loop").glob("*/attempt-*.json"))
     assert attempts
     assert not (main / ".studio" / "output").exists()
+
+
+@pytest.mark.parametrize("agents_md", ["link to CLAUDE.md", "link outside the repository", "directory"])
+def test_init_leaves_an_agents_md_that_is_not_a_regular_file_alone_and_says_so(tmp_path, capsys, agents_md):
+    project = (tmp_path / "game").resolve()
+    project.mkdir()
+    _git(project, "init", "-q", "-b", "main")
+    claude_md = project / "CLAUDE.md"
+    claude_md.write_text("# Rules\n", encoding="utf-8")
+    shared = tmp_path / "shared-agents.md"
+    shared.write_text("# Shared\n", encoding="utf-8")
+    agents = project / "AGENTS.md"
+    if agents_md == "directory":
+        agents.mkdir()
+    else:
+        agents.symlink_to("CLAUDE.md" if agents_md == "link to CLAUDE.md" else shared)
+
+    report, exit_code = pin.init(REPO / "studio", project, PINNED_TAG)
+
+    assert (report["status"], exit_code) == ("pinned", 0)
+    assert claude_md.read_text(encoding="utf-8") == "# Rules\n"
+    assert shared.read_text(encoding="utf-8") == "# Shared\n"
+    assert agents.is_symlink() or agents.is_dir()
+    assert (project / ".studio" / "VERSION").read_text(encoding="utf-8") == PINNED_TAG + "\n"
+    assert capsys.readouterr().err == (
+        "motora init: agents_md_skipped: AGENTS.md is a link or not a regular file, so init left it alone; "
+        f"add this line to the file Codex reads: {pin.AGENTS_LINE}\n"
+    )
+
+
+@pytest.mark.parametrize("version, problem, fix", [
+    (None, "has no pin", "merge the commit that pinned Studio into its branch"),
+    ('{"installed_at": "2026-11-30T00:00:00Z"}\n', "still has the legacy install",
+     "merge the commit that pinned Studio into its branch, or run `motora migrate` there"),
+    ("v1\nv2\n", "has a .studio/VERSION that is not one release tag", "make it one line naming one tag"),
+])
+def test_forge_names_why_a_target_without_a_tag_pin_is_refused_and_what_fixes_it(engine, pinned, version, problem,
+                                                                                    fix):
+    main, worktree = pinned
+    nested = main / "worktrees" / "old"
+    _git(main, "worktree", "add", "-q", "-b", "old", str(nested))
+    if version is None:
+        (nested / ".studio" / "VERSION").unlink()
+    else:
+        (nested / ".studio" / "VERSION").write_text(version, encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(engine / "run_phase.py"), "forge", "Write hello", "--plan",
+         "--work-dir", str(nested), "--writer-runtime", "claude"],
+        cwd=nested, env=clean_env(), capture_output=True, text=True,
+    )
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr == f"motora: pin_mismatch: running {PINNED_TAG}, target {nested} {problem}; {fix}\n"
+
+
+@pytest.fixture(scope="module")
+def source_checkouts(tmp_path_factory):
+    main = tmp_path_factory.mktemp("source-checkout").resolve() / "studio-main"
+    main.mkdir()
+    copy_engine(main)
+    _git(main, "init", "-q", "-b", "main")
+    _git(main, "config", "user.name", "Fixture")
+    _git(main, "config", "user.email", "fixture@example.test")
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "source checkout")
+    worktree = main.parent / "studio-branch"
+    _git(main, "worktree", "add", "-q", "-b", "branch", str(worktree))
+    (worktree / "studio" / ".studio" / "implementation_loop.toml").write_text(_gate_toml(OVERRIDE_COMMAND),
+                                                                             encoding="utf-8")
+    _git(worktree, "commit", "-qam", "branch override")
+    return main, worktree
+
+
+def test_a_linked_source_worktree_named_as_the_project_keeps_its_studio_layout(source_checkouts):
+    main, worktree = source_checkouts
+
+    resolved = _resolution(main / "studio", main, STUDIO_PROJECT_ROOT=str(worktree))
+
+    assert resolved["artifact_root"] == str(worktree / "studio")
+    assert resolved["forge_artifact_root"] == str(worktree / "studio")
+    assert resolved["output_root"] == str(worktree / "studio" / "output")
+    assert resolved["specs_dir"] == str(worktree / "specs")
+    assert resolved["forge_test_command"] == OVERRIDE_COMMAND
+
+
+@pytest.mark.skipif(NODE is None, reason="the /forge host requires Node")
+def test_the_writer_of_a_linked_source_worktree_runs_that_worktrees_own_engine(source_checkouts, tmp_path):
+    main, worktree = source_checkouts
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    record = tmp_path / "claude-calls.jsonl"
+    _stub_runtime(stubs, "claude", record)
+    _stub_runtime(stubs, "codex", tmp_path / "codex-calls.jsonl")
+    env = clean_env(PATH=str(stubs) + os.pathsep + os.environ.get("PATH", ""))
+
+    subprocess.run(
+        [sys.executable, str(main / "studio" / "run_phase.py"), "forge", "Write hello",
+         "--work-dir", str(worktree), "--writer-runtime", "claude"],
+        cwd=main, env=env, capture_output=True, text=True, timeout=300,
+    )
+
+    writer = json.loads(record.read_text(encoding="utf-8").splitlines()[0])
+    turns = [json.loads(line) for line in writer["stdin"].splitlines() if line.strip()]
+    prompt = next(turn["message"]["content"] for turn in turns if turn.get("type") == "user")
+    assert f'To run Studio itself, run "{sys.executable}" "{worktree / "studio" / "run_phase.py"}"' in prompt

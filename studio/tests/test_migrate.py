@@ -14,7 +14,8 @@ import pytest
 import migrate
 import pin
 import run_phase
-from legacy_install_support import INSTALLER_AGENTS_LINE, command_guard_command, legacy_handlers, legacy_install
+from legacy_install_support import (INSTALLER_AGENTS_LINE, OLDER_INSTALLER_AGENTS_LINE, command_guard_command,
+                                    legacy_handlers, legacy_install)
 from pinned_engine_support import REPO, copy_engine, git, init_repository, write_marker
 from test_launcher import Machine, _assert_launcher_error, _commit_all, _pinned, launcher
 
@@ -622,6 +623,25 @@ def test_customized_entry_points_are_waited_for_by_path(machine, tmp_path):
     assert report["settings_removed"] == sorted(NON_GUARD_HANDLERS + GUARD_HANDLERS)
 
 
+@pytest.mark.parametrize("mention, holds", [
+    ("Update docs/api-spec.md before the release.\n", False),
+    ("Refresh the dashboard.md page.\n", False),
+    ("Keep docs/forge.md in step with the code.\n", False),
+    ("Then follow spec.md.\n", True),
+    ('Read "$CLAUDE_PROJECT_DIR/.claude/commands/board.md" first.\n', True),
+])
+def test_a_users_command_holds_the_cleanup_only_when_it_names_an_installed_file_whole(machine, tmp_path, mention,
+                                                                                       holds):
+    project = _legacy(tmp_path / "game")
+    (project / ".claude" / "commands" / "ours.md").write_text(mention, encoding="utf-8")
+    _observe(project, ONE)
+
+    report = _planned(machine, project, "--to", ONE)
+
+    assert report["waiting_for"] == (["customized_entry_point:.claude/commands/ours.md"] if holds else [])
+    assert ".claude/commands/ours.md" in report["kept_unknown"]
+
+
 def test_an_unobserved_clone_with_a_customized_command_waits_for_both(machine, tmp_path):
     project = _legacy(tmp_path / "game")
     (project / ".claude" / "commands" / "spec.md").write_text("ours\n", encoding="utf-8")
@@ -653,6 +673,8 @@ def test_a_manifest_listed_entry_point_replaced_by_a_link_holds_the_cleanup(mach
     ("# Agents\n\n" + pin.AGENTS_LINE + "\n", "rewritten"),
     ("# Agents\n\n" + INSTALLER_AGENTS_LINE + " And more.\n", "unrecognized"),
     ("# Agents\n\n" + INSTALLER_AGENTS_LINE + "\n", "rewritten"),
+    ("# Agents\n\n" + OLDER_INSTALLER_AGENTS_LINE + "\n", "rewritten"),
+    ("# Agents\n\n" + OLDER_INSTALLER_AGENTS_LINE + " And more.\n", "unrecognized"),
 ])
 def test_the_agents_line_is_rewritten_only_when_it_is_the_installers_own(machine, tmp_path, content, expected):
     project = _legacy(tmp_path / "game")
@@ -1081,6 +1103,9 @@ def test_a_customized_entry_point_holds_all_legacy_files_until_it_is_ported(mach
     ("# Agents\n\n" + INSTALLER_AGENTS_LINE, "# Agents\n\n" + pin.AGENTS_LINE, "rewritten"),
     ("# Agents\n\n" + INSTALLER_AGENTS_LINE + " And more.\n", None, "unrecognized"),
     ("# Agents\n\n  " + INSTALLER_AGENTS_LINE + "\n", None, "unrecognized"),
+    ("# Agents\n\n" + OLDER_INSTALLER_AGENTS_LINE + "\n\nOur own notes.\n",
+     "# Agents\n\n" + pin.AGENTS_LINE + "\n\nOur own notes.\n", "rewritten"),
+    ("# Agents\n\n" + OLDER_INSTALLER_AGENTS_LINE + " And more.\n", None, "unrecognized"),
 ])
 def test_cleanup_rewrites_only_the_installers_own_agents_line(machine, tmp_path, content, expected, status):
     project = _legacy(tmp_path / "game")
@@ -1244,6 +1269,44 @@ def test_the_session_brief_names_an_unrecognized_hook_to_remove_by_hand(machine,
     assert alone == migrate.UNRECOGNIZED_HANDLER_CONTEXT.format(locators="hooks.SessionStart[0].hooks[0]")
     assert "remove it from that file by hand" in alone
     assert ".claude/settings.local.json" in alone
+
+
+def _link_the_settings(project: Path, tmp_path: Path) -> None:
+    settings = project / ".claude" / "settings.local.json"
+    shared = tmp_path / "shared-settings.json"
+    shared.write_bytes(settings.read_bytes())
+    settings.unlink()
+    settings.symlink_to(shared)
+
+
+def _link_the_workflows(project: Path, tmp_path: Path) -> None:
+    workflows = project / ".claude" / "workflows"
+    shared = tmp_path / "shared-workflows"
+    workflows.rename(shared)
+    workflows.symlink_to(shared)
+
+
+def _break_the_manifest(project: Path, tmp_path: Path) -> None:
+    (project / ".studio" / "MANIFEST.json").write_text("[]", encoding="utf-8")
+
+
+@pytest.mark.parametrize("change, reason", [
+    (_link_the_settings, "settings_symlinked"),
+    (_link_the_workflows, "symlinked_ancestor:.claude/workflows"),
+    (_break_the_manifest, "manifest_invalid"),
+])
+def test_the_session_brief_says_how_to_fix_what_makes_migrate_refuse(machine, tmp_path, change, reason):
+    project = _activated(tmp_path / "game", ONE)
+    change(project, tmp_path)
+
+    line = run_phase._old_handler_context(project)
+    refused = machine.run(project, "migrate")
+
+    assert json.loads(refused.stdout)["refused_because"] == reason
+    kind, _separator, detail = reason.partition(":")
+    assert line == migrate.REFUSED_CONTEXT.format(reason=reason,
+                                                  fix=migrate.REFUSAL_FIXES[kind].format(detail=detail))
+    assert "Then run `motora migrate`." in line
 
 
 def test_the_session_brief_leaves_a_users_hook_that_only_mentions_check_updates_alone(tmp_path):
@@ -1601,6 +1664,80 @@ def test_a_command_moved_to_claude_sources_still_keeps_the_workflow_it_calls(mac
     assert link.is_symlink()
 
 
+def _shared_commands(tmp_path: Path, deploy: str) -> Path:
+    shared = tmp_path / "shared-commands"
+    shared.mkdir()
+    (shared / "deploy.md").write_text(deploy, encoding="utf-8")
+    (shared / "notes.md").write_text("Summarize the changelog.\n", encoding="utf-8")
+    return shared
+
+
+@pytest.mark.parametrize("deploy, holds", [
+    ("Run `python .studio/source/run_phase.py prepare`.\n", True),
+    ("Run the deploy script.\n", False),
+])
+def test_a_linked_command_directory_holds_the_cleanup_while_a_file_in_it_calls_the_legacy_copy(machine, tmp_path,
+                                                                                                deploy, holds):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    link = project / ".claude" / "commands" / "team"
+    link.symlink_to(_shared_commands(tmp_path, deploy))
+
+    report, exit_code = _run(machine, project)
+
+    assert exit_code == 0
+    if holds:
+        assert (report["status"], report["waiting_for"]) == ("pending", ["customized_entry_point:.claude/commands/team"])
+        assert (project / ".studio" / "source" / "run_phase.py").is_file()
+    else:
+        assert (report["status"], report["waiting_for"]) == ("migrated", [])
+    assert link.is_symlink()
+
+
+@pytest.mark.parametrize("name, target", [
+    ("design.md", "../../.studio/source/docs/DESIGN_BOARD.md"),
+    ("our-forge.md", "forge.md"),
+    ("source", "../../.studio/source/docs"),
+])
+def test_a_link_into_files_migrate_would_delete_holds_the_cleanup(machine, tmp_path, name, target):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    link = project / ".claude" / "commands" / name
+    link.symlink_to(target)
+    assert link.exists()
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("pending", 0)
+    assert report["waiting_for"] == ["customized_entry_point:.claude/commands/" + name]
+    assert report["deleted"] == []
+    assert link.exists()
+
+
+def test_a_link_to_a_users_own_command_does_not_hold_the_cleanup(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    commands = project / ".claude" / "commands"
+    (commands / "changelog.md").write_text("Summarize the changelog.\n", encoding="utf-8")
+    (commands / "log.md").symlink_to("changelog.md")
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], report["waiting_for"], exit_code) == ("migrated", [], 0)
+    assert (commands / "log.md").read_text(encoding="utf-8") == "Summarize the changelog.\n"
+
+
+def test_a_link_that_loops_does_not_hold_the_cleanup_or_stop_the_run(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    (project / ".claude" / "commands" / "loop.md").symlink_to("loop.md")
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], report["waiting_for"], exit_code) == ("migrated", [], 0)
+    assert ".claude/commands/loop.md" in report["kept_unknown"]
+
+
 def test_a_linked_settings_file_is_refused_and_left_as_it_was(machine, tmp_path):
     project = _legacy(tmp_path / "game")
     settings = project / ".claude" / "settings.local.json"
@@ -1635,3 +1772,19 @@ def test_a_linked_agents_file_is_left_alone_and_reported(machine, tmp_path):
     assert report["agents_md"] == "unrecognized"
     assert agents.is_symlink()
     assert shared.read_bytes() == shared_before
+
+
+def test_a_claude_md_that_links_to_agents_md_lets_the_agents_line_change(machine, tmp_path):
+    project = _legacy(tmp_path / "game")
+    _observe(project, ONE)
+    claude_md = project / "CLAUDE.md"
+    claude_md.unlink()
+    claude_md.symlink_to("AGENTS.md")
+
+    report, exit_code = _run(machine, project)
+
+    assert (report["status"], exit_code) == ("migrated", 0)
+    assert report["preserved_mismatch"] == []
+    assert report["agents_md"] == "rewritten"
+    assert claude_md.is_symlink()
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == pin.AGENTS_LINE + "\n"
