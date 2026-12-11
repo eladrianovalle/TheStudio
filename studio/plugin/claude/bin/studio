@@ -8,6 +8,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
 
 
 DEFAULT_REMOTE = "https://github.com/eladrianovalle/TheStudio.git"
@@ -252,16 +255,37 @@ def fill(entry, tag, remote):
         shutil.rmtree(temporary, ignore_errors=True)
 
 
-def cached_engine(tag, *, announce=True):
+def in_project(directory, project):
+    path = Path(directory).resolve()
+    return any(parent.is_dir() and parent.samefile(project) for parent in (path, *path.parents))
+
+
+def temporary_engine(project, cleanup):
+    for directory in (os.environ.get("TMPDIR"), os.environ.get("TEMP"), os.environ.get("TMP"), "/tmp", "/var/tmp"):
+        if not directory or in_project(directory, project):
+            continue
+        try:
+            scratch = tempfile.TemporaryDirectory(prefix="studio-migrate-", dir=os.path.abspath(directory))
+        except OSError:
+            continue
+        return cleanup.enter_context(scratch)
+    raise LauncherError(FETCH, "fetch_failed", "set TMPDIR to a writable directory outside the project")
+
+
+def cached_engine(tag, *, announce=True, project=None, cleanup=None):
     remote = os.environ.get("STUDIO_REMOTE") or DEFAULT_REMOTE
     key = hashlib.sha256(remote.encode("utf-8")).hexdigest()[:12]
     entry = os.path.join(cache_root(), "engines", key, tag)
+    temporary = False
     if not os.path.isdir(entry):
-        filled = fill(entry, tag, remote)
-        if filled and announce:
+        if cleanup is not None and in_project(os.path.dirname(entry), project):
+            entry = temporary_engine(project, cleanup)
+            fetch_tag(entry, tag, remote)
+            temporary = True
+        elif fill(entry, tag, remote) and announce:
             print("studio: cached %s at %s" % (tag, entry), file=sys.stderr)
     marker = checked_marker(entry, tag)
-    return entry, marker["commit"]
+    return entry, marker["commit"], temporary
 
 
 def set_or_remove(name, value):
@@ -280,7 +304,7 @@ def unpinned_tag(kind, command, arguments):
     return requested_tag(arguments)
 
 
-def prepare_engine(command, arguments):
+def prepare_engine(command, arguments, cleanup):
     kind, project = discover(os.getcwd())
     if kind == "source-checkout":
         python = engine_python()
@@ -288,25 +312,27 @@ def prepare_engine(command, arguments):
         set_or_remove("STUDIO_ENGINE_SOURCE", "source-checkout")
         set_or_remove("STUDIO_PIN_TAG", None)
         set_or_remove("STUDIO_ENGINE_COMMIT", None)
-        return python, os.path.join(project, "studio")
+        return python, os.path.join(project, "studio"), False
     tag = read_pin(project) if kind == "pin" else None
     if command == "migrate" and tag is not None:
         requested_tag(arguments)
     if tag is None:
         if command == "hook":
-            return None, None
+            return None, None, False
         tag = unpinned_tag(kind, command, arguments)
     python = engine_python()
-    entry, commit = cached_engine(tag, announce=command != "hook")
+    entry, commit, temporary = cached_engine(
+        tag, announce=command != "hook", project=project, cleanup=cleanup if command == "migrate" else None,
+    )
     set_or_remove("STUDIO_ROOT", None)
     set_or_remove("STUDIO_PROJECT_ROOT", project)
     set_or_remove("STUDIO_ENGINE_SOURCE", "pin")
     set_or_remove("STUDIO_PIN_TAG", tag)
     set_or_remove("STUDIO_ENGINE_COMMIT", commit)
-    return python, os.path.join(entry, "studio")
+    return python, os.path.join(entry, "studio"), temporary
 
 
-def main(arguments):
+def main(arguments, cleanup):
     command = arguments[0] if arguments else ""
     is_hook = command == "hook"
     is_guard = is_hook and arguments[1:2] == [GUARD_EVENT]
@@ -320,7 +346,7 @@ def main(arguments):
                 if reason is not None:
                     print(json.dumps({"schema": 1, "status": "refused", "refused_because": reason}))
                     return 2
-        python, engine = prepare_engine(command, arguments)
+        python, engine, temporary = prepare_engine(command, arguments, cleanup)
         if is_hook and engine is not None and not os.path.isfile(os.path.join(engine, "hook.py")):
             raise LauncherError(BAD_PIN, "bad_pin", "this engine has no hook dispatcher")
     except LauncherError as error:
@@ -339,8 +365,12 @@ def main(arguments):
         script, passed = os.path.join(engine, "hook.py"), arguments[1:]
     else:
         script, passed = os.path.join(engine, "run_phase.py"), arguments
-    os.execv(python, [python, script] + list(passed))
+    invocation = [python, script] + list(passed)
+    if temporary:
+        return subprocess.call(invocation)
+    os.execv(python, invocation)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    with ExitStack() as cleanup:
+        sys.exit(main(sys.argv[1:], cleanup))

@@ -41,8 +41,10 @@ _GUARD_SCRIPT = (
 )
 _COMMAND_PARTS = {
     "<double-quoted>": r'[^"]+',
-    "<word>": _SHELL_WORD,
-    "<guard-script>": _GUARD_SCRIPT,
+    "<interpreter>": f"(?P<interpreter>{_SHELL_WORD})",
+    "<guard-script>": f"(?P<script>{_GUARD_SCRIPT})",
+    "<same-interpreter>": r"(?P=interpreter)",
+    "<same-guard-script>": r"(?P=script)",
     "<quoted-text>": r"(?:[^']|'\"'\"')+?",
 }
 _RUN_PHASE = '"$CLAUDE_PROJECT_DIR/.studio/source/run_phase.py"'
@@ -63,15 +65,18 @@ _GUARD_FAILED = (
     "instead of going through unchecked. " + _GUARD_WAYS_OUT
 )
 _GUARD_COMMAND = (
-    f"[ -x <word> ] || {{ echo {shlex.quote(_GUARD_MISSING)} >&2; exit 2; }}; "
+    f"[ -x <interpreter> ] || {{ echo {shlex.quote(_GUARD_MISSING)} >&2; exit 2; }}; "
     f"[ -f <guard-script> ] || {{ echo {shlex.quote(_GUARD_MISSING)} >&2; exit 2; }}; "
-    f"<word> <guard-script> || {{ echo {shlex.quote(_GUARD_FAILED)} >&2; exit 2; }}"
+    f"<same-interpreter> <same-guard-script> || {{ echo {shlex.quote(_GUARD_FAILED)} >&2; exit 2; }}"
 )
 
 
 def _command_pattern(template: str) -> re.Pattern:
     pieces = re.split("(" + "|".join(_COMMAND_PARTS) + ")", template)
     return re.compile("".join(_COMMAND_PARTS.get(piece, re.escape(piece)) for piece in pieces))
+
+
+_GUARD_PATTERN = _command_pattern(_GUARD_COMMAND)
 
 
 @dataclass(frozen=True)
@@ -88,7 +93,7 @@ def _guard_template(condition: str) -> HandlerTemplate:
         event="PreToolUse",
         matcher="Bash",
         keys={"type": "command", "if": condition, "timeout": 10, "onFailure": "block"},
-        command=_command_pattern(_GUARD_COMMAND),
+        command=_GUARD_PATTERN,
         is_guard=True,
     )
 

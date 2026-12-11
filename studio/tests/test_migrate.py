@@ -154,12 +154,16 @@ def _installed(key: str) -> str:
     return key if key.startswith(".claude/") else f".studio/source/{key}"
 
 
-def _matching_manifest_files(project: Path) -> list[str]:
+def _matching_manifest_files_in_roots(project: Path) -> list[str]:
+    roots = (".claude/commands/", ".claude/workflows/", ".studio/source/")
     matching = []
     for key, digest in _manifest(project).items():
-        path = project / _installed(key)
+        installed = _installed(key)
+        if not installed.startswith(roots):
+            continue
+        path = project / installed
         if path.is_file() and not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
-            matching.append(_installed(key))
+            matching.append(installed)
     return sorted(matching)
 
 
@@ -343,11 +347,6 @@ def test_a_dry_run_sorts_every_file_into_its_class(machine, tmp_path):
     assert report["agents_md"] == "rewritten"
 
 
-def _matching_manifest_files_in_roots(project: Path) -> list[str]:
-    roots = (".claude/commands/", ".claude/workflows/", ".studio/source/")
-    return [path for path in _matching_manifest_files(project) if path.startswith(roots)]
-
-
 def test_an_uppercase_digest_still_matches_its_file(machine, tmp_path):
     project = _legacy(tmp_path / "game")
     manifest = _manifest(project)
@@ -432,6 +431,17 @@ def test_a_handler_that_strays_from_its_template_is_not_studios():
     assert migrate.matching_template("PreToolUse", "Bash", {**guard, "command": elsewhere}) is None
     injected = guard["command"].replace(shlex.quote(sys.executable) + " ", "sh -c date; ", 1)
     assert migrate.matching_template("PreToolUse", "Bash", {**guard, "command": injected}) is None
+
+
+@pytest.mark.parametrize("execution", [
+    "/custom/python /home/dev/game/.studio/source/command_guard.py",
+    f"{shlex.quote(sys.executable)} /other/game/.studio/source/command_guard.py",
+])
+def test_a_guard_must_execute_the_interpreter_and_script_it_checks(execution):
+    event, matcher, handler = _installer_handlers(Path("/home/dev/game"))[3]
+    checked = f"{shlex.quote(sys.executable)} /home/dev/game/.studio/source/command_guard.py"
+    handler["command"] = handler["command"].replace(f"; {checked} ||", f"; {execution} ||")
+    assert migrate.matching_template(event, matcher, handler) is None
 
 
 def test_settings_without_hooks_have_no_studio_handlers():
@@ -553,6 +563,18 @@ def test_a_clone_mid_migration_is_planned_from_its_pin_with_nothing_written(mach
     assert observed["waiting_for"] == []
     assert observed["deleted"] == _matching_manifest_files_in_roots(project)
     assert observed["settings_removed"] == sorted(NON_GUARD_HANDLERS + GUARD_HANDLERS)
+
+
+def test_a_cold_project_cache_uses_an_external_temporary_engine(release, tmp_path):
+    project = _activated(tmp_path / "game", ONE)
+    machine = Machine(project / ".studio" / "cache", release.remote)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+
+    report = _dry_run(machine, project, TMPDIR=str(scratch))
+
+    assert report["status"] == "planned"
+    assert list(scratch.iterdir()) == []
 
 
 def test_an_already_pinned_clone_is_planned_with_nothing_to_remove(machine, tmp_path):
