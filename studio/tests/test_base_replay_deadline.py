@@ -1,14 +1,13 @@
 import json
 import os
 import subprocess
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from impl_loop import STUDIO_ROOT
-from test_red_on_base import GATE_CONFIG, VALUE_TEST, Unit
+from test_red_on_base import GATE_CONFIG, VALUE_TEST, Unit, run_impl_loop
 
 INTEGRATION_COMMIT = "4af4108d81ffb350946bffe02e33a40dbe14f1d1"
 DRAFT_COMMIT = "5556f73b95ba714bb4f0280f40376c9ac69d5a1e"
@@ -54,17 +53,11 @@ def require_the_gate_when_due(now: datetime, integrated_at: datetime, workspace:
         return
     unit = Unit(workspace)
     entry = STUDIO_ROOT / "impl_loop.py"
-    environment = {name: value for name, value in os.environ.items() if name != "STUDIO_ARTIFACT_ROOT"}
-    launched = subprocess.run(
-        [sys.executable, str(entry), str(unit.repo / GATE_CONFIG), "--branch", "impl/demo", "--unit", "demo"],
-        cwd=str(unit.repo), capture_output=True, text=True, env=environment,
-    )
+    launched = run_impl_loop(entry, unit.repo, str(unit.repo / GATE_CONFIG), "--branch", "impl/demo", "--unit", "demo")
     assert launched.returncode == 0, launched.stderr
     unit.write("tests/test_value.py", VALUE_TEST)
     unit.commit("writer: demo")
-    checked = subprocess.run(
-        [sys.executable, str(entry), "--check"], cwd=str(unit.repo), capture_output=True, text=True, env=environment,
-    )
+    checked = run_impl_loop(entry, unit.repo, "--check")
     problems = [problem["name"] for problem in json.loads(checked.stdout)["problems"]]
     assert "tests-pass-on-base" in problems, (
         f"{integrated_at + GRACE:%Y-%m-%d %H:%M:%S} UTC has passed and `--check` still only reports a unit whose "

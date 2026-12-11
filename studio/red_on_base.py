@@ -107,11 +107,7 @@ class RunResult:
 
 
 def _git(root: Path, *arguments: str) -> str:
-    completed = subprocess.run(["git", *arguments], cwd=str(root), capture_output=True)
-    if completed.returncode != 0:
-        why = completed.stderr.decode("utf-8", errors="replace").strip()
-        raise ReplayError(f"`git {' '.join(arguments)}` failed in {root}: {why}")
-    return completed.stdout.decode("utf-8", errors="surrogateescape")
+    return _git_bytes(root, *arguments).decode("utf-8", errors="surrogateescape")
 
 
 def _git_bytes(root: Path, *arguments: str) -> bytes:
@@ -241,22 +237,25 @@ def _null_separated(text: str) -> list[str]:
     return [entry for entry in text.split("\0") if entry]
 
 
-def eligible_files(root: Path, unit_base: str, config: dict) -> list[dict]:
-    listing = _null_separated(_git(root, "diff", "--name-status", "--no-renames", "-z", unit_base, "--"))
-    candidates = set()
-    for status, path in zip(listing[0::2], listing[1::2]):
-        if status[:1] in ("A", "M", "T"):
-            candidates.add(path)
+def _changed_paths(root: Path, commit: str) -> list[str]:
+    candidates = set(_null_separated(
+        _git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", commit, "--")
+    ))
     candidates.update(_null_separated(_git(root, "ls-files", "--others", "--exclude-standard", "-z")))
-    candidates = {path for path in candidates if not path.startswith(gate_routes.RUN_RECORD_PREFIXES)}
-    at_base = set(_tree_blobs(root, unit_base, sorted(candidates)))
-    eligible = []
-    for path in sorted(candidates):
+    return sorted(path for path in candidates if not path.startswith(gate_routes.RUN_RECORD_PREFIXES))
+
+
+def eligible_files(root: Path, unit_base: str, config: dict) -> list[dict]:
+    matches = {}
+    for path in _changed_paths(root, unit_base):
         recognized = recognize(path, config)
-        if recognized is None:
-            continue
-        eligible.append({"path": path, "kind": EDITED if path in at_base else ADDED, **recognized})
-    return eligible
+        if recognized is not None:
+            matches[path] = recognized
+    at_base = _tree_blobs(root, unit_base, list(matches))
+    return [
+        {"path": path, "kind": EDITED if path in at_base else ADDED, **recognized}
+        for path, recognized in matches.items()
+    ]
 
 
 def _tree_blobs(root: Path, commit: str, paths: list[str]) -> dict:
@@ -270,19 +269,11 @@ def _tree_blobs(root: Path, commit: str, paths: list[str]) -> dict:
     return blobs
 
 
-def _delivered_blobs(root: Path, paths: list[str]) -> dict:
-    present = [path for path in paths if (root / path).is_file()]
-    if not present:
-        return {}
-    hashes = _git(root, "hash-object", "--", *present).split()
-    return dict(zip(present, hashes))
-
-
-def pinned_changes(root: Path, unit_base: str, pin: str, eligible: list[dict], config: dict) -> list[dict]:
-    paths = [entry["path"] for entry in eligible]
-    pinned = _tree_blobs(root, pin, paths)
-    delivered = _delivered_blobs(root, paths)
-    changes = [{"path": path, "change": "changed"} for path in paths if delivered.get(path) != pinned.get(path)]
+def pinned_changes(root: Path, unit_base: str, pin: str, config: dict) -> list[dict]:
+    changes = [
+        {"path": path, "change": "changed"}
+        for path in _changed_paths(root, pin) if recognize(path, config) is not None
+    ]
     added_by_pin = _null_separated(
         _git(root, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", unit_base, pin, "--")
     )
@@ -311,14 +302,14 @@ def _process_alive(pid: int) -> bool:
 
 
 def find_orphans(root: Path) -> list[dict]:
-    listing = _git(root, "worktree", "list", "--porcelain")
+    listing = _git(root, "worktree", "list", "--porcelain", "-z")
     orphans = []
-    for line in listing.splitlines():
+    for line in _null_separated(listing):
         if not line.startswith("worktree "):
             continue
         tree = Path(line[len("worktree "):])
         match = ORPHAN_PATTERN.match(tree.parent.name)
-        if match is None:
+        if tree.name != "tree" or match is None:
             continue
         pid = int(match.group(1))
         if pid == os.getpid() or _process_alive(pid):
@@ -390,6 +381,10 @@ def read_report(report_path: Path, runner_name: str) -> RunResult:
         document = ElementTree.parse(report_path)
     except ElementTree.ParseError as error:
         return RunResult(reason=f"{REPORT_UNUSABLE}: the report is not readable XML ({error})")
+    except OSError as error:
+        return RunResult(reason=f"{REPORT_UNUSABLE}: the report could not be read ({error})")
+    if document.getroot().tag not in ("testsuite", "testsuites"):
+        return RunResult(reason=f"{REPORT_UNUSABLE}: the report is not JUnit XML")
     classify = _pytest_outcome if runner_name == "pytest" else _node_outcome
     report = Report()
     for case in document.getroot().iter("testcase"):
@@ -403,7 +398,10 @@ def read_report(report_path: Path, runner_name: str) -> RunResult:
 def _execute(tree: Path, scratch: Path, runner_name: str, runner: dict, path: str) -> RunResult:
     report_path = scratch / "report.xml"
     working_directory = tree / runner["cwd"]
-    target = os.path.relpath(tree / path, working_directory)
+    test_file = tree / path
+    if not working_directory.resolve().is_relative_to(tree) or not test_file.resolve().is_relative_to(tree):
+        return RunResult(reason=f"{SNAPSHOT_FAILED}: the runner's directory or test file resolves outside the snapshot")
+    target = os.path.relpath(test_file, working_directory)
     argv = [*runner["argv"], *_report_flags(runner_name, report_path), target]
     with open(scratch / "output.log", "wb") as output:
         try:
@@ -440,6 +438,7 @@ def run_in_snapshot(
     scratch = parent / "scratch"
     added = False
     try:
+        tree = tree.resolve()
         completed = subprocess.run(
             ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet", str(tree), commit],
             cwd=str(root), capture_output=True, text=True,
@@ -450,6 +449,8 @@ def run_in_snapshot(
         try:
             for overlay_path, content in overlay.items():
                 destination = tree / overlay_path
+                if destination.resolve() != destination:
+                    return RunResult(reason=f"{SNAPSHOT_FAILED}: {overlay_path} crosses a symbolic link on base")
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(content)
         except OSError as error:
@@ -557,12 +558,12 @@ def _reason_before_running(entry: dict, context: dict) -> str | None:
             f"{CONFIG_CHANGED}: {config['gate_config']} changed since {_short(context['unit_base'])}, "
             "so its replay tables run nothing"
         )
-    if entry["runner"] is None:
-        return _no_runner_reason(entry["path"], entry["pattern"])
     if context["pin"] is None:
         return context["history"]
     if entry["kind"] == ADDED and entry["path"] not in context["overlay"]:
         return f"{ADDED_AFTER_PIN}: the pin {_short(context['pin'])} does not hold it"
+    if entry["runner"] is None:
+        return _no_runner_reason(entry["path"], entry["pattern"])
     if context["dependencies"]:
         return f"{DEPENDENCIES_CHANGED}: {', '.join(context['dependencies'])} changed between the unit base and the pin"
     return None
@@ -633,7 +634,7 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict]) -
         "files": files,
         "edited": [entry for entry in results if entry["kind"] == EDITED],
         "mixed": any(entry["red"] for entry in files) and any(entry["passed_on_base"] for entry in files),
-        "pinned_changed": pinned_changes(root, unit_base, pin, eligible, config) if pin is not None else [],
+        "pinned_changed": pinned_changes(root, unit_base, pin, config) if pin is not None else [],
         "orphans": orphans,
     }
 
@@ -643,9 +644,11 @@ def not_run(reason: str) -> dict:
 
 
 def replay(root: Path, record: dict, scratch_root: Path | None = None) -> dict:
-    scratch = Path(scratch_root) if scratch_root is not None else Path(tempfile.gettempdir())
     try:
+        scratch = Path(scratch_root) if scratch_root is not None else Path(tempfile.gettempdir())
         orphans = find_orphans(root)
         return _replay(root, record, scratch, orphans)
     except ReplayError as error:
         return {"verdict": NOT_ASSESSED, "reason": f"the replay could not read git: {error}"}
+    except Exception as error:
+        return {"verdict": NOT_ASSESSED, "reason": f"the replay could not finish: {error}"}

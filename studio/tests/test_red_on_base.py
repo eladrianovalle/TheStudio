@@ -32,6 +32,9 @@ if mode == "log":
 if mode == "garbage":
     with open(report, "w") as handle:
         handle.write("<testsuites><testcase")
+if mode == "other-xml":
+    with open(report, "w") as handle:
+        handle.write("<unrelated />")
 if mode == "sleep":
     time.sleep(20)
 if mode == "kill":
@@ -195,12 +198,14 @@ def test_a_new_case_that_passes_on_base_is_pass_on_base(unit):
 
 
 def test_an_old_case_failing_on_base_beside_a_passing_new_one_gives_no_red(unit):
-    unit.write("app.py", "VALUE = 1\nCASES = [1]\n")
-    unit.write(
-        "tests/test_cases.py",
+    old_cases = (
         "import pytest\n\nimport app\n\n\n@pytest.mark.parametrize('value', app.CASES)\n"
-        "def test_positive(value):\n    assert value > 0\n\n\ndef test_new():\n    assert True\n",
+        "def test_positive(value):\n    assert value > 0\n"
     )
+    unit.write("tests/test_old.py", old_cases)
+    unit.base_sha = unit.commit("existing cases")
+    unit.write("app.py", "VALUE = 1\nCASES = [1]\n")
+    unit.write("tests/test_cases.py", old_cases + "\n\ndef test_new():\n    assert True\n")
     unit.commit("writer: demo")
 
     result = unit.replay()
@@ -253,11 +258,12 @@ def test_new_cases_in_an_edited_test_file_are_listed_apart_from_added_files(unit
     }]
 
 
-def test_a_test_file_only_the_editor_added_is_added_after_pin(unit):
+@pytest.mark.parametrize("path", ["tests/test_extra.py", "Assets/Tests/ExtraTests.cs"])
+def test_a_test_file_only_the_editor_added_is_added_after_pin(unit, path):
     unit.write("app.py", DOUBLE_CODE)
     unit.write("tests/test_double.py", DOUBLE_TEST)
     unit.commit("writer: demo")
-    unit.write("tests/test_extra.py", VALUE_TEST)
+    unit.write(path, VALUE_TEST)
     unit.commit("editor: demo")
 
     result = unit.replay()
@@ -265,8 +271,8 @@ def test_a_test_file_only_the_editor_added_is_added_after_pin(unit):
     assert result["verdict"] == "not-assessed"
     by_path = {entry["path"]: entry for entry in result["files"]}
     assert by_path["tests/test_double.py"]["red"] == ["tests.test_double::test_double"]
-    assert reason_name(by_path["tests/test_extra.py"]) == "added-after-pin"
-    assert {"path": "tests/test_extra.py", "change": "changed"} in result["pinned_changed"]
+    assert reason_name(by_path[path]) == "added-after-pin"
+    assert {"path": path, "change": "changed"} in result["pinned_changed"]
 
 
 def test_a_file_no_runner_covers_is_no_runner_and_keeps_the_unit_not_assessed_beside_a_red_file(unit):
@@ -312,8 +318,9 @@ def test_a_test_files_pattern_recognizes_a_file_no_default_name_matches(unit):
     assert entry["reason"].startswith("no-runner: matches Assets/Checks/*.cs; needs a C# runner")
 
 
-def test_a_foreign_commit_in_the_chain_is_history_ambiguous(unit):
-    unit.write("tests/test_value.py", VALUE_TEST)
+@pytest.mark.parametrize("path", ["tests/test_value.py", "Assets/Tests/DoorTests.cs"])
+def test_a_foreign_commit_in_the_chain_is_history_ambiguous(unit, path):
+    unit.write(path, VALUE_TEST)
     unit.commit("writer: demo")
     unit.write("notes.txt", "hand edit\n")
     unit.commit("Fix a typo by hand")
@@ -392,6 +399,8 @@ def test_a_stuck_commit_before_the_first_writer_commit_is_not_the_pin(unit):
 
 
 def test_pinned_changed_names_an_edited_test_and_a_deleted_one_as_gone(unit):
+    original = (unit.repo / "tests/test_old.py").read_text()
+    unit.write("tests/test_old.py", "def test_old():\n    assert False\n")
     unit.write("Assets/Tests/DoorTests.cs", "class DoorTests {}\n")
     unit.write("Assets/Tests/LockTests.cs", "class LockTests {}\n")
     unit.write("Assets/Tests/KeyTests.cs", "class KeyTests {}\n")
@@ -399,7 +408,7 @@ def test_pinned_changed_names_an_edited_test_and_a_deleted_one_as_gone(unit):
     unit.write("Assets/Tests/DoorTests.cs", "class DoorTests { int weakened; }\n")
     unit.delete("Assets/Tests/LockTests.cs")
     unit.commit("editor: demo")
-    unit.write("tests/test_old.py", "def test_old():\n    assert 1\n")
+    unit.write("tests/test_old.py", original)
 
     result = unit.replay()
 
@@ -429,25 +438,17 @@ def test_a_replay_table_changed_since_the_unit_base_runs_no_command(tmp_path, mo
     unchanged = unit.replay()
     assert log.read_text() == "ran\nran\n"
     log.unlink()
+    digest_mismatch = unit.replay(gate_config_sha256="0" * 64)
+    assert reason_name(only_file(digest_mismatch)) == "config-changed"
+    assert not log.exists()
     unit.write(GATE_CONFIG, (unit.repo / GATE_CONFIG).read_text() + "\n")
     unit.commit("editor: demo")
 
     changed = unit.replay()
-    digest_mismatch = unit.replay(gate_config_sha256="0" * 64)
 
     assert unchanged["verdict"] == "red"
     assert reason_name(only_file(changed)) == "config-changed"
-    assert reason_name(only_file(digest_mismatch)) == "config-changed"
     assert not log.exists()
-
-
-def test_a_launch_digest_that_no_longer_matches_is_config_changed(unit):
-    unit.write("tests/test_value.py", VALUE_TEST)
-    unit.commit("writer: demo")
-
-    entry = only_file(unit.replay(gate_config_sha256="0" * 64))
-
-    assert reason_name(entry) == "config-changed"
 
 
 def test_a_dependency_manifest_changed_between_unit_base_and_pin_is_dependencies_changed(unit):
@@ -545,6 +546,25 @@ def test_a_snapshot_that_cannot_be_made_is_snapshot_failed(unit):
     assert reason_name(only_file(result)) == "snapshot-failed"
 
 
+def test_base_overlay_does_not_write_through_a_symbolic_link(unit):
+    linked = unit.repo / "tests/linked"
+    outside = unit.scratch.parent / "outside"
+    outside.mkdir()
+    linked.symlink_to(outside, target_is_directory=True)
+    config = replay_config().replace('"tests/test_*.py"', '"tests/test_*.py", "tests/linked/test_*.py"')
+    unit.write(GATE_CONFIG, config)
+    unit.base_sha = unit.commit("prepare a linked directory")
+    unit.config_digest = gate_routes.file_digest(unit.repo / GATE_CONFIG)
+    linked.unlink()
+    unit.write("tests/linked/test_value.py", VALUE_TEST)
+    unit.commit("writer: demo")
+
+    entry = only_file(unit.replay())
+
+    assert reason_name(entry) == "snapshot-failed"
+    assert list(outside.iterdir()) == []
+
+
 def test_two_cases_with_one_identity_are_duplicate_identity(unit):
     unit.write(
         "tests/twice.test.mjs",
@@ -572,6 +592,7 @@ def test_a_file_whose_every_case_skips_at_the_pin_is_all_skipped(unit):
     [
         ("missing", "report-unusable: the runner wrote no report"),
         ("garbage", "report-unusable: the report is not readable XML"),
+        ("other-xml", "report-unusable: the report is not JUnit XML"),
         ("sleep", "report-unusable: timed out after 1 seconds"),
         ("kill", f"report-unusable: killed by signal {int(signal.SIGKILL)}"),
     ],
@@ -641,10 +662,26 @@ def test_a_git_failure_inside_the_replay_is_reported_not_raised(unit):
     assert result["reason"].startswith("the replay could not read git: ")
 
 
-def test_red_on_base_ships_to_installed_repositories():
-    import install
+def test_a_replay_io_error_preserves_the_clean_check_and_removes_its_record(unit, monkeypatch, capfd):
+    from impl_loop import check_loop
 
-    assert "red_on_base.py" in install.SOURCE_FILES
+    def unavailable(*args):
+        raise OSError("scratch storage is unavailable")
+
+    entry = STUDIO_ROOT / "impl_loop.py"
+    launched = run_impl_loop(entry, unit.repo, str(unit.repo / GATE_CONFIG), "--branch", "impl/demo", "--unit", "demo")
+    assert launched.returncode == 0, launched.stderr
+    unit.commit("writer: demo")
+    with monkeypatch.context() as patch:
+        patch.setattr(red_on_base.tempfile, "gettempdir", unavailable)
+        assert check_loop(unit.repo) == 0
+    report = json.loads(capfd.readouterr().out)
+    assert report["clean"] is True
+    assert report["problems"] == []
+    assert report["base_replay"] == {
+        "verdict": "not-assessed", "reason": "the replay could not finish: scratch storage is unavailable",
+    }
+    assert not record_file(unit.repo).exists()
 
 
 def test_the_studio_gate_config_declares_both_runners():
@@ -670,13 +707,14 @@ def record_file(repo: Path) -> Path:
     return Path(git(repo, "rev-parse", "--absolute-git-dir")) / "studio-forge.json"
 
 
-def launch_and_build_a_red_unit(entry: Path, repo: Path) -> None:
-    launched = run_impl_loop(entry, repo, "--branch", "impl/demo", "--unit", "demo")
+def launch_and_build_a_red_unit(entry: Path, unit: Unit) -> None:
+    launched = run_impl_loop(entry, unit.repo, "--branch", "impl/demo", "--unit", "demo")
     assert launched.returncode == 0, launched.stderr
-    (repo / "app.py").write_text(DOUBLE_CODE)
-    (repo / "tests" / "test_double.py").write_text(DOUBLE_TEST)
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "writer: demo")
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write("tests/test_double.py", DOUBLE_TEST)
+    unit.write("app.mjs", OPEN_CODE)
+    unit.write("tests/door.test.mjs", OPEN_TEST)
+    unit.commit("writer: demo")
 
 
 def test_check_prints_a_red_replay_while_clean_exit_code_and_record_handling_stay_as_before(unit):
@@ -741,7 +779,7 @@ def test_a_repository_with_studio_installed_runs_the_replay_from_its_installed_c
     installed = unit.repo / ".studio" / "source"
     entry = installed / "impl_loop.py"
 
-    launch_and_build_a_red_unit(entry, unit.repo)
+    launch_and_build_a_red_unit(entry, unit)
     completed = run_impl_loop(entry, unit.repo, "--check")
     imported = subprocess.run(
         [sys.executable, "-c", "import impl_loop; print(impl_loop.red_on_base.__file__)"],
@@ -749,12 +787,16 @@ def test_a_repository_with_studio_installed_runs_the_replay_from_its_installed_c
     )
 
     assert completed.returncode == 0, completed.stderr
-    assert json.loads(completed.stdout)["base_replay"]["verdict"] == "red"
+    replay = json.loads(completed.stdout)["base_replay"]
+    assert replay["verdict"] == "red"
+    assert {file["runner"]: file["red"] for file in replay["files"]} == {
+        "node": ["test::opens"], "pytest": ["tests.test_double::test_double"],
+    }
     assert Path(imported.stdout.strip()).resolve() == (installed / "red_on_base.py").resolve()
 
 
-def test_the_orphan_command_quotes_paths_with_spaces(tmp_path):
-    spaced = tmp_path / "with space"
+def test_the_orphan_command_quotes_paths_with_whitespace(tmp_path):
+    spaced = tmp_path / "with space\nand newline"
     spaced.mkdir()
     unit = Unit(spaced)
     unit.write("Assets/Tests/DoorTests.cs", "class DoorTests {}\n")
