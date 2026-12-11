@@ -1,13 +1,3 @@
-export const meta = {
-  name: 'implementation-loop',
-  description: 'Studio Forge prompt definitions. Run /motora:forge for the cross-provider writer/editor loop.',
-  whenToUse: 'Use /motora:forge for builds. This workflow retains the prompt definitions for Studio editor evaluations.',
-  phases: [
-    { title: 'Writer', detail: 'build one complete MVI unit; commit passing state; declare done' },
-    { title: 'Edit', detail: 'fresh editor cuts/refines against writer_sha; revert if it breaks green' },
-  ],
-}
-
 const DEFAULT_UNIT = {
   unit_id: 'unit_impl_loop_config',
   model: undefined,
