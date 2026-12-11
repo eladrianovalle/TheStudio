@@ -101,7 +101,8 @@ argv = ["node"]
 - **Pin:** the oldest `writer:` commit on the first-parent chain from unit base to `HEAD`, where
   every commit must be this unit's and have one parent.
 - **Eligible files:** test files the delivered tree (committed, staged, unstaged, untracked) adds or
-  edits against the unit base. `pinned_changed` names each one changed or gone since the pin.
+  edits against the unit base. `pinned_changed` names each one changed since the pin, and as gone
+  each test file the pin adds against the unit base that the delivered tree lacks.
 - **Snapshots:** every run gets its own `git worktree add --detach` in a fresh temporary directory
   named for the unit and process: **control** at the pin; **base** at the unit base plus only the
   eligible test files from the pin, so base code and fixtures stay; and, for an edited file,
@@ -275,7 +276,8 @@ changed count and the command, never refusing on it.
   whose inline tests live in source files; Node tests needing installed packages.
 - A timeout setting, a standalone `check` command, a launch JSON field, and brief or `check-specs`
   notes.
-- Gating on assertions, tautologies, deleted tests, waivers, host-side reverts, refusing a stale spec.
+- Gating on assertions, tautologies, deleted tests other than a pinned file gone, waivers, host-side
+  reverts, refusing a stale spec.
 
 ## Risks & Open Questions
 
@@ -314,7 +316,7 @@ test with CI's full history, report fixtures from the installed runners, docs.
 - [ ] `--check` prints `base_replay` for every unit while `clean`, exit code, problems and record handling stay as before, and a repository with Studio installed by `install.py` runs the replay from its installed copy.
 - [ ] With the installed pytest and Node runners, a new case passing at the pin and failing in its body on base is `red`, an old test failing beside a passing new one gives no `red`, and each not-assessed reason listed under How a case counts has a planted case that yields exactly that reason.
 - [ ] A test file only the editor added is `added-after-pin`; a recognized file no runner covers is `no-runner` with its pattern, missing runner and whether a supported one exists, and keeps the unit `not-assessed` beside a `red` file; new cases in edited files are listed apart from added files.
-- [ ] `pinned_changed` names each eligible file changed or gone since the first `writer:` commit; a `writer(stuck):` retry and a second writer attempt after a relaunch keep that pin, a similarly prefixed unit id is not matched, and a foreign commit or merge in the chain gives `history-ambiguous`.
+- [ ] `pinned_changed` names each eligible file changed since the first `writer:` commit, and as gone a test file that commit added and a later one deleted; a `writer(stuck):` retry and a second writer attempt after a relaunch keep that pin, a similarly prefixed unit id is not matched, and a foreign commit or merge in the chain gives `history-ambiguous`.
 - [ ] After each planted case, a timed-out run included, the delivery checkout's branch, `HEAD`, index and `git status --ignored` are unchanged and its snapshots are gone; after a killed replay the next one lists the leftover under `orphans`; a replay table changed since the unit base runs no command.
 - [ ] The dated test fails without the integration commit, is due exactly at the deadline and not a second before, counts from the merge for an older draft, and fails past the deadline on this unit's code.
 
