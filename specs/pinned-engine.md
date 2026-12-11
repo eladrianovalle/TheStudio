@@ -197,9 +197,10 @@ pin and not the version of the checkout it sits in. CI clones it with
 hook in the session's working directory, which follows a worktree the session has entered.
 `CLAUDE_PROJECT_DIR` stays at the checkout the session started in, so nothing in Studio reads it.
 U3 proves this on each Claude Code version. Walking up, the first directory that holds
-`.studio/VERSION` is the project. A git top level that holds `studio/studio.manifest.json` with an
-`engine_api` key, and `studio/run_phase.py`, is a source checkout. A source checkout runs its working
-tree directly.
+`.studio/VERSION` is the project. A directory with a `.git` entry, `studio/run_phase.py`, and a
+`studio/studio.manifest.json` that contains the text `"engine_api"` is a source checkout, unless
+`.git/studio-engine.json` marks it as an engine cache entry, which is never a project. The hook
+commands make this same test in the shell. A source checkout runs its working tree directly.
 
 **Before running the engine**, the launcher sets `STUDIO_PROJECT_ROOT`, `STUDIO_ENGINE_SOURCE`
 (`pin` or `source-checkout`), `STUDIO_PIN_TAG`, `STUDIO_ENGINE_COMMIT` and
@@ -401,20 +402,21 @@ launcher with the hook interpreter the launcher recorded, or with `python3` when
 0 when neither is found or the launcher file is missing. With `<event>` one of `session-start` and `stop`:
 
 ```sh
-d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f "${CLAUDE_PLUGIN_ROOT}/bin/motora" ] || exit 0; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ ! -e "$d/.git/studio-engine.json" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f "${CLAUDE_PLUGIN_ROOT}/bin/motora" ] || exit 0; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>
 ```
 
 The `post-tool-use` handler also exits 0 before starting Python when the project has no `.studio/board.json`:
 
 ```sh
-d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; [ -f "$d/.studio/board.json" ] || exit 0; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f "${CLAUDE_PLUGIN_ROOT}/bin/motora" ] || exit 0; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook post-tool-use
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ ! -e "$d/.git/studio-engine.json" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; [ -f "$d/.studio/board.json" ] || exit 0; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f "${CLAUDE_PLUGIN_ROOT}/bin/motora" ] || exit 0; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook post-tool-use
 ```
 
 The guard handler's command checks for a Studio project before it depends on any plugin file. It
 walks up from the hook's physical working directory (`pwd -P`, where the launcher's own search
 starts) and stops at the first directory that holds `.studio/VERSION`, or that looks like a source
-checkout: a `.git` entry, `studio/run_phase.py`, and a `studio/studio.manifest.json` containing the
-text `"engine_api"`, searched under the C locale so the answer is the same in every session.
+checkout: a `.git` entry with no `.git/studio-engine.json`, `studio/run_phase.py`, and a
+`studio/studio.manifest.json` containing the text `"engine_api"`, searched under the C locale so the
+answer is the same in every session. It is the launcher's own test, so the two never disagree.
 Nothing else ends the walk, so a stray `studio/studio.manifest.json` below a pinned project is
 passed over and the pinned project's policy still runs. The nearest pin or source checkout is the
 project, as it is for the launcher. When the walk reaches `/` without a match, the command exits 0
@@ -424,7 +426,7 @@ directory it finds
 to the wrapper:
 
 ```sh
-d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavailable): the working directory cannot be resolved." >&2; exit 2; }; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; STUDIO_HOOK_PROJECT=$d exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavailable): the working directory cannot be resolved." >&2; exit 2; }; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ ! -e "$d/.git/studio-engine.json" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; STUDIO_HOOK_PROJECT=$d exec sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
 ```
 
 **The guard wrapper** `hooks/guard.sh` does these steps in order. Every path in them is relative to
@@ -844,15 +846,13 @@ mode, a separate `engine.json`, a separate `session-brief` command, automatic
 - **A nearer project wins.** A legacy pin, a pin with no policy, or a source checkout written in a
   subdirectory of a pinned project changes the guard's answer below it, as it does for the launcher.
   The guard stops mistakes, not an agent that writes its own project files.
-- **The registered command and the launcher judge a source checkout differently.** The command
+- **A source checkout is judged by text, not by parsing its manifest.** The registered command
   searches the manifest for the text `"engine_api"`, because it runs before any plugin file and
-  where `python3` may be missing. The launcher parses the manifest. They disagree on a manifest
-  that holds the text without a usable key, such as `{"engine_api": null}`, and on one that spells
-  the key with an escape. With a healthy install the launcher's answer decides which policy runs.
-  With the launcher or `python3` missing, the first kind blocks `git` and `gh` until the plugin is
-  repaired, and the second kind goes unguarded. No Studio release ships either manifest. An
-  advocate/contrarian pass on this command rejected two designs that closed the gap with more
-  machinery, and the owner chose this narrower rule on 2026-12-10.
+  where `python3` may be missing, and the launcher makes the same test. When the launcher parsed the
+  manifest instead, a manifest git had left conflicted mid-rebase was a source checkout to the
+  command and nothing to the launcher, which then found no engine, and the guard passed and wrote
+  an observation. A manifest that spells the key with an escape is a source checkout to neither. No
+  Studio release ships one.
 - **With the launcher missing, the wrapper reads only a pin's first byte.** A file that starts with
   `{` passes there as a legacy pin even when the launcher would have refused it as unreadable.
 - **The observation holds the pin's first line as the shell read it.** A pin the launcher accepts

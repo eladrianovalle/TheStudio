@@ -17,7 +17,7 @@ import migrate
 import run_phase
 from pinned_engine_support import REPO, copy_engine, git, init_repository
 from test_check_specs import _spec
-from test_launcher import Machine, _commit_all, _pinned
+from test_launcher import Machine, _commit_all, _pinned, launcher
 from test_packs import OWED_SPEC, declare_game_art
 from test_portable_forge import CLAUDE_FORGE_FIXTURE, CODEX_FORGE_FIXTURE, cli, command
 
@@ -712,6 +712,63 @@ def test_the_source_checkout_check_reads_the_manifest_the_same_in_any_locale(mac
                                 plugin=plugin, LC_ALL=locale)
 
     assert (result.returncode, result.stdout, result.stderr) == (2, "", LAUNCHER_MISSING)
+
+
+CONFLICTED_MANIFEST = (
+    '<<<<<<< HEAD\n{"name": "studio", "engine_api": 1}\n=======\n'
+    '{"name": "studio", "engine_api": 1, "version": "next"}\n>>>>>>> other\n'
+)
+
+
+def test_the_registered_guard_applies_a_source_checkouts_policy_while_its_manifest_is_conflicted(
+        machine, source_checkout):
+    (source_checkout / "studio" / "studio.manifest.json").write_text(CONFLICTED_MANIFEST, encoding="utf-8")
+    _write(source_checkout / "studio" / ".studio" / "guard.toml", 'pr_base = "main"\n')
+    cwd = source_checkout / "studio"
+
+    result = machine.registered("pre-tool-use", cwd, _bash_payload("gh pr create --base other", cwd))
+
+    assert _decision(result)["permissionDecision"] == "deny"
+    assert _observation(source_checkout).read_text(encoding="utf-8") == (
+        f"engine source-checkout\ngit-dir {source_checkout / '.git'}\n")
+
+
+@pytest.mark.parametrize("manifest, engine_marker, expected", [
+    ('{"engine_api": 1}', False, True),
+    ('{"engine_api": null}', False, True),
+    (CONFLICTED_MANIFEST, False, True),
+    ('{"name": "studio"}', False, False),
+    (None, False, False),
+    ('{"engine_api": 1}', True, False),
+], ids=["valid", "null", "conflicted", "no key", "no manifest", "engine cache entry"])
+def test_the_shell_and_the_launcher_agree_on_what_a_source_checkout_is(tmp_path, manifest, engine_marker, expected):
+    checkout = tmp_path / "checkout"
+    _write(checkout / ".git" / "HEAD", "ref: refs/heads/main\n")
+    _write(checkout / "studio" / "run_phase.py", "")
+    if manifest is not None:
+        _write(checkout / "studio" / "studio.manifest.json", manifest)
+    if engine_marker:
+        _write(checkout / ".git" / "studio-engine.json", "{}")
+    shell_test = REGISTERED["stop"].split('until [ -f "$d/.studio/VERSION" ] || ', 1)[1].split("; do ", 1)[0]
+
+    shell = subprocess.run(["/bin/sh", "-c", f"d=$1; if {shell_test}; then echo yes; fi", "sh", str(checkout)],
+                           capture_output=True, text=True)
+
+    assert (shell.stdout == "yes\n") == expected
+    assert launcher.is_source_checkout(str(checkout)) == expected
+
+
+def test_no_hook_takes_an_engine_cache_entry_for_a_source_checkout(machine):
+    entry = machine.entry(ONE)
+    cwd = entry / "studio"
+
+    results = {event: machine.registered(event, cwd, {"stop": _stop_payload(), "post-tool-use": _board_payload(),
+                                                      "pre-tool-use": _bash_payload("git status", cwd)}.get(event, ""))
+               for event in EVENTS}
+
+    for event, result in results.items():
+        assert _silent(result), event
+    assert not (entry / ".git" / OBSERVATION).exists()
 
 
 @pytest.mark.parametrize("kind", PLACES)

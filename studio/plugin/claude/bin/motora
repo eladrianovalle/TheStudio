@@ -59,9 +59,15 @@ def manifest_engine_api(checkout):
 def is_source_checkout(directory):
     if not os.path.exists(os.path.join(directory, ".git")):
         return False
+    if os.path.exists(os.path.join(directory, ".git", "studio-engine.json")):
+        return False
     if not os.path.isfile(os.path.join(directory, "studio", "run_phase.py")):
         return False
-    return manifest_engine_api(directory) is not None
+    try:
+        with open(os.path.join(directory, "studio", "studio.manifest.json"), "rb") as manifest:
+            return b'"engine_api"' in manifest.read()
+    except OSError:
+        return False
 
 
 def discover(start):

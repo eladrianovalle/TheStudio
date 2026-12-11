@@ -787,6 +787,17 @@ def test_the_source_checkout_reports_itself_and_creates_no_cache_entry(release, 
     assert not machine.cache.exists()
 
 
+def test_a_command_run_inside_a_cache_entry_finds_no_project(machine, tmp_path):
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    _where(machine, project)
+    before = tree_digests(machine.entry(ANNOTATED))
+
+    result = machine.run(machine.entry(ANNOTATED) / "studio", "where")
+
+    _assert_launcher_error(result, 70, "no_project")
+    assert tree_digests(machine.entry(ANNOTATED)) == before
+
+
 def test_a_hook_reaches_the_engines_dispatcher_with_stdin_unread(release, machine, tmp_path):
     project = _pinned(tmp_path / "game", LIGHTWEIGHT)
     _where(machine, project)
