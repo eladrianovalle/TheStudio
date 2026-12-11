@@ -86,7 +86,7 @@ Two things follow. A rejection is answered **on that pull request**, never by op
 
 Mind the word collision. Studio's contrarian also ends with `VERDICT: APPROVED` or `VERDICT: REJECTED`, but that one judges a *debate* and lives in a run directory under `output/`. A verdict in a pull request comment judges code. Same words, different subject.
 
-**Merging is the human's step.** An approved pull request waits for a person. An agent does not merge its own work, or anyone else's, unless it is asked to.
+**Merging is the human's step.** An approved pull request waits for a person. An agent does not merge its own work, or anyone else's, unless it is asked to. Before an agent tells a person a pull request is ready to merge, it reads the latest verdict and checks that it reviewed the branch's current commit: a push after an approval, or after a rejection the push answers, leaves the pull request waiting for the reviewer's next look.
 
 ## 6. Write for Humans
 
