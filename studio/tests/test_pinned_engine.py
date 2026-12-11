@@ -276,3 +276,55 @@ def test_forge_names_why_a_target_without_a_tag_pin_is_refused_and_what_fixes_it
     assert result.returncode == 2
     assert result.stdout == ""
     assert result.stderr == f"motora: pin_mismatch: running {PINNED_TAG}, target {nested} {problem}; {fix}\n"
+
+
+@pytest.fixture(scope="module")
+def source_checkouts(tmp_path_factory):
+    main = tmp_path_factory.mktemp("source-checkout").resolve() / "studio-main"
+    main.mkdir()
+    copy_engine(main)
+    _git(main, "init", "-q", "-b", "main")
+    _git(main, "config", "user.name", "Fixture")
+    _git(main, "config", "user.email", "fixture@example.test")
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "source checkout")
+    worktree = main.parent / "studio-branch"
+    _git(main, "worktree", "add", "-q", "-b", "branch", str(worktree))
+    (worktree / "studio" / ".studio" / "implementation_loop.toml").write_text(_gate_toml(OVERRIDE_COMMAND),
+                                                                             encoding="utf-8")
+    _git(worktree, "commit", "-qam", "branch override")
+    return main, worktree
+
+
+def test_a_linked_source_worktree_named_as_the_project_keeps_its_studio_layout(source_checkouts):
+    main, worktree = source_checkouts
+
+    resolved = _resolution(main / "studio", main, STUDIO_PROJECT_ROOT=str(worktree))
+
+    assert resolved["artifact_root"] == str(worktree / "studio")
+    assert resolved["forge_artifact_root"] == str(worktree / "studio")
+    assert resolved["output_root"] == str(worktree / "studio" / "output")
+    assert resolved["specs_dir"] == str(worktree / "specs")
+    assert resolved["forge_test_command"] == OVERRIDE_COMMAND
+
+
+@pytest.mark.skipif(NODE is None, reason="the /forge host requires Node")
+def test_the_writer_of_a_linked_source_worktree_runs_that_worktrees_own_engine(source_checkouts, tmp_path):
+    main, worktree = source_checkouts
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    record = tmp_path / "claude-calls.jsonl"
+    _stub_runtime(stubs, "claude", record)
+    _stub_runtime(stubs, "codex", tmp_path / "codex-calls.jsonl")
+    env = clean_env(PATH=str(stubs) + os.pathsep + os.environ.get("PATH", ""))
+
+    subprocess.run(
+        [sys.executable, str(main / "studio" / "run_phase.py"), "forge", "Write hello",
+         "--work-dir", str(worktree), "--writer-runtime", "claude"],
+        cwd=main, env=env, capture_output=True, text=True, timeout=300,
+    )
+
+    writer = json.loads(record.read_text(encoding="utf-8").splitlines()[0])
+    turns = [json.loads(line) for line in writer["stdin"].splitlines() if line.strip()]
+    prompt = next(turn["message"]["content"] for turn in turns if turn.get("type") == "user")
+    assert f'To run Studio itself, run "{sys.executable}" "{worktree / "studio" / "run_phase.py"}"' in prompt

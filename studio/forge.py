@@ -91,6 +91,12 @@ def editor_model(runtime, override, config_path=None, test_command_fallback=None
     return runtime_knobs(config)["editor_models"][runtime]
 
 
+def studio_entry_point(work_dir):
+    if pin.is_source_checkout(work_dir):
+        return work_dir / "studio" / "run_phase.py"
+    return Path(__file__).with_name("run_phase.py")
+
+
 def host_environment(work_dir):
     environment = {name: value for name, value in os.environ.items() if name not in UNBOUND_IN_THE_HOST}
     environment[PROJECT_ROOT_ENV] = str(work_dir)
@@ -161,6 +167,7 @@ def run(args):
             "studio_owned": sorted(studio_owned_claude_paths(cwd)),
             "launched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "check_command": check_command(cwd), "resume_command": shlex.join(relaunch),
+            "studio_entry_point": str(studio_entry_point(cwd)),
             "roles": {"writer": {"runtime": writer, "model": args.writer_model},
                       "editor": {"runtime": editor,
                                  "model": editor_model(editor, args.editor_model, config, args.test)}}}

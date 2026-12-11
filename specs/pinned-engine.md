@@ -145,7 +145,8 @@ Each path has one meaning.
   `P` supplies `.studio/` overrides, specs, threads and writable outputs.
 - **Artifact root** keeps today's precedence: `--artifact-root`, then `STUDIO_ARTIFACT_ROOT`, then
   derived from `P`. A pinned `P` has artifact root `P` and output root `P/.studio/output`. A source
-  checkout keeps artifact root `P/studio`, output `P/studio/output` and specs in `P/specs/`.
+  checkout keeps artifact root `P/studio`, output `P/studio/output` and specs in `P/specs/`, also
+  when `P` is a linked worktree of it named by `STUDIO_PROJECT_ROOT` and another checkout's engine runs.
 
 A function `project_root()` implements this. It replaces `_installed_repo_root` in `run_phase.py`
 and the separate resolver in `impl_loop.project_artifact_root`.
@@ -163,7 +164,8 @@ and the separate resolver in `impl_loop.project_artifact_root`.
 5. `forge.py` starts `node E/forge_host.mjs` with a Python 3.11+ interpreter and
    `STUDIO_PROJECT_ROOT` set to the validated `--work-dir`.
 6. The host starts the sandboxed writer in that worktree. It passes absolute `E` paths for the
-   checker and for the entry point.
+   checker and for the entry point. When the worktree is a source checkout, the entry point is that
+   worktree's own `studio/run_phase.py`, so the writer runs the branch's code.
 7. Attempt records land in `<work-dir>/.studio/output/impl_loop/<unit>/`. Nothing writes to `E`.
 
 **Hooks.** Claude Code runs the registered command. The command runs the launcher, the launcher runs
