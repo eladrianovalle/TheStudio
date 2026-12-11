@@ -13,9 +13,9 @@ import pytest
 
 import migrate
 import pin
-from legacy_install_support import command_guard_command, legacy_handlers, legacy_install
+from legacy_install_support import INSTALLER_AGENTS_LINE, command_guard_command, legacy_handlers, legacy_install
 from pinned_engine_support import REPO, copy_engine, git, init_repository, write_marker
-from test_launcher import Machine, _assert_launcher_error, _commit_all, _pinned
+from test_launcher import Machine, _assert_launcher_error, _commit_all, _pinned, launcher
 
 STUDIO = REPO / "studio"
 ONE = "v1.0.0"
@@ -435,15 +435,45 @@ def test_every_handler_the_installer_writes_matches_a_template(monkeypatch, inte
         assert migrate.matching_template(event, matcher, handler) is not None, handler["command"]
 
 
-def test_a_handler_that_strays_from_its_template_is_not_studios():
+def _under_another_matcher(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, "Other", handler
+
+
+def _under_another_event(event: str, matcher: str | None, handler: dict) -> tuple:
+    return "Notification", matcher, handler
+
+
+def _with_an_extra_key(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, matcher, {**handler, "async": True}
+
+
+def _with_a_command_after_it(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, matcher, {**handler, "command": handler["command"] + "; date"}
+
+
+def _with_a_command_before_it(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, matcher, {**handler, "command": "date; " + handler["command"]}
+
+
+def _with_no_command(event: str, matcher: str | None, handler: dict) -> tuple:
+    return event, matcher, {**handler, "command": None}
+
+
+INSTALLER_HANDLER_INDEXES = range(len(legacy_handlers(Path("/home/dev/game"))))
+
+
+@pytest.mark.parametrize("handler_index", INSTALLER_HANDLER_INDEXES)
+@pytest.mark.parametrize("stray", [
+    _under_another_matcher, _under_another_event, _with_an_extra_key, _with_a_command_after_it,
+    _with_a_command_before_it, _with_no_command,
+])
+def test_a_handler_that_strays_from_its_template_is_not_studios(handler_index, stray):
+    event, matcher, handler = legacy_handlers(Path("/home/dev/game"))[handler_index]
+    assert migrate.matching_template(*stray(event, matcher, handler)) is None
+
+
+def test_a_changed_key_or_another_guard_script_is_not_studios():
     handlers = legacy_handlers(Path("/home/dev/game"))
-    for event, matcher, handler in handlers:
-        assert migrate.matching_template(event, "Other", handler) is None
-        assert migrate.matching_template("Notification", matcher, handler) is None
-        assert migrate.matching_template(event, matcher, {**handler, "async": True}) is None
-        assert migrate.matching_template(event, matcher, {**handler, "command": handler["command"] + "; date"}) is None
-        assert migrate.matching_template(event, matcher, {**handler, "command": "date; " + handler["command"]}) is None
-        assert migrate.matching_template(event, matcher, {**handler, "command": None}) is None
     stop = handlers[1][2]
     assert migrate.matching_template("Stop", None, {**stop, "timeout": 99}) is None
     assert migrate.matching_template("Stop", None, {**stop, "statusMessage": "Mine"}) is None
@@ -467,11 +497,13 @@ def test_a_guard_must_execute_the_interpreter_and_script_it_checks(execution):
     assert migrate.matching_template(event, matcher, handler) is None
 
 
-def test_settings_without_hooks_have_no_studio_handlers():
-    for settings in (None, [], {}, {"hooks": []}, {"hooks": {"Stop": "x"}}, {"hooks": {"Stop": ["x"]}},
-                     {"hooks": {"Stop": [{"hooks": "x"}]}}, {"hooks": {"Stop": [{"hooks": ["x"]}]}}):
-        found = migrate.classify_handlers(settings)
-        assert (found.non_guard, found.guard, found.unrecognized) == ([], [], [])
+@pytest.mark.parametrize("settings", [
+    None, [], {}, {"hooks": []}, {"hooks": {"Stop": "x"}}, {"hooks": {"Stop": ["x"]}},
+    {"hooks": {"Stop": [{"hooks": "x"}]}}, {"hooks": {"Stop": [{"hooks": ["x"]}]}},
+])
+def test_settings_without_hooks_have_no_studio_handlers(settings):
+    found = migrate.classify_handlers(settings)
+    assert (found.non_guard, found.guard, found.unrecognized) == ([], [], [])
 
 
 @pytest.mark.parametrize("state", ["missing", "older tag", "another worktree", "extra line", "matching"])
@@ -575,8 +607,8 @@ def test_a_manifest_listed_entry_point_replaced_by_a_link_holds_the_cleanup(mach
 @pytest.mark.parametrize("content, expected", [
     (None, "absent"), ("# Agents\n\nOur own notes.\n", "unrecognized"),
     ("# Agents\n\n" + pin.AGENTS_LINE + "\n", "rewritten"),
-    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE + " And more.\n", "unrecognized"),
-    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE + "\n", "rewritten"),
+    ("# Agents\n\n" + INSTALLER_AGENTS_LINE + " And more.\n", "unrecognized"),
+    ("# Agents\n\n" + INSTALLER_AGENTS_LINE + "\n", "rewritten"),
 ])
 def test_the_agents_line_is_rewritten_only_when_it_is_the_installers_own(machine, tmp_path, content, expected):
     project = _legacy(tmp_path / "game")
@@ -634,7 +666,8 @@ def test_a_legacy_dry_run_defaults_to_the_recommended_tag_named_by_the_launcher(
     project = _legacy(tmp_path / "game")
     before = _snapshot(project)
     result = recommended.run(project, "migrate", "--dry-run")
-    _assert_launcher_error(result, 72, "tag_not_found")
+    line = _assert_launcher_error(result, 72, "tag_not_found")
+    assert f" has no tag {launcher.RECOMMENDED_TAG};" in line
     assert _snapshot(project) == before
 
 
@@ -999,11 +1032,11 @@ def test_a_customized_entry_point_holds_all_legacy_files_until_it_is_ported(mach
 
 
 @pytest.mark.parametrize("content, expected, status", [
-    ("# Agents\r\n\r\n" + migrate.LEGACY_AGENTS_LINE + "\r\n\r\nOur own notes.\n",
+    ("# Agents\r\n\r\n" + INSTALLER_AGENTS_LINE + "\r\n\r\nOur own notes.\n",
      "# Agents\r\n\r\n" + pin.AGENTS_LINE + "\r\n\r\nOur own notes.\n", "rewritten"),
-    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE, "# Agents\n\n" + pin.AGENTS_LINE, "rewritten"),
-    ("# Agents\n\n" + migrate.LEGACY_AGENTS_LINE + " And more.\n", None, "unrecognized"),
-    ("# Agents\n\n  " + migrate.LEGACY_AGENTS_LINE + "\n", None, "unrecognized"),
+    ("# Agents\n\n" + INSTALLER_AGENTS_LINE, "# Agents\n\n" + pin.AGENTS_LINE, "rewritten"),
+    ("# Agents\n\n" + INSTALLER_AGENTS_LINE + " And more.\n", None, "unrecognized"),
+    ("# Agents\n\n  " + INSTALLER_AGENTS_LINE + "\n", None, "unrecognized"),
 ])
 def test_cleanup_rewrites_only_the_installers_own_agents_line(machine, tmp_path, content, expected, status):
     project = _legacy(tmp_path / "game")
@@ -1101,26 +1134,35 @@ def test_project_data_is_byte_identical_after_migration(machine, tmp_path):
     assert not (project / ".studio" / "source" / "run_phase.py").exists()
 
 
-def _change_a_preserved_file(project: Path, change: str) -> str:
-    studio = project / ".studio"
-    if change == "edited":
-        (studio / "specs" / "lantern.md").write_text("# Lantern, edited\n", encoding="utf-8")
-        return ".studio/specs/lantern.md"
-    if change == "added":
-        (studio / "roles" / "new.md").write_text("new\n", encoding="utf-8")
-        return ".studio/roles/new.md"
-    if change == "removed":
-        (studio / "update.toml").unlink()
-        return ".studio/update.toml"
-    if change == "relinked":
-        (studio / "latest-spec").unlink()
-        (studio / "latest-spec").symlink_to("threads/lantern.md")
-        return ".studio/latest-spec"
+def _edit_a_spec(project: Path) -> str:
+    (project / ".studio" / "specs" / "lantern.md").write_text("# Lantern, edited\n", encoding="utf-8")
+    return ".studio/specs/lantern.md"
+
+
+def _add_a_role(project: Path) -> str:
+    (project / ".studio" / "roles" / "new.md").write_text("new\n", encoding="utf-8")
+    return ".studio/roles/new.md"
+
+
+def _remove_the_update_config(project: Path) -> str:
+    (project / ".studio" / "update.toml").unlink()
+    return ".studio/update.toml"
+
+
+def _relink_the_latest_spec(project: Path) -> str:
+    (project / ".studio" / "latest-spec").unlink()
+    (project / ".studio" / "latest-spec").symlink_to("threads/lantern.md")
+    return ".studio/latest-spec"
+
+
+def _replace_claude_md(project: Path) -> str:
     (project / "CLAUDE.md").write_text("replaced\n", encoding="utf-8")
     return "CLAUDE.md"
 
 
-@pytest.mark.parametrize("change", ["edited", "added", "removed", "relinked", "claude-md"])
+@pytest.mark.parametrize("change", [
+    _edit_a_spec, _add_a_role, _remove_the_update_config, _relink_the_latest_spec, _replace_claude_md,
+])
 def test_a_preserved_file_changed_during_the_run_fails_the_post_check(machine, tmp_path, monkeypatch, capsys, change):
     import run_phase
 
@@ -1134,7 +1176,7 @@ def test_a_preserved_file_changed_during_the_run_fails_the_post_check(machine, t
     def run_with_a_forced_change(*arguments):
         def after_step(step: str) -> None:
             if step == "S1":
-                changed.append(_change_a_preserved_file(project, change))
+                changed.append(change(project))
         return real_run(*arguments, after_step)
 
     monkeypatch.setattr(migrate, "run", run_with_a_forced_change)
@@ -1279,8 +1321,6 @@ def test_a_legacy_record_that_is_a_directory_does_not_stop_cleanup(machine, tmp_
     project = _legacy(tmp_path / "game")
     _observe(project, ONE)
     record = project / ".studio" / "update-check.json"
-    if os.path.lexists(record):
-        record.unlink()
     record.mkdir()
 
     report, exit_code = _run(machine, project)
