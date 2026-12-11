@@ -8,10 +8,11 @@ argument-hint: '[build N | resume N]'
 This command runs only in Claude Code, where the capture hook Studio installs saves each board tool result for the board tool to check.
 
 Every step below runs the board tool. `board <step> [arguments]` here means
-`node "$(motora where --engine-dir)/board/cli.mjs" <step> --session ${CLAUDE_SESSION_ID} [arguments]`: the session always comes
-right after the step, and any arguments after the session. The session id is the one the hook files the results under, so never
-change it within a run. The board tool decides every board call. You make only the calls it prints,
-exactly as printed, and nothing else on the board.
+`node "$(motora where --engine-dir)/board/cli.mjs" <step> --session "$CLAUDE_CODE_SESSION_ID" [arguments]`: the session always comes
+right after the step, and any arguments after the session. Every shell command you run has `CLAUDE_CODE_SESSION_ID` set
+to the session id the hook files the results under, so pass the variable as written and never change it within a run. Where a
+path below names `<session>`, use the id `printenv CLAUDE_CODE_SESSION_ID` prints. The board tool decides every board call.
+You make only the calls it prints, exactly as printed, and nothing else on the board.
 
 **Making requested reads.** When a step exits 1, it printed one line per read: the region's name,
 a dash, the reason, then the call as JSON with a `tool` and an `input`. Print each request's region
@@ -67,7 +68,7 @@ show the table, so N refers to the table the person sees.
    answers go on the board, and the next "build N" starts again at step 1.
 4. Size the unit. It is feature-sized when it needs more than one independently verifiable unit, or
    touches a path in `feature_paths`; otherwise it is small. Write it to
-   `.studio/board-state/${CLAUDE_SESSION_ID}/build-spec.md`:
+   `.studio/board-state/<session>/build-spec.md`:
    - **Small:** the unit spec in `/motora:spec`'s shape with one `Build Plan` unit and its acceptance
      criteria. Add a `## Play line` section when the repository configures `play`, and a `## Gate`
      line only when the unit needs its own test command.
@@ -94,7 +95,7 @@ A resume usually starts a new conversation. N is a row number of the table shown
 marker id, which the draft PR's branch `board/<id>` carries; prefer the id.
 
 1. Run `board begin` and the status loop, and show the table.
-2. Run `board select N`. The marker id is in `.studio/board-state/${CLAUDE_SESSION_ID}/selection.json`
+2. Run `board select N`. The marker id is in `.studio/board-state/<session>/selection.json`
    as `markerId`.
 3. Run `git fetch origin main`, switch to `board/<id>` and merge `origin/main` into it.
 4. Run `board forge-plan --approve`. It refuses while the spec PR is unmerged.

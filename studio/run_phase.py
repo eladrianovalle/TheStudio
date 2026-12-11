@@ -2221,12 +2221,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="The config that declares the packs. Defaults to the repository's .studio/implementation_loop.toml.",
     )
 
+    check_comments_parser = subparsers.add_parser(
+        "check-comments",
+        help="Refuse code comments a change adds to tracked code: compare --tree with --base and list each one.",
+    )
+    check_comments_parser.add_argument("--base", required=True, help="The commit the change started from.")
+    check_comments_parser.add_argument("--tree", default="HEAD", help="The commit or tree to check. Defaults to HEAD.")
+
+    import message_lint
+    lint_message_parser = subparsers.add_parser(
+        "lint-message", help="Check a /motora:message-draft draft for what would break or bloat it once pasted."
+    )
+    lint_message_parser.add_argument("draft", type=Path, help="The draft file.")
+    lint_message_parser.add_argument(
+        "--platform", choices=message_lint.PLATFORMS, default="plain", help="Where the message will be pasted."
+    )
+
     setup_parser = subparsers.add_parser(
         "setup", help="Configure Studio for a project (roles, personas, scopes, cleanup, unstale)."
     )
     setup_parser.add_argument(
-        "--target", type=Path, default=Path("."),
-        help="Path to the target project directory.",
+        "--target", type=Path, default=None,
+        help="Path to the target project directory. Defaults to the project the command runs in.",
     )
     setup_parser.add_argument(
         "--status", action="store_true",
@@ -2235,6 +2251,14 @@ def build_parser() -> argparse.ArgumentParser:
     setup_parser.add_argument(
         "--list-claude-sources", action="store_true",
         help="List the commands and skills eligible for conversion and the excluded paths.",
+    )
+    setup_parser.add_argument(
+        "--list-roles", action="store_true",
+        help="List every role this release ships, one line each with its title.",
+    )
+    setup_parser.add_argument(
+        "--suggest", choices=["unstale", "smoke"], default=None,
+        help="Print the unstale or smoke profile detected from the project's marker files, as JSON.",
     )
     setup_parser.add_argument(
         "--defaults", action="store_true",
@@ -3126,10 +3150,17 @@ def _do_check_updates(args: argparse.Namespace) -> None:
         }))
 
 
+def _setup_target(target: Optional[Path]) -> Path:
+    if target is not None:
+        return Path(target).resolve()
+    from impl_loop import project_root
+    return project_root(get_studio_root()) or Path.cwd().resolve()
+
+
 def _do_setup(args: argparse.Namespace) -> None:
     import setup as _setup
 
-    target = Path(args.target).resolve()
+    target = _setup_target(args.target)
 
     if args.status:
         print(_setup.show_status(target))
@@ -3141,6 +3172,13 @@ def _do_setup(args: argparse.Namespace) -> None:
             print(f"  Pending: {', '.join(s['label'] for s in pend)}")
     elif args.list_claude_sources:
         print(_setup.list_claude_sources(target))
+    elif args.list_roles:
+        for key, role in _setup.get_manifest_roles().items():
+            print(f"  {key}: {role['title']}")
+    elif args.suggest == "unstale":
+        print(json.dumps(_setup.suggest_unstale_from_stack(target), indent=2))
+    elif args.suggest == "smoke":
+        print(json.dumps(_setup.suggest_smoke_from_stack(target), indent=2))
     elif args.answers:
         raw = args.answers.strip()
         if raw.startswith("{"):
@@ -3281,6 +3319,12 @@ def _dispatch(args: argparse.Namespace) -> None:
     elif args.command == "check-packs":
         import packs
         sys.exit(packs.check_packs(args.config))
+    elif args.command == "check-comments":
+        import code_comments
+        code_comments.check_trees(".", args.base, args.tree)
+    elif args.command == "lint-message":
+        import message_lint
+        sys.exit(message_lint.main([str(args.draft), "--to", args.platform]))
     elif args.command == "repeats":
         import repeats
         sys.exit(repeats.run(args))

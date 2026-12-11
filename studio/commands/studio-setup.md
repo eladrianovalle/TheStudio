@@ -17,7 +17,7 @@ You are running the Studio setup wizard. This walks the user through configuring
 
 ### Step 0: Find the Project, Then Check Arguments
 
-Run these commands from the Git repository root. Find out whether the repository is set up before running `setup`:
+Find out whether the repository is set up before running `setup`:
 
 ```bash
 motora where
@@ -37,7 +37,7 @@ motora where
 If the user passed `--defaults`, apply defaults and stop:
 
 ```bash
-motora setup --target . --defaults
+motora setup --defaults
 ```
 
 Report what was applied and stop.
@@ -45,13 +45,13 @@ Report what was applied and stop.
 If the user passed `--status`, show status and stop:
 
 ```bash
-motora setup --target . --status
+motora setup --status
 ```
 
 ### Step 2: Check Current Setup Status
 
 ```bash
-motora setup --target . --status
+motora setup --status
 ```
 
 If all steps are already configured, tell the user their setup is complete. Ask if they want to reconfigure anything. If not, stop.
@@ -79,7 +79,7 @@ Ask the user: **"Which role pack fits your project? (pick a number, or type a pa
 After they choose, read the full role catalog from the manifest:
 
 ```bash
-python3 -c "import json, sys; m=json.load(open(sys.argv[1] + '/studio.manifest.json')); [print(f'  {k}: {v[\"title\"]}') for k,v in m['roles'].items()]" "$(motora where --engine-dir)"
+motora setup --list-roles
 ```
 
 Ask: **"Want to add (+) or remove (-) any individual roles? (e.g., '+ml -art', or 'none')"**
@@ -87,7 +87,7 @@ Ask: **"Want to add (+) or remove (-) any individual roles? (e.g., '+ml -art', o
 Apply the choice:
 
 ```bash
-motora setup --target . --role-pack <name> --roles <overrides>
+motora setup --role-pack <name> --roles <overrides>
 ```
 
 ### Step 4: Role Customization (Optional)
@@ -97,7 +97,7 @@ Ask: **"Do you want to customize any role's focus areas or deliverables? Most us
 If the user says no/skip, apply empty customization to mark the step complete:
 
 ```bash
-motora setup --target . --answers '{"role_customizations": {}}'
+motora setup --answers '{"role_customizations": {}}'
 ```
 
 If yes, for each role the user wants to customize:
@@ -114,7 +114,7 @@ If yes, for each role the user wants to customize:
 3. Build a JSON answers file with the customizations and apply:
 
 ```bash
-motora setup --target . --answers '<json with role_customizations>'
+motora setup --answers '<json with role_customizations>'
 ```
 
 ### Step 5: Phase Persona Customization (Optional)
@@ -129,7 +129,7 @@ Ask: **"Do you want to tailor the phase personas to your tech stack? Most users 
 If the user says no/skip, apply empty customization to mark the step complete (no file written, neutral defaults stand):
 
 ```bash
-motora setup --target . --answers '{"persona_customizations": {}}'
+motora setup --answers '{"persona_customizations": {}}'
 ```
 
 If yes, for each phase the user wants to customize (`market`, `design`, `tech`, `studio`):
@@ -139,7 +139,7 @@ If yes, for each phase the user wants to customize (`market`, `design`, `tech`, 
 2. Build a JSON answers file with the customizations and apply:
 
 ```bash
-motora setup --target . --answers '<json with persona_customizations>'
+motora setup --answers '<json with persona_customizations>'
 ```
 
 ### Step 6: Unstale Audit Configuration (Optional)
@@ -151,19 +151,19 @@ Ask: **"Want to pin the `/motora:unstale` audit's commands and file globs for th
 If the user says no/skip, mark the step complete (no file written, self-detection stands):
 
 ```bash
-motora setup --target . --answers '{"unstale_config": {}}'
+motora setup --answers '{"unstale_config": {}}'
 ```
 
 If yes, sniff the stack to get a starting point and show it:
 
 ```bash
-python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import json, setup; print(json.dumps(setup.suggest_unstale_from_stack('.'), indent=2))" "$(motora where --engine-dir)"
+motora setup --suggest unstale
 ```
 
 Present the suggested `snapshot` commands and `audit` globs. Let the user edit any of: `snapshot.test_count`, `snapshot.module_inventory`, `snapshot.cli_help`, `audit.doc_globs`, `audit.source_globs`, `audit.cross_refs`. If the sniff returns `{}` (unknown stack), ask the user for the test command and source globs directly, or let them skip. Then apply:
 
 ```bash
-motora setup --target . --answers '<json with unstale_config>'
+motora setup --answers '<json with unstale_config>'
 ```
 
 ### Step 6.5: Smoke Test Configuration (Optional)
@@ -175,19 +175,19 @@ Ask: **"Want to pin how `/motora:smoke` stands up a live version of this project
 If the user says no/skip, mark the step complete (no file written, self-detection stands):
 
 ```bash
-motora setup --target . --answers '{"smoke_config": {}}'
+motora setup --answers '{"smoke_config": {}}'
 ```
 
 If yes, sniff the stack to get a starting point and show it:
 
 ```bash
-python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import json, setup; print(json.dumps(setup.suggest_smoke_from_stack('.'), indent=2))" "$(motora where --engine-dir)"
+motora setup --suggest smoke
 ```
 
 Present the suggested profile. Let the user edit any of: `kind` (`web`/`game`/`service`/`cli`/`desktop`/`library`/`custom`), `setup`, `build`, `launch`, `url`, `ready_probe`, `ready_log`, `golden_path`, `teardown`. If the sniff returns `{}` (unknown stack), ask the user how they normally run the project, or let them skip. Then apply:
 
 ```bash
-motora setup --target . --answers '<json with smoke_config>'
+motora setup --answers '<json with smoke_config>'
 ```
 
 ### Step 6.75: Forge Gate Commands (no questions)
@@ -202,7 +202,7 @@ first line says setup wrote it, and setup never touches a file that is already t
 Ask nothing here. Just run it:
 
 ```bash
-motora setup --target . --answers '{"implementation_loop_config": {}}'
+motora setup --answers '{"implementation_loop_config": {}}'
 ```
 
 Then relay what it printed:
@@ -230,7 +230,7 @@ Ask: **"Want to change artifact retention settings? (yes/no)"**
 If no, apply defaults:
 
 ```bash
-motora setup --target . --answers '{"cleanup": {"ttl_days": 30, "size_limit_mb": 900}}'
+motora setup --answers '{"cleanup": {"ttl_days": 30, "size_limit_mb": 900}}'
 ```
 
 If yes, ask for TTL (days) and size limit (MB), then apply.
@@ -240,7 +240,7 @@ If yes, ask for TTL (days) and size limit (MB), then apply.
 Run the preview and show the user the paths it lists.
 
 ```bash
-motora setup --target . --list-claude-sources
+motora setup --list-claude-sources
 ```
 
 Show the candidates and excluded paths. Explain that project commands and skill directories move to `claude-sources/` and relative links keep them available under `.claude/`. If the preview lists temporary links, explain that conversion also checks them for an interrupted move.
@@ -248,13 +248,13 @@ Show the candidates and excluded paths. Explain that project commands and skill 
 Ask **"Move these project commands and skills to claude-sources/?"** Wait for the user's answer. For yes, run
 
 ```bash
-motora setup --target . --answers '{"claude_sources": {"convert": true}}'
+motora setup --answers '{"claude_sources": {"convert": true}}'
 ```
 
 For no or skip, record the default choice with
 
 ```bash
-motora setup --target . --answers '{"claude_sources": {"convert": false}}'
+motora setup --answers '{"claude_sources": {"convert": false}}'
 ```
 
 Relay the result. If conversion fails, show the reported paths, explain that the step is pending, and stop there.
@@ -264,12 +264,12 @@ Relay the result. If conversion fails, show the reported paths, explain that the
 Show the final configuration:
 
 ```bash
-motora setup --target . --status
+motora setup --status
 ```
 
 Tell the user:
 
-> Setup complete! Use `/motora:studio-setup` to reconfigure, or `motora setup --target . --status` to check the current configuration.
+> Setup complete! Use `/motora:studio-setup` to reconfigure, or `motora setup --status` to check the current configuration.
 
 ## Key Rules
 

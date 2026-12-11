@@ -451,6 +451,16 @@ class TestTheScheduleRecipe(unittest.TestCase):
         self.assertIn("--setting-sources project ", line.group(0) + " ")
         self.assertRegex(line.group(0), r"--settings \S+")
 
+    def test_the_job_loads_the_plugin_its_setting_sources_leave_out(self):
+        line = re.search(r'claude -p "/motora:maintain-verification-skill"[^\n`]*', self.section).group(0)
+        plugin = re.search(r"--plugin-dir (\S+)", line)
+        self.assertIsNotNone(plugin, "--setting-sources project loads no user-scope plugin, so the job loads it itself")
+        self.assertTrue(plugin.group(1).startswith("/"), "launchd expands nothing")
+        self.assertTrue(plugin.group(1).endswith("/studio/launcher/studio/plugin/claude"))
+        program = self.section[self.section.index("<key>ProgramArguments</key>"):]
+        arguments = re.findall(r"<string>(.*)</string>", program[:program.index("</array>")])
+        self.assertEqual(arguments[arguments.index("--plugin-dir") + 1], plugin.group(1))
+
     def plist_string(self, key: str) -> str:
         value = re.search(rf"<key>{key}</key>\s*<string>(.*)</string>", self.section)
         self.assertIsNotNone(value, f"the plist must set {key}")

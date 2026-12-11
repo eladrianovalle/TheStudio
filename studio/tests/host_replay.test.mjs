@@ -438,7 +438,7 @@ for (const runtime of ['claude', 'codex']) {
 
 test('the loop exports the editor request parts after runLoop, and nothing else new', () => {
   assert.deepEqual(Object.keys(loop).sort(),
-    ['EDITOR_HANDOFF', 'editorPrompt', 'meta', 'passesExitGate', 'runLoop', 'unconfirmedCriteria'])
+    ['EDITOR_HANDOFF', 'editorPrompt', 'passesExitGate', 'runLoop', 'unconfirmedCriteria'])
   const source = readFileSync(join(studio, 'forge_loop.mjs'), 'utf8')
   const exportLine = 'export { editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate }'
   assert.ok(source.indexOf(exportLine) > source.indexOf('export async function runLoop('))

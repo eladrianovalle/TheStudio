@@ -84,7 +84,7 @@ alone; there is no "skip".
 Only if there is at least one yes, edit or hold. Otherwise stop: "No yes and no hold — nothing to commit, no pull request."
 
 1. Run `git fetch origin` again; a meeting can be long.
-2. Make the worktree: `git worktree add -b sprint-review/<YYYY-MM-DD-HHMM> <mktemp -d>/motora:sprint-review origin/<default>`,
+2. Make the worktree: `git worktree add -b sprint-review/<YYYY-MM-DD-HHMM> <mktemp -d>/worktree origin/<default>`,
    with the current local date and time in the branch name. Every edit happens in that worktree,
    so the session's own checkout, uncommitted work and current branch are never touched.
 3. In the worktree, compare each answered row's spec and results file

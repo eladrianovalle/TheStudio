@@ -114,6 +114,26 @@ class TestApplyVerdictsToRun:
         with pytest.raises(ValueError, match="out of range"):
             apply_verdicts_to_run(tmp_path, [{"index": 5, "verdict": "confirmed"}])
 
+    def test_an_index_select_did_not_offer_is_refused_and_nothing_is_written(self, tmp_path):
+        save_findings_json(tmp_path, [_finding("medium"), _finding("high")])
+        before = (tmp_path / "findings.json").read_bytes()
+
+        with pytest.raises(ValueError, match="index 1 is not a finding select offers"):
+            apply_verdicts_to_run(tmp_path, [{"index": 0, "verdict": "confirmed"},
+                                             {"index": 1, "verdict": "unconfirmed"}])
+
+        assert (tmp_path / "findings.json").read_bytes() == before
+
+    def test_a_repeated_index_is_refused_and_nothing_is_written(self, tmp_path):
+        save_findings_json(tmp_path, [_finding("medium"), _finding("medium")])
+        before = (tmp_path / "findings.json").read_bytes()
+
+        with pytest.raises(ValueError, match="index 0 appears twice"):
+            apply_verdicts_to_run(tmp_path, [{"index": 0, "verdict": "confirmed"},
+                                             {"index": 0, "verdict": "unconfirmed"}])
+
+        assert (tmp_path / "findings.json").read_bytes() == before
+
 
 class TestSelectRowsForRun:
     def test_returns_index_and_quote_for_medium_only(self, tmp_path):

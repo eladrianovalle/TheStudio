@@ -211,6 +211,8 @@ never reads a hook payload.
 
 **No pin.**
 - `init` and `prompt` use the tag in `--to`, or the launcher's `RECOMMENDED_TAG` constant.
+  `lint-message` uses `RECOMMENDED_TAG`, so `/motora:message-draft`, whose body `prompt` serves from that
+  tag, lints with the same release.
 - `hook` exits 0 with no output.
 - Everything else exits 70.
 
@@ -285,6 +287,9 @@ tags are published once and never moved.
   the exit is 0.
 - `--engine-dir` prints only `engine_dir`, runs no verification and exits 0. Served bodies use it to reach node helpers, for example
   `node "$(motora where --engine-dir)/board/cli.mjs"`.
+- A served body never runs an engine Python file itself. Each Python helper it needs is a `motora`
+  subcommand (`check-comments`, `lint-message`, `setup --suggest`, `setup --list-roles`), so the
+  launcher picks the interpreter and the engine.
 
 #### `motora prompt <name>` and the plugin command file
 
@@ -292,7 +297,9 @@ tags are published once and never moved.
 - stdout is the body without its frontmatter. Exit 0.
 - A name outside the served set exits 3, and stderr lists this tag's served names.
 - Bad usage exits 64.
-- Served bodies never contain `$ARGUMENTS`.
+- Served bodies never contain `$ARGUMENTS`, `${CLAUDE_SESSION_ID}` or another placeholder Claude Code fills
+  in only in a command file: it fills them in before the `!` line runs, so a body would get them as text.
+  A body that needs the session id reads `CLAUDE_CODE_SESSION_ID`, which every Bash call has.
 
 Each plugin command file has this shape:
 
@@ -361,8 +368,9 @@ The served `studio-setup` body discovers the project before its first `setup` ca
 4. On exit 70 otherwise, run `motora init`. On exit 2, report `refused_because` and stop. On exit 0,
    continue.
 5. On exit 71, tell the user to run `motora migrate --to <tag>` and stop.
-6. Then `--defaults` runs `motora setup --target . --defaults`, `--status` runs
-   `motora setup --target . --status`, and the wizard continues as today.
+6. Then `--defaults` runs `motora setup --defaults`, `--status` runs `motora setup --status`, and the
+   wizard continues as today. `setup` targets the project the launcher found, so the wizard configures
+   the repository root from any subdirectory.
 
 Under a pin, `setup` reads shipped inputs (manifest, role packs) from `E` and project overrides from
 `P`. A `.studio/source` left by a pending migration is never read.
@@ -372,7 +380,9 @@ Under a pin, `setup` reads shipped inputs (manifest, role packs) from `E` and pr
 These wrap `verifier.select_rows_for_run` and `verifier.apply_verdicts_to_run`.
 
 - `select` prints `[{"index": <int>, "quote": "<text>"}]` for the Medium-confidence findings.
-- `apply` writes adjusted confidences and prints `{"schema":1,"updated":<int>}`.
+- `apply` writes adjusted confidences and prints `{"schema":1,"updated":<int>}`, the number of
+  findings it judged. A verdict for an index `select` would not list, or a second verdict for the
+  same index, is refused with nothing written.
 - Both exit 2 when `findings.json` is missing.
 
 The served body `finding-verifier` spawns one fresh subagent per finding and gives it only the quote
