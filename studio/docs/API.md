@@ -216,11 +216,16 @@ a pinned project's engine cannot run.
 **What the command guard stops.** It runs before every `git` and `gh` command an agent types. `git worktree remove <path>` is denied while `<path>` holds untracked files under `.studio/output/`, `studio/output/` or `reviewer-concerns/` that have no copy at the same path in the main checkout, and the message gives the copy command. While a `/motora:forge` loop's record in a tree is under four hours old and unchecked, switching that tree's branch is denied, and so is a commit once the tree is off the loop's branch. A `git push` or `gh pr create` of the loop's branch is denied until its check has run, printing the check command once the record is older than four hours; after a check that found problems, or when the record cannot be read, it asks in the interactive permission modes and denies in every other mode. A repository can opt into more rules in `.studio/guard.toml` (`studio/.studio/guard.toml` in a Studio source checkout): `ask_before_merge = true` makes `gh pr merge` ask the same way, `pr_base = "main"` denies `gh pr create` and `gh pr edit` aimed at any other base branch, and `visible_paths = ["src/*"]` makes `gh pr create` ask the same way when the branch changes a matching path and the description embeds fewer than two pictures, a before and an after. They apply only to commands run in that repository or its worktrees, and a file that cannot be parsed stops those commands until it is fixed. A guard that cannot run refuses: a missing interpreter or launcher, a crash, a timeout or unreadable input stops the command with a `Studio guard` message.
 
 An event this release does not know exits 0. Every event but `pre-tool-use` exits 0 even when its script
-fails. The plugin registers these in `studio/plugin/claude/hooks/hooks.json`. Its guard entry runs
-`hooks/guard.sh`, which stops a `git` or `gh` command with exit 2 when the launcher is missing, `python3`
-is not on `PATH`, the pin is not one tag or the engine fails, and after a verdict writes `studio-guard-observed` in the worktree's
-git directory: `engine <tag or source-checkout>` and `git-dir <absolute git directory>`. A direct
-`motora hook pre-tool-use` call writes nothing.
+fails. The plugin registers these in `studio/plugin/claude/hooks/hooks.json`. Each registered command first
+checks in the shell that it runs inside a Studio project, and the `post-tool-use` one that the project has
+a `.studio/board.json`, so elsewhere a hook exits 0 without starting Python. It then runs the launcher with
+the interpreter named in `<cache>/hook-python`, which the launcher writes after it runs a pinned engine on
+Python 3.11 or newer, so a hook does not look `python3` up on `PATH` through a version manager's shim;
+without that file it uses `python3`. The guard entry runs
+`hooks/guard.sh`, which stops a `git` or `gh` command with exit 2 when the launcher is missing, neither the
+recorded interpreter nor `python3` is found, the pin is not one tag or the engine fails, and after a verdict
+writes `studio-guard-observed` in the worktree's git directory: `engine <tag or source-checkout>` and
+`git-dir <absolute git directory>`. A direct `motora hook pre-tool-use` call writes nothing.
 
 ### 1.5 Migrating a legacy install
 

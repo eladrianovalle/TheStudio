@@ -219,6 +219,13 @@ never reads a hook payload.
 
 **`STUDIO_FORGE_ROLE`.** When it is set, `hook` exits 0 with no output before any other work.
 
+**The hook interpreter.** After it runs a pinned engine on Python 3.11 or newer, the launcher writes its
+own interpreter's path to `<cache>/hook-python`, unless the file already holds it. The plugin's hook
+commands read that file with shell builtins and run the launcher with that interpreter, so a hook does
+not look `python3` up on `PATH`, where a version manager's shim can cost 100 ms. A missing file, or one
+that names no executable, falls back to `python3`. A cache the launcher cannot write is not an error
+here, and a temporary engine for `migrate` records nothing.
+
 Tag errors are launcher errors for every subcommand, `migrate --to` and `init --to` included. Every
 launcher error prints one stderr line, `motora: <reason>: <fix>`, and nothing on stdout.
 
@@ -377,9 +384,21 @@ and the demote rules. `finalize` prints `/motora:finding-verifier <run_dir>`.
 | `PreToolUse`, matcher `Bash`, one handler each for `if: Bash(git *)` and `if: Bash(gh *)`, `timeout: 10`, `onFailure: block` | `command_guard.py`. Policy comes from `P/.studio/guard.toml`, or `P/studio/.studio/guard.toml` in a source checkout. Repository identity comes from the git common directory of `P`. | none | exit 2 |
 | `PostToolUse`, matcher `mcp__.*` | `node E/board/capture.mjs` when `P/.studio/board.json` exists | delete `board.json` | exit 0 |
 
-Each non-guard handler's command is
-`command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>`,
-with `<event>` one of `session-start`, `stop` and `post-tool-use`.
+Each non-guard handler's command makes the guard's project walk, described below, in the shell. Outside a
+Studio project it exits 0 without starting Python, which matters because `PostToolUse` fires after every MCP
+call in every repository, and so does a working directory that cannot be resolved. Inside one it runs the
+launcher with the hook interpreter the launcher recorded, or with `python3` when there is no record, and exits
+0 when neither is found. With `<event>` one of `session-start` and `stop`:
+
+```sh
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>
+```
+
+The `post-tool-use` handler also exits 0 before starting Python when the project has no `.studio/board.json`:
+
+```sh
+d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; [ -f "$d/.studio/board.json" ] || exit 0; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook post-tool-use
+```
 
 The guard handler's command checks for a Studio project before it depends on any plugin file. It
 walks up from the hook's physical working directory (`pwd -P`, where the launcher's own search
@@ -406,10 +425,11 @@ d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || { echo "Studio guard (unavail
    first line of `.studio/VERSION`, and a first line that starts with `{` marks a legacy pin. The
    wrapper does not judge the pin. The launcher does, in step 5.
 3. If the launcher file is missing: on a legacy pin exit 0; otherwise print `Studio guard
-   (unavailable): the plugin launcher is missing; reinstall the studio plugin.` and exit 2.
-4. If `python3` is not on `PATH`: on a legacy pin exit 0; otherwise print `Studio guard
+   (unavailable): the plugin launcher is missing; reinstall the motora plugin.` and exit 2.
+4. Pick the interpreter: the one named in `<cache>/hook-python` when that is an executable file,
+   otherwise `python3`. If it cannot be found: on a legacy pin exit 0; otherwise print `Studio guard
    (unavailable): python3 not found.` and exit 2.
-5. Run `python3 "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook pre-tool-use`. Its stdout is the guard's
+5. Run `<interpreter> "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook pre-tool-use`. Its stdout is the guard's
    decision JSON and passes through. On a legacy pin the launcher exits 0 with no output. On a pin
    it cannot read as one tag it prints `Studio guard (unavailable): bad_pin: <what to fix>. Run
    motora where.` and exits 2. On a non-zero status, print `Studio guard (failed): see the error
@@ -597,6 +617,7 @@ A section passes when every listed check is present and true.
 <cache>/engines/<key>/<tag>/                   read-only detached checkout
 <cache>/engines/<key>/<tag>/.git/studio-engine.json   {"tag","commit","remote","engine_api"}
 <cache>/engines/<key>/.tmp-<pid>-<random>/     fill in progress; ignored if abandoned
+<cache>/hook-python                            the interpreter the hook commands run the launcher with
 ${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/   optional launcher checkout for the studio convention
 ```
 
@@ -614,7 +635,7 @@ unused. Nothing tracked in a consuming repository names a machine path.
 | Cache entry edited by hand | The fast path does not notice. `where` reports `verified:false` and exits 4. Delete the entry. |
 | Concurrent first use | One rename wins. The loser validates the winner or exits 74. |
 | System `python3` older than 3.11 | The launcher searches, then exits 73. The guard fails closed for git and gh only. |
-| Launcher missing or no `python3` | The guard wrapper exits 2, for git and gh in Studio projects only. |
+| Launcher missing, or no recorded hook interpreter and no `python3` | The guard wrapper exits 2, for git and gh in Studio projects only. |
 | Newer plugin, older pin | An unknown command exits 3 and lists the names. An unknown hook event exits 0. |
 | Legacy repository with the plugin installed | Plugin hooks exit 0. Plugin commands print the 71 message. |
 | Worktree pins differ | `/forge` refuses with `pin_mismatch`. |

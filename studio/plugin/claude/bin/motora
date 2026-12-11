@@ -16,6 +16,7 @@ ENGINE_PYTHONS = ("python3.13", "python3.12", "python3.11")
 GUARD_EVENT = "pre-tool-use"
 UNPINNED_COMMANDS = ("init", "prompt")
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+HOOK_INTERPRETER_RECORD = "hook-python"
 
 NO_PROJECT = 70
 LEGACY_PIN = 71
@@ -306,6 +307,25 @@ def cached_engine(tag, *, announce, project, cleanup):
     return entry, marker["commit"], temporary
 
 
+def record_hook_interpreter():
+    if sys.version_info < (3, 11) or not sys.executable:
+        return
+    record = os.path.join(cache_root(), HOOK_INTERPRETER_RECORD)
+    try:
+        with open(record, encoding="utf-8") as handle:
+            if handle.read() == sys.executable + "\n":
+                return
+    except OSError:
+        pass
+    temporary = "%s.tmp-%d" % (record, os.getpid())
+    try:
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write(sys.executable + "\n")
+        os.replace(temporary, record)
+    except OSError:
+        pass
+
+
 def set_or_remove(name, value):
     if value is None:
         os.environ.pop(name, None)
@@ -342,6 +362,8 @@ def prepare_engine(command, arguments, cleanup):
     entry, commit, temporary = cached_engine(
         tag, announce=command != "hook", project=project, cleanup=cleanup if command == "migrate" else None,
     )
+    if not temporary:
+        record_hook_interpreter()
     set_or_remove("STUDIO_ROOT", None)
     set_or_remove("STUDIO_PROJECT_ROOT", project)
     set_or_remove("STUDIO_ENGINE_SOURCE", "pin")

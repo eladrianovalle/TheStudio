@@ -92,7 +92,7 @@ class Machine:
         self.remote = remote
 
     def environment(self, **extra: str) -> dict:
-        return clean_env(STUDIO_CACHE=str(self.cache), STUDIO_REMOTE=str(self.remote), **extra)
+        return clean_env(**{"STUDIO_CACHE": str(self.cache), "STUDIO_REMOTE": str(self.remote), **extra})
 
     def command(self, *arguments: str) -> list[str]:
         return [sys.executable, str(LAUNCHER), *arguments]
@@ -238,6 +238,47 @@ def test_an_older_system_python_hands_over_to_studio_python(machine, tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["python"] == sys.executable
+
+
+def test_a_pinned_run_records_its_interpreter_for_the_hooks(machine, tmp_path):
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    record = machine.cache / "hook-python"
+
+    _where(machine, project)
+    first = record.read_text(encoding="utf-8")
+    record.write_text("/no/such/python\n", encoding="utf-8")
+    _where(machine, project)
+
+    assert first == sys.executable + "\n"
+    assert record.read_text(encoding="utf-8") == sys.executable + "\n"
+    assert sorted(path.name for path in machine.cache.iterdir()) == ["engines", "hook-python"]
+
+
+def test_a_launcher_older_than_3_11_records_no_hook_interpreter(monkeypatch, tmp_path):
+    monkeypatch.setenv("STUDIO_CACHE", str(tmp_path))
+    monkeypatch.setattr(launcher, "sys", SimpleNamespace(version_info=(3, 9, 6), executable="/usr/bin/python3"))
+
+    launcher.record_hook_interpreter()
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_cached_tag_runs_from_a_cache_it_cannot_write(machine, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes anywhere")
+    project = _pinned(tmp_path / "game", ANNOTATED)
+    first = _where(machine, project)
+    (machine.cache / "hook-python").write_text("/no/such/python\n", encoding="utf-8")
+    machine.cache.chmod(0o555)
+    try:
+        result = machine.run(project, "where")
+    finally:
+        machine.cache.chmod(0o755)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == first
+    assert result.stderr == ""
+    assert (machine.cache / "hook-python").read_text(encoding="utf-8") == "/no/such/python\n"
 
 
 def test_a_tag_the_remote_lacks_is_not_found(machine, tmp_path):

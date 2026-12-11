@@ -17,10 +17,17 @@ if [ -f "$pin" ]; then
   esac
 fi
 
+cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}
+python=
+{ IFS= read -r python < "$cache/hook-python"; } 2>/dev/null
+if [ ! -x "$python" ]; then
+  python=python3
+fi
+
 unavailable=
 if [ ! -f "$launcher" ]; then
   unavailable="the plugin launcher is missing; reinstall the motora plugin."
-elif ! command -v python3 >/dev/null 2>&1; then
+elif ! command -v "$python" >/dev/null 2>&1; then
   unavailable="python3 not found."
 fi
 
@@ -32,7 +39,7 @@ if [ -n "$unavailable" ]; then
   exit 2
 fi
 
-python3 "$launcher" hook pre-tool-use
+"$python" "$launcher" hook pre-tool-use
 status=$?
 if [ "$status" -ne 0 ]; then
   if [ "$status" -ne 2 ]; then

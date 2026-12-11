@@ -203,9 +203,10 @@ def test_the_dispatcher_imports_no_studio_module():
 
 
 def test_the_registration_matches_the_spec():
-    silent = 'command -v python3 >/dev/null 2>&1 || exit 0; python3 "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook '
-    for event in ("session-start", "stop", "post-tool-use"):
-        assert REGISTERED[event] == silent + event
+    silent = _spec_section("one of `session-start` and `stop`:\n\n```sh\n", "\n```")
+    for event in ("session-start", "stop"):
+        assert REGISTERED[event] == silent.replace("<event>", event)
+    assert REGISTERED["post-tool-use"] == _spec_section("no `.studio/board.json`:\n\n```sh\n", "\n```")
     guard_line = _spec_section("to the wrapper:\n\n```sh\n", "\n```")
     guard_handlers = _handlers("PreToolUse", "Bash")
     assert [handler["if"] for handler in guard_handlers] == ["Bash(git *)", "Bash(gh *)"]
@@ -213,6 +214,10 @@ def test_the_registration_matches_the_spec():
         assert handler["command"] == guard_line
         assert handler["timeout"] == 10
         assert handler["onFailure"] == "block"
+    project_walk = guard_line.split("exit 2; }; ", 1)[1].split("STUDIO_HOOK_PROJECT=", 1)[0]
+    assert project_walk.startswith("until ")
+    for event in ("session-start", "stop", "post-tool-use"):
+        assert project_walk in REGISTERED[event]
     assert set(HOOKS) == {"SessionStart", "Stop", "PreToolUse", "PostToolUse"}
     assert [group.get("matcher") for group in HOOKS["PreToolUse"]] == ["Bash"]
 
@@ -315,6 +320,19 @@ def test_board_capture_runs_only_when_the_project_has_a_board(machine, tmp_path)
     assert _captures(without_board) == []
     assert _silent(spied)
     assert started.read_text(encoding="utf-8") == "started\n"
+
+
+@pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
+def test_registered_board_capture_finds_the_pinned_project_below_a_stray_manifest(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+    _board_config(project_root)
+    cwd = _stray_manifest(project_root / "src" / "deep")
+
+    result = machine.registered("post-tool-use", cwd, _board_payload())
+
+    assert _silent(result)
+    saved, = _captures(project_root)
+    assert json.loads(saved.read_text(encoding="utf-8"))["tool_use_id"] == "call-one"
 
 
 @pytest.mark.parametrize("event", EVENTS)
@@ -466,9 +484,12 @@ def test_the_registered_guard_applies_the_pins_policy_below_a_stray_manifest(mac
 def test_the_registered_guard_blocks_when_python3_is_absent_from_path(machine, tmp_path, source_checkout, kind):
     project_root = _studio_project(kind, tmp_path, source_checkout)
     path = _path_without_python(tmp_path / "tools")
+    cache = tmp_path / "cache-naming-a-removed-python"
+    _write(cache / "hook-python", str(tmp_path / "removed" / "python3") + "\n")
+    session = {"PATH": path, "STUDIO_CACHE": str(cache)}
 
-    result = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), PATH=path)
-    silent_event = machine.registered("stop", project_root, _stop_payload(), PATH=path)
+    result = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), **session)
+    silent_event = machine.registered("stop", project_root, _stop_payload(), **session)
 
     assert (result.returncode, result.stdout, result.stderr) == (2, "", PYTHON_MISSING)
     assert not _observation(project_root).exists()
@@ -497,6 +518,49 @@ def test_the_registered_guard_blocks_when_the_pinned_engine_cannot_be_fetched(ma
     assert result.stdout == ""
     assert re.fullmatch(r"Studio guard \(unavailable\): tag_not_found: .*\. Run motora where\.\n", result.stderr)
     assert not _observation(project_root).exists()
+
+
+def _labelled_python(path: Path, label: str, trace: Path) -> Path:
+    wrapper = _write(path, (
+        "#!/bin/sh\n"
+        f"printf '%s %s\\n' {label} \"$*\" >> {shlex.quote(str(trace))}\n"
+        f"exec {shlex.quote(sys.executable)} \"$@\"\n"))
+    wrapper.chmod(0o755)
+    return wrapper
+
+
+def test_a_hook_starts_python_only_in_a_project_and_prefers_the_recorded_interpreter(release, tmp_path):
+    machine = HookMachine(tmp_path / "cache", release.remote)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    init_repository(plain)
+    project_root = _pinned(tmp_path / "game", ONE)
+    trace = tmp_path / "interpreter-calls.txt"
+    record = machine.cache / "hook-python"
+    _write(record, str(_labelled_python(tmp_path / "recorded" / "python", "recorded", trace)) + "\n")
+    tools = _path_without_python(tmp_path / "tools")
+    _labelled_python(Path(tools) / "python3", "path", trace)
+    launcher = PLUGIN / "bin" / "motora"
+    stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload(),
+             "pre-tool-use": _bash_payload("git status", plain)}
+
+    outside = {event: machine.registered(event, plain, stdin.get(event, ""), PATH=tools) for event in EVENTS}
+    no_board = machine.registered("post-tool-use", project_root, _board_payload(), PATH=tools)
+    calls_before_the_project = trace.read_text(encoding="utf-8") if trace.exists() else ""
+    guard = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), PATH=tools)
+    recorded_by_the_launcher = record.read_text(encoding="utf-8")
+    record.unlink()
+    stop = machine.registered("stop", project_root, _stop_payload(), PATH=tools)
+
+    for event, result in outside.items():
+        assert _silent(result), event
+    assert _silent(no_board)
+    assert calls_before_the_project == ""
+    assert _silent(guard)
+    assert recorded_by_the_launcher == sys.executable + "\n"
+    assert _context(stop, "Stop") == finish_check.DEFAULT_REASON
+    assert trace.read_text(encoding="utf-8").splitlines() == [
+        f"recorded {launcher} hook pre-tool-use", f"path {launcher} hook stop"]
 
 
 def test_the_registered_guard_passes_outside_a_studio_project_even_without_its_launcher(machine, tmp_path):
