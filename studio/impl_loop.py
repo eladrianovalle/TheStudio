@@ -770,6 +770,9 @@ CHECK_NO_WRITER_COMMIT = "no-writer-commit"
 CHECK_TESTS_FAILED = "tests-failed"
 CHECK_PACKS_FAILED = "packs-failed"
 CHECK_GATE_CONFIG_CHANGED = "gate-config-changed"
+CHECK_TESTS_PASS_ON_BASE = "tests-pass-on-base"
+CHECK_TESTS_NOT_REPLAYED = "tests-not-replayed"
+CHECK_DECLARED_TESTS_RED = "declared-no-behavior-tests-red"
 
 _RECORD_TEXT_FIELDS = ("unit_id", "branch", "tree", "base_sha", "test_command", "started_at")
 _RECORD_OPTIONAL_TEXT_FIELDS = ("pack_check", "checked_at")
@@ -1009,6 +1012,7 @@ def _check_record(tree: Path, path: Path) -> int:
                     "detail": f"the pack check exited {packs['exit_code']}: {first_line}",
                 })
         base_replay = red_on_base.replay(root, record)
+        problems.extend(_replay_problems(base_replay, red_on_base.no_new_behavior_reason(root, record)))
 
     clean = not problems
     if clean:
@@ -1029,8 +1033,16 @@ def _check_record(tree: Path, path: Path) -> int:
         "problems": problems,
         "base_replay": base_replay,
     }))
+    pinned_changed = base_replay.get("pinned_changed", [])
+    if pinned_changed:
+        listed = "\n".join(f"  {entry['change']}: {entry['path']}" for entry in pinned_changed)
+        print(
+            "These test files changed after the unit's first writer commit. They do not hold the unit, "
+            f"but a person should read each change before the branch is pushed:\n{listed}",
+            file=sys.stderr,
+        )
     if not clean:
-        sentences = "\n".join(f"{problem['name']}: {problem['detail']}" for problem in problems)
+        sentences = "\n".join(_problem_sentence(problem) for problem in problems)
         fix = (
             "fix what each problem names and run the check again; until it passes, tell the user before "
             "the branch is pushed."
@@ -1043,6 +1055,52 @@ def _check_record(tree: Path, path: Path) -> int:
         print(_with_fix(f"The /motora:forge unit {record['unit_id']} is not clean.\n{sentences}", fix), file=sys.stderr)
         return 1
     return 0
+
+
+def _problem_sentence(problem: dict) -> str:
+    sentence = f"{problem['name']}: {problem['detail']}"
+    if "fix" in problem:
+        return _with_fix(sentence, problem["fix"])
+    return sentence
+
+
+def _replay_problems(base_replay: dict, declared_reason: str | None) -> list[dict]:
+    if "files" not in base_replay:
+        return [_not_replayed_problem([f"no test file could be listed: {base_replay['reason']}"])]
+    in_scope = base_replay["files"] + base_replay["edited"]
+    problems = []
+    unassessed = [f"{entry['path']}: {entry['reason']}" for entry in in_scope if entry["reason"] is not None]
+    if unassessed:
+        problems.append(_not_replayed_problem(unassessed))
+    red_cases = [case for entry in in_scope for case in entry["red"]]
+    if declared_reason is not None and red_cases:
+        problems.append({
+            "name": CHECK_DECLARED_TESTS_RED,
+            "detail": f"the unit's spec entry declares no new behavior ({declared_reason}), yet "
+                      f"{', '.join(red_cases)} fails on {base_replay['unit_base']}, the commit this unit started from.",
+            "fix": "rebuild from the unit base. If the unit adds behavior, first remove the `No new behavior` line "
+                   "from its approved spec. Otherwise, make the test pass on base.",
+        })
+    if declared_reason is None and base_replay["verdict"] == red_on_base.PASS_ON_BASE:
+        passing = [entry["path"] for entry in in_scope if entry["passed_on_base"]]
+        problems.append({
+            "name": CHECK_TESTS_PASS_ON_BASE,
+            "detail": f"every new case in {', '.join(passing)} passed on {base_replay['unit_base']}, "
+                      "the commit this unit started from.",
+            "fix": "rebuild from the unit base with a new test that fails there, or first declare "
+                   "`- **No new behavior:** <reason>` in its approved spec.",
+        })
+    return problems
+
+
+def _not_replayed_problem(reasons: list[str]) -> dict:
+    listed = "".join(f"\n  {reason}" for reason in reasons)
+    return {
+        "name": CHECK_TESTS_NOT_REPLAYED,
+        "detail": f"Studio could not show that this unit's new tests fail without its change:{listed}",
+        "fix": "fix the listed reasons and check again. If the fix changes the gate config or pinned tests, "
+               "rebuild from the unit base with those fixes in place.",
+    }
 
 
 def _tests_failed_problem(test_run: dict) -> dict:

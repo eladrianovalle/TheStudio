@@ -17,9 +17,13 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 import gate_routes
+import spec_rules
 from config_loading import tomllib
+from stats import build_plan_section, parse_frontmatter
 
 RUN_TIMEOUT_SECONDS = 600
+SPEC_DIRECTORIES = ("specs", ".studio/specs")
+NO_NEW_BEHAVIOR_LINE = re.compile(r"^\s*[-*]\s+\*\*No new behavior:\*\*(.*)$")
 SNAPSHOT_PREFIX = "studio-replay-"
 ORPHAN_PATTERN = re.compile(rf"^{SNAPSHOT_PREFIX}(\d+)-")
 
@@ -245,9 +249,9 @@ def _null_separated(text: str) -> list[str]:
     return [entry for entry in text.split("\0") if entry]
 
 
-def _changed_paths(root: Path, commit: str) -> list[str]:
+def _changed_paths(root: Path, commit: str, diff_filter: str = "AMT") -> list[str]:
     candidates = set(_null_separated(
-        _git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", commit, "--")
+        _git(root, "diff", "--name-only", "--no-renames", f"--diff-filter={diff_filter}", "-z", commit, "--")
     ))
     candidates.update(_null_separated(_git(root, "ls-files", "--others", "--exclude-standard", "-z")))
     return sorted(path for path in candidates if not path.startswith(gate_routes.RUN_RECORD_PREFIXES))
@@ -277,18 +281,12 @@ def _tree_blobs(root: Path, commit: str, paths: list[str]) -> dict:
     return blobs
 
 
-def pinned_changes(root: Path, unit_base: str, pin: str, config: dict) -> list[dict]:
+def pinned_changes(root: Path, pin: str, config: dict) -> list[dict]:
     changes = [
-        {"path": path, "change": "changed"}
-        for path in _changed_paths(root, pin) if recognize(path, config) is not None
+        {"path": path, "change": "changed" if os.path.lexists(root / path) else "gone"}
+        for path in _changed_paths(root, pin, "AMDT") if recognize(path, config) is not None
     ]
-    added_by_pin = _null_separated(
-        _git(root, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", unit_base, pin, "--")
-    )
-    for path in added_by_pin:
-        if recognize(path, config) is not None and not os.path.lexists(root / path):
-            changes.append({"path": path, "change": "gone"})
-    return changes
+    return sorted(changes, key=lambda entry: entry["change"])
 
 
 def dependency_changes(root: Path, unit_base: str, pin: str) -> list[str]:
@@ -556,6 +554,11 @@ def assess_added(entry: dict, context: dict) -> dict:
     proof, reason = _control_reason(control)
     if reason is not None:
         return {"reason": reason}
+    return _assess_on_base(entry, context, proof)
+
+
+def _assess_on_base(entry: dict, context: dict, proof: set) -> dict:
+    root, runner_name, runner = context["root"], entry["runner"], context["config"]["runners"][entry["runner"]]
     base = run_in_snapshot(
         root, context["unit_base"], context["overlay"], runner_name, runner, entry["path"],
         context["unit_id"], context["scratch_root"],
@@ -592,7 +595,20 @@ def assess_edited(entry: dict, context: dict) -> dict:
     for label, result in (("on base", before), ("at the pin", control)):
         if result.report.duplicates:
             return {"reason": f"{DUPLICATE_IDENTITY}: {label}, {', '.join(sorted(set(result.report.duplicates)))}"}
-    return {"new_cases": _names(set(control.report.outcomes) - set(before.report.outcomes))}
+    before_errors = _base_errors(before.report, set())
+    if before_errors:
+        return {"reason": f"{BASE_ERROR}: before the unit, {'; '.join(sorted(before_errors))}"}
+    new_identities = set(control.report.outcomes) - set(before.report.outcomes)
+    new_cases = _names(new_identities)
+    if not new_identities:
+        return {"new_cases": new_cases}
+    proof, reason = _control_reason(control)
+    if reason is not None:
+        return {"new_cases": new_cases, "reason": reason}
+    new_proof = proof & new_identities
+    if not new_proof:
+        return {"new_cases": new_cases, "reason": f"{ALL_SKIPPED}: at the pin, every new case was skipped"}
+    return {"new_cases": new_cases, **_assess_on_base(entry, context, new_proof)}
 
 
 def _reason_before_running(entry: dict, context: dict) -> str | None:
@@ -614,19 +630,12 @@ def _reason_before_running(entry: dict, context: dict) -> str | None:
 
 
 def _file_result(entry: dict, context: dict) -> dict:
-    result = {
-        "path": entry["path"],
-        "kind": entry["kind"],
-        "pattern": entry["pattern"],
-        "matched_by": entry["matched_by"],
-        "runner": entry["runner"],
-    }
-    if entry["kind"] == ADDED:
-        result.update({"red": [], "passed_on_base": [], "reason": None})
-        assess = assess_added
-    else:
-        result.update({"new_cases": [], "reason": None})
+    result = {**entry, "red": [], "passed_on_base": [], "reason": None}
+    if entry["kind"] == EDITED:
+        result["new_cases"] = []
         assess = assess_edited
+    else:
+        assess = assess_added
     reason = _reason_before_running(entry, context)
     if reason is not None:
         result["reason"] = reason
@@ -642,7 +651,9 @@ def _verdict(files: list[dict]) -> str:
         return NOT_ASSESSED
     if any(entry["red"] for entry in files):
         return RED
-    return PASS_ON_BASE
+    if any(entry["passed_on_base"] for entry in files):
+        return PASS_ON_BASE
+    return NO_TEST_CHANGES
 
 
 def _overlay(root: Path, pin: str | None, eligible: list[dict]) -> dict:
@@ -671,21 +682,52 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         "dependencies": dependency_changes(root, unit_base, pin) if pin is not None else [],
     }
     results = [_file_result(entry, context) for entry in eligible]
-    files = [entry for entry in results if entry["kind"] == ADDED]
     return {
-        "verdict": _verdict(files),
+        "verdict": _verdict(results),
         "unit_base": _short(unit_base),
         "pin": _short(pin),
-        "files": files,
+        "files": [entry for entry in results if entry["kind"] == ADDED],
         "edited": [entry for entry in results if entry["kind"] == EDITED],
-        "mixed": any(entry["red"] for entry in files) and any(entry["passed_on_base"] for entry in files),
-        "pinned_changed": pinned_changes(root, unit_base, pin, config) if pin is not None else [],
+        "mixed": any(entry["red"] for entry in results) and any(entry["passed_on_base"] for entry in results),
+        "pinned_changed": pinned_changes(root, pin, config) if pin is not None else [],
         "orphans": orphans,
     }
 
 
 def not_run(reason: str) -> dict:
     return {"verdict": NOT_RUN, "reason": reason}
+
+
+def _approved_spec_entries(root: Path, commit: str, unit_id: str) -> list[spec_rules.UnitEntry]:
+    listing = _git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", *SPEC_DIRECTORIES)
+    entries = []
+    for path in _null_separated(listing):
+        if str(PurePosixPath(path).parent) not in SPEC_DIRECTORIES or not path.endswith(".md"):
+            continue
+        text = _git(root, "show", f"{commit}:{path}")
+        if parse_frontmatter(text).get("status") != "approved":
+            continue
+        build_plan = build_plan_section(text) or ""
+        entries.extend(entry for entry in spec_rules.unit_entries(build_plan) if entry.unit_id == unit_id)
+    return entries
+
+
+def no_new_behavior_reason(root: Path, record: dict) -> str | None:
+    try:
+        unit_base = find_unit_base(root, record["base_sha"], record["unit_id"])
+        entries = _approved_spec_entries(root, unit_base, record["unit_id"])
+    except ReplayError:
+        return None
+    if len(entries) != 1:
+        return None
+    declarations = [
+        match.group(1).strip()
+        for line in entries[0].body.splitlines()
+        if (match := NO_NEW_BEHAVIOR_LINE.match(line)) is not None
+    ]
+    if len(declarations) != 1 or not declarations[0]:
+        return None
+    return declarations[0]
 
 
 def replay(root: Path, record: dict, scratch_root: Path | None = None, config: dict | None = None) -> dict:
@@ -876,8 +918,8 @@ def replay_chain(root: Path, chain: dict, config: dict, scratch_root: Path) -> d
 
 def alarms_for(outcome: dict) -> list[dict]:
     alarms = []
-    for entry in outcome.get("files", []):
-        for case in entry["passed_on_base"]:
+    for entry in outcome.get("files", []) + outcome.get("edited", []):
+        for case in entry.get("passed_on_base", []):
             alarms.append({"kind": REPLAY_ALARM, "path": entry["path"], "case": case})
     for entry in outcome.get("pinned_changed", []):
         alarms.append({"kind": PIN_ALARM, "path": entry["path"], "case": entry["change"]})

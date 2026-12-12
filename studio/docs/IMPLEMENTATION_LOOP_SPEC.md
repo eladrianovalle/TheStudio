@@ -475,7 +475,8 @@ fix line names the record file to delete once someone has read it, or relaunch. 
 never reaches the check. It prints one JSON object, `{"clean", "unit_id", "branch", "tests":
 [{"suite", "command", "exit_code"}], "packs": {"command", "exit_code"} | null, "problems": [{"name",
 "detail"}], "base_replay"}`, where the default's `suite` is `null` and `tests` is `[]` when a git check
-failed. `base_replay` is the report described under "The base replay" below; it never adds a problem. Exit 0:
+failed. `base_replay` is the report described under "The base replay" below, which can add the problems
+listed there; each of those is printed with its own fix line. Exit 0:
 clean, record removed. Exit 1: not clean, record stamped with `checked_at` and `problems`, each problem
 printed as a sentence on stderr; checking a stamped record checks again. The check holds the same
 lock from reading the record to removing or stamping it, so a launch during a recheck refuses with
@@ -485,10 +486,24 @@ a git listing that failed, bad arguments), and no test ran.
 
 ### The base replay
 
-After the routed gate and the pack check, `--check` runs `red_on_base.py`, which asks whether each
-test file the unit added fails on the code the unit started from. For now it only reports: `clean`,
-the exit code, `problems` and the record are exactly what they would be without it. When a git check
-failed it does not run, and `base_replay` is `{"verdict": "not-run", "reason": ...}`.
+After the routed gate and the pack check, `--check` runs `red_on_base.py`, which asks whether the
+unit's new tests fail on the code the unit started from. When a git check failed it does not run, and
+`base_replay` is `{"verdict": "not-run", "reason": ...}`. Otherwise it can add three problems:
+
+- `tests-pass-on-base`: the verdict is `pass-on-base`, so every new case passed without the unit's
+  change. A red case anywhere in the unit clears it, even beside a passing one (the spec's per-unit
+  choice on a mixed result).
+- `tests-not-replayed`: some added or edited test file has a `reason`, or the replay could not list
+  the files at all. It names each file and its reason. A repository with no `[gate.replay]` table gets
+  this for every unit that adds or edits a recognized test file (`no-runner`).
+- `declared-no-behavior-tests-red`: the unit declared `- **No new behavior:** <reason>` and a new case
+  is red. A declared unit whose new cases all pass on base is clean. The declaration is read from the
+  one approved spec under `specs/` or `.studio/specs/` whose Build Plan has exactly one entry for the
+  unit, as that spec stood at the unit base, and the entry must hold exactly one such line with a
+  reason; anything else grants nothing.
+
+Each changed or gone `pinned_changed` file is printed on stderr for a person to read; it does not hold
+the unit.
 
 - **Unit base** is the record's `base_sha` with this unit's own `writer:`, `writer(stuck):` and
   `editor:` commits walked off its first-parent line, so a relaunch still replays from where the unit
@@ -526,7 +541,8 @@ failed it does not run, and `base_replay` is `{"verdict": "not-run", "reason": .
   `TMPDIR`, the report and Python's bytecode outside the snapshot. An added file runs at the pin (the
   **control**), then at the unit base with the pin's test files copied in (the **base**). An edited
   file runs at the unit base and at the pin, and the cases only the pin has are listed under `edited`
-  as `new_cases`; they do not count toward the verdict yet. Each run has a fixed timeout
+  as `new_cases`; those that passed at the pin then run on base like an added file's cases (the
+  spec's choice on edited test files). Each run has a fixed timeout
   (`RUN_TIMEOUT_SECONDS`). Snapshots are removed by path when the run ends; a worktree left by a
   replay whose process died is listed under `orphans` with the command that removes it.
 - **A case counts** as `red` only when it passed in the control and failed in its test body on base
@@ -537,11 +553,11 @@ failed it does not run, and `base_replay` is `{"verdict": "not-run", "reason": .
   `control-not-green`, `base-error` (naming collection, setup, teardown, load or hook), `absent-on-base`,
   `snapshot-failed`, `duplicate-identity`, `all-skipped` or `report-unusable` (no report, unreadable,
   timed out or killed).
-- **Verdict** over added files: `not-assessed` while any has a reason, else `red` when a new case is
-  red, else `pass-on-base`; `no-test-changes` when the unit added no test file. `mixed` is true when
-  both red and passing new cases exist.
-- **`pinned_changed`** names each test file whose delivered content differs from the pin, and as
-  `gone` each test file the pin added that the delivered tree lacks.
+- **Verdict** over added and edited test files: `not-assessed` while any has a reason, else `red` when
+  a new case is red, else `pass-on-base` when a new case passed on base; `no-test-changes` when there
+  is no new case. `mixed` is true when both red and passing new cases exist.
+- **`pinned_changed`** names each test file whose delivered content differs from the pin. It marks a
+  test file present at the pin as `gone` when the delivered tree lacks it.
 
 **The backfill** measures the replay on Studio's own past units before it gates anything.
 `python studio/red_on_base.py backfill --rev <sha>` reads the history up to that fixed commit, groups
@@ -562,13 +578,13 @@ Otherwise it prints the raw counts, the false-alert share (`legitimate-test-fix`
 all alerts, with characterization counted apart) and the needless-hold share (held units with no
 `vacuous-test` or `weakened-test` alarm, over all units that would hold with choice (a) for both open
 rules), each with its denominator or "no estimate" at zero, the units adding test files, the units
-adding cases to edited test files, and the mixed count. The owner decides the spec's two open rules
+adding cases to edited test files, and the mixed count. The owner decided the spec's two open rules
 from it.
 
-`studio/tests/test_base_replay_deadline.py` names the commit that merged
-`specs/forge-test-integrity.md`; from 14 days after that commit's time it requires `--check` to hold a
-unit whose new tests pass on base, which this report cannot do. It needs full git history, so CI
-checks out with `fetch-depth: 0`.
+`studio/tests/test_base_replay_deadline.py` requires `--check` to hold a unit whose new tests pass on
+base. `studio/tests/test_new_tests_must_fail_on_base.py` fails while either choice in the spec's Risks
+section reads `open`, cites no commit holding `backfill.json`, or differs from what was built. It
+needs full git history, so CI checks out with `fetch-depth: 0`.
 
 ### Declaring suites for a repository with more than one stack
 

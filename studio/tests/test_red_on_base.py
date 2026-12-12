@@ -246,14 +246,14 @@ def test_a_unit_with_no_test_file_is_no_test_changes(unit):
     assert result["edited"] == []
 
 
-def test_new_cases_in_an_edited_test_file_are_listed_apart_from_added_files(unit):
+def test_new_cases_in_an_edited_test_file_are_listed_apart_from_added_files_and_replayed(unit):
     unit.write("tests/test_old.py", "def test_old():\n    assert True\n\n\ndef test_more():\n    assert True\n")
     unit.commit("writer: demo")
 
     result = unit.replay()
 
     assert result["files"] == []
-    assert result["verdict"] == "no-test-changes"
+    assert result["verdict"] == "pass-on-base"
     assert result["edited"] == [{
         "path": "tests/test_old.py",
         "kind": "edited",
@@ -261,8 +261,13 @@ def test_new_cases_in_an_edited_test_file_are_listed_apart_from_added_files(unit
         "matched_by": "gate.replay.pytest",
         "runner": "pytest",
         "new_cases": ["tests.test_old::test_more"],
+        "red": [],
+        "passed_on_base": ["tests.test_old::test_more"],
         "reason": None,
     }]
+    assert red_on_base.alarms_for(result) == [
+        {"kind": red_on_base.REPLAY_ALARM, "path": "tests/test_old.py", "case": "tests.test_old::test_more"},
+    ]
 
 
 @pytest.mark.parametrize("path", ["tests/test_extra.py", "Assets/Tests/ExtraTests.cs"])
@@ -727,7 +732,7 @@ def test_a_git_failure_inside_the_replay_is_reported_not_raised(unit):
     assert result["reason"].startswith("the replay could not read git: ")
 
 
-def test_a_replay_io_error_preserves_the_clean_check_and_removes_its_record(unit, monkeypatch, capfd):
+def test_a_replay_io_error_holds_the_unit_as_not_replayed_and_keeps_its_record(unit, monkeypatch, capfd):
     from impl_loop import check_loop
 
     def unavailable(*args):
@@ -739,14 +744,15 @@ def test_a_replay_io_error_preserves_the_clean_check_and_removes_its_record(unit
     unit.commit("writer: demo")
     with monkeypatch.context() as patch:
         patch.setattr(red_on_base.tempfile, "gettempdir", unavailable)
-        assert check_loop(unit.repo) == 0
+        assert check_loop(unit.repo) == 1
     report = json.loads(capfd.readouterr().out)
-    assert report["clean"] is True
-    assert report["problems"] == []
+    assert report["clean"] is False
+    assert [problem["name"] for problem in report["problems"]] == ["tests-not-replayed"]
+    assert "the replay could not finish: scratch storage is unavailable" in report["problems"][0]["detail"]
     assert report["base_replay"] == {
         "verdict": "not-assessed", "reason": "the replay could not finish: scratch storage is unavailable",
     }
-    assert not record_file(unit.repo).exists()
+    assert record_file(unit.repo).exists()
 
 
 def test_the_studio_gate_config_declares_both_runners():
@@ -813,7 +819,7 @@ def test_check_keeps_the_record_on_a_failed_test_and_still_prints_the_replay(uni
 
     assert completed.returncode == 1
     report = json.loads(completed.stdout)
-    assert [problem["name"] for problem in report["problems"]] == ["tests-failed"]
+    assert [problem["name"] for problem in report["problems"]] == ["tests-failed", "tests-pass-on-base"]
     assert report["base_replay"]["verdict"] == "pass-on-base"
     assert record_file(unit.repo).exists()
 
