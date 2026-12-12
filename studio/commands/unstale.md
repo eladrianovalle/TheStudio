@@ -1,5 +1,5 @@
 ---
-description: "Use when the documentation no longer matches what the code does, which is most often right after shipping something. Audits the whole project for stale docs, outdated references, wrong counts, dead links and missing coverage, then fixes them in one pass. Triggers include 'the docs are out of date', 'update the README', 'bring the docs back in line', and finishing work that changed documented behavior. Use /detest for the test suite and /offload when CLAUDE.md is merely too long."
+description: "Use when the documentation no longer matches what the code does, which is most often right after shipping something. Audits the whole project for stale docs, outdated references, wrong counts, dead links and missing coverage, then fixes them in one pass. Triggers include 'the docs are out of date', 'update the README', 'bring the docs back in line', and finishing work that changed documented behavior. Use /motora:detest for the test suite and /motora:offload when CLAUDE.md is merely too long."
 argument-hint: "[--focus docs|memory|<path>]"
 ---
 
@@ -11,7 +11,7 @@ This command is **stack-agnostic**. It detects what kind of project it's running
 
 ## Arguments
 
-- `$ARGUMENTS`: Optional. Scope hint like `--focus docs` or `--focus memory` to narrow the audit. Default: everything.
+- The user's arguments: Optional. Scope hint like `--focus docs` or `--focus memory` to narrow the audit. Default: everything.
 
 ## Instructions
 
@@ -32,7 +32,7 @@ Use whatever keys are present; fall back to detection (below) for anything the f
 
 | Marker file(s) | Stack | `test_count` | `source_globs` |
 |---|---|---|---|
-| `studio/run_phase.py` or `.studio/source/run_phase.py` | **Studio source** | `python -m pytest tests/ -q --no-header 2>&1 \| tail -1` | `*.py` under the studio source dir |
+| `studio/studio.manifest.json` | **Studio source** | `python -m pytest tests/ -q --no-header 2>&1 \| tail -1` | `studio/*.py` |
 | `Cargo.toml` | Rust | `cargo test 2>&1 \| tail -3` | `src/**/*.rs` |
 | `*.csproj` or `ProjectSettings/` | Unity/C# | run via the Unity test runner if configured, else skip | `**/*.cs` (typically `Assets/Scripts/`) |
 | `package.json` | Node/TS | read `scripts.test`, then run it (`npm test` / `pnpm test`) | `src/**/*.{ts,tsx,js}` |
@@ -42,7 +42,7 @@ Use whatever keys are present; fall back to detection (below) for anything the f
 
 For `doc_globs`, default to `README.md`, `CHANGELOG.md`, `CLAUDE.md`, `AGENTS.md`, and everything under `docs/`, regardless of stack.
 
-**3. Studio source repo.** If you detected the Studio source case, audit Studio precisely: modules are `.studio/source/*.py` (or `studio/*.py` in the source repo), CLI ground truth is `python <source>/run_phase.py --help`, and the role list comes from `studio.manifest.json`. The Studio-specific cross-references in Agent 4 apply only here.
+**3. Studio source repo.** If you detected the Studio source case, audit Studio precisely: modules are `studio/*.py`, CLI ground truth is `motora --help`, and the role list comes from `studio.manifest.json`. The Studio-specific cross-references in Agent 4 apply only here.
 
 **State the resolved profile** (stack, test command, source/doc globs, whether config was used) in one short block before continuing, so the user can see what's being audited.
 
@@ -102,7 +102,7 @@ Check that docs which state the same fact agree with each other. If the profile 
 - Config schemas documented in one doc vs the fields the code actually reads/writes
 - Any "list of things" (roles, commands, modules, phases) duplicated across docs
 
-*Studio source repo only:* also check `CLAUDE.md` CLI vs `run_phase.py --help` vs `API.md`; module descriptions vs `ARCHITECTURE.md`; `run.json` schema across `API.md`/`README.md` vs what `run_phase.py` writes; role list in `README.md` vs `studio.manifest.json`.
+*Studio source repo only:* also check `CLAUDE.md` CLI vs `motora --help` vs `API.md`; module descriptions vs `ARCHITECTURE.md`; `run.json` schema across `API.md`/`README.md` vs what `run_phase.py` writes; role list in `README.md` vs `studio.manifest.json`.
 
 #### Agent 5: Project Tracking Audit
 

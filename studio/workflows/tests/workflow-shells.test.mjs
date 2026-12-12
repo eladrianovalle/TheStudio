@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 
 import { loadConst, loadFunction } from './load-from-source.mjs'
 
-const collectReviewerConcerns = loadFunction('../implementation-loop.js', 'collectReviewerConcerns')
+const collectReviewerConcerns = loadFunction('../../forge_loop.mjs', 'collectReviewerConcerns')
 
 test('collectReviewerConcerns surfaces the editor\'s unresolved_concerns', () => {
   const concerns = [
@@ -32,7 +32,7 @@ test('collectReviewerConcerns defaults safely on a non-array field (never crashe
   assert.deepEqual(collectReviewerConcerns({ unresolved_concerns: 42 }), [])
 })
 
-const concernsDisplayPath = loadFunction('../implementation-loop.js', 'concernsDisplayPath', ['concernsDir', 'concernsPath'])
+const concernsDisplayPath = loadFunction('../../forge_loop.mjs', 'concernsDisplayPath', ['concernsDir', 'concernsPath'])
 
 test('concernsDisplayPath names the checkout when the unit ran in a work dir', () => {
   assert.equal(concernsDisplayPath({ unit_id: 'unit_demo', work_dir: '/tmp/wt/unit_demo' }),
@@ -44,9 +44,9 @@ test('concernsDisplayPath stays a bare relative path without a work dir', () => 
   assert.equal(concernsDisplayPath({ unit_id: 'unit_demo', work_dir: undefined }), 'reviewer-concerns/unit_demo.md')
 })
 
-const unitCriteria = loadFunction('../implementation-loop.js', 'unitCriteria')
-const writerPrompt = loadFunction('../implementation-loop.js', 'writerPrompt', ['unitCriteria', 'staticCheckCommands', 'runDir', 'gitIn', 'workDirPreamble', 'observeCommand', 'writerObserveLines'])
-const editorPrompt = loadFunction('../implementation-loop.js', 'editorPrompt', ['editorMandate', 'unitCriteria', 'runDir', 'concernsDir', 'concernsPath', 'gitIn', 'workDirPreamble', 'observeCommand', 'editorObserveLines', 'unitBase'])
+const unitCriteria = loadFunction('../../forge_loop.mjs', 'unitCriteria')
+const writerPrompt = loadFunction('../../forge_loop.mjs', 'writerPrompt', ['unitCriteria', 'staticCheckCommands', 'runDir', 'gitIn', 'workDirPreamble', 'observeCommand', 'writerObserveLines'])
+const editorPrompt = loadFunction('../../forge_loop.mjs', 'editorPrompt', ['editorMandate', 'unitCriteria', 'runDir', 'concernsDir', 'concernsPath', 'gitIn', 'workDirPreamble', 'observeCommand', 'editorObserveLines', 'unitBase'])
 
 const UNIT = {
   unit_id: 'unit_demo',
@@ -131,7 +131,7 @@ test('with zero criteria the editor still judges against the title', () => {
   assert.equal(editorPrompt({ ...UNIT, acceptance_criteria: [] }, WRITER), prompt)
 })
 
-const staticCheckCommands = loadFunction('../implementation-loop.js', 'staticCheckCommands')
+const staticCheckCommands = loadFunction('../../forge_loop.mjs', 'staticCheckCommands')
 
 const runLine = (prompt) => prompt.split('\n').find((line) => line.startsWith('- Run the unit tests:'))
 
@@ -164,8 +164,8 @@ test('an empty list still skips the check, exactly as it did', () => {
   assert.equal(runLine(writerPrompt({ ...UNIT, static_checks: 'ruff' })), skipped)
 })
 
-test('no singular static_check identifier survives in the loop or in /forge', () => {
-  for (const rel of ['../implementation-loop.js', '../../commands/forge.md']) {
+test('no singular static_check identifier survives in the loop or in /motora:forge', () => {
+  for (const rel of ['../../forge_loop.mjs', '../../commands/forge.md']) {
     const src = readFileSync(new URL(rel, import.meta.url), 'utf8')
     assert.deepEqual([...src.matchAll(/static_check(?!s)/g)].map((m) => src.slice(Math.max(0, m.index - 30), m.index + 20)), [], rel)
   }
@@ -192,8 +192,8 @@ test('the writer is told the same thing, by construction and not by convention',
   assert.match(flat(writerPrompt(graded)), /code index or symbol search/)
 })
 
-const unconfirmedCriteria = loadFunction('../implementation-loop.js', 'unconfirmedCriteria')
-const passesExitGate = loadFunction('../implementation-loop.js', 'passesExitGate')
+const unconfirmedCriteria = loadFunction('../../forge_loop.mjs', 'unconfirmedCriteria')
+const passesExitGate = loadFunction('../../forge_loop.mjs', 'passesExitGate')
 const passing = (criterion) => ({ criterion, verdict: 'pass', evidence: 'a test that fails without it' })
 
 test('every criterion confirmed by a matching pass leaves nothing unconfirmed', () => {
@@ -257,7 +257,7 @@ test('the exit gate still fails on red tests, a withheld MVI verdict, or a missi
   assert.equal(passesExitGate({ mvi_verdict: true }, []), false)
 })
 
-const passesEntryGate = loadFunction('../implementation-loop.js', 'passesEntryGate')
+const passesEntryGate = loadFunction('../../forge_loop.mjs', 'passesEntryGate')
 
 const GREEN_WRITER = {
   mvi_claimed: true,
@@ -294,7 +294,7 @@ test('static_ok shuts the entry gate only when it is explicitly false', () => {
   assert.equal(passesEntryGate({ ...GREEN_WRITER, static_ok: false }, false), true)
 })
 
-const skippedMutationCheckWithoutReason = loadFunction('../implementation-loop.js', 'skippedMutationCheckWithoutReason')
+const skippedMutationCheckWithoutReason = loadFunction('../../forge_loop.mjs', 'skippedMutationCheckWithoutReason')
 
 test('a skipped mutation check is caught only when it gives no reason', () => {
   assert.equal(skippedMutationCheckWithoutReason({ mutation_check: { performed: false } }), true)
@@ -303,7 +303,7 @@ test('a skipped mutation check is caught only when it gives no reason', () => {
   assert.equal(skippedMutationCheckWithoutReason({}), false)
 })
 
-const staticOkUnreported = loadFunction('../implementation-loop.js', 'staticOkUnreported')
+const staticOkUnreported = loadFunction('../../forge_loop.mjs', 'staticOkUnreported')
 
 test('an absent static_ok is flagged only when static checks were configured', () => {
   const noStaticField = { mvi_claimed: true, tests: GREEN_WRITER.tests }
@@ -316,7 +316,7 @@ test('an absent static_ok is flagged only when static checks were configured', (
   assert.equal(staticOkUnreported({ ...GREEN_WRITER, static_ok: false }, true), false)
 })
 
-const gitIn = loadConst('../implementation-loop.js', 'gitIn')
+const gitIn = loadConst('../../forge_loop.mjs', 'gitIn')
 const WORK_DIR = '/Users/x/Repos/my repo-wt/wd'
 const PINNED = `git -C "${WORK_DIR}"`
 const occurrences = (haystack, needle) => haystack.split(needle).length - 1
@@ -409,7 +409,7 @@ test('a malformed criteria payload leaves both prompts on the no-criteria path',
   assert.equal(editorPrompt(blank, WRITER), editorPrompt(UNIT, WRITER))
 })
 
-const observeCommand = loadFunction('../implementation-loop.js', 'observeCommand')
+const observeCommand = loadFunction('../../forge_loop.mjs', 'observeCommand')
 const OBSERVE = 'scripts/capture.sh'
 const CRITERIA = ['The plant renders as it did before', 'A deleted profile 404s']
 
@@ -494,7 +494,7 @@ test('the observe lines pin every git command they name to the work dir', () => 
   }
 })
 
-const editorMandate = loadFunction('../implementation-loop.js', 'editorMandate')
+const editorMandate = loadFunction('../../forge_loop.mjs', 'editorMandate')
 
 function contrarianMandateBeforeFindingBlocks() {
   const script = [

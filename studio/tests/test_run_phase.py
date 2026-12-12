@@ -1,15 +1,10 @@
 import argparse
 import json
-import shutil
-import subprocess
-import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 import findings
-import install
 import run_phase
 from integrations.slack_digest import INTEGRATIONS_FILENAME, load_integrations_config
 from conftest import record_fixture_roles, make_prepare_args, make_finalize_args
@@ -328,11 +323,12 @@ def test_artifact_root_is_studio_dir_when_run_from_studio_dir(tmp_path, monkeypa
     assert run_phase.get_artifact_root() == studio_root.resolve()
 
 
-def test_artifact_root_is_consuming_repo_for_installed_snapshot(tmp_path, monkeypatch):
+def test_artifact_root_is_the_consuming_repo_under_a_pin(tmp_path, monkeypatch):
     repo_root = tmp_path / "my_game"
-    studio_root = repo_root / ".studio" / "source"
+    studio_root = tmp_path / "cache" / "studio"
     studio_root.mkdir(parents=True)
-    (repo_root / ".studio" / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+    (repo_root / ".studio").mkdir(parents=True)
+    (repo_root / ".studio" / "VERSION").write_text("v1.0.0\n", encoding="utf-8")
 
     monkeypatch.setenv("STUDIO_ROOT", str(studio_root))
     monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
@@ -419,17 +415,6 @@ def test_cross_repo_prepare_creates_artifacts_in_caller_repo(tmp_path, monkeypat
     assert run_id in index_path.read_text()
 
 
-def test_the_real_template_carries_the_string_the_scaffold_substitutes_on():
-    template = (
-        Path(__file__).resolve().parents[1] / "docs" / "STUDIO_BRIDGE_TEMPLATE.md"
-    ).read_text(encoding="utf-8")
-    assert 'export STUDIO_ROOT="/path/to/studio"' in template, (
-        "the shipped bridge template no longer carries the literal that "
-        "run_phase._ensure_bridge_doc substitutes on, so a new repo's bridge doc would "
-        "keep the placeholder path"
-    )
-
-
 def test_cross_repo_scaffold_creates_bridge_doc(tmp_path, monkeypatch):
     from conftest import _seed_studio_root
 
@@ -440,7 +425,7 @@ def test_cross_repo_scaffold_creates_bridge_doc(tmp_path, monkeypatch):
     template_dir = studio_root / "docs"
     template_dir.mkdir(exist_ok=True)
     (template_dir / "STUDIO_BRIDGE_TEMPLATE.md").write_text(
-        "# Studio Bridge\nexport STUDIO_ROOT=\"/path/to/studio\"\n", encoding="utf-8"
+        "# Studio Bridge\nFill in the canon table.\n", encoding="utf-8"
     )
 
     game_repo = tmp_path / "my_game2"
@@ -459,8 +444,7 @@ def test_cross_repo_scaffold_creates_bridge_doc(tmp_path, monkeypatch):
 
     bridge = game_repo / "docs" / "studio-bridge.md"
     assert bridge.exists()
-    content = bridge.read_text()
-    assert str(studio_root.resolve()) in content
+    assert bridge.read_text() == "# Studio Bridge\nFill in the canon table.\n"
 
 
 def test_cross_repo_scaffold_skips_existing_bridge(tmp_path, monkeypatch):
@@ -741,11 +725,11 @@ def test_get_specs_dir_climbs_out_of_studio_in_the_source_repo(tmp_path, monkeyp
 
 
 def test_get_specs_dir_is_studio_local_in_a_consuming_repo(tmp_path, monkeypatch):
-    repo, snapshot = _installed(tmp_path, monkeypatch)
+    repo, engine = _pinned(tmp_path, monkeypatch)
     monkeypatch.setenv("STUDIO_ARTIFACT_ROOT", str(repo))
 
     assert run_phase.get_specs_dir() == repo / ".studio" / "specs"
-    assert snapshot not in run_phase.get_specs_dir().parents
+    assert engine not in run_phase.get_specs_dir().parents
 
 
 def test_shipped_spec_records_reads_only_shipped_specs(tmp_path, monkeypatch):
@@ -1139,26 +1123,20 @@ class TestFreshRunClarityReset:
         assert "Prior Run" not in instructions
 
 
-def _installed(tmp_path, monkeypatch, *, version=True):
+def _pinned(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
-    snapshot = repo / ".studio" / "source"
-    snapshot.mkdir(parents=True)
-    if version:
-        (repo / ".studio" / "VERSION").write_text("{}", encoding="utf-8")
-    monkeypatch.setenv("STUDIO_ROOT", str(snapshot))
+    (repo / ".studio").mkdir(parents=True)
+    (repo / ".studio" / "VERSION").write_text("v1.0.0\n", encoding="utf-8")
+    engine = tmp_path / "cache" / "studio"
+    engine.mkdir(parents=True)
+    monkeypatch.setenv("STUDIO_ROOT", str(engine))
     monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
     monkeypatch.setattr(run_phase, "_artifact_root_override", None)
-    return repo, snapshot
+    return repo, engine
 
 
-def test_artifact_root_from_inside_snapshot_returns_repo_root(tmp_path, monkeypatch):
-    repo, snapshot = _installed(tmp_path, monkeypatch)
-    monkeypatch.chdir(snapshot)
-    assert run_phase.get_artifact_root() == repo
-
-
-def test_artifact_root_walks_up_to_installed_root(tmp_path, monkeypatch):
-    repo, _ = _installed(tmp_path, monkeypatch)
+def test_artifact_root_walks_up_to_the_pinned_root(tmp_path, monkeypatch):
+    repo, _ = _pinned(tmp_path, monkeypatch)
     subdir = repo / "packages" / "app"
     subdir.mkdir(parents=True)
     monkeypatch.chdir(subdir)
@@ -1166,7 +1144,7 @@ def test_artifact_root_walks_up_to_installed_root(tmp_path, monkeypatch):
 
 
 def test_scopes_config_read_from_artifact_root(tmp_path, monkeypatch):
-    repo, _ = _installed(tmp_path, monkeypatch)
+    repo, _ = _pinned(tmp_path, monkeypatch)
     (repo / ".studio" / "scopes.toml").write_text(
         '[scopes.alignment]\nfocus = "x"\nmax_iterations = 99\n', encoding="utf-8"
     )
@@ -1382,7 +1360,7 @@ def test_finalize_names_the_verification_step_for_medium_findings(studio_root, c
 
     out = capsys.readouterr().out
     assert "medium-confidence finding(s) have had no second opinion" in out
-    assert f"/finding-verifier {run_dir}" in out
+    assert f"/motora:finding-verifier {run_dir}" in out
 
 
 def test_finalize_stays_quiet_when_no_finding_needs_a_second_opinion(studio_root, capsys):
@@ -1458,202 +1436,3 @@ def test_verifier_can_load_the_findings_finalize_wrote(studio_root):
     expected = extract_findings_from_run(run_dir)
     assert loaded == expected
     assert [f.flaw for f in loaded] == [f.flaw for f in expected]
-
-
-class TestInitInstallsCommittedMain:
-    @staticmethod
-    def _git(*args: str) -> None:
-        subprocess.run(args, check=True, capture_output=True)
-
-    @classmethod
-    def _source_repo(cls, root: Path) -> Path:
-        studio = root / "studio"
-        studio.mkdir(parents=True)
-        run = cls._git
-        run("git", "-c", "init.defaultBranch=main", "init", "-q", str(root))
-        run("git", "-C", str(root), "config", "user.email", "t@t")
-        run("git", "-C", str(root), "config", "user.name", "t")
-        (studio / "marker.txt").write_text("main version\n", encoding="utf-8")
-        (studio / "run_phase.py").write_text("# stand-in entrypoint\n", encoding="utf-8")
-        run("git", "-C", str(root), "add", "-A")
-        run("git", "-C", str(root), "commit", "-qm", "init")
-        return studio
-
-    def test_a_parked_feature_branch_does_not_reach_a_new_install(self, tmp_path, monkeypatch, capsys):
-        root = tmp_path / "src"
-        studio = self._source_repo(root)
-        run = self._git
-        run("git", "-C", str(root), "checkout", "-q", "-b", "half-finished")
-        (studio / "marker.txt").write_text("work in progress\n", encoding="utf-8")
-        run("git", "-C", str(root), "commit", "-qam", "wip")
-        (studio / "marker.txt").write_text("not even committed\n", encoding="utf-8")
-
-        captured = {}
-
-        def fake_install(target, studio_dir=None, source_path_override=None,
-                         install_hook=True, install_finish_check=True):
-            captured["marker"] = (studio_dir / "marker.txt").read_text(encoding="utf-8")
-            captured["override"] = source_path_override
-            return target / ".studio"
-
-        monkeypatch.setattr(install, "install_studio", fake_install)
-        monkeypatch.setattr(install, "_get_studio_root", lambda: studio)
-
-        target = tmp_path / "consumer"
-        target.mkdir()
-        run_phase._do_init(SimpleNamespace(target=str(target), no_hook=True, no_finish_check=True))
-
-        assert captured["marker"] == "main version\n", (
-            "init copied the parked branch's tree; a new install must take committed main"
-        )
-        assert captured["override"] == studio, (
-            "VERSION must record the durable source, not the throwaway worktree that is "
-            "gone the moment the install finishes"
-        )
-
-    def test_a_source_that_is_not_in_the_default_branch_installs_the_live_tree(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        host = tmp_path / "host"
-        studio = host / "TheStudio" / "studio"
-        studio.mkdir(parents=True)
-        run = self._git
-        run("git", "-c", "init.defaultBranch=main", "init", "-q", str(host))
-        run("git", "-C", str(host), "config", "user.email", "t@t")
-        run("git", "-C", str(host), "config", "user.name", "t")
-        (host / "README.md").write_text("someone else's repo\n", encoding="utf-8")
-        run("git", "-C", str(host), "add", "README.md")
-        run("git", "-C", str(host), "commit", "-qm", "init")
-        (studio / "marker.txt").write_text("live version\n", encoding="utf-8")
-        (studio / "run_phase.py").write_text("# stand-in entrypoint\n", encoding="utf-8")
-        shutil.copy(install.__file__, studio / "install.py")
-
-        captured = {}
-
-        def fake_install(target, studio_dir=None, source_path_override=None,
-                         install_hook=True, install_finish_check=True):
-            captured["files"] = sorted(str(p) for p in install._collect_source_files(studio_dir))
-            captured["marker"] = (studio_dir / "marker.txt").read_text(encoding="utf-8")
-            return target / ".studio"
-
-        monkeypatch.setattr(install, "install_studio", fake_install)
-        monkeypatch.setattr(install, "_get_studio_root", lambda: studio)
-
-        target = tmp_path / "consumer"
-        target.mkdir()
-        run_phase._do_init(SimpleNamespace(target=str(target), no_hook=True, no_finish_check=True))
-
-        assert captured["marker"] == "live version\n"
-        assert captured["files"] == ["install.py", "run_phase.py"], (
-            "the install was handed a path the default branch does not have, so it "
-            "would have copied nothing and still written VERSION"
-        )
-        assert "Note:" in capsys.readouterr().out, (
-            "installing something other than the committed default branch must say so"
-        )
-
-    def test_a_source_with_no_claude_dir_does_not_promise_slash_commands(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        host = tmp_path / "host"
-        source = host / ".studio" / "source"
-        source.mkdir(parents=True)
-        run = self._git
-        run("git", "-c", "init.defaultBranch=main", "init", "-q", str(host))
-        run("git", "-C", str(host), "config", "user.email", "t@t")
-        run("git", "-C", str(host), "config", "user.name", "t")
-        (host / "README.md").write_text("the host project\n", encoding="utf-8")
-        run("git", "-C", str(host), "add", "README.md")
-        run("git", "-C", str(host), "commit", "-qm", "init")
-        (source / "run_phase.py").write_text("# stand-in entrypoint\n", encoding="utf-8")
-
-        monkeypatch.setattr(
-            install, "install_studio",
-            lambda target, studio_dir=None, source_path_override=None,
-                   install_hook=True, install_finish_check=True: (
-                target / ".studio"
-            ),
-        )
-        monkeypatch.setattr(install, "_get_studio_root", lambda: source)
-
-        target = tmp_path / "consumer"
-        target.mkdir()
-        run_phase._do_init(SimpleNamespace(target=str(target), no_hook=True, no_finish_check=True))
-
-        out = capsys.readouterr().out
-        assert "Slash commands:" not in out, "the banner named a command dir nothing landed in"
-        assert "/studio-setup" not in out, "told the user to run a command that is not installed"
-        assert "no slash command was installed" in out
-
-        monkeypatch.setattr(install, "_get_studio_root", lambda: host / "studio")
-        (host / "studio" / "commands").mkdir(parents=True)
-        (host / "studio" / "commands" / "run-phase.md").write_text("cmd\n", encoding="utf-8")
-        (host / "studio" / "run_phase.py").write_text("# stand-in\n", encoding="utf-8")
-        run_phase._do_init(SimpleNamespace(target=str(target), no_hook=True, no_finish_check=True))
-        assert "Slash commands:" in capsys.readouterr().out
-
-    def test_the_no_commands_warning_names_the_tree_it_was_checked_against(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        root = tmp_path / "src"
-        studio = self._source_repo(root)
-        (root / ".claude" / "commands").mkdir(parents=True)
-        (root / ".claude" / "commands" / "run-phase.md").write_text("cmd\n", encoding="utf-8")
-
-        monkeypatch.setattr(
-            install, "install_studio",
-            lambda target, studio_dir=None, source_path_override=None,
-                   install_hook=True, install_finish_check=True: (
-                target / ".studio"
-            ),
-        )
-        monkeypatch.setattr(install, "_get_studio_root", lambda: studio)
-
-        target = tmp_path / "consumer"
-        target.mkdir()
-        run_phase._do_init(SimpleNamespace(target=str(target), no_hook=True, no_finish_check=True))
-
-        out = capsys.readouterr().out
-        assert "no slash command was installed" in out
-        assert "no '.claude/commands/' in its committed default branch" in out, (
-            "the warning said the checkout has none beside it, which is false — it "
-            "does; only the committed tree this install read does not"
-        )
-
-    def test_a_rerun_from_the_installed_snapshot_leaves_the_snapshot_alone(self, tmp_path):
-        from install import install_studio
-
-        target = tmp_path / "consumer"
-        target.mkdir()
-        install_studio(target, Path(__file__).resolve().parents[1], install_hook=False)
-        source = target / ".studio" / "source"
-
-        edited = source / "findings.py"
-        edited.write_text(
-            edited.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8"
-        )
-        before = self._tree(source)
-
-        result = subprocess.run(
-            [sys.executable, str(source / "run_phase.py"),
-             "init", "--target", str(target), "--no-hook"],
-            capture_output=True, text=True, cwd=str(target),
-        )
-
-        assert result.returncode == 0, result.stderr
-        assert "# local edit" in edited.read_text(encoding="utf-8"), (
-            "re-running init from the snapshot overwrote a local edit; update refuses to "
-            "clobber these without --force and init must not do it silently"
-        )
-        assert self._tree(source) == before, "init from the snapshot rewrote the snapshot"
-        assert "WARNING" in result.stdout, (
-            "an install that copies nothing must say so, not print a plain success"
-        )
-
-    @staticmethod
-    def _tree(root: Path) -> dict:
-        return {
-            str(f.relative_to(root)): f.read_bytes()
-            for f in sorted(root.rglob("*"))
-            if f.is_file() and "__pycache__" not in f.parts
-        }

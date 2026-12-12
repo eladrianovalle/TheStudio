@@ -20,7 +20,7 @@ STUDIO_DIR = Path(finish_check.__file__).resolve().parent
 REPO_ROOT = STUDIO_DIR.parent
 MODULE_PATH = STUDIO_DIR / "finish_check.py"
 
-STDLIB_IMPORTS = {"hashlib", "json", "os", "stat", "sys", "tempfile", "time"}
+STDLIB_IMPORTS = {"hashlib", "json", "os", "stat", "subprocess", "sys", "tempfile", "time"}
 
 MARKER_NAME = re.compile(r"[0-9a-f]{64}\.fired")
 
@@ -148,7 +148,7 @@ def repository_stays_clean():
     assert not (REPO_ROOT / "finish-check.txt").exists()
 
 
-def test_the_hook_imports_only_the_seven_standard_library_modules():
+def test_the_hook_imports_only_these_standard_library_modules():
     assert _imported_roots(MODULE_PATH) == STDLIB_IMPORTS
 
 

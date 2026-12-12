@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 import run_phase_roles
-from test_debate import attempts, cli, prepare, role
+from test_debate import RUN_PHASE, attempts, cli, prepare, role
 
 PROVIDER = r'''
 import json, os, sys, time, uuid
@@ -72,15 +72,15 @@ RETIRED_PHRASES = (
 
 
 @pytest.fixture
-def project(installed_project, monkeypatch):
-    binaries = installed_project / "bin"
+def project(pinned_project, monkeypatch):
+    binaries = pinned_project / "bin"
     binaries.mkdir()
     for runtime in ("codex", "claude"):
         path = binaries / runtime
         path.write_text(f"#!{sys.executable}\n" + PROVIDER)
         path.chmod(0o755)
     monkeypatch.setenv("PATH", str(binaries) + os.pathsep + os.environ["PATH"])
-    return installed_project
+    return pinned_project
 
 
 def provider_calls(project):
@@ -151,8 +151,8 @@ def test_one_unanswered_p1_holds_the_next_launch_until_the_owner_answers(project
     assert "Ship on mobile?" in refusal
     assert "record-decisions" in refusal
     assert "Fix:" in refusal
-    command_doc = "run-studio-phase.md" if phase == "studio" else "run-phase.md"
-    assert f"See .claude/commands/{command_doc}" in refusal
+    command_name = "run-studio-phase" if phase == "studio" else "run-phase"
+    assert f"See studio/commands/{command_name}.md (`motora prompt {command_name}` prints it)" in refusal
     record_answers(directory, [{"priority": "P1", "question": "Ship on mobile?", "answer": "No"}])
     role(directory, contrarian)
     assert (directory / contrarian).is_file()
@@ -201,7 +201,7 @@ def test_unscoped_run_does_not_start_its_next_agent_while_a_p1_is_unanswered(pro
 
     assert "This run has 1 unanswered owner question(s) (P0/P1)" in refusal
     assert "Fix:" in refusal
-    assert "See .claude/commands/run-phase.md" in refusal
+    assert "See studio/commands/run-phase.md" in refusal
 
 
 def test_an_alignment_round_launches_its_advocates_together_and_holds_everything_after_them(project):
@@ -329,7 +329,7 @@ def test_a_failed_attempt_does_not_hide_one_still_in_flight(project):
     assert finalized.returncode == 1
     assert f"Waiting on running role(s): {artifact}." in finalized.stderr
     assert "Fix:" in finalized.stderr
-    assert "See .claude/commands/run-studio-phase.md" in finalized.stderr
+    assert "See studio/commands/run-studio-phase.md" in finalized.stderr
     assert (directory / "run.json").read_bytes() == meta_before
 
     mark_attempt(directory, artifact, "ended", attempt=second, outcome="ok")
@@ -374,7 +374,7 @@ def start_under_held_launch_lock(directory, *args, prompt=None):
     records.mkdir(exist_ok=True)
     lock = run_phase_roles._exclusive_lock(records / "launch.lock")
     lock.__enter__()
-    process = subprocess.Popen([sys.executable, ".studio/source/run_phase.py", *args], stdin=subprocess.PIPE,
+    process = subprocess.Popen([sys.executable, RUN_PHASE, *args], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if prompt is not None:
         process.stdin.write(prompt)

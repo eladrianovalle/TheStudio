@@ -1,5 +1,5 @@
 ---
-description: "Use when CLAUDE.md has grown too long to read in one sitting. Finds content that belongs in companion documents, writes pointer stubs in its place, and can apply the move with a backup and a rollback. Triggers include 'CLAUDE.md is too long' and 'move this into a doc'. Read-only unless asked to apply. Use /unstale instead when the instructions are wrong rather than bloated."
+description: "Use when CLAUDE.md has grown too long to read in one sitting. Finds content that belongs in companion documents, writes pointer stubs in its place, and can apply the move with a backup and a rollback. Triggers include 'CLAUDE.md is too long' and 'move this into a doc'. Read-only unless asked to apply. Use /motora:unstale instead when the instructions are wrong rather than bloated."
 argument-hint: "[--apply] [--dry-run] [--verify] [--rollback]"
 ---
 
@@ -9,8 +9,8 @@ Analyze CLAUDE.md for content that can be safely offloaded to companion document
 
 ## Arguments
 
-- `$ARGUMENTS`: Optional flags:
-  - `--apply`: After generating the report, prompt for approval and apply changes. Without this flag, /offload is read-only (report only).
+- The user's arguments: Optional flags:
+  - `--apply`: After generating the report, prompt for approval and apply changes. Without this flag, /motora:offload is read-only (report only).
   - `--rollback`: Restore from the most recent pre-apply backup.
   - `--verify`: Run canary verification on all offloaded docs (M3+).
   - `--dry-run`: (Default) Generate classification report without applying.
@@ -31,8 +31,8 @@ Gather ground truth before analysis. Run in parallel:
 
 1. **Read CLAUDE.md:** full content, count lines, identify section boundaries (split on `## ` headers).
 2. **Git status check:** if `--apply` flag is set, verify working tree is clean for all files that may be affected. Abort with explicit message if dirty.
-3. **Cross-repo detection:** determine if running inside the Studio repo or a cross-repo install. Check (in order): `.studio/source/` directory, `studio/` directory (source repo), `CLAUDE.md` presence. After resolution, verify the companion doc root exists and is writable. Halt if not.
-4. **Existing companion doc inventory:** list all `.md` files in `.studio/source/docs/`, `.studio/docs/`, and any paths referenced by CLAUDE.md.
+3. **Cross-repo detection:** determine if running inside the Studio repo or a repo that uses Studio. Check (in order): `.studio/` directory, `studio/` directory (source repo), `CLAUDE.md` presence. After resolution, verify the companion doc root exists and is writable. Halt if not.
+4. **Existing companion doc inventory:** list all `.md` files in `.studio/docs/` and any paths referenced by CLAUDE.md.
 
 ### Phase 2: Parallel Analysis (3 agents)
 
@@ -79,7 +79,7 @@ For each offloadable section, generate:
 Aggregate findings from all three agents. Generate a structured report:
 
 ```
-## /offload Classification Report
+## /motora:offload Classification Report
 VALIDATION STATUS: PRE-RELEASE
 
 ### Summary

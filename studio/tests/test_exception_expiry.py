@@ -11,7 +11,7 @@ EXCEPTION_DATE = re.compile(r"\buntil=(\d{4}-\d{2}-\d{2})(?!\d)(.*)$")
 
 FIX_AND_SEE = (
     "  Fix: remove the exception and fix the line, or have a person set a new date and reason\n"
-    "  See .claude/commands/correct.md"
+    "  See studio/commands/correct.md"
 )
 
 
@@ -58,7 +58,7 @@ def _tracked_files(root: Path) -> list[tuple[str, str]]:
 def _real_line_with_a_marker() -> tuple[str, int, str]:
     relative_path = "studio/tests/test_command_descriptions.py"
     lines = (REPO_ROOT / relative_path).read_text(encoding="utf-8").splitlines()
-    line_index = lines.index("from install import SLASH_COMMANDS  # noqa: E402")
+    line_index = lines.index("from served_prompts import served_names  # noqa: E402")
     return relative_path, line_index + 1, lines[line_index]
 
 
@@ -79,7 +79,7 @@ def test_a_planted_exception_past_its_date_fails_with_fix_and_see():
     assert reports == [
         f"{relative_path}:{line_number}: exception expired on {yesterday.isoformat()}\n"
         "  Fix: remove the exception and fix the line, or have a person set a new date and reason\n"
-        "  See .claude/commands/correct.md"
+        "  See studio/commands/correct.md"
     ]
 
 

@@ -80,7 +80,7 @@ def test_tracked_code_has_no_comments():
     paths = {path for path, _ in files}
     findings = comments_outside_keep_list(files)
 
-    assert ".claude/workflows/implementation-loop.js" in paths
+    assert "studio/forge_loop.mjs" in paths
     assert findings == [], "\n".join(findings)
 
 

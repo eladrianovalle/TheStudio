@@ -1,5 +1,5 @@
 ---
-description: "Use at the end of a sprint to review every finished spec that still says status: approved with the human, one row each, and flip the ones they say yes to in a single ready-for-review pull request. Triggers include 'run the sprint review', 'which specs are finished', 'flip the finished specs to shipped', and a session brief pointing at /sprint-review. A hold records what would make it a yes instead of flipping anything."
+description: "Use at the end of a sprint to review every finished spec that still says status: approved with the human, one row each, and flip the ones they say yes to in a single ready-for-review pull request. Triggers include 'run the sprint review', 'which specs are finished', 'flip the finished specs to shipped', and a session brief pointing at /motora:sprint-review. A hold records what would make it a yes instead of flipping anything."
 ---
 
 # Sprint Review: Flip Finished Specs in One Reviewed Batch
@@ -16,22 +16,17 @@ Run the steps in order. Every stop below happens before the meeting, except the 
 nothing to commit, and every answer dropped by the version check. When a step says stop, print the
 quoted message exactly as written, change nothing, and end the command.
 
-### Step 0: Studio path
-
-Use `.studio/source/run_phase.py`. If that file does not exist but `studio/run_phase.py` does, use
-`studio/run_phase.py` instead (you are in the Studio source repo). `<studio>` below means that path.
-
 ### Step 1: Preflight
 
 1. Run `gh auth status`. If it fails, stop: "Opening the batch needs the GitHub CLI signed in. Run `gh auth login` and try again."
 2. Run `gh api --paginate "repos/{owner}/{repo}/pulls?state=open&per_page=100" --jq '.[] | {number, url: .html_url, headRefName: .head.ref}'`.
    It reads every page; `gh pr list` stops at 30. If any PR's `headRefName` starts with
-   `sprint-review/`, stop, with its number and URL in place of `#N` and `<url>`: "Batch #N (<url>) is still open. Merge or close it, then run /sprint-review again — a second batch now would flip the same specs twice."
+   `sprint-review/`, stop, with its number and URL in place of `#N` and `<url>`: "Batch #N (<url>) is still open. Merge or close it, then run /motora:sprint-review again — a second batch now would flip the same specs twice."
 3. Run `git fetch origin`. If it fails, stop: "I can't reach `origin`, so I can't see what has merged or branch from an up-to-date default branch."
 
 ### Step 2: Read the feed
 
-Run `python <studio> stats --json` and read two keys from it. Never decide for yourself what
+Run `motora stats --json` and read two keys from it. Never decide for yourself what
 "finished" means; the feed's `stale_status` entries are the whole list.
 
 - `obligations` is `null` → stop: "I can't tell what's finished: git history couldn't be read here (a shallow clone, or not a git work tree). Nothing was changed."
@@ -89,14 +84,14 @@ alone; there is no "skip".
 Only if there is at least one yes, edit or hold. Otherwise stop: "No yes and no hold — nothing to commit, no pull request."
 
 1. Run `git fetch origin` again; a meeting can be long.
-2. Make the worktree: `git worktree add -b sprint-review/<YYYY-MM-DD-HHMM> <mktemp -d>/sprint-review origin/<default>`,
+2. Make the worktree: `git worktree add -b sprint-review/<YYYY-MM-DD-HHMM> <mktemp -d>/worktree origin/<default>`,
    with the current local date and time in the branch name. Every edit happens in that worktree,
    so the session's own checkout, uncommitted work and current branch are never touched.
 3. In the worktree, compare each answered row's spec and results file
    (`git rev-parse --verify --quiet HEAD:<path>`) with the ids kept in step 3. If either changed,
-   appeared or disappeared on `<default>` during the meeting, drop the row and tell the human: "`<slug>` changed on `<default>` during the meeting, so your answer was about an older version; left out. Run /sprint-review again to review it as it is now."
+   appeared or disappeared on `<default>` during the meeting, drop the row and tell the human: "`<slug>` changed on `<default>` during the meeting, so your answer was about an older version; left out. Run /motora:sprint-review again to review it as it is now."
    Do this for every row before writing anything. If no row survives, `git worktree remove` the
-   worktree, `git branch -D` its branch, and stop: "Every answered spec changed on `<default>` during the meeting — nothing to commit, no pull request. Run /sprint-review again to review them as they are now."
+   worktree, `git branch -D` its branch, and stop: "Every answered spec changed on `<default>` during the meeting — nothing to commit, no pull request. Run /motora:sprint-review again to review them as they are now."
 4. Apply the writes in "What each answer writes" below, then `git add -- <each path written>`.
    Explicit paths only, never `-A` or `.`.
 5. Make one commit holding every answer. Push the branch, then open the pull request with
@@ -121,11 +116,11 @@ Both are edited in the worktree.
      otherwise insert the section above `## Build Plan`. It carries the human's criterion word for
      word, the date of the review, where the evidence goes (the results path), and the stop
      condition: "while that file says `FILL_ME`, this spec stays `approved`; once it is filled in,
-     the next `/sprint-review` brings it back". Write no baseline line: the human gave none, and an
+     the next `/motora:sprint-review` brings it back". Write no baseline line: the human gave none, and an
      invented one is exactly the invented answer the evidence template warns against.
   2. **`verification_due`** set to the review date plus 30 days (`YYYY-MM-DD`), replacing any
      existing value.
-  3. **The results file**, written from the evidence skeleton in `.claude/commands/spec.md`, with
+  3. **The results file**, written from the evidence skeleton that `motora prompt spec` prints, with
      `<Feature>` and `<slug>` substituted and the criterion word for word, **overwriting** any
      existing file. Read the skeleton there each time instead of writing one from memory, so the
      two cannot drift. A verdict that already passed stays in git history.

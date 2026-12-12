@@ -174,8 +174,8 @@ def test_a_design_run_handed_to_spec_prints_one_spec_invocation_and_the_summary_
     result = finalize(root, run_dir, "--status", "completed", "--handoff", "spec")
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.count("/spec ") == 1
-    assert result.stdout.count('/spec "Build the \\"harvest festival\\" loop"') == 1
+    assert result.stdout.count("/motora:spec ") == 1
+    assert result.stdout.count('/motora:spec "Build the \\"harvest festival\\" loop"') == 1
     summary_path = str((run_dir / "summary.md").resolve())
     assert result.stdout.count(summary_path) == 1
     assert recorded(run_dir)["handoff"] == {"kind": "spec", "text": section}

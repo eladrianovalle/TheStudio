@@ -162,7 +162,7 @@ def check_draft(text: str, platform: str) -> List[str]:
 
 
 def main(argv: List[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check a /message-draft draft.")
+    parser = argparse.ArgumentParser(description="Check a /motora:message-draft draft.")
     parser.add_argument("draft", type=Path, help="the draft file")
     parser.add_argument("--to", choices=PLATFORMS, default="plain", help="where it will be pasted")
     args = parser.parse_args(argv)

@@ -70,7 +70,7 @@ def test_both_entry_openers_are_read_in_document_order():
 def test_an_opener_whose_backticked_token_is_not_an_id_is_skipped():
     spec = _spec(
         "## Build Plan\n\n"
-        "### 1. `studio/tests/test_doc_parity.py` — built by hand, not by /forge\n\n"
+        "### 1. `studio/tests/test_doc_parity.py` — built by hand, not by /motora:forge\n\n"
         "### 2. `Capitalised` — not an id either\n\n"
         "### 3. `real_unit` — the one unit here\n"
     )
@@ -367,7 +367,7 @@ def _owed(unit_id: str, *, slug: str = "a-feature", spec_file: str = "") -> Obli
         subject=unit_id,
         spec_file=spec_file or f"specs/{slug}.md",
         detail=f"`{unit_id}`, planned by `{slug}`, is not in any commit",
-        command=f"/forge --spec {spec_file or f'specs/{slug}.md'} --unit {unit_id}",
+        command=f"/motora:forge --spec {spec_file or f'specs/{slug}.md'} --unit {unit_id}",
         silence="open a PR adding `- **Dropped:** YYYY-MM-DD — <reason>`",
     )
 
@@ -401,7 +401,7 @@ def test_the_block_names_each_state_it_has_something_to_say_about():
     assert "1 obligation, most important first:" in block
     assert "Planned and never built: 1" in block
     assert "`owed_unit`, planned by `a-feature`, is not in any commit" in block
-    assert "Run: /forge --spec specs/a-feature.md --unit owed_unit" in block
+    assert "Run: /motora:forge --spec specs/a-feature.md --unit owed_unit" in block
     assert "Started and escalated" in block and "[other-feature] stuck_unit" in block
     assert "Dropped on purpose: 1 unit" in block
     assert "Built but never planned: 1 id" in block
@@ -428,15 +428,15 @@ def test_each_kind_gets_its_own_heading_its_own_count_and_its_own_indent():
         "",
         "What this repository owes (approved specs vs. git):",
         "  3 obligations, most important first:",
-        "  Finished but still `approved` — waiting for /sprint-review: 1",
+        "  Finished but still `approved` — waiting for /motora:sprint-review: 1",
         "    every unit `b-feature` plans is built",
         "  Planned and never built: 2",
         "    `first`, planned by `a-feature`, is not in any commit",
-        "      Run: /forge --spec specs/a-feature.md --unit first",
+        "      Run: /motora:forge --spec specs/a-feature.md --unit first",
         "      Or close it on purpose: open a PR adding "
         "`- **Dropped:** YYYY-MM-DD — <reason>`",
         "    `second`, planned by `a-feature`, is not in any commit",
-        "      Run: /forge --spec specs/a-feature.md --unit second",
+        "      Run: /motora:forge --spec specs/a-feature.md --unit second",
         "      Or close it on purpose: open a PR adding "
         "`- **Dropped:** YYYY-MM-DD — <reason>`",
     ]
@@ -467,8 +467,8 @@ def test_two_specs_sharing_a_slug_each_name_their_own_file():
         UnitLedger((), (), (), ()),
     ))
 
-    assert "/forge --spec specs/a-feature.md --unit first" in block
-    assert "/forge --spec specs/a-feature-revised.md --unit second" in block
+    assert "/motora:forge --spec specs/a-feature.md --unit first" in block
+    assert "/motora:forge --spec specs/a-feature-revised.md --unit second" in block
 
 
 def test_escalated_units_from_two_specs_sharing_a_slug_name_their_files():
@@ -621,7 +621,7 @@ def test_stats_prints_the_obligation_queue(specs_root, monkeypatch, capsys):
     assert "Planned and never built: 1" in output
     assert "`still_owed`, planned by `a-feature` in specs/a-feature.md" in output
     assert '— "the one nobody built"' in output
-    assert "Run: /forge --spec specs/a-feature.md --unit still_owed" in output
+    assert "Run: /motora:forge --spec specs/a-feature.md --unit still_owed" in output
     assert "already_built" not in output
     assert "Dropped on purpose: 1 unit" in output
 
@@ -639,9 +639,9 @@ def test_stats_prints_the_two_spec_level_obligations(specs_root, monkeypatch, ca
 
     output = _stats_output(capsys)
 
-    assert "Finished but still `approved` — waiting for /sprint-review: 1" in output
+    assert "Finished but still `approved` — waiting for /motora:sprint-review: 1" in output
     finished_row = output.index("every unit `a-feature` plans in")
-    assert output[finished_row:].splitlines()[1].strip() == "Run: /sprint-review"
+    assert output[finished_row:].splitlines()[1].strip() == "Run: /motora:sprint-review"
     queue = output.split("What this repository owes (approved specs vs. git):", 1)[1]
     assert "status: shipped" not in queue
     assert "Evidence overdue — the results file is still blank: 1" in output
@@ -755,7 +755,7 @@ def _verification_spec(target, slug, unit_id, due="2000-01-01", *, promised=True
 
 @pytest.mark.parametrize(("body", "action", "due"), [
     ("game-design-board", "failed", "2000-01-01"),
-    ("shipped-finish-check", "/sprint-review", "2999-01-01"),
+    ("shipped-finish-check", "/motora:sprint-review", "2999-01-01"),
     ("## Verdict\nInCoNcLuSiVe: too few runs.", "resolve", "2000-01-01"),
     ("## Verdict\nOne of **criterion met** / **criterion not met** / **inconclusive, and why**.",
      "clarify", "2000-01-01"),
@@ -774,7 +774,7 @@ def test_evidence_action_through_both_commands(tmp_path, body, action, due):
     evidence.write_text(body)
 
     dashboard, brief = _queue_cli_outputs(target)
-    if action != "/sprint-review":
+    if action != "/motora:sprint-review":
         detail = next(line.strip() for line in dashboard.splitlines()
                       if str(evidence.relative_to(target)) in line)
         assert f"{detail}. Built work is read from all branches" in brief
@@ -783,7 +783,7 @@ def test_evidence_action_through_both_commands(tmp_path, body, action, due):
         assert "still blank" not in output
         assert "status: shipped" not in output
         assert "Discharging it is an edit to the spec" not in output
-        if action != "/sprint-review":
+        if action != "/motora:sprint-review":
             assert str(evidence.relative_to(target)) in output
         if action == "failed":
             assert "revise" in output and "rerun" in output
@@ -978,7 +978,7 @@ def test_the_feed_carries_every_obligation_kind_with_its_command(tmp_path):
             "`owed_unit`, planned by `a-feature` in .studio/specs/a-feature.md, is not in any "
             'commit — "nobody built it"'
         ),
-        "command": "/forge --spec .studio/specs/a-feature.md --unit owed_unit",
+        "command": "/motora:forge --spec .studio/specs/a-feature.md --unit owed_unit",
         "silence": (
             "open a PR adding `- **Dropped:** YYYY-MM-DD — <reason>` under that unit's "
             "heading in .studio/specs/a-feature.md"

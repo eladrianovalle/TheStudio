@@ -189,7 +189,7 @@ def test_branch_without_a_unit_id_is_a_usage_error_and_writes_no_record(workspac
     assert completed.returncode != 0
     assert completed.stdout == ""
     assert "--branch needs a unit id" in completed.stderr
-    assert "If /forge sent this, the session is running an older copy of the command: restart it." in completed.stderr
+    assert "If /motora:forge sent this, the session is running an older copy of the command: restart it." in completed.stderr
     assert not record_path(workspace["repo"]).exists()
 
 
@@ -457,7 +457,7 @@ def test_a_red_test_command_is_tests_failed_and_tells_the_user_what_to_do(worksp
     assert report["problems"][0]["detail"].startswith("the default test command ")
     assert "tests-failed: " in completed.stderr
     assert "Fix:" in completed.stderr
-    assert "See .claude/commands/forge.md" in completed.stderr
+    assert "See studio/commands/forge.md" in completed.stderr
     record = read_record(repo)
     assert record["checked_at"] is not None
     assert record["problems"][0].startswith("tests-failed: ")

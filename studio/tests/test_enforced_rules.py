@@ -7,8 +7,6 @@ from typing import NamedTuple
 
 import pytest
 
-from install import PACK_DOC_GLOB, SLASH_COMMANDS, SOURCE_FILES
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -50,140 +48,128 @@ ENFORCED: list[EnforcedRule] = [
     ),
     EnforcedRule(
         rule="A `--work-dir` with nothing at that path is refused.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
         proof="studio/tests/test_impl_loop.py::test_validate_work_dir_rejects_a_path_that_does_not_exist",
     ),
     EnforcedRule(
         rule="A `--work-dir` that is not inside a git worktree is refused.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
         proof="studio/tests/test_impl_loop.py::test_validate_work_dir_rejects_a_directory_that_is_not_a_worktree",
     ),
     EnforcedRule(
         rule="A `--work-dir` that belongs to another repository is refused.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
         proof="studio/tests/test_impl_loop.py::test_validate_work_dir_rejects_a_worktree_of_another_repository",
     ),
     EnforcedRule(
         rule="A `--work-dir` holding a character the loop cannot safely quote is refused.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_work_dir",
         proof="studio/tests/test_impl_loop.py::test_validate_work_dir_rejects_a_path_that_would_break_the_quoting",
     ),
     EnforcedRule(
         rule="`/forge` does not start on `main` or `master`.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_branch",
         proof="studio/tests/test_impl_loop.py::test_validate_branch_rejects_the_main_branch_even_when_the_tree_is_on_it",
     ),
     EnforcedRule(
         rule="`/forge` does not start when the tree is off the planned branch.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_branch",
         proof="studio/tests/test_impl_loop.py::test_validate_branch_rejects_a_tree_that_moved_to_another_branch",
     ),
     EnforcedRule(
         rule="`/forge` does not start with uncommitted work in the tree.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::validate_branch",
         proof="studio/tests/test_impl_loop.py::test_validate_branch_rejects_an_uncommitted_edit_and_names_the_file",
         retired_prose="status --porcelain",
     ),
     EnforcedRule(
         rule="`/forge` does not start without a test command in the repository's config.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::_require_gate_commands",
         proof="studio/tests/test_impl_loop.py::test_cli_exits_with_the_refusal_and_no_traceback",
     ),
     EnforcedRule(
         rule="A bare legacy static-check name in the config is refused.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::_require_gate_commands",
         proof="studio/tests/test_impl_loop.py::test_a_leftover_tool_name_is_refused_and_the_message_says_what_to_write",
     ),
     EnforcedRule(
         rule="`record-decisions` refuses an entry with no priority, question or answer.",
-        stated_in=".claude/commands/run-phase.md",
+        stated_in="studio/commands/run-phase.md",
         enforcer="studio/run_phase.py::record_decisions",
         proof="studio/tests/test_cli_e2e.py::TestCLIRecordDecisions",
     ),
     EnforcedRule(
         rule="`finalize` refuses a run with no advocate file or no contrarian file.",
-        stated_in=".claude/commands/run-phase.md",
+        stated_in="studio/commands/run-phase.md",
         enforcer="studio/run_phase.py::_validate_artifacts",
         proof="studio/tests/test_run_phase.py::test_finalize_requires_required_artifacts",
     ),
     EnforcedRule(
         rule="`finalize` refuses a run with no `summary.md`.",
-        stated_in=".claude/commands/run-phase.md",
+        stated_in="studio/commands/run-phase.md",
         enforcer="studio/run_phase.py::_validate_artifacts",
         proof="studio/tests/test_cli_e2e.py::test_a_stopped_run_still_needs_the_summary_that_says_why",
     ),
     EnforcedRule(
         rule="`finalize` refuses a studio run with no `integrator.md`.",
-        stated_in=".claude/commands/run-studio-phase.md",
+        stated_in="studio/commands/run-studio-phase.md",
         enforcer="studio/run_phase.py::_validate_artifacts",
         proof="studio/tests/test_run_phase.py::test_finalize_refuses_a_studio_run_with_no_integrator_file",
     ),
     EnforcedRule(
         rule="`finalize` refuses a studio run in which no role completed both stances.",
-        stated_in=".claude/commands/run-studio-phase.md",
+        stated_in="studio/commands/run-studio-phase.md",
         enforcer="studio/run_phase.py::_validate_artifacts",
         proof="studio/tests/test_run_phase.py::test_finalize_refuses_a_studio_run_where_no_role_completed_both_stances",
     ),
     EnforcedRule(
-        rule="`update` does not overwrite local edits without `--force`.",
-        stated_in=".claude/commands/studio-update.md",
-        enforcer="studio/install.py::update_studio",
-        proof="studio/tests/test_install.py::test_update_blocked_on_local_modification",
-    ),
-    EnforcedRule(
-        rule="`check-install` exits non-zero when the source checkout is behind its remote.",
-        stated_in=".claude/commands/studio-update.md",
-        enforcer="studio/run_phase.py::_do_check_install",
-        proof="studio/tests/test_install.py::test_handler_exits_nonzero_on_stale_source",
-    ),
-    EnforcedRule(
         rule="`setup` refuses an unknown role pack.",
-        stated_in=".claude/commands/studio-setup.md",
+        stated_in="studio/commands/studio-setup.md",
         enforcer="studio/setup.py::apply_role_pack",
         proof="studio/tests/test_setup.py::test_invalid_pack_raises",
     ),
     EnforcedRule(
         rule="`setup` refuses an unknown role-override field.",
-        stated_in=".claude/commands/studio-setup.md",
+        stated_in="studio/commands/studio-setup.md",
         enforcer="studio/setup.py::apply_role_customization",
         proof="studio/tests/test_setup.py::test_validates_fields",
     ),
     EnforcedRule(
         rule="`setup` refuses a persona key in the wrong place.",
-        stated_in=".claude/commands/studio-setup.md",
+        stated_in="studio/commands/studio-setup.md",
         enforcer="studio/persona_overrides.py::validate_persona_overrides",
         proof="studio/tests/test_setup.py::test_invalid_customization_propagates",
     ),
     EnforcedRule(
         rule="`setup` never overwrites an existing `implementation_loop.toml`.",
-        stated_in=".claude/commands/studio-setup.md",
+        stated_in="studio/commands/studio-setup.md",
         enforcer="studio/setup.py::apply_implementation_loop_config",
         proof="studio/tests/test_setup.py::test_never_overwrites_a_hand_written_file",
     ),
     EnforcedRule(
-        rule="Studio's code imports only the standard library, plus `tomli` on Python 3.10.",
+        rule="Studio's code imports only the standard library.",
         stated_in="CLAUDE.md",
         enforcer="studio/tests/test_stdlib_only.py::test_every_studio_module_imports_only_the_standard_library",
         proof="studio/tests/test_stdlib_only.py::test_every_studio_module_imports_only_the_standard_library",
     ),
     EnforcedRule(
         rule="A spec's `status` is one of draft, approved, shipped.",
-        stated_in=".claude/commands/spec.md",
+        stated_in="studio/commands/spec.md",
         enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_unknown_status_fails",
     ),
     EnforcedRule(
         rule="An approved spec with a Verification section has an evidence file.",
-        stated_in=".claude/commands/spec.md",
+        stated_in="studio/commands/spec.md",
         enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_approved_with_missing_results_file_fails",
     ),
@@ -192,37 +178,37 @@ ENFORCED: list[EnforcedRule] = [
             "An approved spec with a Verification section has a `verification_due` date "
             "that has not passed."
         ),
-        stated_in=".claude/commands/spec.md",
+        stated_in="studio/commands/spec.md",
         enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_approved_past_its_due_date_fails",
     ),
     EnforcedRule(
         rule="A shipped spec's evidence file is filled in.",
-        stated_in=".claude/commands/spec.md",
+        stated_in="studio/commands/spec.md",
         enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_shipped_with_placeholders_fails",
     ),
     EnforcedRule(
         rule="A shipped spec has `shipped_impact` and `shipped_changed`.",
-        stated_in=".claude/commands/spec.md",
+        stated_in="studio/commands/spec.md",
         enforcer="studio/spec_rules.py::violations",
         proof="studio/tests/test_spec_verification.py::test_shipped_without_an_outcome_line_fails",
     ),
     EnforcedRule(
         rule="An approved spec's Build Plan has the heading shape and at least one criterion per unit.",
-        stated_in=".claude/commands/spec.md",
+        stated_in="studio/commands/spec.md",
         enforcer="studio/spec_rules.py::build_plan_problems",
         proof="studio/tests/test_spec_verification.py::test_approved_with_a_unit_holding_no_criteria_fails",
     ),
     EnforcedRule(
         rule="A `unit_id` is unique across the repository's specs.",
-        stated_in=".claude/commands/spec.md",
+        stated_in="studio/commands/spec.md",
         enforcer="studio/spec_rules.py::duplicate_unit_ids",
         proof="studio/tests/test_spec_verification.py::test_two_specs_planning_the_same_id_is_caught",
     ),
     EnforcedRule(
         rule="An exception past its `until=` date fails the suite.",
-        stated_in=".claude/commands/correct.md",
+        stated_in="studio/commands/correct.md",
         enforcer="studio/tests/test_exception_expiry.py::expired_exceptions",
         proof="studio/tests/test_exception_expiry.py::test_a_planted_exception_past_its_date_fails_with_fix_and_see",
     ),
@@ -234,28 +220,28 @@ ENFORCED: list[EnforcedRule] = [
     ),
     EnforcedRule(
         rule="The finalize verdict is the debate's own.",
-        stated_in=".claude/commands/run-phase.md",
+        stated_in="studio/commands/run-phase.md",
         enforcer="studio/run_phase.py::_final_verdict",
         proof="studio/tests/test_finalize_verdict.py::test_a_different_verdict_flag_is_refused_and_changes_nothing",
         retired_prose="--verdict {APPROVED|REJECTED}",
     ),
     EnforcedRule(
         rule="A unit is called clean only if Studio ran the tests itself.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::check_loop",
         proof="studio/tests/test_forge_post_loop_check.py::test_a_red_test_command_is_tests_failed_and_tells_the_user_what_to_do",
         retired_prose="final test status (`editor.tests` / `writer.tests`)",
     ),
     EnforcedRule(
         rule="A unit's criteria come from its spec, or the run stops.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/spec_rules.py::unit_criteria",
         proof="studio/tests/test_forge_resolves_spec_criteria.py::test_each_refusal_exits_1_under_its_own_name_and_lists_the_unit_ids",
         retired_prose="Copy each criterion **verbatim**",
     ),
     EnforcedRule(
         rule="Criteria with the editor switched off stop the run.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         enforcer="studio/impl_loop.py::_launch",
         proof="studio/tests/test_forge_resolves_spec_criteria.py::test_criteria_with_the_editor_off_exit_1_with_no_grader_naming_the_config",
         retired_prose="`editor_enabled` is `false`, STOP",
@@ -301,14 +287,14 @@ ENFORCED: list[EnforcedRule] = [
     ),
     EnforcedRule(
         rule="A run is not finalized, and a scoped run does not start its next agent, while a raised P0 or P1 lacks the owner's answer or another role is still running.",
-        stated_in=".claude/commands/run-studio-phase.md",
+        stated_in="studio/commands/run-studio-phase.md",
         enforcer="studio/run_phase_roles.py::launch_refusal",
         proof="studio/tests/test_launch_gate.py::test_a_failed_attempt_does_not_hide_one_still_in_flight",
         retired_prose=PAUSE_PROSE,
     ),
     EnforcedRule(
         rule="An unscoped run does not start its next agent while a raised P0 or P1 lacks the owner's answer.",
-        stated_in=".claude/commands/run-phase.md",
+        stated_in="studio/commands/run-phase.md",
         enforcer="studio/run_phase_roles.py::launch_refusal",
         proof="studio/tests/test_launch_gate.py::test_unscoped_run_does_not_start_its_next_agent_while_a_p1_is_unanswered",
         retired_prose=PAUSE_PROSE,
@@ -329,7 +315,6 @@ NOT_YET_ENFORCED: list[str] = [
     "A unit carries three to six criteria.",
     "`/offload --apply` and `--verify` do what they say.",
     "`/message-draft` runs its linter before handing over a draft.",
-    "`/studio-update` never passes `--force` on its own.",
     "Each debate iteration has one advocate file and one contrarian file.",
     "`integrator.md` carries its three sections.",
     "The criteria the editor graded are the spec's own words.",
@@ -352,7 +337,7 @@ NOT_YET_ENFORCED: list[str] = [
     "A stance file over its scope's word cap is refused.",
     "A studio run has a current `S2-brief.md` before each third role is briefed.",
     "A `/message-draft` draft is saved outside the repository under a new name and handed over by code.",
-    "`/studio-update` and `/studio-setup` stop and say what is next themselves: up to date, restart needed, not installed, or status only.",
+    "`/studio-setup` stops and says what is next itself: not set up, or status only.",
     "`/handoff` picks its mode and its directory in code and prints the resume command.",
     "A handoff note records identifiers and settled facts, never a count or a state that can still change.",
     "`/smoke` takes its profile from config in code, names it, reports an ambiguous stack, and stops when the build fails.",
@@ -367,7 +352,7 @@ NOT_YET_ENFORCED: list[str] = [
     "A pull request that changes a command file or a CLI subcommand also changes the usage docs.",
 ]
 
-NOT_YET_ENFORCED_COUNT = 42
+NOT_YET_ENFORCED_COUNT = 41
 
 
 class JudgedRule(NamedTuple):
@@ -380,45 +365,45 @@ class JudgedRule(NamedTuple):
 JUDGED: list[JudgedRule] = [
     JudgedRule(
         rule="A unit passes only when every acceptance criterion of its spec holds in the code.",
-        stated_in=".claude/commands/forge.md",
+        stated_in="studio/commands/forge.md",
         judge="studio/forge_loop.mjs::editorPrompt",
         results="studio/evals/forge_editor/results.json",
     ),
     JudgedRule(
         rule="Every unit ends in something usable.",
         stated_in="CLAUDE.md",
-        judge=".claude/workflows/implementation-loop.js::editorPrompt",
+        judge="studio/forge_loop.mjs::editorPrompt",
     ),
     JudgedRule(
         rule="No unrequested features, abstractions or config.",
         stated_in="CLAUDE.md",
-        judge=".claude/workflows/implementation-loop.js::editorPrompt",
+        judge="studio/forge_loop.mjs::editorPrompt",
     ),
     JudgedRule(
         rule="Code is written for humans.",
         stated_in="CLAUDE.md",
-        judge=".claude/workflows/implementation-loop.js::editorPrompt",
+        judge="studio/forge_loop.mjs::editorPrompt",
     ),
     JudgedRule(
         rule="Pre-flight surfaces what is unsettled; an unknown is never papered over.",
-        stated_in=".claude/commands/spec.md",
+        stated_in="studio/commands/spec.md",
         judge="studio/scopes.py::generate_scope_prompt",
     ),
     JudgedRule(
         rule="Criteria are checkable from code.",
-        stated_in=".claude/commands/spec.md",
+        stated_in="studio/commands/spec.md",
         judge="studio/scopes.py::generate_scope_prompt",
     ),
     JudgedRule(
         rule="Settled decisions are hard constraints.",
-        stated_in=".claude/commands/run-phase.md",
+        stated_in="studio/commands/run-phase.md",
         judge="studio/scopes.py::generate_scope_prompt",
     ),
 ]
 
 JUDGED_WITHOUT_MEASUREMENT_COUNT = 6
 
-REFUSALS_WITHOUT_FIX_COUNT = 24
+REFUSALS_WITHOUT_FIX_COUNT = 22
 
 
 def _citation_problem(rule: str, field_name: str, citation: str, root: Path) -> str | None:
@@ -486,26 +471,27 @@ def count_problem(
     return None
 
 
+ENFORCERS_WHOSE_REFUSALS_CITE_NO_FILE = {"studio/command_guard.py"}
+
+
+def ships_in_the_engine(relative_path: str) -> bool:
+    return relative_path.startswith("studio/") and not relative_path.startswith("studio/tests/")
+
+
 def unshipped_stated_in_problems(rows: list[EnforcedRule]) -> list[str]:
-    studio_dir = REPO_ROOT / "studio"
-    shipped_pack_docs = {
-        f"studio/{path.relative_to(studio_dir).as_posix()}" for path in studio_dir.glob(PACK_DOC_GLOB)
-    }
-    shipped_rule_files = {
-        "CLAUDE.md",
-        *(f".claude/commands/{name}" for name in SLASH_COMMANDS),
-        *shipped_pack_docs,
-    }
     problems: list[str] = []
     for row in rows:
         enforcer_file = row.enforcer.partition("::")[0]
-        if enforcer_file.removeprefix("studio/") not in SOURCE_FILES:
+        if not ships_in_the_engine(enforcer_file):
             continue
-        if row.stated_in not in shipped_rule_files:
+        if enforcer_file in ENFORCERS_WHOSE_REFUSALS_CITE_NO_FILE:
+            continue
+        stated_in_ships = ships_in_the_engine(row.stated_in) and (REPO_ROOT / row.stated_in).is_file()
+        if row.stated_in != "CLAUDE.md" and not stated_in_ships:
             problems.append(
-                f"{row.rule!r}: {row.enforcer} runs in installed repositories, which have no "
-                f"{row.stated_in}. Cite CLAUDE.md, a shipped pack doc, or a command file in "
-                f"SLASH_COMMANDS that states the rule."
+                f"{row.rule!r}: {row.enforcer} runs in pinned repositories, which have no "
+                f"{row.stated_in}. Cite CLAUDE.md or a file the engine ships under studio/ that "
+                f"states the rule."
             )
     return problems
 
@@ -692,7 +678,7 @@ def test_the_not_yet_enforced_list_is_exactly_as_long_as_its_count():
     assert problem is None, problem
 
 
-def test_every_refusal_that_runs_in_an_installed_repository_cites_a_file_that_ships():
+def test_every_refusal_that_runs_in_a_pinned_repository_cites_a_file_that_ships():
     problems = unshipped_stated_in_problems(ENFORCED)
     assert not problems, "\n".join(problems)
 
@@ -872,31 +858,31 @@ def _shipped_module_row(stated_in: str) -> EnforcedRule:
     )
 
 
-def test_a_shipped_refusal_citing_a_doc_installed_repositories_lack_is_reported():
-    problems = unshipped_stated_in_problems([_shipped_module_row("studio/docs/API.md")])
+def test_a_shipped_refusal_citing_a_doc_pinned_repositories_lack_is_reported():
+    problems = unshipped_stated_in_problems([_shipped_module_row("README.md")])
 
     assert len(problems) == 1
     assert problems[0].startswith(
-        "'A finalize refusal.': studio/run_phase.py::_validate_artifacts runs in installed "
-        "repositories, which have no studio/docs/API.md."
+        "'A finalize refusal.': studio/run_phase.py::_validate_artifacts runs in pinned "
+        "repositories, which have no README.md."
     )
 
 
 @pytest.mark.parametrize(
-    "stated_in", ["CLAUDE.md", ".claude/commands/run-phase.md", "studio/packs/game/ASSET_PIPELINE.md"]
+    "stated_in", ["CLAUDE.md", "studio/commands/run-phase.md", "studio/packs/game/ASSET_PIPELINE.md"]
 )
-def test_a_shipped_refusal_citing_claude_md_or_a_shipped_command_reports_nothing(stated_in):
+def test_a_shipped_refusal_citing_claude_md_or_a_file_the_engine_ships_reports_nothing(stated_in):
     assert unshipped_stated_in_problems([_shipped_module_row(stated_in)]) == []
 
 
-def test_a_command_file_studio_does_not_install_is_reported():
-    problems = unshipped_stated_in_problems([_shipped_module_row(".claude/commands/not-shipped.md")])
+def test_a_command_file_studio_does_not_ship_is_reported():
+    problems = unshipped_stated_in_problems([_shipped_module_row("studio/commands/not-shipped.md")])
 
     assert len(problems) == 1
 
 
 def test_a_refusal_that_lives_only_in_studios_own_tests_may_cite_any_doc():
-    row = _shipped_module_row("studio/docs/API.md")._replace(
+    row = _shipped_module_row("README.md")._replace(
         enforcer="studio/tests/test_spec_verification.py::_violations"
     )
 

@@ -1,1 +1,0 @@
-../../studio/commands/message-draft.md

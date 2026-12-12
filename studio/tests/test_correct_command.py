@@ -1,13 +1,12 @@
 import re
-import shutil
 from pathlib import Path
 
 import pytest
 
-from install import install_studio, update_studio
+from served_prompts import served_names
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-COMMAND = REPO_ROOT / ".claude" / "commands" / "correct.md"
+COMMAND = REPO_ROOT / "studio" / "commands" / "correct.md"
 
 MIT_NOTICE_LINES = [
     "Copyright (c) 2026 Lauren Tan",
@@ -36,7 +35,7 @@ REPEAT_SENTENCE = (
     "it at the right moment."
 )
 
-RUN_IT_LINE = "Run `/correct` right after you correct an agent"
+RUN_IT_LINE = "Run `/motora:correct` right after you correct an agent"
 
 
 def _frontmatter_and_body(text: str) -> tuple[str, str]:
@@ -122,45 +121,8 @@ def test_the_command_keeps_pstacks_own_sentences(sentence):
     "studio_only_text",
     ["has no past instance", "studio/tests/", "cd studio", "specs/judged-rules.md"],
 )
-def test_the_command_names_nothing_an_installed_repository_lacks(studio_only_text):
+def test_the_command_names_nothing_a_pinned_repository_lacks(studio_only_text):
     assert studio_only_text not in COMMAND.read_text(encoding="utf-8")
-
-
-def test_an_installed_repository_gets_the_command_with_its_full_notice(tmp_path):
-    studio_dir = REPO_ROOT / "studio"
-    target = tmp_path / "game"
-    target.mkdir()
-    install_studio(target, studio_dir, install_hook=False, install_finish_check=False)
-    installed = target / ".claude" / "commands" / "correct.md"
-    assert installed.read_text(encoding="utf-8") == COMMAND.read_text(encoding="utf-8")
-    assert notice_problems(installed.read_text(encoding="utf-8")) == []
-
-
-def test_an_update_that_changes_the_command_keeps_its_full_notice(tmp_path):
-    source_root = tmp_path / "studio_source"
-    shutil.copytree(
-        REPO_ROOT / "studio",
-        source_root / "studio",
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache", "output", "knowledge"),
-    )
-    target = tmp_path / "game"
-    target.mkdir()
-    install_studio(target, source_root / "studio", install_hook=False, install_finish_check=False)
-
-    source_command = source_root / "studio" / "commands" / "correct.md"
-    changed_text = source_command.read_text(encoding="utf-8").replace(
-        "**With no argument, sweep first.**", "**With no argument, sweep history first.**"
-    )
-    source_command.write_text(changed_text, encoding="utf-8")
-
-    result = update_studio(
-        target, source_root / "studio", fetch=False, install_hook=False, install_finish_check=False
-    )
-
-    installed = (target / ".claude" / "commands" / "correct.md").read_text(encoding="utf-8")
-    assert not result.get("blocked")
-    assert "sweep history first" in installed
-    assert notice_problems(installed) == []
 
 
 @pytest.mark.parametrize("relative_path", ["CLAUDE.md", "studio/docs/CODING_PRINCIPLES.md"])
@@ -192,14 +154,11 @@ def test_the_docs_say_when_to_run_the_command(relative_path):
 
 
 def test_no_shipped_command_starts_a_branch_only_from_main():
-    import re
-    from install import SLASH_COMMANDS
-
     only_main = re.compile(r"on `main`(?!/`master`)")
     offenders = [
         f"{name}:{number}"
-        for name in SLASH_COMMANDS
-        for number, line in enumerate((REPO_ROOT / ".claude" / "commands" / name).read_text().splitlines(), 1)
+        for name in served_names(REPO_ROOT / "studio")
+        for number, line in enumerate((REPO_ROOT / "studio" / "commands" / f"{name}.md").read_text().splitlines(), 1)
         if only_main.search(line)
     ]
 

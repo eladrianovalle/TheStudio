@@ -307,6 +307,39 @@ test('main with no subcommand never asks either CLI to save its session', () => 
   assert.equal(threads[0].params.ephemeral, true)
 })
 
+function claudeWriterLaunch(extraEnv) {
+  const fixture = tree()
+  const {cwd, git, unit} = fixture
+  const bin = stubBin()
+  const folder = mkdtempSync(join(tmpdir(), 'host-replay-record-'))
+  writeFileSync(join(cwd, 'hello.txt'), 'pass')
+  git('add', 'hello.txt')
+  git('commit', '-qm', 'ready')
+  unit.base_sha = git('rev-parse', 'HEAD')
+  unit.roles = {writer: {runtime: 'claude', model: null}, editor: {runtime: 'codex', model: null}}
+  const writerHandoff = {unit_id: 'demo', base_sha: unit.base_sha, writer_sha: unit.base_sha, files_touched: [],
+    tests: {command: caseCommand, passed: true, exit_code: 0}, mvi_claimed: true,
+    mutation_check: {performed: false, reason: 'not_configured'}, stage: 'writer'}
+  const env = {...process.env, PATH: bin + delimiter + process.env.PATH,
+    STUB_CLAUDE_RECORD: join(folder, 'claude.jsonl'), STUB_CODEX_RECORD: join(folder, 'codex.jsonl'),
+    STUB_CLAUDE_REPLY: JSON.stringify({handoff: writerHandoff, changes: []}),
+    STUB_CODEX_REPLY: JSON.stringify({handoff: editorReply, changes: []})}
+  delete env.STUDIO_FORGE_PERSIST_WRITER
+  Object.assign(env, extraEnv)
+  const result = runHost([], unit, {cwd, env})
+  const state = JSON.parse(result.stdout)
+  assert.equal(state.roles.writer.status, 'completed', result.stderr)
+  const claudeCalls = records(join(folder, 'claude.jsonl'))
+  assert.equal(claudeCalls.length, 1)
+  return claudeCalls[0]
+}
+
+test('a Claude writer keeps its session only when STUDIO_FORGE_PERSIST_WRITER=1', () => {
+  assert.ok(claudeWriterLaunch({}).includes('--no-session-persistence'))
+  assert.ok(claudeWriterLaunch({STUDIO_FORGE_PERSIST_WRITER: '0'}).includes('--no-session-persistence'))
+  assert.ok(!claudeWriterLaunch({STUDIO_FORGE_PERSIST_WRITER: '1'}).includes('--no-session-persistence'))
+})
+
 test('read-only Claude roles retain their launch arguments', () => {
   const schema = {type: 'object'}
   assert.deepEqual(claudeLaunch({schema, model: 'pin', readOnly: true}), [
@@ -439,7 +472,7 @@ for (const runtime of ['claude', 'codex']) {
 
 test('the loop exports the editor request parts after runLoop, and nothing else new', () => {
   assert.deepEqual(Object.keys(loop).sort(),
-    ['EDITOR_HANDOFF', 'editorPrompt', 'meta', 'passesExitGate', 'runLoop', 'unconfirmedCriteria'])
+    ['EDITOR_HANDOFF', 'editorPrompt', 'passesExitGate', 'runLoop', 'unconfirmedCriteria'])
   const source = readFileSync(join(studio, 'forge_loop.mjs'), 'utf8')
   const exportLine = 'export { editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate }'
   assert.ok(source.indexOf(exportLine) > source.indexOf('export async function runLoop('))

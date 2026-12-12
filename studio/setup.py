@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from config_loading import tomllib
-from install import studio_owned_claude_paths
+from claude_paths import studio_owned_claude_paths
 
 CURRENT_SETUP_VERSION = 6
 
@@ -86,16 +86,12 @@ def _mark_step(state: Dict[str, Any], step_name: str) -> None:
         state["completed_steps"][step_name] = step["introduced_at"]
 
 
-def _find_studio_dir(target: Path) -> Path:
-    installed = Path(target).resolve() / ".studio" / "source"
-    if (installed / "studio.manifest.json").exists():
-        return installed
-    return Path(__file__).resolve().parent
+ENGINE_DIR = Path(__file__).resolve().parent
 
 
 def get_manifest_roles(studio_dir: Optional[Path] = None) -> Dict[str, Dict]:
     if studio_dir is None:
-        studio_dir = Path(__file__).resolve().parent
+        studio_dir = ENGINE_DIR
     from run_phase_roles import load_manifest
     manifest = load_manifest(studio_dir)
     return manifest.get("roles", {})
@@ -103,7 +99,7 @@ def get_manifest_roles(studio_dir: Optional[Path] = None) -> Dict[str, Dict]:
 
 def get_available_packs(studio_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
     if studio_dir is None:
-        studio_dir = Path(__file__).resolve().parent
+        studio_dir = ENGINE_DIR
     packs_dir = studio_dir / "role_packs"
     if not packs_dir.is_dir():
         return []
@@ -123,7 +119,7 @@ def get_available_packs(studio_dir: Optional[Path] = None) -> List[Dict[str, Any
 
 def get_default_pack_name(studio_dir: Optional[Path] = None) -> str:
     if studio_dir is None:
-        studio_dir = Path(__file__).resolve().parent
+        studio_dir = ENGINE_DIR
     from run_phase_roles import load_manifest, default_role_pack_name
     manifest = load_manifest(studio_dir)
     try:
@@ -142,10 +138,9 @@ def apply_role_pack(
     from run_phase_roles import load_manifest, load_role_pack, resolve_role_list
 
     target = Path(target).resolve()
-    studio_dir = _find_studio_dir(target)
-    manifest = load_manifest(studio_dir)
+    manifest = load_manifest(ENGINE_DIR)
 
-    pack_data = load_role_pack(studio_dir, pack_name)
+    pack_data = load_role_pack(ENGINE_DIR, pack_name)
     roles = resolve_role_list(manifest, pack_data, overrides)
 
     if state is None:
@@ -497,10 +492,10 @@ def apply_smoke_config(
         save_setup_state(target, state)
 
 
-WIZARD_STAMP = "# Written by /studio-setup on {date}. Edit freely — setup never overwrites this file."
+WIZARD_STAMP = "# Written by /motora:studio-setup on {date}. Edit freely — setup never overwrites this file."
 
 _WIZARD_STAMP_PATTERN = re.compile(
-    r"^# Written by /studio-setup on \d{4}-\d{2}-\d{2}\. "
+    r"^# Written by /(?:motora:)?studio-setup on \d{4}-\d{2}-\d{2}\. "
     r"Edit freely — setup never overwrites this file\.$"
 )
 
@@ -516,7 +511,7 @@ def _format_loop_toml(profile: Any, root: Path) -> str:
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if profile.test_command:
         found = [
-            f"# /forge gate commands, detected from this repo's stack "
+            f"# /motora:forge gate commands, detected from this repo's stack "
             f"({', '.join(profile.stacks)}) by the setup wizard."
         ]
     else:
@@ -525,12 +520,12 @@ def _format_loop_toml(profile: Any, root: Path) -> str:
         WIZARD_STAMP.format(date=today),
         *found,
         "#",
-        "# Edit anything here. /forge reads this file *instead of* Studio's shipped",
+        "# Edit anything here. /motora:forge reads this file *instead of* Studio's shipped",
         "# config/implementation_loop.toml: a [gate] key you delete is empty, not a guess — this",
-        "# file is the only thing that says how /forge gates this repo — while [loop]/[editor]",
+        "# file is the only thing that says how /motora:forge gates this repo — while [loop]/[editor]",
         "# keys you leave out fall back to Studio's built-in defaults.",
         "#",
-        "# static_checks holds commands: /forge replaces {paths} with the files this unit is",
+        "# static_checks holds commands: /motora:forge replaces {paths} with the files this unit is",
         "# scoped to, and a command with no {paths} in it runs exactly as written.",
     ]
     if not profile.test_command:
@@ -538,8 +533,8 @@ def _format_loop_toml(profile: Any, root: Path) -> str:
             "#",
             *_comment_lines(
                 "Nothing below is filled in, because Studio has no command it can honestly "
-                "run here. Writing test_command is what makes /forge work in this repo: "
-                "until it is set, /forge refuses to start."
+                "run here. Writing test_command is what makes /motora:forge work in this repo: "
+                "until it is set, /motora:forge refuses to start."
             ),
         ]
         fill_in = "  # ← the command that runs this repo's tests"
@@ -593,10 +588,10 @@ def apply_implementation_loop_config(
     gated = impl_loop.project_artifact_root(impl_loop.STUDIO_ROOT)
     knows_what_forge_gates = bool(redirect) or gated != impl_loop.STUDIO_ROOT
     if knows_what_forge_gates and gated != target:
-        pointed_by = "STUDIO_ARTIFACT_ROOT points /forge at" if redirect else "/forge gates"
+        pointed_by = "STUDIO_ARTIFACT_ROOT points /motora:forge at" if redirect else "/motora:forge gates"
         print(
             f"Note: {pointed_by} {gated}, not {target}. "
-            f"This step detects and writes for {target}, so /forge will gate a different repo."
+            f"This step detects and writes for {target}, so /motora:forge will gate a different repo."
         )
 
     if config_path.exists():
@@ -612,7 +607,7 @@ def apply_implementation_loop_config(
         else:
             print(
                 f"Wrote {config_path} as a blank template: Studio has no command it can "
-                "run here. Fill in gate.test_command — /forge refuses until you do."
+                "run here. Fill in gate.test_command — /motora:forge refuses until you do."
             )
             outcome = {"status": "template"}
 
@@ -859,12 +854,11 @@ def _answer_claude_sources(target: Path, state: dict, answer: dict) -> None:
 def apply_defaults(target: Path) -> Dict[str, Any]:
     target = Path(target).resolve()
     state = load_setup_state(target)
-    studio_dir = _find_studio_dir(target)
 
     pending = {step["name"] for step in pending_steps(state)}
 
     if "role_pack" in pending:
-        apply_role_pack(target, get_default_pack_name(studio_dir), state=state, _save=False)
+        apply_role_pack(target, get_default_pack_name(), state=state, _save=False)
     if "role_customization" in pending:
         apply_role_customization(target, {}, state=state, _save=False)
     if "persona_customization" in pending:
@@ -951,8 +945,8 @@ def show_status(target: Path) -> str:
         lines.append(f"  {len(pend)} step(s) pending: {', '.join(s['label'] for s in pend)}")
         lines.append("")
         lines.append(
-            "Run /studio-setup to answer them, or accept defaults for the pending ones "
-            "with: python run_phase.py setup --target . --defaults"
+            "Run /motora:studio-setup to answer them, or accept defaults for the pending ones "
+            "with: motora setup --target . --defaults"
         )
         return "\n".join(lines)
 
@@ -1028,7 +1022,7 @@ def show_status(target: Path) -> str:
     if pend:
         lines.append("")
         lines.append(f"  Pending: {', '.join(s['label'] for s in pend)}")
-        lines.append("  Run /studio-setup to configure new features.")
+        lines.append("  Run /motora:studio-setup to configure new features.")
     else:
         lines.append("")
         lines.append("  All steps configured.")

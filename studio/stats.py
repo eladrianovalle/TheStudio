@@ -517,7 +517,7 @@ def format_obligations(
     if ledger.unplanned:
         lines.append(
             f"  Built but never planned: {format_count(len(ledger.unplanned), 'id')} — a rough "
-            "figure. Units built before /forge read a spec's plan are counted here too."
+            "figure. Units built before /motora:forge read a spec's plan are counted here too."
         )
     return lines
 
