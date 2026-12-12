@@ -157,7 +157,7 @@ ticket: <id-or-url, or "none">
 status: draft
 studio_run: <run_dir>    # the debate this spec came from
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
-# `approved`, and only if it carries a `## Verification` section — no section, no deadline.
+# `approved`, because every approved spec carries a `## Verification` section.
 verification_due:
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
@@ -214,10 +214,10 @@ Known risks, unresolved contrarian concerns, and anything still genuinely open. 
 spec that hides its soft spots is worse than one that names them.
 
 ## Verification
-Required only for a **prompt-shaped** feature — one whose behavior lives in an agent's prompt, where
-no test can tell you it broke. The test to apply: *could a failing pytest tell us this feature broke?*
-If yes, delete this section — the tests are the criterion and this would be theatre. If the only
-instrument is a person reading the output, keep it and fill it in.
+Required in every spec. Passing tests show the code does what the build asked of it; they do not
+show the feature does its job for the people who use it. Write the criterion about that: an outcome
+someone can observe where the feature is used, which no test in the suite already shows. If the only
+criterion you can write is "the tests pass", the feature is not understood well enough to approve.
 
 - **Pass criterion.** This feature works if and only if <observable outcome>. Write it as an *iff*,
   now, before the build — so someone can disagree with it while disagreeing is still cheap.
@@ -427,12 +427,12 @@ role.
   technical detail, and carries a diagram. If an engineer couldn't build from it, it's not done.
 - **Approval is the gate.** A spec is the source of truth only after the user approves it. A
   rejected or shaky architecture gets surfaced, not silently shipped.
-- **A prompt-shaped feature says up front how you'd know it works.** When no failing test could tell
-  you the feature broke, the spec carries a `## Verification` section — the pass criterion as an
-  *iff*, agreed before the build — and approval creates the evidence file beside it. The spec stays
-  `approved` until that file is filled in: `shipped` is the claim that the feature works, and the
-  claim costs evidence. When a test *could* catch the breakage, leave the section out; prose beside a
-  test is theatre.
+- **Every spec says up front how you'd know it works.** Tests show the code does what the build
+  asked of it, not that the feature does its job. So every spec carries a `## Verification` section —
+  the pass criterion as an *iff*, agreed before the build, about an outcome observed where the feature
+  is used — and approval creates the evidence file beside it. The spec stays `approved` until that
+  file is filled in: `shipped` is the claim that the feature works, and the claim costs evidence.
+  `motora check-specs` refuses an approved spec without the section.
 - **Specs are tracked, and a run ends in a PR.** They live in `specs/` (or `.studio/specs/` in a
   consuming repo), stay linked to their ticket, and are not throwaway `output/` artifacts. Every
   `/motora:spec` run finishes by pushing the spec as a pull request at `status: draft` — that PR is the

@@ -168,6 +168,12 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_spec_verification.py::test_unknown_status_fails",
     ),
     EnforcedRule(
+        rule="An approved spec has a Verification section.",
+        stated_in="studio/commands/spec.md",
+        enforcer="studio/spec_rules.py::violations",
+        proof="studio/tests/test_spec_verification.py::test_an_approved_spec_without_a_verification_section_fails",
+    ),
+    EnforcedRule(
         rule="An approved spec with a Verification section has an evidence file.",
         stated_in="studio/commands/spec.md",
         enforcer="studio/spec_rules.py::violations",

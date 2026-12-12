@@ -18,7 +18,7 @@ import run_phase
 from pinned_engine_support import REPO, copy_engine, git, init_repository
 from test_check_specs import _spec
 from test_launcher import Machine, _commit_all, _pinned, launcher
-from test_packs import OWED_SPEC, declare_game_art
+from test_packs import OWED_RESULTS, OWED_SPEC, declare_game_art
 from test_portable_forge import CLAUDE_FORGE_FIXTURE, CODEX_FORGE_FIXTURE, cli, command
 
 STUDIO = REPO / "studio"
@@ -267,6 +267,7 @@ def test_stop_in_a_source_checkout_keeps_its_message_at_the_checkout_root(machin
 def _project_with_a_session_brief(root: Path) -> Path:
     project_root = _pinned(root, ONE)
     _write(project_root / ".studio" / "specs" / "a-feature.md", OWED_SPEC)
+    _write(project_root / ".studio" / "specs" / "a-feature-eval-results.md", OWED_RESULTS)
     _write(project_root / ".studio" / "specs" / "bad.md", _spec(status="Shipped", unit_id="bad_unit"))
     declare_game_art(project_root, "true")
     return project_root
@@ -992,6 +993,7 @@ def test_every_registered_command_acts_on_the_worktree_it_runs_in_not_the_sessio
     _write(worktree / ".studio" / "guard.toml", 'pr_base = "develop"\n')
     _commit_all(worktree, "entered worktree pin and policy")
     _write(worktree / ".studio" / "specs" / "a-feature.md", OWED_SPEC)
+    _write(worktree / ".studio" / "specs" / "a-feature-eval-results.md", OWED_RESULTS)
     _register_old_handler(worktree)
     _board_config(worktree)
     cwd = worktree / "src" / "deep"

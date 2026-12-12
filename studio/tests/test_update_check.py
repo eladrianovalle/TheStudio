@@ -103,6 +103,22 @@ def _seed_spec(target, build_plan, *, status="approved", name="a-feature.md",
     return specs / name
 
 
+def _seed_spec_with_evidence(target, build_plan):
+    _seed_spec(
+        target,
+        "## Verification\n\n- **Pass criterion.** It gets used.\n\n" + build_plan,
+        verification_due="2999-01-01",
+    )
+    (target / "specs" / "a-feature-eval-results.md").write_text(
+        "# A Feature — Verification Results\n\n"
+        "## Pass criterion (written before the build)\n\nIt gets used.\n\n"
+        "## What happened\n\nFILL_ME\n\n"
+        "## What this doesn't prove\n\nFILL_ME\n\n"
+        "## Verdict\n\nFILL_ME\n",
+        encoding="utf-8",
+    )
+
+
 def _brief(tmp_path, build_plan=_TWO_OWED, *built, name="brief"):
     target = _init_repo(tmp_path / name)
     _seed_spec(target, build_plan)
@@ -179,7 +195,9 @@ def test_no_news_prints_nothing_and_exits_zero(tmp_path, capsys):
 
 
 def test_a_broken_ledger_prints_nothing_and_does_not_raise(tmp_path, monkeypatch, capsys):
-    target = _brief(tmp_path, _TWO_OWED, "already_built")
+    target = _init_repo(tmp_path / "brief")
+    _seed_spec_with_evidence(target, _TWO_OWED)
+    _git(target, "commit", "-q", "--allow-empty", "-m", "writer: already_built")
 
     def _explode(_target):
         raise RuntimeError("a spec this repo cannot parse")
@@ -266,7 +284,7 @@ def test_specs_are_read_from_the_target_not_the_working_directory(tmp_path):
 def test_a_target_with_no_git_says_nothing(tmp_path, capsys):
     target = tmp_path / "no-git"
     target.mkdir()
-    _seed_spec(target, _TWO_OWED)
+    _seed_spec_with_evidence(target, _TWO_OWED)
 
     _do_check_updates(types.SimpleNamespace(target=str(target)))
     assert capsys.readouterr().out == ""

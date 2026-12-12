@@ -397,6 +397,18 @@ def violations(
             "the rest of this convention, so use one of the three."
         )
 
+    if status == "approved" and not promised_evidence:
+        problems.append(
+            f"{spec_file} is marked `status: approved` but has no `## Verification` section. "
+            "Passing tests show the code does what the build asked of it; they do not show the "
+            "feature does its job where people use it, so every approved spec says how you "
+            "would know.\n"
+            "  Fix: add the section from /motora:spec's template, with a pass criterion, a "
+            "`verification_due` date and a results file beside the spec, or set the spec back "
+            "to `status: draft`.\n"
+            "  See studio/commands/spec.md (`motora prompt spec` prints it)"
+        )
+
     if promised_evidence and status in {"approved", "shipped"} and results_text is None:
         problems.append(
             f"{spec_file} has a `## Verification` section and is marked "
