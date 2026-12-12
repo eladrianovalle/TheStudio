@@ -84,7 +84,6 @@ both checks on the tree the editor kept.
 | `studio/engine_facts.py`, `studio/packs/game/ENGINE_FACTS.md` | new: the fact checker and its guide (unit 2) |
 | `studio/run_phase.py` | `check-engine-facts` (unit 2) and a session-brief block (unit 3) |
 | `studio/impl_loop.py`, `studio/forge.py` | record field `fact_check`, run by the final check (unit 3) |
-| `studio/install.py` | each new `.py` and `.mjs` file in `SOURCE_FILES`; the guide ships by the pack-doc glob |
 
 No prompt, persona, wizard step or line of `forge_host.mjs` changes.
 
@@ -161,8 +160,10 @@ match prints:
 ```
 src/loop.js:14: three-old-thing matches THREE.OldThing
 Fix: Use NewThing from 'three'. Source: https://example.com/three/migration-guide (verified 2026-12-10 against three 0.187.0)
-See .studio/source/packs/game/ENGINE_FACTS.md
+See <engine>/packs/game/ENGINE_FACTS.md
 ```
+
+`<engine>` is the pinned engine's directory, printed in full, the way `check-packs` prints a pack doc.
 
 Exit 0 is clean or warnings only. Exit 1 is a match or drift this change caused. Exit 2 is not
 assessed, with the path and the cause: no sheet or an invalid one, a missing or unsupported
@@ -193,10 +194,9 @@ ids.
 
 ### Installed paths
 
-Today the commands are `python .studio/source/run_phase.py check-engine-facts` and
-`node .studio/source/packs/game/tools/<tool>.mjs`. Under the draft pinned engine
-(`specs/pinned-engine.md`) they become `studio check-engine-facts` and
-`node "$(studio where --engine-dir)/packs/game/tools/<tool>.mjs"`; nothing here waits on it.
+A repository runs the pinned engine (`specs/pinned-engine.md`), so the commands are
+`motora check-engine-facts` and `node "$(motora where --engine-dir)/packs/game/tools/<tool>.mjs"`.
+Every file under `studio/` except the tests ships in the engine, so no file list changes.
 
 ## Key Decisions
 
@@ -265,7 +265,7 @@ What gets built: the kind, the tool, `required_kinds`, the amended rule, the `ch
 - [ ] In `.gltf` and `.glb` fixtures, a required child node in the target scene is present, and a name reachable only from another scene is missing.
 - [ ] A missing or empty list, a model absent under `--root`, a non-glTF file, and several scenes with no `scene` each exit 3 with empty stdout and `not assessed:`, the cause and the path on stderr.
 - [ ] `required_kinds` refuses an unknown kind naming the config file, and a report lacking a required kind, `{"assets": []}` included, gets a problem naming it; without the key, results are unchanged.
-- [ ] An installed copy runs with a temporary consuming repo as its working directory, and `ASSET_PIPELINE.md` and `specs/pack-mechanism.md` state the amended pack rule.
+- [ ] The pinned engine's copy runs with a temporary consuming repo as its working directory, and `ASSET_PIPELINE.md` and `specs/pack-mechanism.md` state the amended pack rule.
 
 **Out of scope:** running an optimizer; finding lookups in source; animation, material or mesh names; loader renames.
 
@@ -280,7 +280,7 @@ What gets built: `engine_facts.py`, the subcommand, the guide, one `ENFORCED` ro
 - [ ] A sheet edit that makes a claim false with identical lockfile versions exits 1 without saying the package moved; drift present at base warns and exits 0, even when the change edits another package's fact; a fact older than `max_age_days` warns and exits 0.
 - [ ] Versions are read from npm `lockfileVersion` 2 and 3, nested and hoisted; a manifest missing from the lockfile exits 2 even when the root has a same-named dependency.
 - [ ] A version 1, missing or non-npm lockfile and a missing or invalid sheet each exit 2 with `not assessed:`, the path and the cause.
-- [ ] `install` ships `engine_facts.py` and the guide, the installed command runs in a temporary consuming repo, and a new `ENFORCED` row cites the guide with a proof asserting the `Fix:` and `See` lines, leaving `REFUSALS_WITHOUT_FIX_COUNT` unchanged.
+- [ ] `motora check-engine-facts` runs from the pinned engine in a temporary consuming repo, and a new `ENFORCED` row cites the guide with a proof asserting the `Fix:` and `See` lines, leaving `REFUSALS_WITHOUT_FIX_COUNT` unchanged.
 
 **Out of scope:** the rerun after the editor and the session brief (unit 3); other package managers' lockfiles; lockfiles outside the root; reading `node_modules`; shipped facts; automatic registration.
 
