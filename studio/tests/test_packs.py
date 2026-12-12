@@ -552,12 +552,22 @@ OWED_SPEC = (
     "feature: A Feature\n"
     "slug: a-feature\n"
     "status: approved\n"
-    "verification_due:\n"
+    "verification_due: 2999-01-01\n"
     "---\n\n"
     "# A Feature\n\n"
+    "## Verification\n\n"
+    "- **Pass criterion.** It gets used.\n\n"
     "## Build Plan\n\n"
     "### 1. `still_owed` — the one nobody built\n\n"
     "- [ ] It gets built.\n"
+)
+
+OWED_RESULTS = (
+    "# A Feature — Verification Results\n\n"
+    "## Pass criterion (written before the build)\n\nIt gets used.\n\n"
+    "## What happened\n\nFILL_ME\n\n"
+    "## What this doesn't prove\n\nFILL_ME\n\n"
+    "## Verdict\n\nFILL_ME\n"
 )
 
 
@@ -592,6 +602,7 @@ def owe_a_unit(repo: Path) -> None:
     specs = repo / "specs"
     specs.mkdir()
     (specs / "a-feature.md").write_text(OWED_SPEC)
+    (specs / "a-feature-eval-results.md").write_text(OWED_RESULTS)
 
 
 def register_an_old_handler(repo: Path) -> None:

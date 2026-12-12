@@ -3,6 +3,7 @@ feature: Run Forge with independently selectable writer and editor runtimes
 slug: portable-forge
 ticket: https://github.com/eladrianovalle/TheStudio/issues/262
 status: approved
+verification_due: 2027-01-11
 studio_run: studio/output/tech/run_tech_20261122_224740
 shipped_impact:
 shipped_changed:
@@ -58,6 +59,14 @@ Provider account setup, a model catalog, new benchmark scores, historical run mi
 ## Risks & Open Questions
 
 CLI versions differ in their model and permission metadata. A model alias may lack authoritative resolution. A linked worktree may keep Git metadata outside the role's writable directory. Exercise both provider routes before claiming support and make any unsupported version or permission failure visible at the affected stage.
+
+## Verification
+Added on 2026-12-12, when every approved spec became required to carry one.
+
+- **Pass criterion.** This works if and only if, on a machine with Codex and no Claude, `/motora:forge` builds one real Studio unit and a fresh editor grades it, and on a machine with both, one build writes with one runtime and edits with the other; in each run's record, a person can read the runtime and model requested, what actually ran, and whether a requested model pin was verified.
+- **Where the evidence goes.** `specs/portable-forge-eval-results.md`.
+- **Stop condition.** While that file says `FILL_ME`, this spec stays `approved`; once it is filled in,
+  the next `/motora:sprint-review` brings it back.
 
 ## Build Plan
 

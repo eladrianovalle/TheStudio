@@ -413,7 +413,7 @@ class TestBuildPlanShape:
         assert not problems, "\n\n".join(problems)
 
     def test_two_specs_planning_the_same_id_is_caught(self):
-        shared = _synthetic_spec("approved", verification=False)
+        shared = _synthetic_spec("approved", verification=True)
         problems = _duplicate_unit_ids([("one.md", shared), ("two.md", shared)])
         assert len(problems) == 1
         assert "`synthetic_unit`" in problems[0]
@@ -421,7 +421,7 @@ class TestBuildPlanShape:
 
     def test_one_spec_planning_the_same_id_twice_is_caught(self):
         problems = _duplicate_unit_ids([("one.md", _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Build Plan\n\n"
                 "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -435,7 +435,7 @@ class TestBuildPlanShape:
 
     def test_an_id_outside_snake_case_still_collides(self):
         odd = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Build Plan\n\n"
                 "### 1. `studio/tests/test_thing.py` — the tests exist\n\n"
@@ -453,7 +453,7 @@ class TestBuildPlanShape:
     def test_a_collision_with_a_shipped_spec_is_caught(self):
         problems = _duplicate_unit_ids([
             ("shipped.md", _synthetic_spec("shipped", verification=False)),
-            ("approved.md", _synthetic_spec("approved", verification=False)),
+            ("approved.md", _synthetic_spec("approved", verification=True)),
         ])
         assert len(problems) == 1
         assert "`synthetic_unit`" in problems[0]
@@ -563,7 +563,7 @@ class TestSyntheticSpecs:
             "synthetic-eval-results.md", _SKELETON,
         ) == []
 
-    @pytest.mark.parametrize("status", sorted(_STATUSES))
+    @pytest.mark.parametrize("status", ["draft", "shipped"])
     def test_spec_without_a_verification_section_is_ignored(self, status):
         assert _violations(
             "synthetic.md", _synthetic_spec(status, verification=False),
@@ -710,11 +710,16 @@ class TestSyntheticSpecs:
         assert len(problems) == 1
         assert f"`{_DUE_FIELD}: {yesterday}`" in problems[0]
 
-    def test_a_spec_promising_no_evidence_needs_no_deadline(self):
-        assert _violations(
+    def test_an_approved_spec_without_a_verification_section_fails(self):
+        problems = _violations(
             "synthetic.md", _synthetic_spec("approved", verification=False, due=None),
             "synthetic-eval-results.md", None,
-        ) == []
+        )
+        assert len(problems) == 1
+        assert "specs/synthetic.md" in problems[0]
+        assert "has no `## Verification` section" in problems[0]
+        assert "\n  Fix: " in problems[0]
+        assert "\n  See studio/commands/spec.md" in problems[0]
 
     @pytest.mark.parametrize("status", ["draft", "shipped"])
     def test_the_deadline_is_demanded_only_at_approved(self, status):
@@ -727,10 +732,10 @@ class TestSyntheticSpecs:
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan="## Build Plan\n\nWe will build it in roughly three goes.\n",
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1
         assert "specs/synthetic.md" in problems[0]
@@ -746,7 +751,7 @@ class TestSyntheticSpecs:
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n"
                     "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -755,7 +760,7 @@ class TestSyntheticSpecs:
                     "- [ ] The ghost happens.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1
         assert "specs/synthetic.md" in problems[0]
@@ -766,14 +771,14 @@ class TestSyntheticSpecs:
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n"
                     "### `ghost_unit` — the number was forgotten\n\n"
                     "- [ ] The ghost happens.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1
         assert "cannot be parsed as one" in problems[0]
@@ -783,7 +788,7 @@ class TestSyntheticSpecs:
         assert _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n"
                     "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -792,14 +797,14 @@ class TestSyntheticSpecs:
                     "Run the suite.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         ) == []
 
     def test_a_third_level_heading_quoting_a_filename_stays_legal(self):
         assert _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n"
                     "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -808,14 +813,14 @@ class TestSyntheticSpecs:
                     "Run the suite.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         ) == []
 
     def test_approved_with_a_unit_written_as_a_list_item_fails(self):
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n"
                     "1. **`synthetic_unit` — the synthetic thing becomes usable.** What gets "
@@ -824,7 +829,7 @@ class TestSyntheticSpecs:
                     "     - [ ] The synthetic thing happens.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1
         assert "specs/synthetic.md" in problems[0]
@@ -835,13 +840,13 @@ class TestSyntheticSpecs:
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     f"## Build Plan\n\n### 1. `{unit_id}` — it becomes usable\n\n"
                     "- [ ] It happens.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1
         assert f"`{unit_id}`" in problems[0]
@@ -851,10 +856,10 @@ class TestSyntheticSpecs:
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan="## Build Plan\n\n### 1. `synthetic_unit`\n\n- [ ] It happens.\n",
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1
         assert "`— <one-line outcome>`" in problems[0]
@@ -864,13 +869,13 @@ class TestSyntheticSpecs:
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     f"## Build Plan\n\n### 1. `synthetic_unit` {separator} it becomes usable\n\n"
                     "- [ ] It happens.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1
         assert "em dash" in problems[0]
@@ -879,13 +884,13 @@ class TestSyntheticSpecs:
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n### 1. `synthetic_unit` — it becomes usable\n\n"
                     "What gets built: the files, the behavior, the tests.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1
         assert "no `- [ ]` acceptance" in problems[0]
@@ -896,13 +901,13 @@ class TestSyntheticSpecs:
         assert _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n### 1. `synthetic_unit` — it becomes usable\n\n"
                     "- **Dropped:** 2026-09-16 — superseded by `other_unit`.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         ) == []
 
     @pytest.mark.parametrize(
@@ -917,13 +922,13 @@ class TestSyntheticSpecs:
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n### 1. `synthetic_unit` — it becomes usable\n\n"
                     f"{dropped_line}\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1, f"a Dropped line with {why} was accepted as a drop"
         assert "no `- [ ]` acceptance" in problems[0]
@@ -940,20 +945,20 @@ class TestSyntheticSpecs:
         assert _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     f"## Build Plan\n\n### 1. `synthetic_unit` — it becomes usable\n\n"
                     f"{criteria}\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         ) == []
 
     def test_a_spec_with_no_build_plan_at_all_is_left_alone(self):
         assert _violations(
             "synthetic.md",
-            _synthetic_spec("approved", verification=False, build_plan=None),
-            "synthetic-eval-results.md", None,
+            _synthetic_spec("approved", verification=True, build_plan=None),
+            "synthetic-eval-results.md", _SKELETON,
         ) == []
 
     @pytest.mark.parametrize("status", ["draft", "shipped"])
@@ -969,7 +974,7 @@ class TestSyntheticSpecs:
 
     def test_a_fenced_example_before_the_real_plan_is_not_the_plan(self):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## How It Works\n\n"
                 "Every unit is written like this:\n\n"
@@ -986,12 +991,12 @@ class TestSyntheticSpecs:
         assert build_plan is not None
         assert [entry.unit_id for entry in _unit_entries(build_plan)] == ["synthetic_unit"]
         assert _violations(
-            "synthetic.md", spec, "synthetic-eval-results.md", None,
+            "synthetic.md", spec, "synthetic-eval-results.md", _SKELETON,
         ) == []
 
     def test_a_fenced_example_inside_the_plan_is_not_part_of_it(self):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Build Plan\n\n"
                 "Write each entry like this:\n\n"
@@ -1011,7 +1016,7 @@ class TestSyntheticSpecs:
         problems = _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n"
                     "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -1020,7 +1025,7 @@ class TestSyntheticSpecs:
                     "- [ ] This is a note to ourselves, not a criterion.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         )
         assert len(problems) == 1
         assert "`synthetic_unit` unit has no `- [ ]` acceptance" in problems[0]
@@ -1029,7 +1034,7 @@ class TestSyntheticSpecs:
         assert _violations(
             "synthetic.md",
             _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n"
                     "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -1039,12 +1044,12 @@ class TestSyntheticSpecs:
                     "- [ ] The synthetic thing happens.\n"
                 ),
             ),
-            "synthetic-eval-results.md", None,
+            "synthetic-eval-results.md", _SKELETON,
         ) == []
 
     def test_the_last_unfenced_build_plan_heading_wins(self):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Build Plan\n\n"
                 "### 1. `superseded_unit` — the plan as it stood before the rewrite\n\n"
@@ -1061,7 +1066,7 @@ class TestSyntheticSpecs:
 
     def test_a_suffixed_build_plan_heading_is_not_the_build_plan(self):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Build Plan\n\n"
                 "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -1075,7 +1080,7 @@ class TestSyntheticSpecs:
         assert build_plan is not None
         assert [entry.unit_id for entry in _unit_entries(build_plan)] == ["synthetic_unit"]
         assert near_miss_build_plan_headings(spec) == []
-        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", None) == []
+        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON) == []
 
     @pytest.mark.parametrize("heading", [
         "## Build Plan (revised after review)",
@@ -1087,7 +1092,7 @@ class TestSyntheticSpecs:
     ])
     def test_approved_with_only_a_near_miss_build_plan_heading_fails(self, heading):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 f"{heading}\n\n"
                 "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -1095,7 +1100,7 @@ class TestSyntheticSpecs:
             ),
         )
         assert build_plan_section(spec) is None
-        problems = _violations("synthetic.md", spec, "synthetic-eval-results.md", None)
+        problems = _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON)
         assert len(problems) == 1
         assert "specs/synthetic.md" in problems[0]
         assert heading.strip() in problems[0]
@@ -1103,15 +1108,15 @@ class TestSyntheticSpecs:
 
     def test_a_section_about_planning_is_not_a_near_miss_build_plan_heading(self):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan="## Build Planning notes\n\nWe will write the plan after the spike.\n",
         )
         assert near_miss_build_plan_headings(spec) == []
-        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", None) == []
+        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON) == []
 
     def test_a_four_space_indented_build_plan_heading_is_not_a_near_miss(self):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Notes\n\n"
                 "The plan's heading has to read exactly:\n\n"
@@ -1121,12 +1126,12 @@ class TestSyntheticSpecs:
         )
         assert near_miss_build_plan_headings(spec) == []
         assert indistinguishable_build_plan_headings(spec) == []
-        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", None) == []
+        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON) == []
 
     @pytest.mark.parametrize("pad", [" ", "  ", "   "])
     def test_a_slightly_indented_build_plan_heading_is_still_refused(self, pad):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 f"{pad}## Build Plan\n\n"
                 "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -1135,7 +1140,7 @@ class TestSyntheticSpecs:
         )
         assert build_plan_section(spec) is None
         assert near_miss_build_plan_headings(spec) == [f"{pad}## Build Plan"]
-        problems = _violations("synthetic.md", spec, "synthetic-eval-results.md", None)
+        problems = _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON)
         assert len(problems) == 1
         assert f"`{pad}## Build Plan`" in problems[0]
         assert "no indentation" in problems[0]
@@ -1147,7 +1152,7 @@ class TestSyntheticSpecs:
         self, twin,
     ):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Build Plan\n\n"
                 "### 1. `old_unit` — the plan as it stood before the rewrite\n\n"
@@ -1160,14 +1165,14 @@ class TestSyntheticSpecs:
         build_plan = build_plan_section(spec)
         assert [entry.unit_id for entry in _unit_entries(build_plan)] == ["old_unit"]
         assert near_miss_build_plan_headings(spec) == []
-        problems = _violations("synthetic.md", spec, "synthetic-eval-results.md", None)
+        problems = _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON)
         assert len(problems) == 1
         assert twin.strip() in problems[0]
         assert "the case, the spacing or the heading level" in problems[0]
 
     def test_a_third_level_build_plan_heading_above_the_real_one_is_refused(self):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "### Build Plan\n\n"
                 "### 1. `ghost_unit` — the plan as it stood before the rewrite\n\n"
@@ -1181,22 +1186,22 @@ class TestSyntheticSpecs:
             "synthetic_unit"
         ]
         assert near_miss_build_plan_headings(spec) == []
-        problems = _violations("synthetic.md", spec, "synthetic-eval-results.md", None)
+        problems = _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON)
         assert len(problems) == 1
         assert "`### Build Plan`" in problems[0]
         assert "the case, the spacing or the heading level" in problems[0]
 
     def test_a_frontmatter_comment_is_not_a_build_plan_heading(self):
-        spec = _synthetic_spec("approved", verification=False).replace(
+        spec = _synthetic_spec("approved", verification=True).replace(
             "status: approved", "# Build Plan\nstatus: approved",
         )
         assert indistinguishable_build_plan_headings(spec) == []
         assert near_miss_build_plan_headings(spec) == []
-        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", None) == []
+        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON) == []
 
     def test_a_labelled_second_build_plan_heading_is_still_not_a_defect(self):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Build Plan\n\n"
                 "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -1207,7 +1212,7 @@ class TestSyntheticSpecs:
             ),
         )
         assert indistinguishable_build_plan_headings(spec) == []
-        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", None) == []
+        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON) == []
 
     def test_a_third_level_near_miss_section_stops_at_its_own_level(self):
         shipped = _synthetic_spec(
@@ -1227,7 +1232,7 @@ class TestSyntheticSpecs:
         assert [entry.unit_id for entry in _unit_entries(section)] == ["real_unit"]
         assert _duplicate_unit_ids([
             ("shipped.md", shipped),
-            ("approved.md", _synthetic_spec("approved", verification=False)),
+            ("approved.md", _synthetic_spec("approved", verification=True)),
         ]) == []
 
     @pytest.mark.parametrize("following", [
@@ -1236,7 +1241,7 @@ class TestSyntheticSpecs:
     ])
     def test_a_level_two_heading_shaped_like_a_unit_still_ends_the_plan(self, following):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Build Plan\n\n"
                 "### 1. `synthetic_unit` — it becomes usable\n\n"
@@ -1249,11 +1254,11 @@ class TestSyntheticSpecs:
         )
         build_plan = build_plan_section(spec)
         assert [entry.unit_id for entry in _unit_entries(build_plan)] == ["synthetic_unit"]
-        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", None) == []
+        assert _violations("synthetic.md", spec, "synthetic-eval-results.md", _SKELETON) == []
         assert _duplicate_unit_ids([
             ("synthetic.md", spec),
             ("appendix.md", _synthetic_spec(
-                "approved", verification=False,
+                "approved", verification=True,
                 build_plan=(
                     "## Build Plan\n\n"
                     "### 1. `appendix_example` — it becomes usable\n\n"
@@ -1275,14 +1280,14 @@ class TestSyntheticSpecs:
         assert near_miss_build_plan_section(renamed) is not None
         problems = _duplicate_unit_ids([
             ("shipped.md", renamed),
-            ("approved.md", _synthetic_spec("approved", verification=False)),
+            ("approved.md", _synthetic_spec("approved", verification=True)),
         ])
         assert len(problems) == 1
         assert "`synthetic_unit`" in problems[0]
 
     def test_the_section_stops_at_the_next_heading(self):
         spec = _synthetic_spec(
-            "approved", verification=False,
+            "approved", verification=True,
             build_plan=(
                 "## Build Plan\n\n"
                 "### 1. `synthetic_unit` — it becomes usable\n\n"

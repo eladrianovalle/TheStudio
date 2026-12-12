@@ -7,7 +7,7 @@ status: approved
 studio_run: studio/output/tech/run_tech_20261211_023635
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
-verification_due:
+verification_due: 2027-01-11
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
 # `shipped_changed` has no vocabulary check to catch it — so a spec could otherwise
@@ -308,6 +308,14 @@ request citing the `backfill.json` commit it was decided from. Unit 3 cannot pas
 - **Choice on a mixed result:** a, from `backfill.json` at `33a6cb1`: under (b), a unit would hold over a
   characterization case, which passes on base by design, beside a red one. (a) Per unit: `tests-pass-on-base` only when no new case is red.
   (b) Per test: any new case passing on base is `tests-pass-on-base`.
+
+## Verification
+Added on 2026-12-12, when every approved spec became required to carry one.
+
+- **Pass criterion.** This works if and only if, across the first ten `/motora:forge` units that add tests after the replay gate turns on, every unit whose new tests also pass on the commit it started from is held instead of called clean, and a person who reads every hold agrees with at least nine in ten of them.
+- **Where the evidence goes.** `specs/forge-test-integrity-eval-results.md`.
+- **Stop condition.** While that file says `FILL_ME`, this spec stays `approved`; once it is filled in,
+  the next `/motora:sprint-review` brings it back.
 
 ## Build Plan
 

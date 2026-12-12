@@ -53,6 +53,14 @@ def _write(path: Path, text: str) -> Path:
     return path
 
 
+def _write_with_evidence(path: Path, **spec_arguments) -> Path:
+    _write(path.with_name(path.stem + "-eval-results.md"), FILLED_RESULTS)
+    return _write(
+        path,
+        _spec(verification=True, frontmatter="verification_due: 2999-01-01\n", **spec_arguments),
+    )
+
+
 def _check_specs(target: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(STUDIO_DIR / "run_phase.py"), "check-specs", "--target", str(target)],
@@ -96,7 +104,7 @@ def test_spec_rules_imports_nothing_from_the_test_suite():
 @pytest.mark.parametrize("specs_folder", ["specs", ".studio/specs"])
 def test_a_spec_that_breaks_a_rule_exits_one_and_is_printed(tmp_path, specs_folder):
     specs_dir = tmp_path / specs_folder
-    _write(specs_dir / "good.md", _spec())
+    _write_with_evidence(specs_dir / "good.md")
     _write(specs_dir / "bad.md", _spec(status="Shipped", unit_id="other_unit"))
 
     result = _check_specs(tmp_path)
@@ -109,8 +117,8 @@ def test_a_spec_that_breaks_a_rule_exits_one_and_is_printed(tmp_path, specs_fold
 
 @pytest.mark.parametrize("specs_folder", ["specs", ".studio/specs"])
 def test_a_clean_specs_directory_exits_zero(tmp_path, specs_folder):
-    _write(tmp_path / specs_folder / "good.md", _spec())
-    _write(tmp_path / specs_folder / "other.md", _spec(unit_id="other_unit"))
+    _write_with_evidence(tmp_path / specs_folder / "good.md")
+    _write_with_evidence(tmp_path / specs_folder / "other.md", unit_id="other_unit")
 
     result = _check_specs(tmp_path)
 
@@ -132,9 +140,9 @@ def test_a_repository_with_no_specs_exits_zero(tmp_path, make_layout):
 def test_every_printed_problem_names_a_path_that_opens_from_the_project_root(tmp_path, specs_folder):
     specs_dir = tmp_path / specs_folder
     _write(specs_dir / "status.md", _spec(status="Shipped", unit_id="status_unit"))
-    _write(specs_dir / "plan.md", _spec(plan="## Build Plan\n\n### 1. `plan_unit` — no criteria\n"))
-    _write(specs_dir / "one.md", _spec(unit_id="shared_unit"))
-    _write(specs_dir / "two.md", _spec(unit_id="shared_unit"))
+    _write_with_evidence(specs_dir / "plan.md", plan="## Build Plan\n\n### 1. `plan_unit` — no criteria\n")
+    _write_with_evidence(specs_dir / "one.md", unit_id="shared_unit")
+    _write_with_evidence(specs_dir / "two.md", unit_id="shared_unit")
 
     findings = run_phase._spec_check_findings(tmp_path)
     result = _check_specs(tmp_path)
@@ -173,7 +181,7 @@ def _approved_with_an_unbuilt_unit(target: Path) -> None:
 def test_the_brief_adds_one_sentence_with_the_count_and_the_first_spec(tmp_path, capsys):
     target = _init_repo(tmp_path / "repo with spaces")
     _write(target / "specs" / "a-bad.md", _spec(status="Shipped", unit_id="first_unit"))
-    _write(target / "specs" / "b-bad.md", _spec(plan="## Build Plan\n\n### 1. `ghost` — x\n"))
+    _write_with_evidence(target / "specs" / "b-bad.md", plan="## Build Plan\n\n### 1. `ghost` — x\n")
 
     context = _brief(target, capsys)
 
@@ -245,6 +253,9 @@ SHIPPED_FIELDS = "shipped_impact: minor\nshipped_changed: It works.\n"
 
 EVERY_RULE_BUT_THE_SKELETON = {
     "status.md": (_spec(status="Shipped", unit_id="status_unit"), None, "`status: Shipped`"),
+    "no-verification.md": (
+        _spec(unit_id="unverified_unit"), None, "has no `## Verification` section",
+    ),
     "no-evidence.md": (
         _spec(unit_id="evidence_unit", verification=True,
               frontmatter="verification_due: 2999-01-01\n"),
