@@ -189,6 +189,17 @@ def test_a_pattern_is_searched_over_the_whole_file_and_reports_its_first_line(ga
     assert outcome.lines[0] == "src/loop.js:2: three-old-thing matches THREE"
 
 
+def test_a_zero_width_match_still_fails_at_the_matching_line(game, check):
+    write_sheet(game, facts=[old_thing(pattern=r"(?=THREE\.OldThing\b)")])
+    write_code(game, "src/loop.js", MATCHING_CODE)
+
+    assert check(game) == Outcome(
+        1,
+        ["src/loop.js:2: three-old-thing matches <empty match>", fix_line(), f"See {GUIDE}"],
+        "",
+    )
+
+
 @pytest.mark.parametrize(
     "relative_path",
     ["src/vendor/three.js", "tools/build.js", "build/src/loop.js", "source/loop.js"],
@@ -435,6 +446,27 @@ def test_inherited_drift_still_only_warns_when_the_change_edits_another_packages
     assert check(game) == Outcome(0, THREE_DRIFT_WARNINGS, "")
 
 
+def test_reassigning_a_fact_with_an_unchanged_version_can_write_a_false_claim(game, check):
+    packages = {"three": (RANGE, OLD), "cannon-es": ("^0.20.0", "0.20.0")}
+    write_versions(game, TWO_PACKAGES_DECLARED, {"three": OLD, "cannon-es": "0.20.0"})
+    write_sheet(game, packages=packages)
+    commit(game, "two packages with clean claims")
+    write_sheet(game, packages=packages, facts=[old_thing(package="cannon-es")])
+
+    outcome = check(game)
+
+    assert outcome == Outcome(
+        1,
+        [
+            f"{SHEET}: fact three-old-thing says verified_version {OLD}, but package-lock.json locks cannon-es "
+            "at 0.20.0.",
+            "Fix: verify the fact against cannon-es 0.20.0, then record that version and today's date.",
+            f"See {GUIDE}",
+        ],
+        "",
+    )
+
+
 def test_bumping_one_package_fails_only_that_packages_claims(game, check):
     drifted_two_package_game(game)
     write_versions(game, TWO_PACKAGES_DECLARED, {"three": NEW, "cannon-es": "0.21.0"})
@@ -509,6 +541,25 @@ def workspace_game(game: Path, lock: dict, locked_claim: str) -> None:
         top={"manifest": "apps/web/package.json"},
     )
     commit(game, "workspace")
+
+
+def test_switching_manifests_without_a_lockfile_change_writes_false_claims(game, check):
+    workspace_game(game, workspace_lock(3, nested=NEW, hoisted=OLD), locked_claim=NEW)
+    write_sheet(game)
+    commit(game, "verify root versions")
+    write_sheet(game, top={"manifest": "apps/web/package.json"})
+
+    assert check(game) == Outcome(
+        1,
+        [
+            f"{SHEET}: [packages.three] locked says {OLD}, but package-lock.json locks three at {NEW}.",
+            f'Fix: set [packages.three] locked = "{NEW}".',
+            f"{SHEET}: fact three-old-thing says verified_version {OLD}, but package-lock.json locks three at {NEW}.",
+            f"Fix: verify the fact against three {NEW}, then record that version and today's date.",
+            f"See {GUIDE}",
+        ],
+        "",
+    )
 
 
 @pytest.mark.parametrize("lockfile_version", [2, 3])
@@ -667,10 +718,20 @@ def rewrite_sheet(**arguments):
             "fact three-old-thing needs verified as a date written YYYY-MM-DD, not last week",
         ),
         (
+            rewrite_sheet(facts=[old_thing(verified="20261210")]),
+            SHEET,
+            "fact three-old-thing needs verified as a date written YYYY-MM-DD, not 20261210",
+        ),
+        (
             rewrite_sheet(facts=[old_thing(pattern="THREE.(OldThing")]),
             SHEET,
             "fact three-old-thing has a pattern that is not a regular expression: missing ), "
             "unterminated subpattern at position 6",
+        ),
+        (
+            rewrite_sheet(facts=[old_thing(pattern="a{4294967296}")]),
+            SHEET,
+            "fact three-old-thing has a pattern that is not a regular expression: the repetition number is too large",
         ),
         (
             rewrite_sheet(facts=[old_thing(pattern="(OldThing)?")]),
@@ -710,6 +771,29 @@ def test_a_sheet_that_is_not_toml_is_not_assessed(game, check):
 
     assert (outcome.code, outcome.lines) == (2, [])
     assert outcome.stderr.startswith(f"not assessed: {SHEET}: is not valid TOML: ")
+
+
+def test_a_sheet_with_invalid_utf8_is_not_assessed(game, check):
+    sheet = game / SHEET
+    sheet.write_bytes(sheet.read_bytes().replace(SOURCE.encode(), b"\xff"))
+
+    assert check(game) == Outcome(2, [], f"not assessed: {SHEET}: is not valid UTF-8\n")
+
+
+def test_an_undecodable_base_sheet_counts_as_absent(game, check):
+    sheet = game / SHEET
+    write_sheet(game, facts=[old_thing(verified_version=NEW)])
+    sheet.write_bytes(sheet.read_bytes().replace(SOURCE.encode(), b"\xff"))
+    commit(game, "invalid base sheet")
+    write_sheet(game, facts=[old_thing(verified_version=NEW)])
+
+    outcome = check(game)
+
+    assert outcome.code == 1
+    assert outcome.lines[0] == (
+        f"{SHEET}: fact three-old-thing says verified_version {NEW}, but package-lock.json locks three at {OLD}."
+    )
+    assert outcome.stderr == ""
 
 
 @pytest.mark.parametrize(

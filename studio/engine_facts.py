@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -94,13 +95,6 @@ def _parse_manifest(data: dict) -> str:
     return manifest
 
 
-def _parse_max_age_days(data: dict) -> int:
-    max_age_days = data.get("max_age_days", DEFAULT_MAX_AGE_DAYS)
-    if type(max_age_days) is not int or max_age_days < 1:
-        _refuse_sheet("max_age_days must be a whole number of days, 1 or more")
-    return max_age_days
-
-
 def _parse_packages(data: dict) -> dict:
     packages = data.get("packages", {})
     if not isinstance(packages, dict):
@@ -124,15 +118,18 @@ def _parse_fact(entry: object, position: int, packages: dict, today: date) -> Fa
     text = {key: _text(entry, key, where) for key in FACT_TEXT_KEYS}
     if text["package"] not in packages:
         _refuse_sheet(f"{where} names the package {text['package']}, which has no [packages.{text['package']}] table")
+    verified_text = text["verified"]
     try:
-        verified = date.fromisoformat(text["verified"])
+        verified = date.fromisoformat(verified_text)
     except ValueError:
-        _refuse_sheet(f"{where} needs verified as a date written YYYY-MM-DD, not {text['verified']}")
+        verified = None
+    if verified is None or verified.isoformat() != verified_text:
+        _refuse_sheet(f"{where} needs verified as a date written YYYY-MM-DD, not {verified_text}")
     if verified > today:
         _refuse_sheet(f"{where} has the verified date {verified.isoformat()}, which is in the future")
     try:
         pattern = re.compile(text["pattern"])
-    except re.error as error:
+    except (re.error, OverflowError) as error:
         _refuse_sheet(f"{where} has a pattern that is not a regular expression: {error}")
     if pattern.search(""):
         _refuse_sheet(f"{where} has a pattern that matches empty text, so it would match every file")
@@ -165,8 +162,11 @@ def parse_sheet(text: str, today: date) -> Sheet:
         if any(fact.id == earlier.id for earlier in facts):
             _refuse_sheet(f"two facts share the id {fact.id}")
         facts.append(fact)
+    max_age_days = data.get("max_age_days", DEFAULT_MAX_AGE_DAYS)
+    if type(max_age_days) is not int or max_age_days < 1:
+        _refuse_sheet("max_age_days must be a whole number of days, 1 or more")
     return Sheet(
-        max_age_days=_parse_max_age_days(data),
+        max_age_days=max_age_days,
         manifest=_parse_manifest(data),
         packages=packages,
         facts=tuple(facts),
@@ -304,7 +304,8 @@ def _locked_drift(name: str, sheet: Sheet, base_sheet: Sheet | None, now: Versio
                 f"{SHEET_PATH}: {claim} says {claimed}, and {LOCKFILE} has locked {name} at {now.locked} "
                 f"since before this change."
             )
-    base_fact_versions = {fact.id: fact.verified_version for fact in base_sheet.facts} if base_sheet else {}
+    base_facts = base_sheet.facts if base_sheet else ()
+    base_fact_versions = {fact.id: fact.verified_version for fact in base_facts if fact.package == name}
     for fact in sheet.facts:
         if fact.package != name or fact.verified_version == now.locked:
             continue
@@ -382,7 +383,8 @@ def match_failures(root: Path, facts: tuple, paths: list) -> list:
         for fact in facts_in_scope:
             for match in fact.pattern.finditer(text):
                 line_number = text.count("\n", 0, match.start()) + 1
-                matched_line = match.group(0).splitlines()[0]
+                matched_text = match.group(0) or "<empty match>"
+                matched_line = matched_text.splitlines()[0]
                 lines_by_fact[fact.id].append(f"{path}:{line_number}: {fact.id} matches {matched_line}")
     return [
         "\n".join([*lines_by_fact[fact.id], fix_line(fact)])
@@ -391,15 +393,15 @@ def match_failures(root: Path, facts: tuple, paths: list) -> list:
     ]
 
 
-def _git(root: Path, *arguments: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *arguments], cwd=root, capture_output=True, text=True)
+def _git(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *arguments], cwd=root, capture_output=True)
 
 
 def listed_paths(root: Path) -> list:
     completed = _git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
     if completed.returncode != 0:
-        raise NotAssessed(str(root), f"git could not list its files: {completed.stderr.strip()}")
-    return sorted({path for path in completed.stdout.split("\0") if path})
+        raise NotAssessed(str(root), f"git could not list its files: {os.fsdecode(completed.stderr).strip()}")
+    return sorted({os.fsdecode(path) for path in completed.stdout.split(b"\0") if path})
 
 
 def _working_tree_reader(root: Path) -> Callable[[str], str | None]:
@@ -407,7 +409,10 @@ def _working_tree_reader(root: Path) -> Callable[[str], str | None]:
         file = root / path
         if not file.is_file():
             return None
-        return file.read_text(encoding="utf-8", errors="replace")
+        try:
+            return file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise NotAssessed(path, "is not valid UTF-8") from None
 
     return read
 
@@ -417,7 +422,10 @@ def _base_reader(root: Path, base_commit: str) -> Callable[[str], str | None]:
         completed = _git(root, "show", f"{base_commit}:{path}")
         if completed.returncode != 0:
             return None
-        return completed.stdout
+        try:
+            return completed.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
 
     return read
 
@@ -430,6 +438,8 @@ def _base_state(read: Callable[[str], str | None], sheet: Sheet, today: date):
             base_sheet = parse_sheet(base_sheet_text, today)
         except NotAssessed:
             base_sheet = None
+        if base_sheet is not None and base_sheet.manifest != sheet.manifest:
+            base_sheet = None
     try:
         before = read_versions(read, sheet.manifest, list(sheet.packages))
     except NotAssessed:
@@ -441,7 +451,7 @@ def assess(start: Path, base: str, today: date):
     toplevel = _git(start, "rev-parse", "--show-toplevel") if start.is_dir() else None
     if toplevel is None or toplevel.returncode != 0 or not toplevel.stdout.strip():
         raise NotAssessed(str(start), "is not inside a git work tree")
-    root = Path(toplevel.stdout.strip()).resolve()
+    root = Path(os.fsdecode(toplevel.stdout).rstrip("\r\n")).resolve()
     base_commit = _git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}")
     if base_commit.returncode != 0:
         raise NotAssessed(f"--base {base}", "is not a commit in this repository")
@@ -451,7 +461,7 @@ def assess(start: Path, base: str, today: date):
         raise NotAssessed(SHEET_PATH, "is missing")
     sheet = parse_sheet(sheet_text, today)
     now = current_versions(read, sheet)
-    base_sheet, before = _base_state(_base_reader(root, base_commit.stdout.strip()), sheet, today)
+    base_sheet, before = _base_state(_base_reader(root, base_commit.stdout.decode("ascii").strip()), sheet, today)
     failures = match_failures(root, sheet.facts, listed_paths(root))
     drift_failures, warnings = drift_findings(sheet, now, base_sheet, before)
     failures.extend(drift_failures)
