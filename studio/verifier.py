@@ -41,6 +41,7 @@ def apply_verdict(finding: Finding, verdict: str) -> Finding:
 
 def apply_verdicts_to_run(run_dir, verdicts: list[dict]) -> list[Finding]:
     findings = load_findings_json(run_dir)
+    judged_indexes = set()
     for verdict_record in verdicts:
         index = verdict_record["index"]
         if not 0 <= index < len(findings):
@@ -49,6 +50,14 @@ def apply_verdicts_to_run(run_dir, verdicts: list[dict]) -> list[Finding]:
                 f"{len(findings)} finding(s); findings.json may have changed "
                 f"since the verdicts were selected"
             )
+        if not _is_eligible(findings[index]):
+            raise ValueError(
+                f"verdict index {index} is not a finding select offers; "
+                f"only medium-confidence findings get a second opinion"
+            )
+        if index in judged_indexes:
+            raise ValueError(f"verdict index {index} appears twice; give each finding one verdict")
+        judged_indexes.add(index)
         apply_verdict(findings[index], verdict_record["verdict"])
     save_findings_json(run_dir, findings)
     return findings

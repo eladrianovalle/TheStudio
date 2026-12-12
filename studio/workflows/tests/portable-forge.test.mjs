@@ -8,20 +8,12 @@ import {randomUUID} from 'node:crypto'
 import {forge, editorCommands, commentCheckCommand} from '../../../studio/forge_host.mjs'
 import {runLoop} from '../../../studio/forge_loop.mjs'
 
-const native = readFileSync(new URL('../implementation-loop.js', import.meta.url), 'utf8')
-const Native = Object.getPrototypeOf(async () => {}).constructor
-const nativeLoop = new Native('args', 'agent', 'phase', 'log', native.replace('export const meta', 'const meta'))
 const grade = {criterion: 'Works.', verdict: 'pass', evidence: 'test -f hello.txt returned 0'}
 const tests = {command: 'test -f hello.txt', passed: true, exit_code: 0}
 const writer = {unit_id: 'demo', tests, mvi_claimed: true, stage: 'writer', files_touched: ['hello.txt'],
   mutation_check: {performed: false, reason: 'not_configured'}}
 const editor = {unit_id: 'demo', tests, mvi_verdict: true, stage: 'editor', edits: 'Reviewed',
   criteria_verdicts: [grade], reverted: false, committed: true}
-
-test('the direct Claude Workflow stops before dispatch even with a launch stamp', async () => {
-  const fail = () => assert.fail('unexpected dispatch')
-  await assert.rejects(nativeLoop({launched_at: '2026-11-26'}, fail, fail, fail), /Use \/forge/)
-})
 
 test('the portable loop checks recorded handoffs at both gates', async () => {
   for (const [w, e, enabled, flagged] of [
@@ -251,7 +243,7 @@ function stashedHello({cwd, git, unit}, state) {
 }
 
 const ownCommand = '.claude/commands/foo.md'
-const setupRemedy = 'run /studio-setup and accept moving your commands and skills out of .claude/, then run /forge again'
+const setupRemedy = 'run /motora:studio-setup and accept moving your commands and skills out of .claude/, then run /motora:forge again'
 
 for (const scenario of ['clean reply', 'reply with files', 'unusable handoff']) {
   test('protected writer refusal: ' + scenario, async () => {
@@ -302,12 +294,12 @@ test('protected refusals name settings, hooks, installed files and other files b
   git('commit', '-qm', 'link settings')
   unit.base_sha = git('rev-parse', 'HEAD')
   unit.studio_owned = ['.claude/commands/forge.md']
-  const settings = '/forge roles may not change settings or hooks; make this change yourself'
+  const settings = '/motora:forge roles may not change settings or hooks; make this change yourself'
   const remedies = [
     ['.claude/settings.local.json', settings], ['.claude/settings.json', settings],
-    ['.claude/hooks/check', settings], [unit.studio_owned[0], 'this file is installed by Studio; fix it in Studio, then run studio-update'],
+    ['.claude/hooks/check', settings], [unit.studio_owned[0], 'this file was installed by Studio; fix it in Studio, and run motora migrate to retire the installed copy'],
     [ownCommand, setupRemedy],
-    ['.claude/agents/demo.md', '/forge roles cannot edit files under .claude/; make this change yourself'],
+    ['.claude/agents/demo.md', '/motora:forge roles cannot edit files under .claude/; make this change yourself'],
   ]
   const state = await forge(unit, {codex: ({execution}) => {
     execution.refused_commands = remedies.map(([path]) => ({tool: 'Write', path}))

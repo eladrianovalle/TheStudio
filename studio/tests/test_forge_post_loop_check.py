@@ -189,7 +189,7 @@ def test_branch_without_a_unit_id_is_a_usage_error_and_writes_no_record(workspac
     assert completed.returncode != 0
     assert completed.stdout == ""
     assert "--branch needs a unit id" in completed.stderr
-    assert "If /forge sent this, the session is running an older copy of the command: restart it." in completed.stderr
+    assert "If /motora:forge sent this, the session is running an older copy of the command: restart it." in completed.stderr
     assert not record_path(workspace["repo"]).exists()
 
 
@@ -329,6 +329,7 @@ def test_check_is_clean_and_removes_the_record_when_every_check_passes(workspace
     completed = check(repo)
 
     assert completed.returncode == 0, completed.stderr
+    base_sha = git(repo, "rev-parse", "HEAD~1")
     assert json.loads(completed.stdout) == {
         "clean": True,
         "unit_id": "demo",
@@ -336,6 +337,16 @@ def test_check_is_clean_and_removes_the_record_when_every_check_passes(workspace
         "tests": [{"suite": None, "command": workspace["test_command"], "exit_code": 0}],
         "packs": None,
         "problems": [],
+        "base_replay": {
+            "verdict": "no-test-changes",
+            "unit_base": base_sha[:7],
+            "pin": git(repo, "rev-parse", "--short=7", "HEAD"),
+            "files": [],
+            "edited": [],
+            "mixed": False,
+            "pinned_changed": [],
+            "orphans": [],
+        },
     }
     assert workspace["test_log"].read_text() == "ran\n"
     assert not record_path(repo).exists()
@@ -446,7 +457,7 @@ def test_a_red_test_command_is_tests_failed_and_tells_the_user_what_to_do(worksp
     assert report["problems"][0]["detail"].startswith("the default test command ")
     assert "tests-failed: " in completed.stderr
     assert "Fix:" in completed.stderr
-    assert "See .claude/commands/forge.md" in completed.stderr
+    assert "See studio/commands/forge.md" in completed.stderr
     record = read_record(repo)
     assert record["checked_at"] is not None
     assert record["problems"][0].startswith("tests-failed: ")

@@ -86,7 +86,7 @@ Two things follow. A rejection is answered **on that pull request**, never by op
 
 Mind the word collision. Studio's contrarian also ends with `VERDICT: APPROVED` or `VERDICT: REJECTED`, but that one judges a *debate* and lives in a run directory under `output/`. A verdict in a pull request comment judges code. Same words, different subject.
 
-**Merging is the human's step.** An approved pull request waits for a person. An agent does not merge its own work, or anyone else's, unless it is asked to.
+**Merging is the human's step.** An approved pull request waits for a person. An agent does not merge its own work, or anyone else's, unless it is asked to. Before an agent tells a person a pull request is ready to merge, it reads the latest verdict and checks that it reviewed the branch's current commit: a push after an approval, or after a rejection the push answers, leaves the pull request waiting for the reviewer's next look.
 
 ## 6. Write for Humans
 
@@ -123,9 +123,9 @@ Mind the word collision. Studio's contrarian also ends with `VERDICT: APPROVED` 
 
 Building without a spec means the architecture gets decided implicitly, one commit at a time, with no place to see it whole and no record of why. A spec pulls the design forward: it surfaces the unknowns while they're still cheap to change, pressure-tests the structure, and gives everyone one source of truth to build against.
 
-- Before implementing a real feature, write (or ask for) a spec — the `/spec` command runs the discovery + advocate/contrarian pass and produces one. It explains the feature in plain language *and* build-ready technical detail, with a diagram.
+- Before implementing a real feature, write (or ask for) a spec — the `/motora:spec` command runs the discovery + advocate/contrarian pass and produces one. It explains the feature in plain language *and* build-ready technical detail, with a diagram.
 - The spec is the source of truth only once a human approves it. Then the build follows it; changes to the architecture go back through the spec, not around it.
-- Track the spec with its feature: commit it under the specs directory — `.studio/specs/` in a repo that installed Studio, `specs/` in the Studio source repo itself — and link it to the ticket/issue it belongs to, so the design and the work stay tied together.
+- Track the spec with its feature: commit it under the specs directory — `.studio/specs/` in a repo that pins Studio, `specs/` in the Studio source repo itself — and link it to the ticket/issue it belongs to, so the design and the work stay tied together.
 - If the feature is **prompt-shaped** — its behavior lives in an agent's prompt, where no test can
   tell you it broke — the spec also writes down how you would know it works: a pass criterion agreed
   before the build, and a results file beside the spec that has to be filled in before anyone calls
@@ -137,8 +137,8 @@ The test: if someone asked "what are we building and why is it shaped this way?"
 
 ## Design board
 
-If this repository keeps a design board, the discipline lives in `.studio/source/docs/DESIGN_BOARD.md`
-— part of the installed Studio snapshot; if it is missing, `/studio-update` installs it. Locate before you
+If this repository keeps a design board, the discipline lives in `docs/DESIGN_BOARD.md` of the Studio
+release this repository pins; `motora where` reports where that release sits. Locate before you
 read, source every claim to a region you read this turn, and name the item and destination before you write.
 
 ---

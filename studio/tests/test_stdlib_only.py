@@ -6,9 +6,6 @@ from pathlib import Path
 
 _STUDIO = Path(__file__).resolve().parents[1]
 
-_ALLOWED_THIRD_PARTY = {"tomli", "tomllib"}
-
-
 def _studio_modules() -> list[Path]:
     return sorted(
         path
@@ -40,14 +37,13 @@ def test_every_studio_module_imports_only_the_standard_library():
             name
             for name in _imported_roots(path)
             if name not in sys.stdlib_module_names
-            and name not in _ALLOWED_THIRD_PARTY
             and not _is_local(name)
         }
         if outside:
             offenders[str(path.relative_to(_STUDIO))] = outside
     assert not offenders, (
-        "Studio is stdlib-only (plus tomli on Python 3.10), and these imports are neither "
-        f"stdlib, tomli, nor a Studio module: {offenders}. Adding a dependency means a "
+        "Studio is stdlib-only, and these imports are neither "
+        f"stdlib nor a Studio module: {offenders}. Adding a dependency means a "
         "consuming repo's lockfile no longer covers what Studio needs — decide that "
         "deliberately and update CLAUDE.md, rather than letting an import decide it."
     )

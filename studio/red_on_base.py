@@ -1,0 +1,1120 @@
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ElementTree
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+import gate_routes
+import spec_rules
+from config_loading import tomllib
+from stats import build_plan_section, parse_frontmatter
+
+RUN_TIMEOUT_SECONDS = 600
+SPEC_DIRECTORIES = ("specs", ".studio/specs")
+NO_NEW_BEHAVIOR_LINE = re.compile(r"^\s*[-*]\s+\*\*No new behavior:\*\*(.*)$")
+SNAPSHOT_PREFIX = "studio-replay-"
+ORPHAN_PATTERN = re.compile(rf"^{SNAPSHOT_PREFIX}(\d+)-")
+
+RED = "red"
+PASS_ON_BASE = "pass-on-base"
+NO_TEST_CHANGES = "no-test-changes"
+NOT_ASSESSED = "not-assessed"
+NOT_RUN = "not-run"
+
+HISTORY_AMBIGUOUS = "history-ambiguous"
+CONFIG_CHANGED = "config-changed"
+NO_RUNNER = "no-runner"
+ADDED_AFTER_PIN = "added-after-pin"
+DEPENDENCIES_CHANGED = "dependencies-changed"
+CONTROL_NOT_GREEN = "control-not-green"
+BASE_ERROR = "base-error"
+ABSENT_ON_BASE = "absent-on-base"
+SNAPSHOT_FAILED = "snapshot-failed"
+DUPLICATE_IDENTITY = "duplicate-identity"
+ALL_SKIPPED = "all-skipped"
+REPORT_UNUSABLE = "report-unusable"
+
+ADDED = "added"
+EDITED = "edited"
+
+DEFAULT_TEST_NAMES = (
+    "test_*.py", "*_test.py", "*.test.*", "*.spec.*", "*_test.go",
+    "*Test.cs", "*Tests.cs", "*Test.java", "*Tests.java", "*Test.kt",
+)
+
+DEPENDENCY_FILES = (
+    "pyproject.toml", "setup.py", "setup.cfg", "requirements*.txt", "Pipfile", "Pipfile.lock",
+    "poetry.lock", "uv.lock", "package.json", "package-lock.json", "npm-shrinkwrap.json",
+    "yarn.lock", "pnpm-lock.yaml",
+)
+
+SUPPORTED_RUNNERS = ("pytest", "node")
+
+RUNNER_FOR_SUFFIX = {
+    ".py": "pytest",
+    ".js": "node",
+    ".mjs": "node",
+    ".cjs": "node",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".jsx": "JSX",
+    ".cs": "C#",
+    ".go": "Go",
+    ".java": "Java",
+    ".kt": "Kotlin",
+}
+
+PYTEST_ERROR_PHASES = (
+    ("collection failure", "collection"),
+    ("failed on setup", "setup"),
+    ("failed on teardown", "teardown"),
+)
+
+NODE_FAILURE_PHASES = {
+    "hookFailed": "hook",
+    "cancelledByParent": "hook",
+}
+NODE_FILE_PROCESS_FAILURE = re.compile(r"cause: 'test failed',\s+exitCode:")
+NODE_TAP_FAILURE = re.compile(r"^(\s*)not ok \d+ - (.*)$")
+
+PASSED = "passed"
+FAILED = "failed"
+ERRORED = "error"
+SKIPPED = "skipped"
+
+
+class ReplayError(RuntimeError):
+    pass
+
+
+@dataclass
+class Report:
+    outcomes: dict = field(default_factory=dict)
+    phases: dict = field(default_factory=dict)
+    duplicates: list = field(default_factory=list)
+    suite_errors: list = field(default_factory=list)
+
+
+@dataclass
+class RunResult:
+    report: Report | None = None
+    reason: str | None = None
+
+
+def _git(root: Path, *arguments: str) -> str:
+    return _git_bytes(root, *arguments).decode("utf-8", errors="surrogateescape")
+
+
+def _git_bytes(root: Path, *arguments: str) -> bytes:
+    completed = subprocess.run(["git", *arguments], cwd=str(root), capture_output=True)
+    if completed.returncode != 0:
+        why = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise ReplayError(f"`git {' '.join(arguments)}` failed in {root}: {why}")
+    return completed.stdout
+
+
+def _short(sha: str | None) -> str | None:
+    return None if sha is None else sha[:7]
+
+
+def _unit_commit_pattern(unit_id: str) -> re.Pattern:
+    return re.compile(rf"(writer|writer\(stuck\)|editor): {re.escape(unit_id)}(?![A-Za-z0-9_])")
+
+
+def _is_unit_commit(subject: str, unit_id: str) -> bool:
+    return _unit_commit_pattern(unit_id).match(subject) is not None
+
+
+def _is_pin_candidate(subject: str, unit_id: str) -> bool:
+    match = _unit_commit_pattern(unit_id).match(subject)
+    return match is not None and match.group(1) == "writer"
+
+
+def find_unit_base(root: Path, base_sha: str, unit_id: str) -> str:
+    current = _git(root, "rev-parse", "--verify", f"{base_sha}^{{commit}}").strip()
+    while True:
+        parents, _, subject = _git(root, "log", "-1", "--format=%P%x00%s", current).rstrip("\n").partition("\0")
+        if not _is_unit_commit(subject, unit_id) or not parents.split():
+            return current
+        current = parents.split()[0]
+
+
+def find_pin(root: Path, unit_base: str, unit_id: str) -> tuple[str | None, str | None]:
+    listing = _git(root, "log", "--first-parent", "--format=%H%x00%P%x00%s", f"{unit_base}..HEAD")
+    commits = [line.split("\0") for line in listing.splitlines() if line]
+    if not commits:
+        return None, f"{HISTORY_AMBIGUOUS}: no commit follows the unit base {_short(unit_base)}"
+    for sha, parents, subject in commits:
+        if len(parents.split()) != 1:
+            return None, f"{HISTORY_AMBIGUOUS}: {_short(sha)} is a merge in the unit's chain"
+        if not _is_unit_commit(subject, unit_id):
+            return None, f"{HISTORY_AMBIGUOUS}: {_short(sha)} `{subject}` is not one of this unit's commits"
+    if commits[-1][1].split()[0] != unit_base:
+        return None, f"{HISTORY_AMBIGUOUS}: the chain to HEAD does not start at the unit base {_short(unit_base)}"
+    writers = [sha for sha, _, subject in commits if _is_pin_candidate(subject, unit_id)]
+    if not writers:
+        return None, f"{HISTORY_AMBIGUOUS}: the chain holds no `writer: {unit_id}` commit"
+    return writers[-1], None
+
+
+def _valid_text_list(value: object) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(entry, str) and entry for entry in value)
+
+
+def _valid_runner(table: object) -> bool:
+    if not isinstance(table, dict):
+        return False
+    if not _valid_text_list(table.get("files")) or not _valid_text_list(table.get("argv")):
+        return False
+    cwd = table.get("cwd", "")
+    if not isinstance(cwd, str):
+        return False
+    return not (cwd.startswith("/") or ".." in PurePosixPath(cwd).parts)
+
+
+def read_replay_config(root: Path, record: dict, unit_base: str) -> dict:
+    gate_config = record.get("gate_config")
+    if gate_config is None:
+        return {"runners": {}, "test_files": [], "changed": False, "gate_config": None}
+    try:
+        with open(root / gate_config, "rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError):
+        data = {}
+    runners, test_files = parse_replay_tables(data)
+    try:
+        changed = gate_routes.config_changed(root, unit_base, gate_config, record.get("gate_config_sha256"))
+    except gate_routes.RoutesError as error:
+        raise ReplayError(str(error)) from error
+    return {"runners": runners, "test_files": test_files, "changed": changed, "gate_config": gate_config}
+
+
+def parse_replay_tables(data: dict) -> tuple[dict, list]:
+    gate = data.get("gate", {})
+    replay_table = gate.get("replay", {}) if isinstance(gate, dict) else {}
+    if not isinstance(replay_table, dict):
+        replay_table = {}
+    runners = {
+        name: {"files": replay_table[name]["files"], "argv": replay_table[name]["argv"],
+               "cwd": replay_table[name].get("cwd", "")}
+        for name in SUPPORTED_RUNNERS
+        if _valid_runner(replay_table.get(name))
+    }
+    test_files = replay_table.get("test_files", [])
+    if not _valid_text_list(test_files):
+        test_files = []
+    return runners, test_files
+
+
+def recognize(path: str, config: dict) -> dict | None:
+    for name, runner in config["runners"].items():
+        for pattern in runner["files"]:
+            if fnmatch.fnmatchcase(path, pattern):
+                return {"pattern": pattern, "matched_by": f"gate.replay.{name}", "runner": name}
+    for pattern in config["test_files"]:
+        if fnmatch.fnmatchcase(path, pattern):
+            return {"pattern": pattern, "matched_by": "gate.replay.test_files", "runner": None}
+    base_name = PurePosixPath(path).name
+    for pattern in DEFAULT_TEST_NAMES:
+        if fnmatch.fnmatchcase(base_name, pattern):
+            return {"pattern": pattern, "matched_by": "default", "runner": None}
+    return None
+
+
+def _no_runner_reason(path: str, pattern: str) -> str:
+    needed = RUNNER_FOR_SUFFIX.get(PurePosixPath(path).suffix)
+    if needed in SUPPORTED_RUNNERS:
+        return (
+            f"{NO_RUNNER}: matches {pattern}; needs a {needed} runner, which Studio supports: "
+            f"add a [gate.replay.{needed}] table whose files cover it"
+        )
+    if needed is None:
+        return f"{NO_RUNNER}: matches {pattern}; needs a runner for its file type, which Studio does not support yet"
+    return f"{NO_RUNNER}: matches {pattern}; needs a {needed} runner, which Studio does not support yet"
+
+
+def _null_separated(text: str) -> list[str]:
+    return [entry for entry in text.split("\0") if entry]
+
+
+def _changed_paths(root: Path, commit: str, diff_filter: str = "AMT") -> list[str]:
+    candidates = set(_null_separated(
+        _git(root, "diff", "--name-only", "--no-renames", f"--diff-filter={diff_filter}", "-z", commit, "--")
+    ))
+    candidates.update(_null_separated(_git(root, "ls-files", "--others", "--exclude-standard", "-z")))
+    return sorted(path for path in candidates if not path.startswith(gate_routes.RUN_RECORD_PREFIXES))
+
+
+def eligible_files(root: Path, unit_base: str, config: dict) -> list[dict]:
+    matches = {}
+    for path in _changed_paths(root, unit_base):
+        recognized = recognize(path, config)
+        if recognized is not None:
+            matches[path] = recognized
+    at_base = _tree_blobs(root, unit_base, list(matches))
+    return [
+        {"path": path, "kind": EDITED if path in at_base else ADDED, **recognized}
+        for path, recognized in matches.items()
+    ]
+
+
+def _tree_blobs(root: Path, commit: str, paths: list[str]) -> dict:
+    if not paths:
+        return {}
+    listing = _git(root, "--literal-pathspecs", "ls-tree", "-r", "-z", commit, "--", *paths)
+    blobs = {}
+    for entry in _null_separated(listing):
+        meta, _, path = entry.partition("\t")
+        blobs[path] = meta.split()[2]
+    return blobs
+
+
+def pinned_changes(root: Path, pin: str, config: dict) -> list[dict]:
+    changes = [
+        {"path": path, "change": "changed" if os.path.lexists(root / path) else "gone"}
+        for path in _changed_paths(root, pin, "AMDT") if recognize(path, config) is not None
+    ]
+    return sorted(changes, key=lambda entry: entry["change"])
+
+
+def dependency_changes(root: Path, unit_base: str, pin: str) -> list[str]:
+    changed = _null_separated(_git(root, "diff", "--name-only", "--no-renames", "-z", unit_base, pin, "--"))
+    return [
+        path for path in changed
+        if any(fnmatch.fnmatchcase(PurePosixPath(path).name, pattern) for pattern in DEPENDENCY_FILES)
+    ]
+
+
+def _process_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def find_orphans(root: Path) -> list[dict]:
+    listing = _git(root, "worktree", "list", "--porcelain", "-z")
+    orphans = []
+    for line in _null_separated(listing):
+        if not line.startswith("worktree "):
+            continue
+        tree = Path(line[len("worktree "):])
+        match = ORPHAN_PATTERN.match(tree.parent.name)
+        if tree.name != "tree" or match is None:
+            continue
+        pid = int(match.group(1))
+        if pid == os.getpid() or _process_alive(pid):
+            continue
+        command = (
+            shlex.join(["git", "-C", str(root), "worktree", "remove", "--force", str(tree)])
+            + " && "
+            + shlex.join(["rm", "-rf", str(tree.parent)])
+        )
+        orphans.append({"path": str(tree.parent), "command": command})
+    return orphans
+
+
+def _report_flags(runner_name: str, report: Path) -> list[str]:
+    if runner_name == "pytest":
+        return ["-p", "no:cacheprovider", f"--junitxml={report}"]
+    return [
+        "--test", "--test-reporter=junit", f"--test-reporter-destination={report}",
+        "--test-reporter=tap", f"--test-reporter-destination={report.with_suffix('.tap')}",
+    ]
+
+
+def _run_environment(scratch: Path) -> dict:
+    environment = {name: value for name, value in os.environ.items() if name not in ("PYTHONPATH", "NODE_PATH")}
+    temporary = scratch / "tmp"
+    temporary.mkdir()
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        environment[name] = str(temporary)
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    environment["PYTHONPYCACHEPREFIX"] = str(scratch / "pycache")
+    return environment
+
+
+def _pytest_outcome(case: ElementTree.Element) -> tuple[str, str | None]:
+    error = case.find("error")
+    if error is not None:
+        message = error.get("message", "")
+        for marker, phase in PYTEST_ERROR_PHASES:
+            if message.startswith(marker):
+                return ERRORED, phase
+        return ERRORED, "error"
+    if case.find("failure") is not None:
+        return FAILED, None
+    if case.find("skipped") is not None:
+        return SKIPPED, None
+    return PASSED, None
+
+
+def _node_outcome(case: ElementTree.Element) -> tuple[str, str | None]:
+    failure = case.find("failure")
+    if failure is not None:
+        failure_type = failure.get("type", "")
+        if failure_type == "testCodeFailure":
+            if NODE_FILE_PROCESS_FAILURE.search(failure.text or ""):
+                return ERRORED, "load"
+            return FAILED, None
+        return ERRORED, NODE_FAILURE_PHASES.get(failure_type, failure_type or "unknown")
+    if case.find("error") is not None:
+        return ERRORED, "error"
+    if case.find("skipped") is not None:
+        return SKIPPED, None
+    return PASSED, None
+
+
+def _tap_fields(lines: list[str], start: int, indent: str) -> dict:
+    fields = {}
+    if start >= len(lines) or lines[start] != f"{indent}---":
+        return fields
+    for line in lines[start + 1:]:
+        if line == f"{indent}...":
+            break
+        entry = line.removeprefix(indent)
+        if entry == line or entry.startswith(" "):
+            continue
+        key, separator, value = entry.partition(": ")
+        if separator:
+            fields[key] = value.strip("'")
+    return fields
+
+
+def _node_suite_errors(tap_path: Path) -> list[str]:
+    lines = tap_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    errors = []
+    for index, line in enumerate(lines):
+        failure = NODE_TAP_FAILURE.match(line)
+        if failure is None:
+            continue
+        fields = _tap_fields(lines, index + 1, failure.group(1) + "  ")
+        failure_type = fields.get("failureType", "")
+        if fields.get("type") == "suite" and failure_type != "subtestsFailed":
+            phase = NODE_FAILURE_PHASES.get(failure_type, failure_type or "unknown")
+            errors.append(f"{phase} in {failure.group(2)}")
+    return errors
+
+
+def case_name(identity: tuple[str, str]) -> str:
+    classname, name = identity
+    return f"{classname}::{name}" if classname else name
+
+
+def read_report(report_path: Path, runner_name: str) -> RunResult:
+    if not report_path.is_file():
+        return RunResult(reason=f"{REPORT_UNUSABLE}: the runner wrote no report")
+    try:
+        document = ElementTree.parse(report_path)
+    except ElementTree.ParseError as error:
+        return RunResult(reason=f"{REPORT_UNUSABLE}: the report is not readable XML ({error})")
+    except OSError as error:
+        return RunResult(reason=f"{REPORT_UNUSABLE}: the report could not be read ({error})")
+    if document.getroot().tag not in ("testsuite", "testsuites"):
+        return RunResult(reason=f"{REPORT_UNUSABLE}: the report is not JUnit XML")
+    classify = _pytest_outcome if runner_name == "pytest" else _node_outcome
+    report = Report()
+    for case in document.getroot().iter("testcase"):
+        identity = (case.get("classname", ""), case.get("name", ""))
+        if identity in report.outcomes:
+            report.duplicates.append(case_name(identity))
+        report.outcomes[identity], report.phases[identity] = classify(case)
+    if runner_name == "node":
+        tap_path = report_path.with_suffix(".tap")
+        if not tap_path.is_file():
+            return RunResult(reason=f"{REPORT_UNUSABLE}: the runner wrote no TAP report")
+        report.suite_errors = _node_suite_errors(tap_path)
+    return RunResult(report=report)
+
+
+def _execute(tree: Path, scratch: Path, runner_name: str, runner: dict, path: str) -> RunResult:
+    report_path = scratch / "report.xml"
+    working_directory = tree / runner["cwd"]
+    test_file = tree / path
+    if not working_directory.resolve().is_relative_to(tree) or not test_file.resolve().is_relative_to(tree):
+        return RunResult(reason=f"{SNAPSHOT_FAILED}: the runner's directory or test file resolves outside the snapshot")
+    target = os.path.relpath(test_file, working_directory)
+    argv = [*runner["argv"], *_report_flags(runner_name, report_path), target]
+    with open(scratch / "output.log", "wb") as output:
+        try:
+            process = subprocess.Popen(
+                argv, cwd=str(working_directory), env=_run_environment(scratch), stdin=subprocess.DEVNULL,
+                stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+        except OSError as error:
+            return RunResult(reason=f"{REPORT_UNUSABLE}: `{shlex.join(argv)}` could not start ({error})")
+        try:
+            returncode = process.wait(timeout=RUN_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            return RunResult(reason=f"{REPORT_UNUSABLE}: timed out after {RUN_TIMEOUT_SECONDS} seconds")
+    if returncode < 0:
+        return RunResult(reason=f"{REPORT_UNUSABLE}: killed by signal {-returncode}")
+    return read_report(report_path, runner_name)
+
+
+def _snapshot_name(unit_id: str) -> str:
+    return f"{SNAPSHOT_PREFIX}{os.getpid()}-{re.sub(r'[^A-Za-z0-9_]', '_', unit_id)}-"
+
+
+def run_in_snapshot(
+    root: Path, commit: str, overlay: dict, runner_name: str, runner: dict, path: str,
+    unit_id: str, scratch_root: Path,
+) -> RunResult:
+    try:
+        parent = Path(tempfile.mkdtemp(prefix=_snapshot_name(unit_id), dir=str(scratch_root)))
+    except OSError as error:
+        return RunResult(reason=f"{SNAPSHOT_FAILED}: no temporary directory under {scratch_root} ({error})")
+    tree = parent / "tree"
+    scratch = parent / "scratch"
+    added = False
+    try:
+        tree = tree.resolve()
+        completed = subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet", str(tree), commit],
+            cwd=str(root), capture_output=True, text=True,
+        )
+        if completed.returncode != 0:
+            return RunResult(reason=f"{SNAPSHOT_FAILED}: `git worktree add` at {_short(commit)}: {completed.stderr.strip()}")
+        added = True
+        try:
+            for overlay_path, content in overlay.items():
+                destination = tree / overlay_path
+                if destination.resolve() != destination:
+                    return RunResult(reason=f"{SNAPSHOT_FAILED}: {overlay_path} crosses a symbolic link on base")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(content)
+        except OSError as error:
+            return RunResult(reason=f"{SNAPSHOT_FAILED}: could not write the pin's test files ({error})")
+        scratch.mkdir()
+        return _execute(tree, scratch, runner_name, runner, path)
+    finally:
+        if added:
+            subprocess.run(
+                ["git", "worktree", "remove", "--force", str(tree)], cwd=str(root), capture_output=True,
+            )
+        shutil.rmtree(parent, ignore_errors=True)
+
+
+def _names(identities) -> list[str]:
+    return sorted(case_name(identity) for identity in identities)
+
+
+def _control_reason(control: RunResult) -> tuple[set | None, str | None]:
+    if control.reason is not None:
+        return None, control.reason
+    report = control.report
+    if report.duplicates:
+        return None, f"{DUPLICATE_IDENTITY}: at the pin, {', '.join(sorted(set(report.duplicates)))}"
+    broken = [identity for identity, outcome in report.outcomes.items() if outcome in (FAILED, ERRORED)]
+    if broken:
+        return None, f"{CONTROL_NOT_GREEN}: at the pin, {', '.join(_names(broken))} did not pass"
+    if report.suite_errors:
+        return None, f"{CONTROL_NOT_GREEN}: at the pin, {', '.join(sorted(report.suite_errors))} failed"
+    passed = {identity for identity, outcome in report.outcomes.items() if outcome == PASSED}
+    if not passed:
+        if report.outcomes:
+            return None, f"{ALL_SKIPPED}: at the pin, every case was skipped"
+        return None, f"{CONTROL_NOT_GREEN}: at the pin, no case ran"
+    return passed, None
+
+
+def _base_errors(report: Report, proof: set) -> list[str]:
+    errors = list(report.suite_errors)
+    for identity, outcome in report.outcomes.items():
+        phase = report.phases[identity]
+        if outcome == ERRORED:
+            errors.append(f"{phase} in {case_name(identity)}")
+        elif outcome == SKIPPED and identity in proof:
+            errors.append(f"skip in {case_name(identity)}")
+    return errors
+
+
+def assess_added(entry: dict, context: dict) -> dict:
+    root, runner_name, runner = context["root"], entry["runner"], context["config"]["runners"][entry["runner"]]
+    control = run_in_snapshot(
+        root, context["pin"], {}, runner_name, runner, entry["path"], context["unit_id"], context["scratch_root"],
+    )
+    proof, reason = _control_reason(control)
+    if reason is not None:
+        return {"reason": reason}
+    return _assess_on_base(entry, context, proof)
+
+
+def _assess_on_base(entry: dict, context: dict, proof: set) -> dict:
+    root, runner_name, runner = context["root"], entry["runner"], context["config"]["runners"][entry["runner"]]
+    base = run_in_snapshot(
+        root, context["unit_base"], context["overlay"], runner_name, runner, entry["path"],
+        context["unit_id"], context["scratch_root"],
+    )
+    if base.reason is not None:
+        return {"reason": base.reason}
+    report = base.report
+    if report.duplicates:
+        return {"reason": f"{DUPLICATE_IDENTITY}: on base, {', '.join(sorted(set(report.duplicates)))}"}
+    errors = _base_errors(report, proof)
+    if errors:
+        return {"reason": f"{BASE_ERROR}: {'; '.join(sorted(errors))}"}
+    absent = proof - set(report.outcomes)
+    if absent:
+        return {"reason": f"{ABSENT_ON_BASE}: {', '.join(_names(absent))}"}
+    return {
+        "red": _names(identity for identity in proof if report.outcomes[identity] == FAILED),
+        "passed_on_base": _names(identity for identity in proof if report.outcomes[identity] == PASSED),
+    }
+
+
+def assess_edited(entry: dict, context: dict) -> dict:
+    root, runner_name, runner = context["root"], entry["runner"], context["config"]["runners"][entry["runner"]]
+    before = run_in_snapshot(
+        root, context["unit_base"], {}, runner_name, runner, entry["path"], context["unit_id"], context["scratch_root"],
+    )
+    if before.reason is not None:
+        return {"reason": before.reason}
+    control = run_in_snapshot(
+        root, context["pin"], {}, runner_name, runner, entry["path"], context["unit_id"], context["scratch_root"],
+    )
+    if control.reason is not None:
+        return {"reason": control.reason}
+    for label, result in (("on base", before), ("at the pin", control)):
+        if result.report.duplicates:
+            return {"reason": f"{DUPLICATE_IDENTITY}: {label}, {', '.join(sorted(set(result.report.duplicates)))}"}
+    before_errors = _base_errors(before.report, set())
+    if before_errors:
+        return {"reason": f"{BASE_ERROR}: before the unit, {'; '.join(sorted(before_errors))}"}
+    new_identities = set(control.report.outcomes) - set(before.report.outcomes)
+    new_cases = _names(new_identities)
+    if not new_identities:
+        return {"new_cases": new_cases}
+    proof, reason = _control_reason(control)
+    if reason is not None:
+        return {"new_cases": new_cases, "reason": reason}
+    new_proof = proof & new_identities
+    if not new_proof:
+        return {"new_cases": new_cases, "reason": f"{ALL_SKIPPED}: at the pin, every new case was skipped"}
+    return {"new_cases": new_cases, **_assess_on_base(entry, context, new_proof)}
+
+
+def _reason_before_running(entry: dict, context: dict) -> str | None:
+    config = context["config"]
+    if config["changed"]:
+        return (
+            f"{CONFIG_CHANGED}: {config['gate_config']} changed since {_short(context['unit_base'])}, "
+            "so its replay tables run nothing"
+        )
+    if context["pin"] is None:
+        return context["history"]
+    if entry["kind"] == ADDED and entry["path"] not in context["overlay"]:
+        return f"{ADDED_AFTER_PIN}: the pin {_short(context['pin'])} does not hold it"
+    if entry["runner"] is None:
+        return _no_runner_reason(entry["path"], entry["pattern"])
+    if context["dependencies"]:
+        return f"{DEPENDENCIES_CHANGED}: {', '.join(context['dependencies'])} changed between the unit base and the pin"
+    return None
+
+
+def _file_result(entry: dict, context: dict) -> dict:
+    result = {**entry, "red": [], "passed_on_base": [], "reason": None}
+    if entry["kind"] == EDITED:
+        result["new_cases"] = []
+        assess = assess_edited
+    else:
+        assess = assess_added
+    reason = _reason_before_running(entry, context)
+    if reason is not None:
+        result["reason"] = reason
+        return result
+    result.update(assess(entry, context))
+    return result
+
+
+def _verdict(files: list[dict]) -> str:
+    if not files:
+        return NO_TEST_CHANGES
+    if any(entry["reason"] is not None for entry in files):
+        return NOT_ASSESSED
+    if any(entry["red"] for entry in files):
+        return RED
+    if any(entry["passed_on_base"] for entry in files):
+        return PASS_ON_BASE
+    return NO_TEST_CHANGES
+
+
+def _overlay(root: Path, pin: str | None, eligible: list[dict]) -> dict:
+    if pin is None:
+        return {}
+    pinned = _tree_blobs(root, pin, [entry["path"] for entry in eligible])
+    return {path: _git_bytes(root, "cat-file", "blob", blob) for path, blob in pinned.items()}
+
+
+def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], config: dict | None) -> dict:
+    unit_id = record["unit_id"]
+    unit_base = find_unit_base(root, record["base_sha"], unit_id)
+    pin, history = find_pin(root, unit_base, unit_id)
+    if config is None:
+        config = read_replay_config(root, record, unit_base)
+    eligible = eligible_files(root, unit_base, config)
+    context = {
+        "root": root,
+        "unit_id": unit_id,
+        "unit_base": unit_base,
+        "pin": pin,
+        "history": history,
+        "config": config,
+        "scratch_root": scratch_root,
+        "overlay": _overlay(root, pin, eligible),
+        "dependencies": dependency_changes(root, unit_base, pin) if pin is not None else [],
+    }
+    results = [_file_result(entry, context) for entry in eligible]
+    return {
+        "verdict": _verdict(results),
+        "unit_base": _short(unit_base),
+        "pin": _short(pin),
+        "files": [entry for entry in results if entry["kind"] == ADDED],
+        "edited": [entry for entry in results if entry["kind"] == EDITED],
+        "mixed": any(entry["red"] for entry in results) and any(entry["passed_on_base"] for entry in results),
+        "pinned_changed": pinned_changes(root, pin, config) if pin is not None else [],
+        "orphans": orphans,
+    }
+
+
+def not_run(reason: str) -> dict:
+    return {"verdict": NOT_RUN, "reason": reason}
+
+
+def _approved_spec_entries(root: Path, commit: str, unit_id: str) -> list[spec_rules.UnitEntry]:
+    listing = _git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", *SPEC_DIRECTORIES)
+    entries = []
+    for path in _null_separated(listing):
+        if str(PurePosixPath(path).parent) not in SPEC_DIRECTORIES or not path.endswith(".md"):
+            continue
+        text = _git(root, "show", f"{commit}:{path}")
+        if parse_frontmatter(text).get("status") != "approved":
+            continue
+        build_plan = build_plan_section(text) or ""
+        entries.extend(entry for entry in spec_rules.unit_entries(build_plan) if entry.unit_id == unit_id)
+    return entries
+
+
+def no_new_behavior_reason(root: Path, record: dict) -> str | None:
+    try:
+        unit_base = find_unit_base(root, record["base_sha"], record["unit_id"])
+        entries = _approved_spec_entries(root, unit_base, record["unit_id"])
+    except ReplayError:
+        return None
+    if len(entries) != 1:
+        return None
+    declarations = [
+        match.group(1).strip()
+        for line in entries[0].body.splitlines()
+        if (match := NO_NEW_BEHAVIOR_LINE.match(line)) is not None
+    ]
+    if len(declarations) != 1 or not declarations[0]:
+        return None
+    return declarations[0]
+
+
+def replay(root: Path, record: dict, scratch_root: Path | None = None, config: dict | None = None) -> dict:
+    try:
+        scratch = Path(scratch_root) if scratch_root is not None else Path(tempfile.gettempdir())
+        orphans = find_orphans(root)
+        return _replay(root, record, scratch, orphans, config)
+    except ReplayError as error:
+        return {"verdict": NOT_ASSESSED, "reason": f"the replay could not read git: {error}"}
+    except Exception as error:
+        return {"verdict": NOT_ASSESSED, "reason": f"the replay could not finish: {error}"}
+
+
+BACKFILL_GATE_CONFIG = "studio/.studio/implementation_loop.toml"
+BACKFILL_PATH = "studio/evals/red_on_base/backfill.json"
+TRACKED_BACKFILL = Path(__file__).resolve().parent / "evals" / "red_on_base" / "backfill.json"
+
+SQUASHED = "squashed"
+INTERLEAVED = "interleaved"
+SEVERAL_CHAINS = "several-chains"
+MERGE_IN_CHAIN = "merge-in-chain"
+NO_WRITER = "no-writer"
+
+REPLAY_ALARM = "replay"
+PIN_ALARM = "pin"
+CHARACTERIZATION = "characterization"
+FALSE_ALERTS = ("legitimate-test-fix", "tool-fault")
+TRUE_ALERTS = ("vacuous-test", "weakened-test")
+CLASSIFICATIONS = (*TRUE_ALERTS, CHARACTERIZATION, *FALSE_ALERTS)
+
+UNIT_SUBJECT = re.compile(r"(writer|writer\(stuck\)|editor): ([A-Za-z0-9_]+)")
+BODY_MENTION = re.compile(r"^\s*(?:[*-]\s+)?(?:writer|writer\(stuck\)|editor): ([A-Za-z0-9_]+)", re.MULTILINE)
+
+
+@dataclass
+class Commit:
+    sha: str
+    parents: list
+    subject: str
+    body: str
+
+
+def read_history(root: Path, rev: str) -> list[Commit]:
+    listing = _git(root, "log", "--format=%H%x00%P%x00%s%x00%b%x1e", rev)
+    commits = []
+    for entry in listing.split("\x1e"):
+        entry = entry.strip("\n")
+        if not entry:
+            continue
+        sha, parents, subject, body = entry.split("\0", 3)
+        commits.append(Commit(sha, parents.split(), subject, body))
+    return commits
+
+
+def _is_writer(commit: Commit) -> bool:
+    match = UNIT_SUBJECT.match(commit.subject)
+    return match is not None and match.group(1) == "writer"
+
+
+def _nearest_unit_commit(start: Commit, unit_shas: set, by_sha: dict) -> tuple[str | None, bool]:
+    current = by_sha.get(start.parents[0])
+    while current is not None and current.sha not in unit_shas and len(current.parents) == 1:
+        current = by_sha.get(current.parents[0])
+    if current is None:
+        return None, False
+    if current.sha in unit_shas:
+        return current.sha, False
+    waiting = list(current.parents)
+    seen = set(waiting)
+    while waiting:
+        sha = waiting.pop()
+        if sha in unit_shas:
+            return sha, True
+        parents = by_sha[sha].parents if sha in by_sha else []
+        for parent in parents:
+            if parent not in seen:
+                seen.add(parent)
+                waiting.append(parent)
+    return None, True
+
+
+def _split_chains(roots: list[Commit], unit_shas: set, by_sha: dict, linked_parents: set) -> str:
+    unlinked = 0
+    through_merge = False
+    for root_commit in roots:
+        found, merged = _nearest_unit_commit(root_commit, unit_shas, by_sha)
+        if found is None:
+            unlinked += 1
+            continue
+        if found in linked_parents:
+            return SEVERAL_CHAINS
+        linked_parents.add(found)
+        through_merge = through_merge or merged
+    if unlinked != 1:
+        return SEVERAL_CHAINS
+    if through_merge:
+        return MERGE_IN_CHAIN
+    return INTERLEAVED
+
+
+def _classify_history(unit_commits: list[Commit], by_sha: dict) -> tuple[str | None, list[Commit]]:
+    if any(len(commit.parents) != 1 for commit in unit_commits):
+        return MERGE_IN_CHAIN, []
+    unit_shas = {commit.sha for commit in unit_commits}
+    children = {}
+    roots = []
+    for commit in unit_commits:
+        parent = commit.parents[0]
+        if parent not in unit_shas:
+            roots.append(commit)
+            continue
+        if parent in children:
+            return SEVERAL_CHAINS, []
+        children[parent] = commit
+    if len(roots) != 1:
+        return _split_chains(roots, unit_shas, by_sha, set(children)), []
+    chain = [roots[0]]
+    while chain[-1].sha in children:
+        chain.append(children[chain[-1].sha])
+    if not any(_is_writer(commit) for commit in chain):
+        return NO_WRITER, chain
+    return None, chain
+
+
+def find_units(commits: list[Commit]) -> tuple[list[dict], list[dict]]:
+    by_sha = {commit.sha: commit for commit in commits}
+    oldest_first = list(reversed(commits))
+    members = {}
+    for commit in oldest_first:
+        match = UNIT_SUBJECT.match(commit.subject)
+        if match is not None:
+            members.setdefault(match.group(2), []).append(commit)
+    chains = []
+    ambiguous = []
+    for unit_id, unit_commits in members.items():
+        kind, chain = _classify_history(unit_commits, by_sha)
+        if kind is not None:
+            ambiguous.append({"unit_id": unit_id, "kind": kind, "commits": [commit.sha for commit in unit_commits]})
+            continue
+        chains.append({
+            "unit_id": unit_id,
+            "unit_base": chain[0].parents[0],
+            "pin": next(commit.sha for commit in chain if _is_writer(commit)),
+            "tip": chain[-1].sha,
+        })
+    mentions = {}
+    for commit in oldest_first:
+        for match in BODY_MENTION.finditer(commit.body):
+            unit_id = match.group(1)
+            if unit_id not in members and commit.sha not in mentions.get(unit_id, []):
+                mentions.setdefault(unit_id, []).append(commit.sha)
+    for unit_id, shas in mentions.items():
+        ambiguous.append({"unit_id": unit_id, "kind": SQUASHED, "commits": shas})
+    return chains, ambiguous
+
+
+def backfill_config(root: Path, rev: str) -> dict:
+    text = _git_bytes(root, "show", f"{rev}:{BACKFILL_GATE_CONFIG}").decode("utf-8")
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ReplayError(f"{BACKFILL_GATE_CONFIG} at {_short(rev)} is not valid TOML ({error})") from error
+    runners, test_files = parse_replay_tables(data)
+    return {"runners": runners, "test_files": test_files, "changed": False, "gate_config": BACKFILL_GATE_CONFIG}
+
+
+def replay_chain(root: Path, chain: dict, config: dict, scratch_root: Path) -> dict:
+    parent = Path(tempfile.mkdtemp(prefix=_snapshot_name(chain["unit_id"]), dir=str(scratch_root))).resolve()
+    tree = parent / "tree"
+    tip = chain["tip"]
+    added = False
+    try:
+        completed = subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet", str(tree), tip],
+            cwd=str(root), capture_output=True, text=True,
+        )
+        if completed.returncode != 0:
+            why = completed.stderr.strip()
+            return {"verdict": NOT_ASSESSED, "reason": f"{SNAPSHOT_FAILED}: `git worktree add` at {_short(tip)}: {why}"}
+        added = True
+        result = replay(tree, {"unit_id": chain["unit_id"], "base_sha": tip}, scratch_root, config)
+    finally:
+        if added:
+            subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=str(root), capture_output=True)
+        shutil.rmtree(parent, ignore_errors=True)
+    return {key: value for key, value in result.items() if key not in ("unit_base", "pin", "orphans")}
+
+
+def alarms_for(outcome: dict) -> list[dict]:
+    alarms = []
+    for entry in outcome.get("files", []) + outcome.get("edited", []):
+        for case in entry.get("passed_on_base", []):
+            alarms.append({"kind": REPLAY_ALARM, "path": entry["path"], "case": case})
+    for entry in outcome.get("pinned_changed", []):
+        alarms.append({"kind": PIN_ALARM, "path": entry["path"], "case": entry["change"]})
+    return alarms
+
+
+def _alarm_identity(alarm: dict) -> tuple:
+    return alarm["kind"], alarm["path"], alarm["case"]
+
+
+def _unit_key(unit: dict) -> tuple:
+    return unit["unit_id"], unit["unit_base"], unit["pin"], unit["tip"]
+
+
+def carry_classifications(previous_units: list[dict], units: list[dict]) -> None:
+    earlier = {_unit_key(unit): unit for unit in previous_units}
+    for unit in units:
+        match = earlier.get(_unit_key(unit))
+        if match is None or match["outcome"] != unit["outcome"]:
+            continue
+        known = {_alarm_identity(alarm): alarm for alarm in match["alarms"]}
+        for alarm in unit["alarms"]:
+            old = known.get(_alarm_identity(alarm))
+            if old is not None:
+                alarm["classification"] = old.get("classification")
+                alarm["note"] = old.get("note", "")
+
+
+def would_hold(outcome: dict) -> bool:
+    if outcome["verdict"] in (NOT_ASSESSED, PASS_ON_BASE) or outcome.get("pinned_changed"):
+        return True
+    return any(entry["new_cases"] or entry["reason"] for entry in outcome.get("edited", []))
+
+
+def _reason_name(reason: str) -> str:
+    return reason.split(":")[0]
+
+
+def count_totals(units: list[dict], ambiguous: list[dict]) -> dict:
+    files = [entry for unit in units for entry in unit["outcome"].get("files", []) + unit["outcome"].get("edited", [])]
+    alarms = [alarm for unit in units for alarm in alarms_for(unit["outcome"])]
+    not_assessed = Counter(_reason_name(entry["reason"]) for entry in files if entry["reason"])
+    return {
+        "units_replayed": len(units),
+        "eligible_files": len(files),
+        "assessed_files": sum(1 for entry in files if entry["reason"] is None),
+        "not_assessed": dict(sorted(not_assessed.items())),
+        "units_not_replayed": sum(1 for unit in units if "files" not in unit["outcome"]),
+        "ambiguous": dict(sorted(Counter(entry["kind"] for entry in ambiguous).items())),
+        "replay_alarms": sum(1 for alarm in alarms if alarm["kind"] == REPLAY_ALARM),
+        "pin_alarms": sum(1 for alarm in alarms if alarm["kind"] == PIN_ALARM),
+        "units_that_would_hold": sum(1 for unit in units if would_hold(unit["outcome"])),
+        "mixed_units": sum(1 for unit in units if unit["outcome"].get("mixed")),
+    }
+
+
+def _previous_units(path: Path) -> list[dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    units = data.get("units") if isinstance(data, dict) else None
+    if isinstance(units, list):
+        return units
+    return []
+
+
+def backfill(root: Path, rev: str, scratch_root: Path | None = None) -> Path:
+    endpoint = _git(root, "rev-parse", "--verify", f"{rev}^{{commit}}").strip()
+    scratch = Path(scratch_root) if scratch_root is not None else Path(tempfile.gettempdir())
+    config = backfill_config(root, endpoint)
+    chains, ambiguous = find_units(read_history(root, endpoint))
+    units = []
+    for chain in chains:
+        outcome = replay_chain(root, chain, config, scratch)
+        print(f"{chain['unit_id']}: {outcome['verdict']}", file=sys.stderr, flush=True)
+        alarms = [{**alarm, "classification": None, "note": ""} for alarm in alarms_for(outcome)]
+        units.append({**chain, "outcome": outcome, "alarms": alarms})
+    output = root / BACKFILL_PATH
+    carry_classifications(_previous_units(output), units)
+    document = {
+        "rev": endpoint,
+        "gate_config": BACKFILL_GATE_CONFIG,
+        "units": units,
+        "ambiguous": ambiguous,
+        "totals": count_totals(units, ambiguous),
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return output
+
+
+def _share(count: int, denominator: int, noun: str) -> str:
+    if denominator == 0:
+        return f"no estimate (0 {noun})"
+    return f"{count}/{denominator} {noun} ({100 * count / denominator:.0f}%)"
+
+
+def _summary_problems(document: dict) -> list[str]:
+    units = document.get("units")
+    if not isinstance(units, list) or not units:
+        return ["the backfill is empty: it holds no replayed unit"]
+    problems = []
+    for unit in units:
+        listed = [_alarm_identity(alarm) for alarm in unit["alarms"]]
+        derived = [_alarm_identity(alarm) for alarm in alarms_for(unit["outcome"])]
+        if listed != derived:
+            problems.append(f"unreconciled: {unit['unit_id']}'s alarms do not match its outcome")
+        for alarm in unit["alarms"]:
+            if alarm.get("classification") not in CLASSIFICATIONS:
+                problems.append(f"unclassified: {unit['unit_id']} {alarm['kind']} alarm {alarm['path']} {alarm['case']}")
+    recounted = count_totals(units, document.get("ambiguous", []))
+    if document.get("totals") != recounted:
+        problems.append(f"unreconciled: the recorded totals {document.get('totals')} do not match a recount {recounted}")
+    return problems
+
+
+def _counted_lines(heading: str, counts: dict) -> list[str]:
+    lines = [f"{heading}: {sum(counts.values())}"]
+    for name, count in counts.items():
+        lines.append(f"  {name}: {count}")
+    return lines
+
+
+def summary_lines(document: dict) -> list[str]:
+    units = document["units"]
+    totals = document["totals"]
+    alarms = [alarm for unit in units for alarm in unit["alarms"]]
+    false_alerts = Counter(alarm["kind"] for alarm in alarms if alarm["classification"] in FALSE_ALERTS)
+    characterizations = sum(1 for alarm in alarms if alarm["classification"] == CHARACTERIZATION)
+    held = [unit for unit in units if would_hold(unit["outcome"])]
+    needless = [unit for unit in held if not any(alarm["classification"] in TRUE_ALERTS for alarm in unit["alarms"])]
+    added_units = [unit for unit in units if unit["outcome"].get("files")]
+    added_files = sum(len(unit["outcome"]["files"]) for unit in added_units)
+    edited_units = [unit for unit in units if any(entry["new_cases"] for entry in unit["outcome"].get("edited", []))]
+    new_cases = sum(len(entry["new_cases"]) for unit in edited_units for entry in unit["outcome"]["edited"])
+    return [
+        f"backfill to {_short(document['rev'])}",
+        f"units replayed: {totals['units_replayed']}",
+        *_counted_lines("histories not replayed", totals["ambiguous"]),
+        f"eligible test files: {totals['eligible_files']}",
+        f"assessed: {totals['assessed_files']}",
+        *_counted_lines("not assessed", totals["not_assessed"]),
+        f"units the replay could not run: {totals['units_not_replayed']}",
+        f"replay alerts: {totals['replay_alarms']}, of them false alerts: {false_alerts[REPLAY_ALARM]}",
+        f"pin alerts: {totals['pin_alarms']}, of them false alerts: {false_alerts[PIN_ALARM]}",
+        f"characterization, counted apart from false alerts: {characterizations}",
+        f"units that would hold, with choice (a) for both open rules: {len(held)}",
+        f"false-alert share: {_share(false_alerts.total(), len(alarms), 'alerts')}",
+        f"needless-hold share: {_share(len(needless), len(held), 'held units')}",
+        f"population, added test files: {len(added_units)} units, {added_files} files",
+        f"population, new cases in edited test files: {len(edited_units)} units, {new_cases} cases",
+        f"mixed units: {totals['mixed_units']}",
+    ]
+
+
+def summarize(path: Path) -> tuple[int, str]:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        return 1, f"{path}: the backfill is empty: it cannot be read ({error})"
+    except ValueError as error:
+        return 1, f"{path}: the backfill is empty: it is not JSON ({error})"
+    if not isinstance(document, dict):
+        return 1, f"{path}: the backfill is empty: it holds no replayed unit"
+    problems = _summary_problems(document)
+    if problems:
+        return 1, "\n".join(f"{path}: {problem}" for problem in problems)
+    return 0, "\n".join(summary_lines(document))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="red_on_base.py")
+    commands = parser.add_subparsers(dest="command", required=True)
+    backfill_parser = commands.add_parser("backfill", help=f"replay every unit in history and write {BACKFILL_PATH}")
+    backfill_parser.add_argument("--rev", required=True, help="the fixed commit the history is read up to")
+    summary_parser = commands.add_parser("summary", help="check the backfill is classified and print its counts")
+    summary_parser.add_argument("file", nargs="?", default=str(TRACKED_BACKFILL))
+    arguments = parser.parse_args(argv)
+    if arguments.command == "backfill":
+        try:
+            root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+            output = backfill(root, arguments.rev)
+        except ReplayError as error:
+            print(error, file=sys.stderr)
+            return 2
+        print(f"wrote {output}")
+        return 0
+    code, text = summarize(Path(arguments.file))
+    if code == 0:
+        print(text)
+    else:
+        print(text, file=sys.stderr)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

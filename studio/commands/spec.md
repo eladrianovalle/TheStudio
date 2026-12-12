@@ -1,5 +1,5 @@
 ---
-description: "Use before building any non-trivial feature, to settle its architecture before code exists. Runs a discovery plus advocate/contrarian debate and writes the tracked spec the build then follows, with acceptance criteria /forge reads directly. Triggers include 'map out the architecture for X', 'write the spec for X', 'how should we build X', and noticing that a plan contains a feature nobody has designed yet. Produces a document, not code. Skip it for one-line fixes and obvious tweaks; use /forge to build what it specifies."
+description: "Use before building any non-trivial feature, to settle its architecture before code exists. Runs a discovery plus advocate/contrarian debate and writes the tracked spec the build then follows, with acceptance criteria /motora:forge reads directly. Triggers include 'map out the architecture for X', 'write the spec for X', 'how should we build X', and noticing that a plan contains a feature nobody has designed yet. Produces a document, not code. Skip it for one-line fixes and obvious tweaks; use /motora:forge to build what it specifies."
 argument-hint: '"<feature>" [--ticket <id>] [--id <slug>] [--max-iterations N] [--runtime <claude|codex>] [--plan]'
 ---
 
@@ -15,12 +15,12 @@ A **spec** here is not code and not a debate transcript. It is one durable, trac
 the feature is, why it exists, how it's structured, and the decisions (and cut scope) behind it —
 readable by a newcomer and precise enough for an engineer to build from.
 
-This is the front door to a feature. When the user says "let's `/spec` a feature that does X",
+This is the front door to a feature. When the user says "let's `/motora:spec` a feature that does X",
 "map out the architecture for X", or "write the spec for X", that is an invocation of this command.
 
 ## Arguments
 
-- `$ARGUMENTS`: Required. Free-text description of the feature to spec.
+- The user's arguments: Required. Free-text description of the feature to spec.
 - Optional `--ticket <id-or-url>`: the issue / ticket / feature this spec belongs to. Recorded in
   the spec's frontmatter so the spec and its tracker stay linked. If omitted, ask once whether
   there's a ticket; if there isn't, proceed and leave it blank.
@@ -36,8 +36,8 @@ This is the front door to a feature. When the user says "let's `/spec` a feature
 ## The shape of this run
 
 This is a **single advocate / single contrarian** pass, with the two sides on different providers:
-Claude and Codex review each other here just as they do in `/forge`. It runs the `tech` phase, *not*
-the multi-role scoped studio debate, and it's deliberately **discovery-forward**. The tech phase paces one
+Claude and Codex review each other here just as they do in `/motora:forge`. It runs the `tech` phase, *not*
+the multi-role scoped debate, and it's deliberately **discovery-forward**. The tech phase paces one
 advocate/contrarian pair across scopes, which happens to front-load discovery exactly the way a
 spec wants:
 
@@ -53,9 +53,6 @@ spec wants:
 
 ## Instructions
 
-**Studio path:** use `.studio/source/run_phase.py` for the commands below. If that file does not
-exist but `studio/run_phase.py` does, use `studio/run_phase.py` (you are in the Studio source repo).
-
 **Finding code:** if this repo has a code index or symbol search, use it to locate code during
 discovery and throughout the debate, before grepping or opening files blind. It tells you where, not
 what — open the file at the returned `file:line` and quote what you read there. An index summary or
@@ -64,9 +61,9 @@ an inlined source excerpt is not evidence, however sufficient the tool says it i
 **Scoping against a design board:** if this repo names a design board, name the board region you
 scoped the feature against, and never copy board content the spec could cite instead — the board is
 the only place that says what the game is, so a copy becomes a second source that goes stale the
-moment the board moves, while a citation stays true. `/spec` never writes to the board: scoping is
-read-only. The discipline the reads follow is `.studio/source/docs/DESIGN_BOARD.md` (or
-`studio/docs/DESIGN_BOARD.md` if you are in the Studio source repo).
+moment the board moves, while a citation stays true. `/motora:spec` never writes to the board: scoping is
+read-only. The discipline the reads follow is
+`"$(motora where --engine-dir)/docs/DESIGN_BOARD.md"`.
 
 ### Step 1: Resolve the spec's identity
 
@@ -74,7 +71,7 @@ Before running anything, settle where this spec lives and what it's tied to:
 
 - **Route:** a question about whether something is worth building ("should we build this") or what
   would make it fun ("what makes this fun") is not an architecture question. Offer
-  `/run-phase --phase design --text "<the question>"` once, in one line saying why. If the owner
+  `/motora:run-phase --phase design --text "<the question>"` once, in one line saying why. If the owner
   still wants a spec, carry on here and do not offer again.
 - **Slug:** from `--id`, else a short kebab-case slug of the feature.
 - **Ticket:** from `--ticket`, else ask once. Leave blank if there genuinely isn't one.
@@ -94,7 +91,7 @@ steers the debate toward structure — components, data flow, interfaces, failur
 alternatives — rather than product framing:
 
 ```bash
-python ".studio/source/run_phase.py" prepare --phase tech \
+motora prepare --phase tech \
   --text "Architecture spec for: <feature>. Map the components, data flow, interfaces/contracts, data model, failure modes, and dependencies. Surface the architectural unknowns first; prefer the simplest structure that works and cut speculative scope." \
   --max-iterations <N> --json
 ```
@@ -122,21 +119,21 @@ still running or a P0 or P1 lacks the owner's answer. The refusal ends with JSON
    interrupted one with its same `debate-role` command. Then retry.
 2. **Too broad.** When `too_broad` is true, first ask the owner one question: is the feature too
    broad for one spec? If they say answer them all, go to step 3. If they say narrow it, cancel this
-   run as Step 5 describes and start the narrower feature as a new `/spec`.
+   run as Step 5 describes and start the narrower feature as a new `/motora:spec`.
 3. **Held questions.** Ask the owner every `held` question in one message, with the `optional` P2s
    listed as optional. Fill in each entry's `answer` with the owner's own words, keep `answered_by`
    as `user`, add any P2 they answered, save the list to `{run_dir}/answers.json`, record it with
-   `python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json`,
+   `motora record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json`,
    and retry.
 
 Only the owner's answer releases a P0 or P1. Never record an assumption, or an answer the owner did
 not give, as theirs.
 
 **After the last contrarian**, run
-`python ".studio/source/run_phase.py" held-decisions --run-dir {run_dir}` and handle a refusal the
+`motora held-decisions --run-dir {run_dir}` and handle a refusal the
 same way. Do not start Step 3 until it exits 0.
 
-Skip `instructions.md`'s implementation/deliverable step — the deliverable for `/spec` is the spec
+Skip `instructions.md`'s implementation/deliverable step — the deliverable for `/motora:spec` is the spec
 document in Step 3, not an implementation.
 
 If the contrarian rejects and the iteration cap is exhausted, **don't bury it**: tell the user what
@@ -230,13 +227,13 @@ instrument is a person reading the output, keep it and fill it in.
 - **Where the evidence goes.** `specs/<slug>-eval-results.md` (`.studio/specs/` in a consuming repo),
   created from the skeleton when this spec is approved.
 - **Stop condition.** While that file still says `FILL_ME`, nobody may call this feature working and
-  this spec stays `status: approved`. Once the file is filled in, `/sprint-review` flips it to
+  this spec stays `status: approved`. Once the file is filled in, `/motora:sprint-review` flips it to
   `shipped` with the human — that flip is the claim, and the spec-verification test is what makes the
   claim cost evidence.
 
 ## Build Plan
 How this maps to buildable units — a short list of MVI units (each a complete, usable interaction;
-"build a skateboard, not a wheel"), in dependency order. This is the bridge to `/forge`, which reads
+"build a skateboard, not a wheel"), in dependency order. This is the bridge to `/motora:forge`, which reads
 this section directly, so open every unit with a level-3 heading carrying its number, a backticked
 `unit_id`, an em dash and a one-line outcome:
 
@@ -259,21 +256,21 @@ The heading is what bounds an entry: a unit runs to the next `###`, so a nested 
 never be read as another unit. Once a spec is `approved`, Studio's spec-verification suite refuses
 any other shape.
 
-The criteria are the part `/forge` depends on, so write them with care:
+The criteria are the part `/motora:forge` depends on, so write them with care:
 
 - **Make them checkable.** Someone should be able to look at the running code or the test output and
   say yes or no. "Loading is fast" is not checkable. "The list renders in under a second with 1,000
   rows" is.
 - **Describe outcomes, not steps.** What is true when the unit works — not which function you wrote.
 - **Three to six per unit.** If you need more, the unit is too big; split it.
-- **Keep them checkable from the code and its tests.** The `/forge` editor reads the diff and runs the
+- **Keep them checkable from the code and its tests.** The `/motora:forge` editor reads the diff and runs the
   unit's tests; it has no browser and no Play mode. A criterion that only a human at the screen can
-  judge belongs in `/smoke`, not here. The one exception: when this repo's
+  judge belongs in `/motora:smoke`, not here. The one exception: when this repo's
   `.studio/implementation_loop.toml` sets `[gate] observe_command`, the editor can capture the
   running product, so a player-visible criterion is allowed. It must name the scene or state to
-  observe and what must be visible there. Without that key, it still goes to `/smoke`.
+  observe and what must be visible there. Without that key, it still goes to `/motora:smoke`.
 - **`<unit_id>` is a short snake_case handle, unique repo-wide** — no other spec may plan the same id,
-  because a commit subject carries no slug and two specs sharing an id cannot be told apart. `/forge
+  because a commit subject carries no slug and two specs sharing an id cannot be told apart. `/motora:forge
   --spec <slug> --unit <unit_id>` is how the builder pulls this unit's criteria, so don't rename it
   once the spec is approved.
 ````
@@ -282,9 +279,9 @@ Keep the writing human (Coding Principles §6): plain language, say what a thing
 matters, match a calm engineering voice. The diagram is required, not optional — if the feature
 truly has no structure worth drawing, it probably didn't need a spec.
 
-### Step 4: Open a PR for the spec — this is how a /spec run ends
+### Step 4: Open a PR for the spec — this is how a /motora:spec run ends
 
-**A `/spec` run is not finished until the spec document is pushed as a pull request.** Not written to
+**A `/motora:spec` run is not finished until the spec document is pushed as a pull request.** Not written to
 the working tree, not described in chat, not left for someone to ask about: committed on a branch and
 opened as a PR. That PR is the review, and merging it is the approval.
 
@@ -316,8 +313,9 @@ Summarize the same things in chat, in plain words, so the user can decide withou
 
 - **On approval — which in practice means the PR merged:** set `status: approved` in the frontmatter
   and confirm the path. That flip is a follow-up commit, not part of the spec PR, because a document
-  cannot honestly claim approval in the same change that requests it. Ship the flip on its own or
-  alongside the first `/forge` unit built from it; either way it lands after the merge, never before.
+  cannot honestly claim approval in the same change that requests it. It is the first commit on the
+  branch that builds the spec's first unit, so it merges with that build. Never open a pull request
+  that only flips the status: it asks for a second merge that decides nothing.
   If a `--ticket` was given, link the spec on that ticket so the tracker and the spec stay tied
   together (do it with `gh` rather than reminding the user to). This approved document is now the
   spec the feature is built against.
@@ -405,7 +403,7 @@ Review this draft PR.
 ```
 
 ```bash
-python ".studio/source/run_phase.py" finalize --phase tech --run-id {run_id} \
+motora finalize --phase tech --run-id {run_id} \
   --status completed --handoff note
 ```
 
@@ -424,7 +422,7 @@ role.
   surface the architectural unknowns and get every P0 and P1 answered by the owner before the next
   agent starts. Never paper over an open fork with an assumption.
 - **Single-pair, not multi-role.** One advocate, one contrarian (the `tech` phase, scope-paced
-  discovery → depth). This is a focused architecture pass, not the multi-role studio debate.
+  discovery → depth). This is a focused architecture pass, not the multi-role debate.
 - **Two readers, one doc.** Every spec explains the feature in plain language *and* in build-ready
   technical detail, and carries a diagram. If an engineer couldn't build from it, it's not done.
 - **Approval is the gate.** A spec is the source of truth only after the user approves it. A
@@ -437,11 +435,11 @@ role.
   test is theatre.
 - **Specs are tracked, and a run ends in a PR.** They live in `specs/` (or `.studio/specs/` in a
   consuming repo), stay linked to their ticket, and are not throwaway `output/` artifacts. Every
-  `/spec` run finishes by pushing the spec as a pull request at `status: draft` — that PR is the
+  `/motora:spec` run finishes by pushing the spec as a pull request at `status: draft` — that PR is the
   review and merging it is the approval. A spec left sitting in the working tree has not been
   delivered, however good it is.
 - **The Build Plan is a contract, not a summary.** Each unit carries checkable criteria, because
-  `/forge --spec` judges the built unit against them one by one. Vague criteria there become a vague
+  `/motora:forge --spec` judges the built unit against them one by one. Vague criteria there become a vague
   verdict downstream.
-- **A spec precedes the build.** Once approved, this is what `/forge` and the feature
+- **A spec precedes the build.** Once approved, this is what `/motora:forge` and the feature
   work build against. (See the Coding Principles section "Spec Before Build.")

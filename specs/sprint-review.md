@@ -173,7 +173,7 @@ the batch's own two: no answer to commit, and every answer dropped by the versio
 0. **Studio path.** `.studio/source/run_phase.py`, else `studio/run_phase.py` (the rule `/spec` uses).
 1. **Preflight.**
    - `gh auth status` fails → stop: "Opening the batch needs the GitHub CLI signed in. Run `gh auth login` and try again."
-   - An open PR whose head branch starts `sprint-review/` → stop: "Batch #N (<url>) is still open. Merge or close it, then run /sprint-review again — a second batch now would flip the same specs twice."
+   - An open PR whose head branch starts `sprint-review/` → stop: "Batch #N (<url>) is still open. Merge or close it, then run /motora:sprint-review again — a second batch now would flip the same specs twice."
    - `git fetch origin` fails → stop: "I can't reach `origin`, so I can't see what has merged or branch from an up-to-date default branch."
 2. **Read the feed** with `stats --json`.
    - `obligations` is `null` → stop: "I can't tell what's finished: git history couldn't be read here (a shallow clone, or not a git work tree). Nothing was changed."
@@ -217,12 +217,12 @@ the batch's own two: no answer to commit, and every answer dropped by the versio
    3. In the worktree, compare each answered row's spec and results file (`git rev-parse --verify
       --quiet HEAD:<path>`) with the ids kept in step 3. If either changed, appeared or disappeared on
       `<default>` during the meeting, drop the row and tell the human: "`<slug>` changed on `<default>`
-      during the meeting, so your answer was about an older version; left out. Run /sprint-review
+      during the meeting, so your answer was about an older version; left out. Run /motora:sprint-review
       again to review it as it is now." A row that survives is edited from exactly the files the human
       answered about, so it is still finished, still `status: approved`, and its criterion is the one
       they saw. If no row survives, `git worktree remove` the worktree, `git branch -D` its branch,
       and stop: "Every answered spec changed on `<default>` during the meeting — nothing to commit, no
-      pull request. Run /sprint-review again to review them as they are now."
+      pull request. Run /motora:sprint-review again to review them as they are now."
    4. Apply the writes (next section), then `git add -- <each path written>`. Explicit paths only;
       `git add` already refuses an ignored path.
    5. One commit, push, `gh pr create --base <default>` **without `--draft`**: the batch is finished

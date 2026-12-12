@@ -16,19 +16,19 @@ jobs:
         working-directory: studio
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.11"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install ruff pytest
           npm install -g @ast-grep/cli@0.51.3
-          # Runtime dep for the tomli fallback path (harmless on 3.11+).
-          pip install "tomli>=2.0; python_version < '3.11'"
 
       # ruff is the same static-check gate impl_loop.py ships as the default
       # for consumers, so we run it on ourselves here.
@@ -47,4 +47,4 @@ jobs:
       # on tests/ tries to run the fixtures/ subdir and fails.
       - name: Workflow shell and board tests
         working-directory: .
-        run: node --test .claude/workflows/tests/*.test.mjs studio/board/tests/*.test.mjs
+        run: node --test studio/workflows/tests/*.test.mjs studio/board/tests/*.test.mjs

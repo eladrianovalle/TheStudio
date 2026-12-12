@@ -2,11 +2,19 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
 export function codexThread({cwd, model, readOnly = false}) {
-  return {cwd, model, approvalPolicy: 'never', sandbox: readOnly ? 'read-only' : 'workspace-write'}
+  const thread = {cwd, model, approvalPolicy: 'never', sandbox: readOnly ? 'read-only' : 'workspace-write'}
+  if (!readOnly) {
+    thread.config = {
+      sandbox_workspace_write: {network_access: true},
+      features: {network_proxy: {enabled: true, allow_local_binding: true}},
+    }
+  }
+  return thread
 }
 
 export async function runCodex({cwd, prompt, schema, model, execution, readOnly = false, persistSession = false}) {
-  const child = spawn('codex', ['app-server'], {cwd, stdio: ['pipe', 'pipe', 'ignore']})
+  const env = {...process.env, STUDIO_FORGE_ROLE: '1'}
+  const child = spawn('codex', ['app-server'], {cwd, env, stdio: ['pipe', 'pipe', 'ignore']})
   child.stdin.on('error', () => {})
   return new Promise((resolve, reject) => {
     const lines = createInterface({input: child.stdout})

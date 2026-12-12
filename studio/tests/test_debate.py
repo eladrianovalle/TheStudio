@@ -8,6 +8,8 @@ import sys
 
 import pytest
 
+RUN_PHASE = str(Path(__file__).resolve().parents[1] / "run_phase.py")
+
 
 PROVIDER = r'''
 import json, os, sys, time, uuid
@@ -59,6 +61,7 @@ else:
             send({"id": 1, "result": {}})
         if msg.get("id") == 2:
             assert msg["params"]["sandbox"] == "read-only"
+            assert "config" not in msg["params"]
             send({"id": 2, "result": {"thread": {"id": thread}, "model": "test-model"}})
         if msg.get("id") == 3:
             body = reply(msg["params"]["input"][0]["text"])
@@ -80,19 +83,19 @@ else:
 
 
 @pytest.fixture
-def project(installed_project, monkeypatch):
-    binaries = installed_project / "bin"
+def project(pinned_project, monkeypatch):
+    binaries = pinned_project / "bin"
     binaries.mkdir()
     for runtime in ("codex", "claude"):
         path = binaries / runtime
         path.write_text(f"#!{sys.executable}\n" + PROVIDER)
         path.chmod(0o755)
     monkeypatch.setenv("PATH", str(binaries) + os.pathsep + os.environ["PATH"])
-    return installed_project
+    return pinned_project
 
 
 def cli(*args, prompt=None, check=True, timeout=20):
-    return subprocess.run([sys.executable, ".studio/source/run_phase.py", *args],
+    return subprocess.run([sys.executable, RUN_PHASE, *args],
                           input=prompt, capture_output=True, text=True, check=check, timeout=timeout)
 
 
@@ -259,7 +262,7 @@ def test_copied_execution_records_cannot_cover_a_new_iteration(project):
 
 @pytest.mark.skipif(os.environ.get("STUDIO_LIVE_DEBATE") != "1", reason="requires both signed-in CLIs")
 @pytest.mark.parametrize("author", ["claude", "codex"])
-def test_live_debate(installed_project, author):
+def test_live_debate(pinned_project, author):
     directory = prepare(author, "tech", "--no-scopes")
     for stance, prompt in (("advocate", "Propose a formula to convert seconds to milliseconds. Give one example."),
                           ("contrarian", "Check the supplied formula and example and give your verdict.")):

@@ -578,7 +578,7 @@ def branch_lock_decision(location: GitLocation, verb_and_arguments: list[str]) -
         return None
     return Decision(
         "deny",
-        f"Studio guard (forge-branch-lock): A `/forge` loop for {fields['unit_id']} has been running in "
+        f"Studio guard (forge-branch-lock): A `/motora:forge` loop for {fields['unit_id']} has been running in "
         f"{fields['tree']} on {fields['branch']} since {fields['started_at'].isoformat()}. Switching branches "
         "here would land its commits on the wrong branch. If you are that loop's own agent: restore files "
         "with `git restore <path>`, and never switch. Otherwise work in another worktree. The lock lifts at "
@@ -595,7 +595,7 @@ def commit_branch_decision(location: GitLocation) -> Decision | None:
         return None
     return Decision(
         "deny",
-        f"Studio guard (forge-commit-branch): {fields['tree']} is running `/forge` for {fields['unit_id']} on "
+        f"Studio guard (forge-commit-branch): {fields['tree']} is running `/motora:forge` for {fields['unit_id']} on "
         f"{fields['branch']} but is now on {branch_now or 'a detached HEAD'}. Do not commit here and do not "
         "switch it back yourself. Stop and tell the user: something moved this checkout mid-run.",
     )
@@ -651,7 +651,27 @@ def pr_branches(arguments: list[str]) -> set[str]:
     return {head.split(":", 1)[-1]} if head else set()
 
 
+def selected_project() -> Path | None:
+    project = os.environ.get("STUDIO_PROJECT_ROOT")
+    return Path(project) if project else None
+
+
+def control_file(project: Path, relative: Path) -> Path:
+    path = project / relative
+    if path.exists() or not (project / ".git").is_file():
+        return path
+    worktrees = registered_worktrees(GitLocation(str(project)))
+    if not worktrees:
+        return path
+    return Path(worktrees[0]) / relative
+
+
 def policy_path() -> Path:
+    project = selected_project()
+    if project is not None:
+        if (project / "studio" / "run_phase.py").is_file() and not (project / ".studio" / "VERSION").is_file():
+            return control_file(project, Path("studio") / ".studio" / POLICY_FILE_NAME)
+        return control_file(project, Path(".studio") / POLICY_FILE_NAME)
     script_directory = Path(__file__).resolve().parent
     if script_directory.name == "source" and script_directory.parent.name == ".studio":
         return script_directory.parent / POLICY_FILE_NAME
@@ -670,22 +690,16 @@ def belongs_to_guard_repository(directory: str) -> bool:
     tree_git_directory = common_git_directory(directory)
     if tree_git_directory is None:
         return False
-    return tree_git_directory == common_git_directory(str(Path(__file__).resolve().parent))
+    guard_repository = selected_project() or Path(__file__).resolve().parent
+    return tree_git_directory == common_git_directory(str(guard_repository))
 
 
 def toml_parser():
     try:
         import tomllib
-
-        return tomllib
     except ImportError:
-        pass
-    try:
-        import tomli
-
-        return tomli
-    except ImportError:
-        raise ValueError("neither tomllib nor tomli can be imported to read it") from None
+        raise ValueError("tomllib cannot be imported to read it; run the guard on Python 3.11 or newer") from None
+    return tomllib
 
 
 def read_policy(path: Path) -> dict:
@@ -856,7 +870,7 @@ def check_before_push_decision(
     if record.fields is None:
         return asking(
             permission_mode,
-            f"Studio guard (forge-check-before-push): {record.path} should hold this tree's /forge loop "
+            f"Studio guard (forge-check-before-push): {record.path} should hold this tree's /motora:forge loop "
             f"record but cannot be read ({record.unreadable_because}), so nothing can tell whether its unit "
             "was checked. Push anyway?",
         )
@@ -873,14 +887,14 @@ def check_before_push_decision(
     if is_live(fields):
         return Decision(
             "deny",
-            f"Studio guard (forge-check-before-push): A `/forge` loop for {fields['unit_id']} has been running "
+            f"Studio guard (forge-check-before-push): A `/motora:forge` loop for {fields['unit_id']} has been running "
             f"in {fields['tree']} on {fields['branch']} since {fields['started_at'].isoformat()} and has not "
-            "finished. The push waits for this unit's check, which `/forge` runs when the loop finishes; the "
+            "finished. The push waits for this unit's check, which `/motora:forge` runs when the loop finishes; the "
             "user can run it sooner if the loop has stopped.",
         )
     return Decision(
         "deny",
-        f"Studio guard (forge-check-before-push): `/forge` built {fields['unit_id']} in {fields['tree']} and "
+        f"Studio guard (forge-check-before-push): `/motora:forge` built {fields['unit_id']} in {fields['tree']} and "
         f"nothing has checked it. Run `{check_command(fields['tree'])}` first; it runs this repository's test "
         "command itself.",
     )

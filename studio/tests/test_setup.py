@@ -15,8 +15,8 @@ def project(tmp_path: Path) -> Path:
     (dot_studio / "VERSION").write_text("{}", encoding="utf-8")
 
     source_dir = Path(__file__).resolve().parent.parent
-    source_dest = dot_studio / "source"
-    source_dest.mkdir()
+    source_dest = tmp_path / "engine" / "studio"
+    source_dest.mkdir(parents=True)
 
     manifest_src = source_dir / "studio.manifest.json"
     (source_dest / "studio.manifest.json").write_text(
@@ -160,7 +160,7 @@ class TestGetManifestRoles:
         assert "title" in roles["marketing"]
 
     def test_from_project_source(self, project: Path) -> None:
-        studio_dir = project / ".studio" / "source"
+        studio_dir = project / "engine" / "studio"
         roles = setup.get_manifest_roles(studio_dir)
         assert "marketing" in roles
 
@@ -176,7 +176,7 @@ class TestGetAvailablePacks:
             assert "roles" in pack
 
     def test_from_project_source(self, project: Path) -> None:
-        studio_dir = project / ".studio" / "source"
+        studio_dir = project / "engine" / "studio"
         packs = setup.get_available_packs(studio_dir)
         assert any(p["name"] == "studio_core" for p in packs)
 
@@ -489,10 +489,7 @@ class TestFormatPersonasToml:
         assert 'deliverables = ["A", "B"]' in result
 
     def test_roundtrips_via_tomllib(self) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         custs = {
             "tech": {
                 "advocate": 'A "quoted" \\ value',
@@ -504,10 +501,7 @@ class TestFormatPersonasToml:
         assert parsed == custs
 
     def test_roundtrips_with_control_chars(self) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         custs = {
             "tech": {
                 "notes": "Hold AI-TDD discipline.\nAccount for native\tbuild constraints.\r",
@@ -642,10 +636,7 @@ class TestFormatUnstaleToml:
         assert "[audit]" not in result
 
     def test_roundtrips_via_tomllib(self) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         cfg = {
             "snapshot": {
                 "module_inventory": "find src -type f \\( -name '*.ts' \\) | wc -l",
@@ -658,10 +649,7 @@ class TestFormatUnstaleToml:
 
 class TestApplyUnstaleConfig:
     def test_writes_and_roundtrips(self, project: Path) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         cfg = setup.suggest_unstale_from_stack(project) or {
             "snapshot": {"test_count": "cargo test"},
             "audit": {"source_globs": ["src/**/*.rs"]},
@@ -735,10 +723,7 @@ class TestFormatSmokeToml:
         assert "bogus" not in result
 
     def test_roundtrips_via_tomllib(self) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         cfg = {
             "kind": "service",
             "launch": 'run --flag "quoted" \\ path',
@@ -751,10 +736,7 @@ class TestFormatSmokeToml:
 
 class TestApplySmokeConfig:
     def test_writes_and_roundtrips(self, project: Path) -> None:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib  # type: ignore
+        import tomllib
         cfg = setup.suggest_smoke_from_stack(project) or {"kind": "cli"}
         setup.apply_smoke_config(project, cfg)
         path = project / ".studio" / "smoke.toml"
@@ -784,7 +766,7 @@ HAND_WRITTEN_OVERRIDE = (
 
 def _install_shipped_loop_config(project: Path) -> None:
     shipped = Path(__file__).resolve().parent.parent / "config" / "implementation_loop.toml"
-    config_dir = project / ".studio" / "source" / "config"
+    config_dir = project / "engine" / "studio" / "config"
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "implementation_loop.toml").write_text(
         shipped.read_text(encoding="utf-8"), encoding="utf-8"
@@ -794,7 +776,9 @@ def _install_shipped_loop_config(project: Path) -> None:
 def _resolved_gate(project: Path):
     from impl_loop import load_loop_config
 
-    return load_loop_config(studio_root=project / ".studio" / "source")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_PROJECT_ROOT", str(project))
+        return load_loop_config(studio_root=project / "engine" / "studio")
 
 
 @pytest.fixture
@@ -853,8 +837,12 @@ class TestFormatLoopToml:
 
 class TestApplyImplementationLoopConfig:
     @pytest.fixture(autouse=True)
-    def _no_artifact_root_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _no_artifact_root_env(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
         monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
+        monkeypatch.delenv("STUDIO_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path_factory.mktemp("neutral-cwd"))
 
     def test_node_repo_gets_its_own_commands(
         self, node_project: Path, capsys: pytest.CaptureFixture
@@ -928,14 +916,14 @@ class TestApplyImplementationLoopConfig:
 
         content = config_path.read_text(encoding="utf-8")
         first_line = content.splitlines()[0]
-        assert first_line.startswith("# Written by /studio-setup on ")
+        assert first_line.startswith("# Written by /motora:studio-setup on ")
         assert first_line.endswith(". Edit freely — setup never overwrites this file.")
         assert "[gate]" in content
         assert 'test_command = ""' in content
         assert "static_checks = []" in content
         assert "require_mutation_check = false" in content
         assert 'mutation_command = ""' in content
-        assert "Writing test_command is what makes /forge work in this repo" in (
+        assert "Writing test_command is what makes /motora:forge work in this repo" in (
             _comment_prose(content)
         )
 
@@ -1068,7 +1056,7 @@ class TestApplyImplementationLoopConfig:
         setup.apply_implementation_loop_config(node_project)
 
         printed = capsys.readouterr().out
-        assert f"STUDIO_ARTIFACT_ROOT points /forge at {elsewhere}" in printed
+        assert f"STUDIO_ARTIFACT_ROOT points /motora:forge at {elsewhere}" in printed
         assert str(node_project) in printed
 
     def test_no_note_when_the_artifact_root_is_the_target(
@@ -1081,19 +1069,23 @@ class TestApplyImplementationLoopConfig:
 
         assert "STUDIO_ARTIFACT_ROOT" not in capsys.readouterr().out
 
-    def test_says_so_when_target_points_away_from_the_installs_own_repo(
+    def test_says_so_when_target_points_away_from_the_pinned_repo_it_runs_in(
         self, node_project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture,
     ) -> None:
         import impl_loop
 
-        installed_in = tmp_path / "the-installs-own-repo"
-        monkeypatch.setattr(impl_loop, "STUDIO_ROOT", installed_in / ".studio" / "source")
+        pinned = tmp_path / "another-pinned-repo"
+        (pinned / ".studio").mkdir(parents=True)
+        (pinned / ".studio" / "VERSION").write_text("v1.0.0\n", encoding="utf-8")
+        monkeypatch.setattr(impl_loop, "STUDIO_ROOT", tmp_path / "engine" / "studio")
+        monkeypatch.delenv("STUDIO_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(pinned)
 
         setup.apply_implementation_loop_config(node_project)
 
         printed = capsys.readouterr().out
-        assert f"/forge gates {installed_in}, not {node_project}" in printed
+        assert f"/motora:forge gates {pinned}, not {node_project}" in printed
         assert "STUDIO_ARTIFACT_ROOT" not in printed
 
     def test_no_note_from_a_source_checkout_that_is_installed_nowhere(
@@ -1108,7 +1100,7 @@ class TestApplyImplementationLoopConfig:
 
         setup.apply_implementation_loop_config(node_project)
 
-        assert "/forge gates" not in capsys.readouterr().out
+        assert "/motora:forge gates" not in capsys.readouterr().out
 
     def test_runs_from_an_answers_payload(self, node_project: Path) -> None:
         state = setup.apply_from_answers(node_project, {"implementation_loop_config": {}})
@@ -1148,8 +1140,12 @@ class TestApplyImplementationLoopConfig:
 
 class TestIsWizardTemplate:
     @pytest.fixture(autouse=True)
-    def _no_artifact_root_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _no_artifact_root_env(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
         monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
+        monkeypatch.delenv("STUDIO_PROJECT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path_factory.mktemp("neutral-cwd"))
 
     def test_true_for_the_template_the_wizard_just_wrote(self, project: Path) -> None:
         _install_shipped_loop_config(project)
@@ -1169,29 +1165,31 @@ class TestIsWizardTemplate:
 
         assert not setup.is_wizard_template(config_path)
 
-    def test_false_for_a_hand_written_file(self, project: Path) -> None:
-        config_path = project / ".studio" / "implementation_loop.toml"
-        config_path.write_text(HAND_WRITTEN_OVERRIDE, encoding="utf-8")
-
-        assert not setup.is_wizard_template(config_path)
-
-    def test_false_for_a_hand_written_file_with_a_blank_command(
-        self, project: Path
+    @pytest.mark.parametrize(
+        ("written", "is_template"),
+        [
+            pytest.param(HAND_WRITTEN_OVERRIDE, False, id="a hand-written file"),
+            pytest.param('[gate]\ntest_command = ""\n', False, id="a hand-written file with a blank command"),
+            pytest.param(
+                setup.WIZARD_STAMP.format(date="2024-01-31") + '\n\n[gate]\ntest_command = ""\n',
+                True,
+                id="a stamp of any date",
+            ),
+            pytest.param(
+                "# Written by /studio-setup on 2026-11-02. Edit freely — setup never overwrites this file."
+                + '\n\n[gate]\ntest_command = ""\n',
+                True,
+                id="a stamp written before the plugin was renamed",
+            ),
+        ],
+    )
+    def test_only_a_stamped_file_with_a_blank_command_is_a_template(
+        self, project: Path, written: str, is_template: bool
     ) -> None:
         config_path = project / ".studio" / "implementation_loop.toml"
-        config_path.write_text('[gate]\ntest_command = ""\n', encoding="utf-8")
+        config_path.write_text(written, encoding="utf-8")
 
-        assert not setup.is_wizard_template(config_path)
-
-    def test_the_stamps_date_does_not_matter(self, project: Path) -> None:
-        config_path = project / ".studio" / "implementation_loop.toml"
-        config_path.write_text(
-            setup.WIZARD_STAMP.format(date="2024-01-31")
-            + '\n\n[gate]\ntest_command = ""\n',
-            encoding="utf-8",
-        )
-
-        assert setup.is_wizard_template(config_path)
+        assert setup.is_wizard_template(config_path) is is_template
 
     def test_false_for_a_file_that_is_not_there(self, project: Path) -> None:
         assert not setup.is_wizard_template(project / ".studio" / "nope.toml")

@@ -18,5 +18,5 @@ test('all board runtime imports resolve to Node built-ins or sibling modules', (
 
 test('CI runs the workflow and board suites together', () => {
   const workflow = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
-  assert.match(workflow, /^\s*run: node --test \.claude\/workflows\/tests\/\*\.test\.mjs studio\/board\/tests\/\*\.test\.mjs$/m)
+  assert.match(workflow, /^\s*run: node --test studio\/workflows\/tests\/\*\.test\.mjs studio\/board\/tests\/\*\.test\.mjs$/m)
 })

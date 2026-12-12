@@ -1,6 +1,6 @@
 # Implementation Writer/Editor Loop Spec
 
-> **Status:** `/forge` runs through the portable host in `studio/forge_host.mjs`.
+> **Status:** `/motora:forge` runs through the portable host in `studio/forge_host.mjs`.
 > The cadence lab continues to measure when an editor pass earns its cost.
 
 > Refined once via a Product + Engineering role pass (see "Refinement log").
@@ -171,7 +171,7 @@ the existing rule that a self-reported problem is not a delivery blocker.
 | Component | Criterion | Source |
 | --- | --- | --- |
 | Tests green | `tests.command` (unit-scoped) exits 0, run by the agent and recorded in the handoff. | `TEST_DRIVEN_GUIDE.md` |
-| Static checks | Every command in the repo's configured `static_checks` runs clean, and `static_ok` is the AND across them — `ruff check {paths}` in a Python repo, `npm run lint` in a Node one that declares a lint script, `[]` skips the check entirely. `/forge` replaces `{paths}` with the paths the unit is scoped to; a command without the token runs as written. A repo that declares a pack also runs `check-packs`, which the loader adds (see §4). (mypy is **out** of the gate: `mypy . --strict` blocks virtually any real repo; opt-in only.) | `impl_loop.py`, `forge.md` |
+| Static checks | Every command in the repo's configured `static_checks` runs clean, and `static_ok` is the AND across them — `ruff check {paths}` in a Python repo, `npm run lint` in a Node one that declares a lint script, `[]` skips the check entirely. `/motora:forge` replaces `{paths}` with the paths the unit is scoped to; a command without the token runs as written. A repo that declares a pack also runs `check-packs`, which the loader adds (see §4). (mypy is **out** of the gate: `mypy . --strict` blocks virtually any real repo; opt-in only.) | `impl_loop.py`, `forge.md` |
 | Full suite at delivery | The complete test suite runs once before the unit is delivered, not on every gate check (keeps the inner loop fast). | n/a |
 
 **Agent-attested (recorded signals, not enforcement; judged by the *editor*, the fresh agent,
@@ -219,7 +219,7 @@ shallow-merges over (mirrors `persona_overrides.py` and `role_overrides.py`).
 - **Editor mandate** = the debate contrarian's mandate, pointed at code: default to deletion, name
   the specific cut (not "this is complex"), collapse rather than accumulate, guard the essence. The
   loop script prints it into the editor's prompt in full (`editorMandate()` in
-  `implementation-loop.js`), so the editor reads no file to find it. Those are the lines of
+  `forge_loop.mjs`), so the editor reads no file to find it. Those are the lines of
   `CONTRARIAN_MANDATE` that come before its FINDING-block format, which the editor has nowhere to
   put, and a test fails if the two copies differ by one character. `forge.editor_model` reads the
   selected provider's pin from `[editor]` in `implementation_loop.toml` unless `--editor-model`
@@ -273,7 +273,7 @@ shallow-merges over (mirrors `persona_overrides.py` and `role_overrides.py`).
 ### 4. Config: `implementation_loop.toml`
 
 Follows the `scopes.toml` + `ScopeConfig` pattern: same `[table]` shape, same
-tomllib/tomli loader, same resolution chain (CLI flag → `.studio/` override → shipped default).
+`tomllib` loader, same resolution chain (CLI flag → `.studio/` override → shipped default).
 `LoopConfig` + `load_loop_config()` live in `studio/impl_loop.py`, co-located like
 `ScopeConfig`/`load_scopes_config()` in `scopes.py`.
 
@@ -283,7 +283,7 @@ nowhere else**: a key that file leaves out is empty, not a guess, and nothing is
 A repo with no file, or with a blank `test_command`, is refused at load — and the refusal names the
 file it read and says whether the key was blank or the file was missing.
 
-`/studio-setup` is what leaves that file behind, on every path: pre-filled where it recognises the
+`/motora:studio-setup` is what leaves that file behind, on every path: pre-filled where it recognises the
 project (`impl_loop.STACK_MARKERS` → `resolve_profile` — a Python repo gets `pytest -q` plus
 `ruff`, a Node repo with a `test` script gets `npm test`), and blank with instructions where it
 does not.
@@ -318,7 +318,7 @@ claude_model = "opus"
 codex_model = "gpt-6.2-sol"
 ```
 
-**Declaring a pack adds a static check.** `/forge` reads the knobs through `impl_loop.load_knobs()`,
+**Declaring a pack adds a static check.** `/motora:forge` reads the knobs through `impl_loop.load_knobs()`,
 both from `python studio/impl_loop.py` and in the portable `forge.py`. When the config file has a
 `[packs.<name>.<department>]` table, `load_knobs` appends one command to `static_checks`:
 `"<python>" "<studio>/run_phase.py" check-packs --config "<the config file>"`, each path
@@ -331,7 +331,7 @@ and who decides its verdict on each host, is in `packs/game/ASSET_PIPELINE.md` a
 `specs/pack-mechanism.md`.
 
 **The observe command contract.** `observe_command` is optional: empty or absent means off, and an
-empty value never makes `/forge` refuse. Studio stores the string and places it in both prompts; it
+empty value never makes `/motora:forge` refuse. Studio stores the string and places it in both prompts; it
 never runs the command or parses its output, and the repo owns everything else:
 
 - **Arguments.** The agent appends free-form arguments chosen from the repo's own docs (which scene
@@ -376,7 +376,7 @@ Notes on what was cut vs the first draft:
 
 ## Production executor
 
-Both `/forge` and `run_phase.py forge` use `studio/forge_host.mjs`. The host calls
+Both `/motora:forge` and `run_phase.py forge` use `studio/forge_host.mjs`. The host calls
 `runLoop` from `studio/forge_loop.mjs` with an agent callback that launches the writer on the
 selected runtime and the editor on the opposite runtime. Each agent edits the worktree and
 returns a structured handoff. The host tells each role the unit ID and stage its handoff must
@@ -384,27 +384,25 @@ return. It then verifies the role's identity and changed files, runs the configu
 makes the Git commits. If an editor change fails its tests or the editor requests recovery, the
 host rolls back the verified editor changes and tests the restored writer checkpoint. If the host
 rejects a role's reply, it saves the reply in the attempt record, because headless sessions keep
-no transcript. A rejected editor's verified changes are rolled back the same way. A rejected
+no transcript by default. Set `STUDIO_FORGE_PERSIST_WRITER=1` to keep the writer's session so its tool
+calls can be read afterwards. A rejected editor's verified changes are rolled back the same way. A rejected
 writer's verified files are stashed, which leaves the tree clean for the next run, and the error
 names the stash. Files that don't match the reply stay where they are. The host writes both role
 handoffs and the attempt record under `.studio/output/impl_loop/<unit_id>/`.
 
-### Cadence evaluation and the generated Claude Workflow
+The host names the engine it runs from by absolute path. The writer's prompt gives the comment
+checker as the host's interpreter plus the engine's `code_comments.py`, and gives Studio's entry
+point as that interpreter plus the engine's `run_phase.py`. A writer can then run Studio from an
+engine checkout outside its worktree, and that run reads the worktree's own `.studio/` overrides,
+because the project is found from the current directory, not from where the engine lives.
+
+### Cadence evaluation
 
 Evaluation and test callers can import `runLoop` directly and supply their own `agent`, `phase`
 and `log` callbacks. For example, the gate tests return recorded writer and editor handoffs and
 inspect which role the loop requests next. The shared prompts and fallback calls describe commits
 and recovery in terms of that callback. In production, the host adapts the prompts and records the
 commit or recovery it performed before it returns the handoff to `runLoop`.
-
-The generated `.claude/workflows/implementation-loop.js` retains the prompt, schema and gate
-definitions used by the evaluation tools. The generator stops copying before the `runLoop`
-export. Invoking the generated file always throws before any agent dispatch and directs the
-caller to `/forge` or `run_phase.py forge`.
-The JavaScript shell tests extract `concernsDir`, `concernsPath` and `gitIn` from the generated
-workflow with a single-line pattern. They load `concernsDir` before `concernsPath` and extract
-longer definitions such as `editorMandate()` and `concernsDisplayPath()` by function name.
-A separate test matches the one-line `EDITOR_MODEL` declaration in `forge_loop.mjs`.
 
 ### Building in a git worktree (`--work-dir`)
 
@@ -414,7 +412,7 @@ edits. When a worktree is specified, each prompt tells the agent to enter it and
 commands with `git -C`. Entering the directory also keeps tests, static checks and mutation
 runs in the checkout being reviewed.
 
-**The path is validated before the loop starts.** `/forge` resolves and checks it during planning, before
+**The path is validated before the loop starts.** `/motora:forge` resolves and checks it during planning, before
 a single agent spawns, and stops the run naming which of four reasons it hit: `missing` (nothing at
 that path), `not-a-worktree` (a directory that exists but isn't inside a git worktree),
 `different-repo` (a worktree of some other repository), or `unquotable` (a path holding a character
@@ -476,13 +474,117 @@ so a person should read that change. Checking again cannot clear it, because `ba
 fix line names the record file to delete once someone has read it, or relaunch. A per-unit `--test`
 never reaches the check. It prints one JSON object, `{"clean", "unit_id", "branch", "tests":
 [{"suite", "command", "exit_code"}], "packs": {"command", "exit_code"} | null, "problems": [{"name",
-"detail"}]}`, where the default's `suite` is `null` and `tests` is `[]` when a git check failed. Exit 0:
+"detail"}], "base_replay"}`, where the default's `suite` is `null` and `tests` is `[]` when a git check
+failed. `base_replay` is the report described under "The base replay" below, which can add the problems
+listed there; each of those is printed with its own fix line. Exit 0:
 clean, record removed. Exit 1: not clean, record stamped with `checked_at` and `problems`, each problem
 printed as a sentence on stderr; checking a stamped record checks again. The check holds the same
 lock from reading the record to removing or stamping it, so a launch during a recheck refuses with
 `launch-in-progress` instead of having its new record deleted or overwritten. Exit 2: nothing was
 checked (no record, an unreadable one, the lock held by a run, a launch or another check, not a git tree,
 a git listing that failed, bad arguments), and no test ran.
+
+### The base replay
+
+After the routed gate and the pack check, `--check` runs `red_on_base.py`, which asks whether the
+unit's new tests fail on the code the unit started from. When a git check failed it does not run, and
+`base_replay` is `{"verdict": "not-run", "reason": ...}`. Otherwise it can add three problems:
+
+- `tests-pass-on-base`: the verdict is `pass-on-base`, so every new case passed without the unit's
+  change. A red case anywhere in the unit clears it, even beside a passing one (the spec's per-unit
+  choice on a mixed result).
+- `tests-not-replayed`: some added or edited test file has a `reason`, or the replay could not list
+  the files at all. It names each file and its reason. A repository with no `[gate.replay]` table gets
+  this for every unit that adds or edits a recognized test file (`no-runner`).
+- `declared-no-behavior-tests-red`: the unit declared `- **No new behavior:** <reason>` and a new case
+  is red. A declared unit whose new cases all pass on base is clean. The declaration is read from the
+  one approved spec under `specs/` or `.studio/specs/` whose Build Plan has exactly one entry for the
+  unit, as that spec stood at the unit base, and the entry must hold exactly one such line with a
+  reason; anything else grants nothing.
+
+Each changed or gone `pinned_changed` file is printed on stderr for a person to read; it does not hold
+the unit.
+
+- **Unit base** is the record's `base_sha` with this unit's own `writer:`, `writer(stuck):` and
+  `editor:` commits walked off its first-parent line, so a relaunch still replays from where the unit
+  began. A subject counts only when the unit id is followed by something other than a letter, digit or
+  underscore, so `writer: demo_extra` is not unit `demo`.
+- **Pin** is the oldest `writer:` commit from the unit base to `HEAD`. Every commit on that
+  first-parent line must be one of this unit's and have one parent; otherwise there is no pin and each
+  file is `history-ambiguous`.
+- **Test files** are the files the delivered tree (committed, staged, unstaged and untracked) adds or
+  edits against the unit base that match a runner's `files`, `[gate.replay] test_files`, or a default
+  name (`test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `*_test.go`, `*Test.cs`, `*Tests.cs`,
+  `*Test.java`, `*Tests.java`, `*Test.kt`). Each entry says which pattern matched and whether it was
+  only a default.
+- **Runners** come from the gate config, and only while that file is unchanged since the unit base and
+  still matches the launch's hash; otherwise every file is `config-changed` and nothing runs:
+
+  ```toml
+  [gate.replay.pytest]
+  files = ["studio/tests/test_*.py"]
+  cwd = "studio"
+  argv = ["python", "-m", "pytest"]
+
+  [gate.replay.node]
+  files = ["studio/board/tests/*.test.mjs"]
+  argv = ["node"]
+  ```
+
+  `pytest` and `node` are the only runners. Studio appends its junit report flags and the file to
+  `argv` and runs it without a shell. Node also writes a TAP report, because its junit report leaves
+  out a failure that belongs to a `describe` suite rather than a case, such as a failing `after` hook;
+  such a failure keeps the control from being green and is a `base-error` on base. A recognized file no runner covers is `no-runner`, naming its
+  pattern, the runner it needs and whether Studio supports that runner.
+- **Snapshots.** Each run gets its own `git worktree add --detach` in a fresh temporary directory
+  named `studio-replay-<pid>-<unit>-…`, with hooks off, `PYTHONPATH` and `NODE_PATH` dropped, and
+  `TMPDIR`, the report and Python's bytecode outside the snapshot. An added file runs at the pin (the
+  **control**), then at the unit base with the pin's test files copied in (the **base**). An edited
+  file runs at the unit base and at the pin, and the cases only the pin has are listed under `edited`
+  as `new_cases`; those that passed at the pin then run on base like an added file's cases (the
+  spec's choice on edited test files). Each run has a fixed timeout
+  (`RUN_TIMEOUT_SECONDS`). Snapshots are removed by path when the run ends; a worktree left by a
+  replay whose process died is listed under `orphans` with the command that removes it.
+- **A case counts** as `red` only when it passed in the control and failed in its test body on base
+  (`<failure>` from pytest, `<failure type="testCodeFailure">` from Node); it is `passed_on_base` when
+  base passes it. Exit codes are never evidence. Anything else leaves the file with one `reason`:
+  `history-ambiguous`, `config-changed`, `no-runner`, `added-after-pin` (an added test file the pin
+  lacks), `dependencies-changed` (a manifest or lockfile changed between unit base and pin),
+  `control-not-green`, `base-error` (naming collection, setup, teardown, load or hook), `absent-on-base`,
+  `snapshot-failed`, `duplicate-identity`, `all-skipped` or `report-unusable` (no report, unreadable,
+  timed out or killed).
+- **Verdict** over added and edited test files: `not-assessed` while any has a reason, else `red` when
+  a new case is red, else `pass-on-base` when a new case passed on base; `no-test-changes` when there
+  is no new case. `mixed` is true when both red and passing new cases exist.
+- **`pinned_changed`** names each test file whose delivered content differs from the pin. It marks a
+  test file present at the pin as `gone` when the delivered tree lacks it.
+
+**The backfill** measures the replay on Studio's own past units before it gates anything.
+`python studio/red_on_base.py backfill --rev <sha>` reads the history up to that fixed commit, groups
+each unit's `writer:`, `writer(stuck):` and `editor:` commits into a chain by their parent links, and
+replays each chain's last commit through the same `replay` routine `--check` uses, with the replay
+tables from `studio/.studio/implementation_loop.toml` as they stand at `<sha>`. A unit whose history is
+unclear is listed under its kind and never replayed: `squashed` (its id only in a commit body),
+`interleaved` (another commit between its own), `several-chains`, `merge-in-chain` and `no-writer`. It
+writes the tracked `studio/evals/red_on_base/backfill.json`. Each new case that passed on base is a
+replay alarm and each changed pinned file a pin alarm; a person classifies each in that file as
+`vacuous-test`, `characterization`, `legitimate-test-fix`, `weakened-test` or `tool-fault`, with a
+`note`. A re-run keeps a classification only while the unit's base, pin, tip and replay outcome are
+unchanged.
+
+`python studio/red_on_base.py summary [file]` exits 1 when the file is empty, an alarm is unclassified,
+or its totals or alarms do not match a recount, and Studio's suite runs it on the tracked file.
+Otherwise it prints the raw counts, the false-alert share (`legitimate-test-fix` and `tool-fault` over
+all alerts, with characterization counted apart) and the needless-hold share (held units with no
+`vacuous-test` or `weakened-test` alarm, over all units that would hold with choice (a) for both open
+rules), each with its denominator or "no estimate" at zero, the units adding test files, the units
+adding cases to edited test files, and the mixed count. The owner decided the spec's two open rules
+from it.
+
+`studio/tests/test_base_replay_deadline.py` requires `--check` to hold a unit whose new tests pass on
+base. `studio/tests/test_new_tests_must_fail_on_base.py` fails while either choice in the spec's Risks
+section reads `open`, cites no commit holding `backfill.json`, or differs from what was built. It
+needs full git history, so CI checks out with `fetch-depth: 0`.
 
 ### Declaring suites for a repository with more than one stack
 
@@ -516,7 +618,7 @@ runs only `test_command`, and a config outside any repository cannot raise `gate
 ignored config is covered: the launch records its hash and `--check` compares it. Without `--test`,
 the writer and editor run the same routed gate: `--branch` prints `gate_command`, `"<python>"
 "<studio>/gate_routes.py" --config "<config>" --base <base_sha>`, quoted like the pack check and
-refused when a path cannot be quoted, and `/forge` passes it as their `test_command`. `--config` reads
+refused when a path cannot be quoted, and `/motora:forge` passes it as their `test_command`. `--config` reads
 `[gate] test_command` and `[gate.suites]` from the live file and prints and exits as `--gate -` does,
 so a writer that edits the config changes only its own advisory run; the frozen verdict and
 `gate-config-changed` catch the edit. `--test X` replaces it in the agents' runs only (design:
@@ -612,12 +714,12 @@ gated on reviewing the one before it.
 2. ✅ **Extract config + harden**: `studio/config/implementation_loop.toml` + `studio/impl_loop.py`
    (`LoopConfig` + `load_loop_config()`), patterned on `scopes.py`, with loader tests. Plus
    `runtime_knobs()`, read by running the module as a script, so the workflow consumes the config, and the
-   `/forge` command. *Done.*
+   `/motora:forge` command. *Done.*
 3. ⏳ **Cadence lab**: capture the no-editor baseline, run real units, tune granularity against the
    success/kill metric, write the result back into config. *Pending*. Only ~2 data points so far.
 
 The documentation contract is satisfied: `CLAUDE.md` (Architecture + Implementation Loop section)
-and `CLAUDE_CODE_USAGE.md` (`/forge` section) document the shipped loop.
+and `CLAUDE_CODE_USAGE.md` (`/motora:forge` section) document the shipped loop.
 
 > The original Claude Workflow was launched by `scriptPath` and received JSON-encoded args.
 > Current builds use the production executor described above.

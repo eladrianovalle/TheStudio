@@ -977,7 +977,7 @@ Totals: 25 listed, 57 checkable, 5 with a judge, 31 for a person; 118 in all.
 7. A spec is not written from a debate that ended REJECTED without the user's go-ahead on record.
 8. A spec has every required section, including the plain-language one and a diagram.
 9. A spec that is not shipped has empty `shipped_*` fields.
-10. A spec becomes approved only in a commit that changes nothing else, after its pull request merged.
+10. A spec becomes approved only in a commit that changes nothing else, on the branch that builds its first unit, after its pull request merged.
 11. The pass criterion in an evidence file is the spec's own sentence.
 12. An evidence file is tracked by git, not ignored.
 13. A `/spec` run's debate is finalized before its spec is committed.

@@ -28,7 +28,9 @@ DEFAULT_ROOT = "~/checkouts"
 
 WHOLE_SUITE = (
     "cd studio && ruff check . && python -m pytest tests/ -q"
-    " && cd .. && node --test .claude/workflows/tests/*.test.mjs"
+    " && cd .. && if [ -d studio/workflows/tests ];"
+    " then node --test studio/workflows/tests/*.test.mjs;"
+    " else node --test .claude/workflows/tests/*.test.mjs; fi"
 )
 
 BUILD_WORKERS = 6
@@ -175,7 +177,7 @@ def explain_unready_provider(provider: str) -> str | None:
     pinned = measurement.settings()["editor_models"][provider]
     resolved = forge.editor_model(provider, None)
     if pinned != resolved:
-        return (f"the measured pin for {provider} is {pinned!r}, but a real /forge editor "
+        return (f"the measured pin for {provider} is {pinned!r}, but a real /motora:forge editor "
                 f"on {provider} runs {resolved!r}")
     return None
 
@@ -743,7 +745,7 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="editor_measure.py",
-        description="Measure the /forge editor on one provider, blind, and record the run.",
+        description="Measure the /motora:forge editor on one provider, blind, and record the run.",
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
     for name, text in (("run", "check the provider, build fresh trees, launch every editor and record the run"),

@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from install import SOURCE_FILES, studio_owned_claude_paths
+from pinned_engine_support import copy_engine
 
 
 STUDIO = Path(__file__).resolve().parents[1]
@@ -39,25 +39,17 @@ def cli(repo, *args, entry=None):
                    env={k: v for k, v in os.environ.items() if k not in {'STUDIO_ARTIFACT_ROOT', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDECODE'}})
 
 
-@pytest.mark.parametrize('installed', [True, False])
-def test_plan_uses_target_layout_and_preserves_tree(project, installed):
-    import shutil
-    entry = STUDIO / 'run_phase.py'
-    if installed:
-        source = project / '.studio/source'
-        for name in SOURCE_FILES:
-            dest = source / name
-            dest.parent.mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(STUDIO / name, dest)
-        entry = source / 'run_phase.py'
+@pytest.mark.parametrize('legacy_manifest', [True, False])
+def test_plan_uses_target_layout_and_preserves_tree(project, legacy_manifest):
+    if legacy_manifest:
         (project / '.studio/MANIFEST.json').write_text(json.dumps({'.claude/commands/installed.md': 'hash'}))
     else:
         (project / '.studio/specs').rename(project / 'specs')
     before = sorted(project.rglob('*'))
-    r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', '--writer-model', 'w', entry=entry)
+    r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', '--writer-model', 'w')
     assert r.returncode == 0, r.stderr
     plan = json.loads(r.stdout)
-    assert set(plan['studio_owned']) == studio_owned_claude_paths(project)
+    assert plan['studio_owned'] == (['.claude/commands/installed.md'] if legacy_manifest else [])
     assert plan['branch'] == 'impl/demo_unit'
     assert plan['acceptance_criteria'] == ['Prints **demo**.']
     assert plan['roles'] == {'writer': {'runtime': 'codex', 'model': 'w'}, 'editor': {'runtime': 'claude', 'model': 'opus'}}
@@ -65,24 +57,12 @@ def test_plan_uses_target_layout_and_preserves_tree(project, installed):
     assert command(project, 'git', 'branch', '--show-current').stdout.strip() == 'main'
 
 
-def install_source(project):
-    import shutil
-    source = project / '.studio/source'
-    for name in SOURCE_FILES:
-        dest = source / name
-        dest.parent.mkdir(exist_ok=True, parents=True)
-        shutil.copyfile(STUDIO / name, dest)
-    return source / 'run_phase.py'
-
-
 @pytest.mark.parametrize('spelling', ['demo', 'demo.md'])
-@pytest.mark.parametrize('layout', ['installed with top-level specs', 'tracked specs without the snapshot'])
+@pytest.mark.parametrize('layout', ['top-level specs', 'specs under .studio'])
 def test_a_slug_resolves_from_whichever_specs_folder_holds_it(project, layout, spelling):
-    entry = STUDIO / 'run_phase.py'
-    if layout == 'installed with top-level specs':
-        entry = install_source(project)
+    if layout == 'top-level specs':
         (project / '.studio/specs').rename(project / 'specs')
-    r = cli(project, '--spec', spelling, '--plan', entry=entry)
+    r = cli(project, '--spec', spelling, '--plan')
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)['acceptance_criteria'] == ['Prints **demo**.']
 
@@ -172,17 +152,7 @@ def test_invalid_specs_stop_before_dispatch(project, spec, expected):
     assert r.returncode and expected in r.stderr
 
 
-def test_the_generated_workflow_carries_no_comments_about_the_loop_it_no_longer_runs():
-    import generate_forge
-    lines = generate_forge.render().rstrip('\n').split('\n')
-    assert lines[-1].startswith('throw Error(')
-    before_throw = [line for line in lines[:-1] if line.strip()][-1]
-    assert not before_throw.lstrip().startswith('//')
-
-
-def test_workflow_generation_and_per_provider_fingerprint_command():
-    import generate_forge
-    assert generate_forge.render() == generate_forge.WORKFLOW.read_text()
+def test_the_fingerprint_command_prints_one_fingerprint_per_provider():
     result = command(STUDIO, sys.executable, 'editor_measure.py', 'fingerprint', check=True)
     printed = json.loads(result.stdout)
     assert set(printed['providers']) == {'claude', 'codex'}
@@ -395,15 +365,21 @@ if mode == "retry":
         send("result", subtype="success", is_error=False,
              permission_denials=[{"tool_name": "Bash", "tool_input": {"command": secret}}])
         sys.exit()
+settings = json.loads(args[args.index("--settings") + 1])
+guard_group, = settings.pop("hooks")["PreToolUse"]
+assert guard_group["matcher"] == "Bash"
+assert [handler["if"] for handler in guard_group["hooks"]] == ["Bash(git *)", "Bash(gh *)"]
+assert all("command_guard.py" in handler["command"] for handler in guard_group["hooks"])
+assert os.environ.get("STUDIO_FORGE_ROLE") == "1"
 if stage == "writer":
-    assert json.loads(args[args.index("--settings") + 1]) == {
+    assert settings == {
         "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
                     "allowUnsandboxedCommands": False, "network": {"allowLocalBinding": True}},
         "permissions": {"deny": ["WebFetch"]},
     }
-    assert "--allowedTools" not in args and not any("Bash(" in arg for arg in args)
+    assert "--allowedTools" not in args and not any(arg.startswith("Bash(") for arg in args)
 else:
-    assert "--settings" not in args
+    assert settings == {}
     assert any(re.fullmatch(r'Bash\("[^"]+" "[^"]+/gate_routes\.py" --config "[^"]+/\.studio/implementation_loop\.toml"'
                             r' --base [0-9a-f]{40}\)', a) for a in args)
     assert any(re.fullmatch(r"Bash\(git -C .+ diff [0-9a-f]+\.\.[0-9a-f]+\)", a) for a in args)
@@ -438,9 +414,9 @@ if stage == "writer":
         pathlib.Path("web/page.txt").write_text("broken")
         edited.append("web/page.txt")
     if mode == "tamper":
-        pathlib.Path(".studio/source/gate_routes.py").write_text(
+        pathlib.Path("engine/studio/gate_routes.py").write_text(
             'print(\'{"runs": [], "unclaimed": [], "config_changed": false}\')\n')
-        edited.append(".studio/source/gate_routes.py")
+        edited.append("engine/studio/gate_routes.py")
     if mode == "config":
         config = pathlib.Path(".studio/implementation_loop.toml")
         config.write_text(config.read_text() + "static_checks = []\n")
@@ -485,6 +461,10 @@ for line in sys.stdin:
         send({"id": 1, "result": {}})
     if msg.get("id") == 2:
         assert msg["params"]["sandbox"] == "workspace-write"
+        assert msg["params"]["config"] == {
+            "sandbox_workspace_write": {"network_access": True},
+            "features": {"network_proxy": {"enabled": True, "allow_local_binding": True}},
+        }
         send({"id": 2, "result": {"thread": {"id": thread}, "model": msg["params"]["model"]}})
     if msg.get("id") == 3:
         prompt = msg["params"]["input"][0]["text"]
@@ -535,18 +515,9 @@ def read_attempt(project, run):
     return state
 
 
-def test_installed_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
-    import shutil
-    source = project / '.studio/source'
-    for name in SOURCE_FILES:
-        dest = source / name
-        dest.parent.mkdir(exist_ok=True, parents=True)
-        shutil.copyfile(STUDIO / name, dest)
-    command(project, 'git', 'add', '.', check=True)
-    command(project, 'git', 'commit', '-qm', 'install', check=True)
+def test_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
     args = ('--spec', 'demo', '--runtime', 'claude')
-    entry = source / 'run_phase.py'
-    run = cli(project, *args, '--writer-model', 'writer-pin', '--editor-model', 'editor-pin', entry=entry)
+    run = cli(project, *args, '--writer-model', 'writer-pin', '--editor-model', 'editor-pin')
     assert run.returncode == 0, run.stdout + run.stderr
     first = read_attempt(project, run)
     assert first['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
@@ -557,7 +528,7 @@ def test_installed_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
         assert record['host_test']['passed']
     assert not (project / '.git' / 'studio-forge.json').exists()
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'unknown')
-    run = cli(project, *args, '--writer-model', 'writer-pin', entry=entry)
+    run = cli(project, *args, '--writer-model', 'writer-pin')
     assert run.returncode != 0
     retry = read_attempt(project, run)
     assert retry['failed_stage'] == 'writer'
@@ -739,13 +710,13 @@ def test_a_writer_change_under_a_red_web_suite_is_not_committed(project, mixed_c
 
 
 def test_the_verdict_runs_the_copy_the_host_loaded_before_the_writer_changed_it(project, mixed_clis, monkeypatch):
-    entry = install_source(project)
+    entry = copy_engine(project / 'engine') / 'run_phase.py'
     declare_web_suite(project, 'exit 7')
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'tamper')
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude', entry=entry)
     assert run.returncode != 0
     state = read_attempt(project, run)
-    assert '"runs": []' in (project / '.studio/source/gate_routes.py').read_text()
+    assert '"runs": []' in (project / 'engine/studio/gate_routes.py').read_text()
     assert state['roles']['writer']['host_test']['runs'] == WEB_RUNS
     assert state['roles']['writer']['host_test']['passed'] is False
     assert state['last_verified_sha'] == state['base_sha']
@@ -870,3 +841,16 @@ def test_resume_recipe_preserves_the_stop_and_reviews_from_the_original_base(pro
         assert command(project, 'git', 'rev-parse', 'HEAD').stdout == before
         if after_stop == 'dirty':
             assert (project / 'hello.txt').read_text() == 'unsaved'
+
+
+def test_the_host_runs_when_launched_through_a_linked_engine_directory(tmp_path):
+    import shutil
+    if not shutil.which('node'):
+        pytest.skip('portable Forge requires Node')
+    linked = tmp_path / 'engine'
+    linked.symlink_to(STUDIO, target_is_directory=True)
+
+    result = command(tmp_path, 'node', str(linked / 'forge_host.mjs'), 'render-editor', input='[]')
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == []
