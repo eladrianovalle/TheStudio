@@ -366,7 +366,8 @@ reason when refused. New reasons: `setup-failed`, `link-refused`. New problem:
 
 | Failure | What Studio does |
 |---|---|
-| tool not installed | `report-unusable: ... could not start`, as today |
+| web preset: `node_modules/.bin/<tool>` missing from the snapshot | `no-runner: <tool> is not installed in the snapshot`, checked after setup; no command starts |
+| any other runner command cannot start | `report-unusable: ... could not start`, as today |
 | setup leaves a file where the report goes, and the runner writes none | `report-unusable`: the report path is allocated after setup and must not exist before the run |
 | a hook fails on base, or a failure's phase is unknown | `base-error`; only a body failure is red |
 | the file filter selects a neighbouring file | its cases are dropped; a target with none is `control-not-green` |
