@@ -3,10 +3,8 @@ name = "studio"
 version = "0.1.0"
 description = "Studio workflow instruction generator"
 authors = [{ name = "Adriano Valle", email = "adriano@orcpunk.com" }]
-requires-python = ">=3.10,<3.14"
-dependencies = [
-    "tomli>=2.0;python_version<'3.11'",
-]
+requires-python = ">=3.11,<3.14"
+dependencies = []
 
 [project.optional-dependencies]
 # Dev/CI tooling. ruff is the static gate; mutmut backs the AI-TDD mutation
@@ -22,7 +20,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 100
 # The generated-artifact and cache dirs are not source.
 extend-exclude = ["output", "knowledge", ".studio", ".scratch"]

@@ -146,7 +146,7 @@ def test_a_different_verdict_flag_is_refused_and_changes_nothing(root):
     assert result.stderr.splitlines() == [
         "Error: --verdict REJECTED does not match the debate's verdict, APPROVED. Nothing was written.",
         "  Fix: drop --verdict to record APPROVED, or finalize with --status stopped.",
-        "  See .claude/commands/run-phase.md",
+        "  See studio/commands/run-phase.md (`motora prompt run-phase` prints it)",
     ]
     assert snapshot(root, run_dir) == before
 

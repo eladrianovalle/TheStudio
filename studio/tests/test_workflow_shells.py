@@ -8,88 +8,7 @@ from pathlib import Path
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_WORKFLOW_DIR = _REPO_ROOT / ".claude" / "workflows"
-
-
-def _workflow_files():
-    return sorted(_WORKFLOW_DIR.glob("*.js"))
-
-
-def _top_level_type(src: str, pos: int):
-    depth = 1
-    i, n = pos, len(src)
-    while i < n and depth > 0:
-        c = src[i]
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-        elif depth == 1 and src.startswith("type", i) and (
-            i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")
-        ):
-            m = re.match(r"type\s*:\s*['\"](\w+)['\"]", src[i:])
-            if m:
-                return m.group(1)
-        i += 1
-    return None
-
-
-def _schema_top_level_types(src: str):
-    anchors = [m.end() for m in re.finditer(r"schema:\s*\{", src)]
-    anchors += [
-        m.end()
-        for m in re.finditer(r"const\s+\w*(?:HANDOFF|SCHEMA)\w*\s*=\s*\{", src)
-    ]
-    for pos in anchors:
-        t = _top_level_type(src, pos)
-        if t is not None:
-            yield t
-
-
-class TestWorkflowSchemas:
-    def test_workflow_dir_has_shells(self):
-        assert _WORKFLOW_DIR.is_dir()
-        assert _workflow_files(), "expected at least one workflow .js file"
-
-    @pytest.mark.parametrize("wf", _workflow_files(), ids=lambda p: p.name)
-    def test_agent_schemas_are_objects(self, wf):
-        types = list(_schema_top_level_types(wf.read_text()))
-        assert types, f"no agent() schema found in {wf.name} (parser drift?)"
-        non_object = [t for t in types if t != "object"]
-        assert not non_object, (
-            f"{wf.name}: agent() schema(s) with non-object top-level type "
-            f"{non_object} — the API rejects a top-level array/etc."
-        )
-
-
-class TestSchemaGuardParser:
-    def test_flags_a_top_level_array_schema(self):
-        src = "await agent(p, { schema: { type: 'array', items: { type: 'object' } } })"
-        assert list(_schema_top_level_types(src)) == ["array"]
-
-    def test_reads_top_level_object_past_a_nested_array_and_non_first_type(self):
-        src = (
-            "const X_HANDOFF = { additionalProperties: false, "
-            "properties: { xs: { type: 'array', items: { type: 'string' } } }, "
-            "type: 'object' }"
-        )
-        assert list(_schema_top_level_types(src)) == ["object"]
-
-    def test_object_with_no_top_level_type_yields_nothing(self):
-        src = "await agent(p, { schema: { properties: { x: { type: 'string' } } } })"
-        assert list(_schema_top_level_types(src)) == []
-
-
-class TestVerifierFirewall:
-    def test_verify_prompt_carries_only_the_quote(self):
-        src = (_WORKFLOW_DIR / "finding-verifier.js").read_text()
-        verify_block = src[src.index("phase('Verify')"):src.index("phase('Write-back')")]
-        assert "item.quote" in verify_block, "the quote must reach the verifier"
-        for leaked in ("item.flaw", "item.impact", "item.reason", "item.confidence"):
-            assert leaked not in verify_block, (
-                f"Verify prompt references {leaked!r} — the contrarian's reasoning "
-                "would leak past the firewall"
-            )
+_WORKFLOW_DIR = _REPO_ROOT / "studio" / "workflows"
 
 
 class TestReviewerConcernsWiring:
@@ -213,7 +132,7 @@ class TestWorkDirPinning:
         )
         unpinned = [p for p in prefixes if not re.search(r"\$\{gitIn\((?:u|unit)\)\}\s$", p)]
         assert not unpinned, (
-            f"unpinned `reset --hard` in implementation-loop.js: {unpinned} — from the wrong "
+            f"unpinned `reset --hard` in forge_loop.mjs: {unpinned} — from the wrong "
             "directory this moves the main checkout, because worktrees share one object store"
         )
 

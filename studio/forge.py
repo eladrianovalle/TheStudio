@@ -11,12 +11,22 @@ import sys
 
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
-from install import studio_owned_claude_paths
+from claude_paths import studio_owned_claude_paths
 from impl_loop import (CheckError, check_command, check_loop, gate_command, load_knobs, load_loop_config,
                        no_grader_message, open_loop_record, pack_check_command, project_config_root, runtime_knobs,
-                       validate_work_dir)
+                       validate_work_dir, PROJECT_ROOT_ENV)
+import pin
 import spec_rules
 from stats import parse_frontmatter
+
+
+UNBOUND_IN_THE_HOST = ("STUDIO_ARTIFACT_ROOT", "STUDIO_ROOT")
+TAGLESS_TARGETS = {
+    pin.NO_PIN: ("has no pin", "merge the commit that pinned Studio into its branch"),
+    pin.LEGACY_PIN: ("still has the legacy install",
+                     "merge the commit that pinned Studio into its branch, or run `motora migrate` there"),
+    pin.BAD_PIN: ("has a .studio/VERSION that is not one release tag", "make it one line naming one tag"),
+}
 
 
 def add_parser(subparsers):
@@ -81,11 +91,40 @@ def editor_model(runtime, override, config_path=None, test_command_fallback=None
     return runtime_knobs(config)["editor_models"][runtime]
 
 
+def studio_entry_point(work_dir):
+    if pin.is_source_checkout(work_dir):
+        return work_dir / "studio" / "run_phase.py"
+    return Path(__file__).with_name("run_phase.py")
+
+
+def host_environment(work_dir):
+    environment = {name: value for name, value in os.environ.items() if name not in UNBOUND_IN_THE_HOST}
+    environment[PROJECT_ROOT_ENV] = str(work_dir)
+    environment["STUDIO_FORGE_PYTHON"] = sys.executable
+    return environment
+
+
+def pin_mismatch(running, target):
+    identity = pin.pinned_identity(target)
+    if identity == running:
+        return None
+    if identity in TAGLESS_TARGETS:
+        if running == pin.SOURCE_CHECKOUT:
+            return None
+        problem, fix = TAGLESS_TARGETS[identity]
+        return f"running {running}, target {target} {problem}; {fix}"
+    return f"running {running}, target pins {identity}; run /motora:forge from {target}"
+
+
 def run(args):
     root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
     cwd = validate_work_dir(args.work_dir or root, root)
     if Path(subprocess.check_output(["git", "-C", cwd, "rev-parse", "--show-toplevel"], text=True).strip()) != cwd:
         raise ValueError("--work-dir must name the worktree root")
+    mismatch = pin_mismatch(pin.engine_identity(Path(__file__).resolve().parent), cwd)
+    if mismatch is not None:
+        print(f"motora: pin_mismatch: {mismatch}", file=sys.stderr)
+        raise SystemExit(2)
     unit = resolve_unit(args, cwd)
     try:
         spec_rules.require_runnable_unit_id(unit["unit_id"])
@@ -128,6 +167,7 @@ def run(args):
             "studio_owned": sorted(studio_owned_claude_paths(cwd)),
             "launched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "check_command": check_command(cwd), "resume_command": shlex.join(relaunch),
+            "studio_entry_point": str(studio_entry_point(cwd)),
             "roles": {"writer": {"runtime": writer, "model": args.writer_model},
                       "editor": {"runtime": editor,
                                  "model": editor_model(editor, args.editor_model, config, args.test)}}}
@@ -142,8 +182,7 @@ def run(args):
         pack_check=pack_check_command(config), suites=gate["suites"], gate_config=gate_config,
         gate_config_sha256=gate["gate_config_sha256"])
     host = Path(__file__).with_name("forge_host.mjs")
-    result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd,
-                            env={**os.environ, "STUDIO_FORGE_PYTHON": sys.executable})
+    result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd, env=host_environment(cwd))
     if result.returncode:
         raise SystemExit(result.returncode)
     raise SystemExit(final_check(cwd))

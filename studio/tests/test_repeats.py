@@ -15,7 +15,6 @@ import pytest
 
 import repeats
 import repeats_judge
-from install import install_studio
 
 STUDIO_DIR = Path(__file__).resolve().parents[1]
 REAL_TABLE = STUDIO_DIR / "tests" / "test_enforced_rules.py"
@@ -840,29 +839,25 @@ def assert_only_reads(gh_log: Path) -> None:
         assert call[:2] == ["repo", "view"] or call[:4] == ["api", "graphql", "-f", f"query={repeats.PULL_REQUESTS_QUERY}"]
 
 
-stdlib_only = pytest.mark.skipif(sys.version_info < (3, 11), reason="Python 3.10 reads TOML through tomli, a site package")
-
-
 def test_site_packages_are_out_of_reach_under_dash_capital_s():
     assert subprocess.run([sys.executable, "-S", "-c", "import pytest"], capture_output=True).returncode != 0
 
 
-@stdlib_only
-def test_the_installed_report_runs_on_the_standard_library_with_no_rule_table(tmp_path):
-    target = tmp_path / "installed"
+def test_the_pinned_report_runs_on_the_standard_library_with_no_rule_table(tmp_path):
+    target = tmp_path / "pinned"
     git_init(target)
-    install_studio(target, STUDIO_DIR, install_hook=False, install_finish_check=False)
     write_config(target)
+    (target / ".studio" / "VERSION").write_text("v1.0.0\n")
     assert not (target / repeats.RULE_TABLE).exists()
-    environment = fake_tools_environment(tmp_path, "R_installed")
+    environment = fake_tools_environment(tmp_path, "R_pinned")
     before = tree_snapshot(target)
     result = subprocess.run(
-        [sys.executable, "-E", "-S", str(target / ".studio" / "source" / "run_phase.py"), "repeats", "report"],
+        [sys.executable, "-E", "-S", str(STUDIO_DIR / "run_phase.py"), "repeats", "report"],
         cwd=target, capture_output=True, text=True, env=environment,
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
-    report_path = tmp_path / "home" / ".local" / "state" / "studio" / "repeats" / "R_installed" / "report.md"
+    report_path = tmp_path / "home" / ".local" / "state" / "studio" / "repeats" / "R_pinned" / "report.md"
     assert result.stdout.strip() == str(report_path)
     text = report_path.read_text()
     assert "no rule table" in text
@@ -878,7 +873,6 @@ def test_the_installed_report_runs_on_the_standard_library_with_no_rule_table(tm
     assert Path(claude_calls[0]["cwd"]).resolve() == report_path.parent.resolve()
 
 
-@stdlib_only
 def test_the_studio_report_reads_the_real_table_on_the_standard_library(tmp_path):
     from test_enforced_rules import NOT_YET_ENFORCED
     checkout = tmp_path / "studio-checkout"

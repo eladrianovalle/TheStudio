@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from config_loading import tomllib
 import gate_routes
+import pin
 import red_on_base
 import spec_rules
 from stats import parse_frontmatter
@@ -263,11 +264,11 @@ def _detected_line(profile: StackProfile, root: Path) -> str:
     return f"{named[0]}. Studio ships no test command for {stack.capitalize()}."
 
 
-FORGE_RULES_FILE = ".claude/commands/forge.md"
+FORGE_RULES_FILE = "studio/commands/forge.md"
 
 
 def _with_fix(message: str, fix: str) -> str:
-    return f"{message}\n  Fix: {fix}\n  See {FORGE_RULES_FILE}"
+    return f"{message}\n  Fix: {fix}\n  See {FORGE_RULES_FILE} (`motora prompt forge` prints it)"
 
 
 def _no_test_command_message(config_path: Path) -> str:
@@ -288,22 +289,22 @@ def _no_test_command_message(config_path: Path) -> str:
             "    [gate]",
             '    test_command = "<the command that runs this repo\'s tests>"',
             "",
-            "Or run /studio-setup, which writes that file for you.",
+            "Or run /motora:studio-setup, which writes that file for you.",
         ]
-        fix_line = f"write {config_path} with a [gate] test_command, or run /studio-setup, which writes it."
+        fix_line = f"write {config_path} with a [gate] test_command, or run /motora:studio-setup, which writes it."
     return _with_fix("\n".join([
         "gate.test_command is not set, and Studio has no default for this repository.",
         "",
         f"  Looked in:  {config_path}",
         f"  Found:      {found}",
         "",
-        "/forge runs a test gate; without a command it would ask the writer agent to invent",
+        "/motora:forge runs a test gate; without a command it would ask the writer agent to invent",
         "one and then believe whatever it reported back. It will not do that.",
         "",
         *fix,
         "",
         "If this repository has no tests at all, that is the real answer and there is",
-        "nothing to set: /forge is for code you can prove still works. Use /spec to",
+        "nothing to set: /motora:forge is for code you can prove still works. Use /motora:spec to",
         "settle the design and build it the ordinary way.",
     ]), fix_line)
 
@@ -332,7 +333,7 @@ def _bare_static_check_name_message(entry: str, config_path: Path) -> str:
         "",
         f"  Looked in:  {config_path}",
         "",
-        "static_checks now holds the commands /forge actually runs, so a bare name would run",
+        "static_checks now holds the commands /motora:forge actually runs, so a bare name would run",
         "nothing and still report a clean static check.",
         "",
         f"Replace that entry in {config_path}:",
@@ -405,13 +406,51 @@ class LoopConfig:
         return self.mandate != "off"
 
 
+PROJECT_ROOT_ENV = "STUDIO_PROJECT_ROOT"
+
+
+def project_root(studio_root: Path) -> Path | None:
+    configured = os.environ.get(PROJECT_ROOT_ENV)
+    if configured:
+        return Path(configured).expanduser().resolve()
+    studio_root = studio_root.resolve()
+    cwd = Path.cwd().resolve()
+
+    if cwd.is_relative_to(studio_root.parent):
+        return studio_root.parent
+
+    for directory in [cwd, *cwd.parents]:
+        if (directory / pin.PIN_FILE).is_file():
+            return directory
+
+    if (cwd / ".studio").is_dir():
+        return cwd
+
+    return None
+
+
+def is_source_package(directory: Path) -> bool:
+    return directory.name == "studio" and pin.is_source_checkout(directory.parent)
+
+
+def artifact_root_of(project: Path, studio_root: Path) -> Path:
+    project = project.resolve()
+    studio_root = studio_root.resolve()
+    if project == studio_root.parent:
+        return studio_root
+    if pin.is_source_checkout(project):
+        return project / "studio"
+    return project
+
+
 def project_artifact_root(studio_root: Path) -> Path:
     env = os.environ.get("STUDIO_ARTIFACT_ROOT")
     if env:
         return Path(env).expanduser().resolve()
-    if studio_root.name == "source" and studio_root.parent.name == ".studio":
-        return studio_root.parent.parent
-    return studio_root
+    project = project_root(studio_root)
+    if project is None:
+        return studio_root
+    return artifact_root_of(project, studio_root)
 
 
 def project_config_root(repo_root: Path) -> Path:
@@ -567,7 +606,7 @@ def validate_work_dir(work_dir: str | Path, main_repo: Path | None = None) -> Pa
         raise WorkDirError(_with_fix(
             f"work-dir {WORK_DIR_DIFFERENT_REPO}: {path} belongs to the repository at "
             f"{work_dir_git}, not to this one ({main_repo_git})",
-            "pass a worktree of this repository, or run /forge from the repository that path belongs to.",
+            "pass a worktree of this repository, or run /motora:forge from the repository that path belongs to.",
         ))
     return path
 
@@ -590,8 +629,8 @@ def validate_branch(directory: str | Path, expected_branch: str) -> str:
         raise BranchError(_with_fix(
             f"branch {BRANCH_PROTECTED}: the loop commits as it goes and never commits "
             f"straight to {expected_branch}. Switch {path} to a feature branch, such as "
-            "impl/<unit_id>, and run /forge again.",
-            "create a feature branch such as impl/<unit_id>, switch the tree to it, and run /forge again.",
+            "impl/<unit_id>, and run /motora:forge again.",
+            "create a feature branch such as impl/<unit_id>, switch the tree to it, and run /motora:forge again.",
         ))
 
     current_branch = (_git_output(path, "branch", "--show-current") or "").strip()
@@ -604,7 +643,7 @@ def validate_branch(directory: str | Path, expected_branch: str) -> str:
         raise BranchError(_with_fix(
             f"branch {BRANCH_WRONG}: the plan commits to {expected_branch}, but {path} "
             f"{found}. Something moved the checkout after the plan was made. Check it out "
-            "again, or give the run a worktree of its own with --work-dir, and run /forge "
+            "again, or give the run a worktree of its own with --work-dir, and run /motora:forge "
             "again.",
             "check out the planned branch again, or give the run its own worktree with --work-dir.",
         ))
@@ -614,8 +653,8 @@ def validate_branch(directory: str | Path, expected_branch: str) -> str:
         raise BranchError(_with_fix(
             f"branch {BRANCH_DIRTY_TREE}: `git status` failed in {path}, so there is no "
             "telling whether anything is uncommitted. Run `git status` there, fix what it "
-            "reports, then run /forge again.",
-            "run `git status` in that directory, fix what it reports, then run /forge again.",
+            "reports, then run /motora:forge again.",
+            "run `git status` in that directory, fix what it reports, then run /motora:forge again.",
         ))
 
     uncommitted = status.splitlines()
@@ -632,9 +671,9 @@ def validate_branch(directory: str | Path, expected_branch: str) -> str:
             "",
             "The writer commits with `git add -A`, so these would land in the unit's "
             "commit, and the loop undoes a bad edit with `git reset --hard`, which would "
-            "delete the uncommitted ones. Commit or stash them there, then run /forge again.",
+            "delete the uncommitted ones. Commit or stash them there, then run /motora:forge again.",
         ]
-        raise BranchError(_with_fix("\n".join(lines), "commit or stash those paths, then run /forge again."))
+        raise BranchError(_with_fix("\n".join(lines), "commit or stash those paths, then run /motora:forge again."))
 
     return expected_branch
 
@@ -740,7 +779,7 @@ _RECORD_OPTIONAL_TEXT_FIELDS = ("pack_check", "checked_at")
 
 _MISSING_UNIT_ID_MESSAGE = (
     "--branch needs a unit id: pass --unit <id>, or a --spec whose Build Plan has exactly one unit. "
-    "If /forge sent this, the session is running an older copy of the command: restart it."
+    "If /motora:forge sent this, the session is running an older copy of the command: restart it."
 )
 
 
@@ -838,9 +877,9 @@ def open_loop_record(
     path = _git_dir(root) / LOOP_RECORD_NAME
     lock_path = path.with_name(LOOP_LOCK_NAME)
     refusal = RecordError(_with_fix(
-        f"{RECORD_LAUNCHING}: another /forge run, launch or check holds {lock_path} and is using this tree "
+        f"{RECORD_LAUNCHING}: another /motora:forge run, launch or check holds {lock_path} and is using this tree "
         "right now, so nothing was launched.",
-        f"let it finish, then run /forge again; if nothing is running, remove {lock_path}.",
+        f"let it finish, then run /motora:forge again; if nothing is running, remove {lock_path}.",
     ))
     with _record_lock(lock_path, refusal):
         if path.exists():
@@ -848,16 +887,16 @@ def open_loop_record(
                 existing = _read_record(path)
             except ValueError as why:
                 raise RecordError(_with_fix(
-                    f"{RECORD_UNREADABLE}: {path} is there but cannot be read as a /forge loop record ({why}). "
-                    "A /forge run may still be holding this tree, so nothing was launched.",
-                    f"look at {path}; once no /forge run is using this tree, remove it and run /forge again.",
+                    f"{RECORD_UNREADABLE}: {path} is there but cannot be read as a /motora:forge loop record ({why}). "
+                    "A /motora:forge run may still be holding this tree, so nothing was launched.",
+                    f"look at {path}; once no /motora:forge run is using this tree, remove it and run /motora:forge again.",
                 )) from why
             if existing["checked_at"] is None:
                 raise RecordError(_with_fix(
-                    f"{RECORD_UNCHECKED}: the /forge run of {existing['unit_id']} on {existing['branch']}, "
+                    f"{RECORD_UNCHECKED}: the /motora:forge run of {existing['unit_id']} on {existing['branch']}, "
                     f"started {existing['started_at']}, was never checked. Check it before launching another:\n\n"
                     f"    {check_command(root)}",
-                    "run that command, read what it reports, then run /forge again.",
+                    "run that command, read what it reports, then run /motora:forge again.",
                 ))
         launched_at = _utc_now()
         _write_record(path, {
@@ -921,11 +960,11 @@ def check_loop(tree: Path) -> int:
         raise CheckError(f"Could not check: there is no directory at {tree}.")
     git_dir = _git_dir(tree)
     if git_dir is None:
-        raise CheckError(f"Could not check: {tree} is not inside a git worktree, so it has no /forge loop record.")
+        raise CheckError(f"Could not check: {tree} is not inside a git worktree, so it has no /motora:forge loop record.")
     path = git_dir / LOOP_RECORD_NAME
     lock_path = git_dir / LOOP_LOCK_NAME
     refusal = CheckError(
-        f"Could not check: another /forge run, launch or check holds {lock_path} and is using this tree "
+        f"Could not check: another /motora:forge run, launch or check holds {lock_path} and is using this tree "
         f"right now. No test was run. If nothing is running, remove {lock_path}."
     )
     with _record_lock(lock_path, refusal):
@@ -934,12 +973,12 @@ def check_loop(tree: Path) -> int:
 
 def _check_record(tree: Path, path: Path) -> int:
     if not path.exists():
-        raise CheckError(f"Nothing to check: there is no /forge loop record at {path}.")
+        raise CheckError(f"Nothing to check: there is no /motora:forge loop record at {path}.")
     try:
         record = _read_record(path)
     except ValueError as why:
         raise CheckError(
-            f"Could not check: {path} cannot be read as a /forge loop record ({why}). No test was run."
+            f"Could not check: {path} cannot be read as a /motora:forge loop record ({why}). No test was run."
         ) from why
 
     root = _tree_root(tree)
@@ -1013,7 +1052,7 @@ def _check_record(tree: Path, path: Path) -> int:
                 f" Checking again cannot clear {CHECK_GATE_CONFIG_CHANGED}: once a person has read that change, "
                 f"delete {path} or launch the unit again."
             )
-        print(_with_fix(f"The /forge unit {record['unit_id']} is not clean.\n{sentences}", fix), file=sys.stderr)
+        print(_with_fix(f"The /motora:forge unit {record['unit_id']} is not clean.\n{sentences}", fix), file=sys.stderr)
         return 1
     return 0
 
@@ -1085,14 +1124,14 @@ def _gate_config_changed_problem(record: dict) -> dict:
 
 _SPEC_REFUSAL_FIXES = {
     spec_rules.MISSING_FILE: "pass the spec's path, or a slug whose file is in specs/ or .studio/specs/.",
-    spec_rules.NO_BUILD_PLAN: "give the spec a `## Build Plan` section, or run /forge without --spec to build "
+    spec_rules.NO_BUILD_PLAN: "give the spec a `## Build Plan` section, or run /motora:forge without --spec to build "
                               "the unit ungraded against its title.",
     spec_rules.UNKNOWN_UNIT: "pass --unit with one of the unit ids listed above.",
     spec_rules.AMBIGUOUS_UNIT: "pass --unit with one of the unit ids listed above; if an id opens two entries, "
                                "rename one of them in the spec.",
     spec_rules.UNRUNNABLE_UNIT_ID: "rename the unit in the spec's Build Plan to lower-case letters, digits and "
                                    "underscores before its first build.",
-    spec_rules.NO_CRITERIA: "add `- [ ]` acceptance criteria to the unit's Build Plan entry, or run /forge "
+    spec_rules.NO_CRITERIA: "add `- [ ]` acceptance criteria to the unit's Build Plan entry, or run /motora:forge "
                             "without --spec to build it ungraded against its title.",
 }
 
@@ -1168,7 +1207,7 @@ def _parse_arguments(argv: List[str]) -> argparse.Namespace:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="After a /forge run: run the recorded suites the unit's changes fall under, plus the default, and say whether the unit is clean.",
+        help="After a /motora:forge run: run the recorded suites the unit's changes fall under, plus the default, and say whether the unit is clean.",
     )
     args = parser.parse_args(argv[1:])
     if args.check:

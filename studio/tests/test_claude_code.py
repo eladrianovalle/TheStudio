@@ -9,8 +9,8 @@ import run_phase
 from conftest import record_fixture_roles, make_prepare_args, make_finalize_args
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "run-phase.md"
-STUDIO_COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "run-studio-phase.md"
+COMMAND_FILE = REPO_ROOT / "studio" / "commands" / "run-phase.md"
+STUDIO_COMMAND_FILE = REPO_ROOT / "studio" / "commands" / "run-studio-phase.md"
 
 
 class TestSlashCommand:
@@ -20,10 +20,10 @@ class TestSlashCommand:
         self.content = COMMAND_FILE.read_text()
 
     def test_command_references_prepare(self):
-        assert 'run_phase.py" prepare' in self.content
+        assert "motora prepare " in self.content
 
     def test_command_references_finalize(self):
-        assert 'run_phase.py" finalize' in self.content
+        assert "motora finalize " in self.content
 
     def test_command_references_agent_separation(self):
         assert "debate-role" in self.content
@@ -33,8 +33,9 @@ class TestSlashCommand:
         assert "VERDICT: APPROVED" in self.content
         assert "VERDICT: REJECTED" in self.content
 
-    def test_command_has_arguments_placeholder(self):
-        assert "$ARGUMENTS" in self.content
+    def test_command_passes_the_users_arguments_without_a_placeholder(self):
+        assert "<the user's arguments>" in self.content
+        assert "$ARGUMENTS" not in self.content
 
 
 class TestMarketPhaseE2E:
@@ -248,8 +249,9 @@ class TestStudioSlashCommand:
         assert "advocate--" in self.content
         assert "contrarian--" in self.content
 
-    def test_command_has_arguments_placeholder(self):
-        assert "$ARGUMENTS" in self.content
+    def test_command_passes_the_users_arguments_without_a_placeholder(self):
+        assert "<the user's arguments>" in self.content
+        assert "$ARGUMENTS" not in self.content
 
     def test_command_references_sequential_processing(self):
         assert "sequentially" in self.content.lower() or "sequential" in self.content.lower()

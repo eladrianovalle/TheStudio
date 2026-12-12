@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Read when | Doc |
 |---|---|
 | Running or changing a phase debate | `studio/docs/CLAUDE_CODE_USAGE.md` |
-| Running or changing `/forge` | `studio/docs/IMPLEMENTATION_LOOP_SPEC.md` |
+| Running or changing `/motora:forge` | `studio/docs/IMPLEMENTATION_LOOP_SPEC.md` |
 | Using a CLI subcommand other than the tests | `studio/docs/API.md` |
 | Adding or changing a module or config file | `studio/docs/ARCHITECTURE.md` |
 
@@ -136,9 +136,9 @@ Mind the word collision. Studio's contrarian also ends with `VERDICT: APPROVED` 
 
 Building without a spec means the architecture gets decided implicitly, one commit at a time, with no place to see it whole and no record of why. A spec pulls the design forward: it surfaces the unknowns while they're still cheap to change, pressure-tests the structure, and gives everyone one source of truth to build against.
 
-- Before implementing a real feature, write (or ask for) a spec — the `/spec` command runs the discovery + advocate/contrarian pass and produces one. It explains the feature in plain language *and* build-ready technical detail, with a diagram.
+- Before implementing a real feature, write (or ask for) a spec — the `/motora:spec` command runs the discovery + advocate/contrarian pass and produces one. It explains the feature in plain language *and* build-ready technical detail, with a diagram.
 - The spec is the source of truth only once a human approves it. Then the build follows it; changes to the architecture go back through the spec, not around it.
-- Track the spec with its feature: commit it under the specs directory — `.studio/specs/` in a repo that installed Studio, `specs/` in the Studio source repo itself — and link it to the ticket/issue it belongs to, so the design and the work stay tied together.
+- Track the spec with its feature: commit it under the specs directory — `.studio/specs/` in a repo that pins Studio, `specs/` in the Studio source repo itself — and link it to the ticket/issue it belongs to, so the design and the work stay tied together.
 - If the feature is **prompt-shaped** — its behavior lives in an agent's prompt, where no test can
   tell you it broke — the spec also writes down how you would know it works: a pass criterion agreed
   before the build, and a results file beside the spec that has to be filled in before anyone calls
@@ -164,14 +164,14 @@ TheGameStudio is an **instruction generator** for structured advocate/contrarian
 
 ## Running a Studio Phase (Claude Code)
 
-**Before running or changing a phase debate** (`/run-phase`, `/run-studio-phase`), read
+**Before running or changing a phase debate** (`/motora:run-phase`, `/motora:run-studio-phase`), read
 `studio/docs/CLAUDE_CODE_USAGE.md` for the scope tiers, decision points, the launch gate on
 unanswered questions and the contrarian's editor mandate. A run driven from memory skips steps it depends on.
 
 ## Implementation Loop (Claude Code)
 
-`/forge` builds one MVI unit through a writer/editor loop. **Before running or changing it**, read
-`studio/docs/IMPLEMENTATION_LOOP_SPEC.md` for how the loop works and its config, and the `/forge`
+`/motora:forge` builds one MVI unit through a writer/editor loop. **Before running or changing it**, read
+`studio/docs/IMPLEMENTATION_LOOP_SPEC.md` for how the loop works and its config, and the `/motora:forge`
 section of `studio/docs/CLAUDE_CODE_USAGE.md` for acceptance criteria via `--spec`. The loop
 commits real code, so a wrong assumption lands in git.
 
@@ -189,22 +189,22 @@ cd studio && python -m pytest tests/test_run_phase.py::TestClassName::test_name 
 
 ## Architecture
 
-All source lives under `studio/`, slash commands and workflow scripts included: edit them under
-`studio/commands/` and `studio/workflows/`. The files under `.claude/commands/` and
-`.claude/workflows/` are links to them, because headless roles cannot edit `.claude/`; the installer
-copies the real files into consuming repos. **Before adding, moving or changing a module or config file**,
+All source lives under `studio/`, slash command bodies included: edit them under
+`studio/commands/`. The Studio plugin under `studio/plugin/claude/` gives each body a
+`/motora:<name>` command that prints it from the release a repository pins; this checkout has no pin
+and runs its working tree. **Before adding, moving or changing a module or config file**,
 read `studio/docs/ARCHITECTURE.md` for the per-module reference, how per-repo overrides combine
 with shipped defaults (it differs by file), and the run-directory layout. A wrong guess about
 override behavior breaks consuming repos.
 
 ## Important Conventions
 
-- **Python 3.10+** required. Uses `tomllib` (3.11+) with `tomli` fallback.
-- **No heavy dependencies**: stdlib only (plus `tomli` on Python 3.10). `run_phase.py` has grown large; a decomposition is planned in `studio/docs/RUN_PHASE_SPLIT_PLAN.md`.
+- **Python 3.11+** required for the engine, which reads TOML with the built-in `tomllib`. The launcher `studio/plugin/claude/bin/motora` runs on any `python3` from 3.8.
+- **No heavy dependencies**: stdlib only. `run_phase.py` has grown large; a decomposition is planned in `studio/docs/RUN_PHASE_SPLIT_PLAN.md`.
 - **MVI (Minimum Viable Interaction)**: every task, sprint, and milestone must end in something usable. "Build a skateboard, not a wheel." Product, Engineering, and Design contrarians enforce this. See `studio/docs/MVI_METHODOLOGY.md`.
 - **AI-TDD discipline** is mandatory for tech phase implementations. AI writes scenarios and boilerplate; humans own assertions. See `studio/docs/AI_TDD_METHODOLOGY.md` for the full methodology (scenario-first, stack boundary, mutation verification, anti-pattern detection).
 - **No comments in tracked code, whoever writes them.** `studio/tests/test_no_code_comments.py` checks Python, JavaScript and bash. It allows Python `# noqa` (optionally with `until=YYYY-MM-DD reason`), Python `# type: ignore`, and line-1 shebangs for supported interpreters. Patches, TOML, YAML and `.gitignore` are exempt.
-- `/correct`'s rule table is `studio/tests/test_enforced_rules.py` (`ENFORCED`, `NOT_YET_ENFORCED`, `JUDGED`); judgment calls are in Appendix A of `specs/judged-rules.md` and `specs/correct-rules.md`.
+- `/motora:correct`'s rule table is `studio/tests/test_enforced_rules.py` (`ENFORCED`, `NOT_YET_ENFORCED`, `JUDGED`); judgment calls are in Appendix A of `specs/judged-rules.md` and `specs/correct-rules.md`.
 - **Documentation contract**: changes to workflow must update README, CLAUDE_CODE_USAGE.md, and affected bridge docs simultaneously.
 - **Working directories**: `.scratch/` for temp files, `.private/` for sensitive data (both gitignored). Never commit `studio/output/` or `studio/knowledge/`.
-- Where artifacts land: runs from this repo go to `studio/output/`; runs from a repo that installed Studio go to that repo's `.studio/output/`, and its first run auto-scaffolds `.studio/` and a bridge doc there. Override with `--artifact-root` flag or `STUDIO_ARTIFACT_ROOT` env var. Priority: flag > env > cwd detection. Full resolution chain: `studio/docs/ARCHITECTURE.md`.
+- Where artifacts land: runs from this repo go to `studio/output/`; runs from a repo that pins Studio go to that repo's `.studio/output/`, and its first run writes a bridge doc there. Override with `--artifact-root` flag or `STUDIO_ARTIFACT_ROOT` env var, or name the project with `STUDIO_PROJECT_ROOT`. Priority: flag > `STUDIO_ARTIFACT_ROOT` > `STUDIO_PROJECT_ROOT` > cwd detection. Full resolution chain: `studio/docs/ARCHITECTURE.md`.

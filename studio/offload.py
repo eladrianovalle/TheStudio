@@ -377,13 +377,6 @@ def detect_cross_repo_context() -> dict:
 
     cwd = Path.cwd()
 
-    if (cwd / ".studio" / "source").is_dir():
-        return {
-            "is_studio_repo": False,
-            "companion_root": str(cwd / ".studio"),
-            "detection_method": ".studio/source/ directory",
-        }
-
     if (cwd / ".studio").is_dir():
         return {
             "is_studio_repo": (cwd / "studio" / "run_phase.py").exists(),

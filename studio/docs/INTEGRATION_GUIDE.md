@@ -1,38 +1,31 @@
 # Integration Guide
 
-This doc explains how to integrate Studio into other repos. There is no importable Python API or hosted service. Treat Studio as a shared instructions generator plus artifact log.
+This doc explains how to use Studio from other repos. There is no importable Python API or hosted service. Treat Studio as a shared instructions generator plus artifact log.
 
 ---
 
-## Recommended: `studio init`
+## Recommended: the plugin and a pin
 
-The simplest way to integrate Studio into any project:
-
-```bash
-python studio/run_phase.py init --target /path/to/your-project
-```
-
-This copies slash commands and source so `/run-phase` and `/run-studio-phase` work natively. Keep up to date with `check-install` and `update`:
+Install the Studio plugin, `motora`, once at user scope:
 
 ```bash
-python studio/run_phase.py check-install --target /path/to/your-project
-python studio/run_phase.py update --target /path/to/your-project
+claude plugin marketplace add eladrianovalle/TheStudio
+claude plugin install motora@motora
 ```
+
+Then run `/motora:studio-setup` in a new repository: it pins the repository to a release with `motora init` and configures it. A repository the old installer set up runs `motora migrate` instead; see [Migrating a legacy install](./CLAUDE_CODE_USAGE.md#migrating-a-legacy-install).
 
 ---
 
-## Manual Setup (Alternative)
-
-If you prefer manual control over the integration:
+## 1. Setting Up a Repository
 
 ### Checklist for Every Repo
 
-1. **Copy the bridge template**
-   - Copy [`docs/STUDIO_BRIDGE_TEMPLATE.md`](./STUDIO_BRIDGE_TEMPLATE.md) into your repo (e.g., `docs/studio-bridge.md`).
-   - Fill in Project summary, Studio location, canon table, and the prompt stub.
-2. **Record Studio path**
-   - Use `$STUDIO_ROOT` environment variable.
-   - Document the expected path or how to set `STUDIO_ROOT`.
+1. **Fill in the bridge doc**
+   - The first run writes `docs/studio-bridge.md` from [`STUDIO_BRIDGE_TEMPLATE.md`](./STUDIO_BRIDGE_TEMPLATE.md).
+   - Fill in the project summary, canon table and prompt stub.
+2. **Check the pin**
+   - `.studio/VERSION` holds one release tag and is tracked in git. `motora where` reports which release runs here.
 3. **Define canon**  
    - List the docs/data required for useful runs.  
    - Keep it updated so the assistant can reload context without guesswork.
@@ -50,8 +43,7 @@ No other setup is required: zero API keys, zero services.
 ### Step A: Prepare from your repo
 
 ```bash
-python $STUDIO_ROOT/run_phase.py \
-  prepare --phase <market|design|tech|studio> \
+motora prepare --phase <market|design|tech|studio> \
   --text "Describe the idea or question" \
   --max-iterations 3 \
   --budget "$0-20/mo" \
@@ -102,8 +94,7 @@ Use the prompt stub in your bridge doc. Remind the assistant to:
 ### Step C: Finalize + log
 
 ```bash
-python $STUDIO_ROOT/run_phase.py \
-  finalize --phase <phase> \
+motora finalize --phase <phase> \
   --run-id run_<phase>_<timestamp> \
   --status completed
 ```
@@ -112,39 +103,9 @@ Finalize will fail with a checklist if required files are missing (see README). 
 
 ---
 
-## 3. Command Snippets You Can Copy into Other Repos
+## 3. Running Commands Outside Claude Code
 
-### `scripts/studio_prepare.sh`
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-STUDIO_ROOT="${STUDIO_ROOT:-/path/to/studio}"
-
-python "$STUDIO_ROOT/run_phase.py" \
-  prepare \
-  --phase "${1:-market}" \
-  --text "${2:-"Describe the objective"}" \
-  --max-iterations "${3:-3}"
-```
-
-### `scripts/studio_finalize.sh`
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-STUDIO_ROOT="${STUDIO_ROOT:-/path/to/studio}"
-
-python "$STUDIO_ROOT/run_phase.py" \
-  finalize \
-  --phase "${1:?phase required}" \
-  --run-id "${2:?run_id required}" \
-  --status "${3:-completed}"
-```
-
-Commit these helpers to dependent repos if you want reproducible ergonomics; otherwise ask your assistant to run the commands directly.
+In a terminal, CI or Codex, `motora` is not on `PATH`. Run Studio commands through the `motora` convention in [`STUDIO_BRIDGE_TEMPLATE.md`](./STUDIO_BRIDGE_TEMPLATE.md): it names the launcher's path in your cache, and the launcher downloads the pinned release on first use.
 
 ---
 
@@ -162,7 +123,7 @@ Commit these helpers to dependent repos if you want reproducible ergonomics; oth
 
 | Problem | Fix |
 | --- | --- |
-| Team member doesn’t have Studio cloned | Add it as a git submodule or document a “clone + set STUDIO_ROOT” onboarding step. |
+| Team member doesn’t have Studio | Install the plugin (`claude plugin install motora@motora`). Outside Claude Code, the `motora` convention downloads the pinned release on first use. |
 | Assistant forgets to save artifacts | Update the bridge prompt stub to explicitly say “save outputs to `<run_dir>/advocate_1.md` etc.” and remind the assistant after each iteration. |
 | Run folders piling up | Use `.studio/output/index.md` (project-local) or `output/index.md` (Studio-local) to prune stale runs or create a clean-up task that archives old directories (never delete active ones). |
 | Need a different expert voice | Add/override roles via `studio.manifest.json` in your repo and remind the assistant to read it. |

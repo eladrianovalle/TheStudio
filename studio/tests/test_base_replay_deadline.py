@@ -23,6 +23,6 @@ def test_a_unit_whose_new_tests_pass_on_base_is_held(tmp_path):
         "the commit this unit started from.\n"
         "  Fix: rebuild from the unit base with a new test that fails there, or first declare "
         "`- **No new behavior:** <reason>` in its approved spec.\n"
-        "  See .claude/commands/forge.md"
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)"
     ) in checked.stderr
     assert record_file(unit.repo).exists()

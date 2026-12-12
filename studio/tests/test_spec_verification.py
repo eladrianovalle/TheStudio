@@ -36,8 +36,8 @@ from stats import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPECS_DIR = REPO_ROOT / "specs"
-SPEC_COMMAND = REPO_ROOT / ".claude" / "commands" / "spec.md"
-FORGE_COMMAND = REPO_ROOT / ".claude" / "commands" / "forge.md"
+SPEC_COMMAND = REPO_ROOT / "studio" / "commands" / "spec.md"
+FORGE_COMMAND = REPO_ROOT / "studio" / "commands" / "forge.md"
 
 _TEMPLATE_FIRST_LINE = "feature: <human title>"
 _APPROVAL_EVIDENCE_STEP = "**If the spec carries a `## Verification` section**"
@@ -499,14 +499,14 @@ class TestBuildPlanShape:
             f"Point at the shape {SPEC_COMMAND.name}'s template defines instead of restating a "
             "format in its own words."
         )
-        assert SPEC_COMMAND.name in forge, (
-            f"{FORGE_COMMAND.name} no longer names {SPEC_COMMAND.name} as where the Build Plan "
-            "entry shape is defined, so a reader following it has nowhere to look it up."
+        assert "`motora prompt spec`" in forge, (
+            f"{FORGE_COMMAND.name} no longer names `motora prompt spec`, which prints where the Build "
+            "Plan entry shape is defined, so a reader following it has nowhere to look it up."
         )
 
     def test_no_doc_states_the_retired_uniqueness_rule(self):
         docs = sorted(
-            [*SPECS_DIR.glob("*.md"), *(REPO_ROOT / ".claude" / "commands").glob("*.md"),
+            [*SPECS_DIR.glob("*.md"), *(REPO_ROOT / "studio" / "commands").glob("*.md"),
              *(REPO_ROOT / "studio" / "docs").glob("*.md"),
              REPO_ROOT / "README.md", REPO_ROOT / "CLAUDE.md"]
         )
@@ -697,7 +697,7 @@ class TestSyntheticSpecs:
         assert f"`{_DUE_FIELD}: {yesterday}`" in problems[0]
         assert "fill in synthetic-eval-results.md" in problems[0]
         assert "move the date" in problems[0]
-        assert "/sprint-review" in problems[0]
+        assert "/motora:sprint-review" in problems[0]
         assert "status: shipped" not in problems[0]
 
     def test_the_deadline_fires_even_when_the_evidence_is_filled_in(self):

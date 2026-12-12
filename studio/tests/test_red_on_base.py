@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import gate_routes
+from pinned_engine_support import copy_engine
 import red_on_base
 from impl_loop import STUDIO_ROOT
 
@@ -839,14 +840,12 @@ def test_check_after_a_failed_git_check_prints_a_replay_that_did_not_run(unit):
     assert unit.state()["scratch"] == []
 
 
-def test_a_repository_with_studio_installed_runs_the_replay_from_its_installed_copy(tmp_path):
-    from install import install_studio
-
+def test_a_pinned_repository_runs_the_replay_from_the_engine_copy_outside_it(tmp_path):
+    installed = copy_engine(tmp_path / "engine")
     unit = Unit(tmp_path)
-    install_studio(unit.repo, STUDIO_ROOT, install_hook=False, install_finish_check=False)
+    unit.write(".studio/VERSION", "v1.0.0\n")
     unit.write(GATE_CONFIG, replay_config())
-    unit.commit("install studio")
-    installed = unit.repo / ".studio" / "source"
+    unit.commit("pin studio")
     entry = installed / "impl_loop.py"
 
     launch_and_build_a_red_unit(entry, unit)

@@ -16,13 +16,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib
-
 import gate_routes
 import spec_rules
+from config_loading import tomllib
 from stats import build_plan_section, parse_frontmatter
 
 RUN_TIMEOUT_SECONDS = 600

@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from impl_loop import STUDIO_ROOT
+from pinned_engine_support import copy_engine
 from test_red_on_base import (
     DOUBLE_CODE,
     DOUBLE_TEST,
@@ -157,7 +158,7 @@ def test_a_test_file_no_runner_covers_holds_the_unit_as_not_replayed_beside_a_re
         "  door_test.go: no-runner: matches *_test.go; needs a Go runner, which Studio does not support yet\n"
         "  Fix: fix the listed reasons and check again. If the fix changes the gate config or pinned tests, "
         "rebuild from the unit base with those fixes in place.\n"
-        "  See .claude/commands/forge.md"
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)"
     ) in completed.stderr
     assert record_file(unit.repo).exists()
     assert "tests-not-replayed" in json.loads(record_file(unit.repo).read_text())["problems"][0]
@@ -298,7 +299,7 @@ def test_a_declared_unit_with_a_red_case_is_declared_no_behavior_tests_red(unit)
     assert (
         "  Fix: rebuild from the unit base. If the unit adds behavior, first remove the `No new behavior` line "
         "from its approved spec. Otherwise, make the test pass on base.\n"
-        "  See .claude/commands/forge.md"
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)"
     ) in completed.stderr
     assert record_file(unit.repo).exists()
 
@@ -374,7 +375,7 @@ def test_a_declaration_for_another_unit_grants_nothing(unit):
     assert problem_names(report) == ["tests-pass-on-base"]
 
 
-INSTALLED_CONFIG = (
+PINNED_CONFIG = (
     '[gate]\ntest_command = "true"\n\n'
     '[gate.suites.web]\ncommand = "true"\npaths = ["web/"]\n\n'
     '[packs.game.art]\nasset_command = "false"\nroutes = ["code-built"]\n'
@@ -382,22 +383,21 @@ INSTALLED_CONFIG = (
 
 
 @pytest.fixture
-def installed(tmp_path):
-    from install import install_studio
-
+def pinned(tmp_path):
+    engine = copy_engine(tmp_path / "engine")
     unit = Unit(tmp_path)
     unit.write("web/index.js", "index\n")
-    install_studio(unit.repo, STUDIO_ROOT, install_hook=False, install_finish_check=False)
-    unit.write(GATE_CONFIG, INSTALLED_CONFIG)
-    unit.commit("install studio")
-    entry = unit.repo / ".studio" / "source" / "impl_loop.py"
+    unit.write(".studio/VERSION", "v1.0.0\n")
+    unit.write(GATE_CONFIG, PINNED_CONFIG)
+    unit.commit("pin studio")
+    entry = engine / "impl_loop.py"
     launched = run_impl_loop(entry, unit.repo, "--branch", "impl/demo", "--unit", "demo")
     assert launched.returncode == 0, launched.stderr
     return unit, entry
 
 
-def test_an_installed_repository_with_no_replay_table_holds_a_new_test_file_as_no_runner(installed):
-    unit, entry = installed
+def test_a_pinned_repository_with_no_replay_table_holds_a_new_test_file_as_no_runner(pinned):
+    unit, entry = pinned
     unit.write("web/app.js", "app\n")
     unit.write("tests/test_value.py", VALUE_TEST)
     unit.commit("writer: demo")
@@ -416,8 +416,8 @@ def test_an_installed_repository_with_no_replay_table_holds_a_new_test_file_as_n
     ) in report["problems"][1]["detail"]
 
 
-def test_an_installed_repository_runs_no_replay_when_a_git_check_fails(installed):
-    unit, entry = installed
+def test_a_pinned_repository_runs_no_replay_when_a_git_check_fails(pinned):
+    unit, entry = pinned
     unit.write("tests/test_value.py", VALUE_TEST)
     unit.commit("not a writer commit")
 

@@ -13,7 +13,7 @@ This command is **stack-agnostic**. It detects what kind of product the repo bui
 
 ## Arguments
 
-- `$ARGUMENTS`: Optional. A hint about what to smoke, e.g. `--focus "the new lobby screen"` to seed the golden path, or `--teardown` to stop a smoke you started earlier and skip standing up a new one. Default: stand up the whole product.
+- The user's arguments: Optional. A hint about what to smoke, e.g. `--focus "the new lobby screen"` to seed the golden path, or `--teardown` to stop a smoke you started earlier and skip standing up a new one. Default: stand up the whole product.
 
 ## Instructions
 
@@ -75,7 +75,7 @@ Never hand off a thing you haven't seen come up.
 Once it's confirmed up, hand the user everything they need to drive it themselves:
 
 - **The entry point**, made obvious: the clickable URL for web/service; "Play mode is running in the Unity editor" for a game; the exact command to run for a CLI; the window/app for desktop.
-- **The golden path**: present the profile's `golden_path` as a short checklist of concrete things to try. If none is configured, propose 3–5 based on what the repo builds and on `$ARGUMENTS` if given (e.g. focus the path on the feature just built). Keep each step to one clear action.
+- **The golden path**: present the profile's `golden_path` as a short checklist of concrete things to try. If none is configured, propose 3–5 based on what the repo builds and on the user's arguments if given (e.g. focus the path on the feature just built). Keep each step to one clear action.
 - **How it's running**: note that the instance is live in the background and will keep running, and how to stop it (see teardown).
 
 Then let the user test. Don't tear down until they say they're done.

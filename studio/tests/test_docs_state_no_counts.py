@@ -6,7 +6,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-LIVING_DOCS = ("README.md", "CLAUDE.md", "studio/docs/*.md", ".claude/commands/*.md")
+LIVING_DOCS = ("README.md", "CLAUDE.md", "studio/docs/*.md", "studio/commands/*.md")
 DATED_STUDY_SUFFIX = "_COMPARISON.md"
 
 STATED_COUNT = re.compile(

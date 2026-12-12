@@ -71,11 +71,41 @@ def already_fired_this_turn(path):
     return age < MARKER_MAX_AGE_SECONDS
 
 
-def reason_text():
+def main_worktree(project):
+    import subprocess
     try:
-        if os.path.getsize(OVERRIDE_PATH) > OVERRIDE_MAX_BYTES:
+        listing = subprocess.run(
+            ["git", "-C", project, "worktree", "list", "--porcelain", "-z"],
+            capture_output=True,
+            text=True,
+        ).stdout
+    except OSError:
+        return None
+    first = listing.split("\0", 1)[0]
+    if not first.startswith("worktree "):
+        return None
+    return first[len("worktree "):]
+
+
+def pinned_control_path(name):
+    project = os.environ.get("STUDIO_PROJECT_ROOT")
+    if not project:
+        return None
+    if not os.path.isfile(os.path.join(project, ".studio", "VERSION")):
+        return None
+    path = os.path.join(project, ".studio", name)
+    if os.path.exists(path) or not os.path.isfile(os.path.join(project, ".git")):
+        return path
+    main = main_worktree(project)
+    return os.path.join(main, ".studio", name) if main else path
+
+
+def reason_text():
+    path = pinned_control_path("finish-check.txt") or OVERRIDE_PATH
+    try:
+        if os.path.getsize(path) > OVERRIDE_MAX_BYTES:
             return DEFAULT_REASON
-        with open(OVERRIDE_PATH, encoding="utf-8") as override_file:
+        with open(path, encoding="utf-8") as override_file:
             override = override_file.read()
     except (OSError, ValueError, UnicodeDecodeError):
         return DEFAULT_REASON
@@ -112,7 +142,7 @@ def block_stop(path):
 
 def main():
     raw_text = sys.stdin.read()
-    if os.path.exists(OFF_SWITCH_PATH):
+    if os.path.exists(pinned_control_path("finish-check.off") or OFF_SWITCH_PATH):
         sys.exit(0)
 
     try:
