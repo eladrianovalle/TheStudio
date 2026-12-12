@@ -101,7 +101,8 @@ second pack exists and has shown the interface is generic.
  "departments": {"art": {
    "routes": ["code-built", "generated", "hand-authored"],
    "kinds": {"mesh": ["triangles", "part_gap", "extent"],
-             "animation": ["foot_slide", "loop_seam", "below_floor", "stretch"]},
+             "animation": ["foot_slide", "loop_seam", "below_floor", "stretch"],
+             "gltf_nodes": ["missing_named_nodes"]},
    "binary_assets": {"allowed_by_route": "hand-authored",
      "extensions": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".psd", ".tga", ".bmp", ".exr",
                     ".hdr", ".dds", ".ktx2", ".fbx", ".obj", ".glb", ".gltf", ".blend", ".dae",
@@ -120,6 +121,9 @@ second pack exists and has shown the interface is generic.
   - `animation`: `foot_slide` (how far a planted foot moves), `loop_seam` (the difference between a
     loop's first and last frame), `below_floor` (how far anything dips under the floor), `stretch`
     (the longest edge in a test pose relative to the rest pose).
+  - `gltf_nodes`, added by `specs/engine-facts-and-web-gates.md`: `missing_named_nodes` (how many
+    node names the code looks up are gone from an optimized model). The pack's own tool,
+    `packs/game/tools/gltf_named_nodes.mjs`, measures it.
 - **`allowed_by_route`** names the route that permits tracked binary files. It keeps the word
   "hand-authored" out of `packs.py`.
 
@@ -136,7 +140,8 @@ routes = ["code-built"]
   is no separate `use` list to fall out of step with it.
 - Every pack name must match a shipped `packs/<name>/pack.json`. Every department of a used pack
   needs a non-empty `asset_command` and a non-empty `routes` list that is a subset of the pack's
-  routes. Any other key is refused.
+  routes. `required_kinds` is optional: a list of the pack's kinds that every report must carry, so
+  a report with no asset of a listed kind fails, naming the kind. Any other key is refused.
 - `load_loop_config` already ignores tables it doesn't know, so `[packs]` never becomes a
   `LoopConfig` field. That keeps `test_doc_parity.py` unchanged.
 
@@ -198,7 +203,8 @@ problem, **2** when it could not check at all: a bad `[packs]` table, or not a g
 | the command changed the tree | `the asset command changed <path>; it must leave the working tree unchanged` |
 | no `assets` list | `the report needs an "assets" list` |
 | missing or repeated id | `asset #3 has no id` / `asset id "x" appears twice` |
-| unknown kind | `x: kind "texture" is not one the game pack knows (animation, mesh)` |
+| unknown kind | `x: kind "texture" is not one the game pack knows (animation, gltf_nodes, mesh)` |
+| a required kind is absent | `the report has no asset of required kind gltf_nodes` |
 | route not allowed | `x: route "hand-authored" is not in this repository's routes (code-built)` |
 | missing metric | `x: kind animation needs metric loop_seam, which the report does not have` |
 | bad value or limit | `x: metric foot_slide has no numeric value` / `has no max or min` / `min 3 is above max 1` |
@@ -320,8 +326,10 @@ on an unbuilt enforcement-layer unit.
 - **The session brief keeps a standing doc line, and drops the "no report yet" line.** The brief's own
   rule is that a nudge with no news gets skipped. The doc line is standing context an agent needs
   before it builds, in a repository that opted in.
-- **Shipped as data.** No pack-specific Python. A rule that needs logic waits until a second pack shows
-  one.
+- **Shipped as data, plus measuring tools.** No pack-specific logic in Studio's own code, but a pack may
+  carry a measuring tool. This amends the first rule, "No pack-specific Python", on the owner's
+  decision in `specs/engine-facts-and-web-gates.md`: a tool only measures and prints a report, and
+  `check-packs` still judges every number.
 
 ## Non-Goals / Cut Scope
 

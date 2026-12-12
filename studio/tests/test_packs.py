@@ -122,9 +122,10 @@ def saved_result(repo: Path) -> dict:
     return json.loads((git_dir / "studio" / "pack-reports" / "game-art.json").read_text())
 
 
-def test_the_game_pack_declares_mesh_and_animation_only():
+def test_the_game_pack_declares_animation_gltf_nodes_and_mesh_only():
     kinds = load_pack("game")["departments"]["art"]["kinds"]
-    assert sorted(kinds) == ["animation", "mesh"]
+    assert sorted(kinds) == ["animation", "gltf_nodes", "mesh"]
+    assert kinds["gltf_nodes"] == ["missing_named_nodes"]
     assert kinds["mesh"] == ["triangles", "part_gap", "extent"]
     assert kinds["animation"] == ["foot_slide", "loop_seam", "below_floor", "stretch"]
 
@@ -191,8 +192,65 @@ def test_a_repeated_id_fails_once():
 def test_an_unknown_kind_fails():
     report = {"assets": [animation(kind="texture", metrics={})]}
     assert report_problems(report, game_art()) == [
-        'x: kind "texture" is not one the game pack knows (animation, mesh)'
+        'x: kind "texture" is not one the game pack knows (animation, gltf_nodes, mesh)'
     ]
+
+
+def requiring(*kinds: str) -> Department:
+    return Department(load_pack("game"), "art", "unused", ["code-built"], list(kinds))
+
+
+CLEAN_GLTF_NODES = {
+    "id": "gltf_nodes:build/hero.glb",
+    "kind": "gltf_nodes",
+    "route": "code-built",
+    "metrics": {"missing_named_nodes": {"value": 0, "max": 0}},
+}
+
+
+def test_a_gltf_nodes_asset_without_its_metric_fails():
+    asset = dict(CLEAN_GLTF_NODES, metrics={})
+    assert report_problems({"assets": [asset]}, game_art()) == [
+        "gltf_nodes:build/hero.glb: kind gltf_nodes needs metric missing_named_nodes, which the report does not have"
+    ]
+
+
+def test_an_empty_report_lacks_a_required_kind():
+    assert report_problems({"assets": []}, requiring("gltf_nodes")) == [
+        "the report has no asset of required kind gltf_nodes"
+    ]
+
+
+def test_a_report_of_other_kinds_lacks_a_required_kind():
+    assert report_problems(CLEAN_REPORT, requiring("gltf_nodes")) == [
+        "the report has no asset of required kind gltf_nodes"
+    ]
+
+
+def test_each_missing_required_kind_is_named():
+    assert report_problems({"assets": [CLEAN_GLTF_NODES]}, requiring("mesh", "gltf_nodes", "animation")) == [
+        "the report has no asset of required kind mesh",
+        "the report has no asset of required kind animation",
+    ]
+
+
+def test_a_report_carrying_every_required_kind_has_no_problems():
+    report = {"assets": [CLEAN_ANIMATION, CLEAN_GLTF_NODES]}
+    assert report_problems(report, requiring("gltf_nodes", "animation")) == []
+
+
+def test_a_department_declared_without_required_kinds_requires_none(tmp_path):
+    config = write_config(tmp_path, "true")
+    departments = packs.load_declaration(config)
+    assert [department.required_kinds for department in departments] == [[]]
+    assert report_problems({"assets": []}, departments[0]) == []
+    assert report_problems(CLEAN_REPORT, departments[0]) == []
+
+
+def test_declared_required_kinds_reach_the_department(tmp_path):
+    config = write_config(tmp_path, "true")
+    config.write_text(config.read_text() + 'required_kinds = ["gltf_nodes", "mesh"]\n')
+    assert [department.required_kinds for department in packs.load_declaration(config)] == [["gltf_nodes", "mesh"]]
 
 
 def test_a_route_outside_the_repositorys_routes_fails():
@@ -518,6 +576,18 @@ def test_a_missing_explicit_config_cannot_be_checked(repo, tmp_path):
         ('[packs.game.art]\nasset_command = "true"\nroutes = []\n', "[packs.game.art] needs a non-empty routes list."),
         ('[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nuse = true\n', "has a key it does not take: use"),
         ('[packs.game.sound]\nasset_command = "true"\nroutes = ["code-built"]\n', "the game pack has no department sound (art)"),
+        (
+            '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = ["texture"]\n',
+            '[packs.game.art]: required kind "texture" is not one of the game pack\'s kinds (animation, gltf_nodes, mesh).',
+        ),
+        (
+            '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = [["mesh"]]\n',
+            '[packs.game.art]: required kind ["mesh"] is not one of the game pack\'s kinds',
+        ),
+        (
+            '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = "mesh"\n',
+            "[packs.game.art] needs required_kinds to be a list.",
+        ),
         ("[packs.game]\n", "[packs.game.art] is missing"),
         ('packs = "game"\n', "[packs] must be a table."),
         ("[packs.game.art\n", "not valid TOML"),
@@ -532,6 +602,17 @@ def test_a_bad_packs_table_cannot_be_checked(repo, tmp_path, table, complaint):
     assert str(config) in result.stderr
     if "TOML" not in complaint:
         assert "Shipped packs: game." in result.stderr
+
+
+def test_an_empty_report_fails_a_repository_that_requires_a_kind(repo, tmp_path):
+    config = write_config(tmp_path, report_command(tmp_path, {"assets": []}))
+    config.write_text(config.read_text() + 'required_kinds = ["gltf_nodes"]\n')
+    result = check_packs(repo, "--config", str(config))
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [
+        "game.art: the report has no asset of required kind gltf_nodes",
+        f"See {GAME_DOC}",
+    ]
 
 
 def test_check_packs_runs_in_process(repo, tmp_path, capsys):
