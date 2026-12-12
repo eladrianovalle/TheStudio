@@ -3,11 +3,11 @@ feature: Engine facts and web game gates
 slug: engine-facts-and-web-gates
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: draft
+status: approved
 studio_run: studio/output/tech/run_tech_20261211_023633
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
-verification_due:
+verification_due: 2027-01-11
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
 # `shipped_changed` has no vocabulary check to catch it — so a spec could otherwise
@@ -251,6 +251,14 @@ Every file under `studio/` except the tests ships in the engine, so no file list
   lag the code.
 - **A bump committed outside `/forge`** only warns afterwards, as the owner intends.
 - **The pinned engine moves the paths**, since its served-body check covers pack docs.
+
+## Verification
+Added on 2026-12-12, when the owner approved the spec for building.
+
+- **Pass criterion.** In one web game repository that pins Studio, with a fact sheet holding at least three real facts for its engine and a list of the node names its code looks up: a `/motora:forge` unit asked to change code next to a superseded API, and one that re-optimizes a model the code reads names from, are each held by these checks with a message the writer acts on in the same run; and across the next ten ordinary units there, no hold is one a person who reads it calls wrong.
+- **Where the evidence goes.** `specs/engine-facts-and-web-gates-eval-results.md`.
+- **Stop condition.** While that file says `FILL_ME`, this spec stays `approved`; once it is filled in,
+  the next `/motora:sprint-review` brings it back.
 
 ## Build Plan
 
