@@ -21,8 +21,8 @@ def test_a_unit_whose_new_tests_pass_on_base_is_held(tmp_path):
     assert (
         f"tests-pass-on-base: every new case in tests/test_value.py passed on {unit.base_sha[:7]}, "
         "the commit this unit started from.\n"
-        "  Fix: make a new test fail without this unit's change, or declare "
-        "`- **No new behavior:** <reason>` in its spec entry before building.\n"
+        "  Fix: rebuild from the unit base with a new test that fails there, or first declare "
+        "`- **No new behavior:** <reason>` in its approved spec.\n"
         "  See .claude/commands/forge.md"
     ) in checked.stderr
     assert record_file(unit.repo).exists()

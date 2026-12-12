@@ -558,8 +558,8 @@ the unit.
 - **Verdict** over added and edited test files: `not-assessed` while any has a reason, else `red` when
   a new case is red, else `pass-on-base` when a new case passed on base; `no-test-changes` when there
   is no new case. `mixed` is true when both red and passing new cases exist.
-- **`pinned_changed`** names each test file whose delivered content differs from the pin, and as
-  `gone` each test file the pin added that the delivered tree lacks.
+- **`pinned_changed`** names each test file whose delivered content differs from the pin. It marks a
+  test file present at the pin as `gone` when the delivered tree lacks it.
 
 **The backfill** measures the replay on Studio's own past units before it gates anything.
 `python studio/red_on_base.py backfill --rev <sha>` reads the history up to that fixed commit, groups

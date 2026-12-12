@@ -1039,8 +1039,8 @@ def _replay_problems(base_replay: dict, declared_reason: str | None) -> list[dic
             "name": CHECK_DECLARED_TESTS_RED,
             "detail": f"the unit's spec entry declares no new behavior ({declared_reason}), yet "
                       f"{', '.join(red_cases)} fails on {base_replay['unit_base']}, the commit this unit started from.",
-            "fix": "if the unit does add behavior, remove the `No new behavior` line from its spec entry and launch "
-                   "the unit again; if it does not, change the test so it passes without this unit's change.",
+            "fix": "rebuild from the unit base. If the unit adds behavior, first remove the `No new behavior` line "
+                   "from its approved spec. Otherwise, make the test pass on base.",
         })
     if declared_reason is None and base_replay["verdict"] == red_on_base.PASS_ON_BASE:
         passing = [entry["path"] for entry in in_scope if entry["passed_on_base"]]
@@ -1048,8 +1048,8 @@ def _replay_problems(base_replay: dict, declared_reason: str | None) -> list[dic
             "name": CHECK_TESTS_PASS_ON_BASE,
             "detail": f"every new case in {', '.join(passing)} passed on {base_replay['unit_base']}, "
                       "the commit this unit started from.",
-            "fix": "make a new test fail without this unit's change, or declare "
-                   "`- **No new behavior:** <reason>` in its spec entry before building.",
+            "fix": "rebuild from the unit base with a new test that fails there, or first declare "
+                   "`- **No new behavior:** <reason>` in its approved spec.",
         })
     return problems
 
@@ -1059,8 +1059,8 @@ def _not_replayed_problem(reasons: list[str]) -> dict:
     return {
         "name": CHECK_TESTS_NOT_REPLAYED,
         "detail": f"Studio could not show that this unit's new tests fail without its change:{listed}",
-        "fix": "fix what each reason names, such as adding a [gate.replay] runner whose files cover the test, "
-               "and check again; until it passes, a person reads the tests and decides before the branch is pushed.",
+        "fix": "fix the listed reasons and check again. If the fix changes the gate config or pinned tests, "
+               "rebuild from the unit base with those fixes in place.",
     }
 
 

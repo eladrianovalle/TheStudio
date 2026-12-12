@@ -264,6 +264,9 @@ def test_new_cases_in_an_edited_test_file_are_listed_apart_from_added_files_and_
         "passed_on_base": ["tests.test_old::test_more"],
         "reason": None,
     }]
+    assert red_on_base.alarms_for(result) == [
+        {"kind": red_on_base.REPLAY_ALARM, "path": "tests/test_old.py", "case": "tests.test_old::test_more"},
+    ]
 
 
 @pytest.mark.parametrize("path", ["tests/test_extra.py", "Assets/Tests/ExtraTests.cs"])

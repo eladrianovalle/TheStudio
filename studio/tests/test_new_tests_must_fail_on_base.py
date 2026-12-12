@@ -52,7 +52,7 @@ def recorded_choices(spec_text: str) -> dict:
 
 def commit_holds_the_backfill(sha: str) -> bool:
     completed = subprocess.run(
-        ["git", "cat-file", "-e", f"{sha}:{BACKFILL_PATH}"], cwd=str(REPOSITORY), capture_output=True,
+        ["git", "cat-file", "-e", f"{sha}^{{commit}}:{BACKFILL_PATH}"], cwd=str(REPOSITORY), capture_output=True,
     )
     return completed.returncode == 0
 
@@ -115,6 +115,11 @@ def test_an_open_or_uncited_choice_fails_naming_that_choice(edited_line, expecte
     assert choice_problems(spec_text) == expected
 
 
+def test_a_tree_containing_the_backfill_is_not_a_commit_citation():
+    tree = git(REPOSITORY, "rev-parse", "33a6cb1^{tree}")
+    assert not commit_holds_the_backfill(tree)
+
+
 def launch(unit: Unit) -> None:
     launched = run_impl_loop(ENTRY, unit.repo, str(unit.repo / GATE_CONFIG), "--branch", "impl/demo", "--unit", "demo")
     assert launched.returncode == 0, launched.stderr
@@ -139,6 +144,7 @@ def test_a_test_file_no_runner_covers_holds_the_unit_as_not_replayed_beside_a_re
     unit.write("app.py", DOUBLE_CODE)
     unit.write("tests/test_double.py", DOUBLE_TEST)
     unit.write("Assets/Tests/DoorTests.cs", "class DoorTests {}\n")
+    unit.write("door_test.go", "package door\n")
     unit.commit("writer: demo")
 
     completed, report = check(unit)
@@ -148,8 +154,9 @@ def test_a_test_file_no_runner_covers_holds_the_unit_as_not_replayed_beside_a_re
     assert (
         "tests-not-replayed: Studio could not show that this unit's new tests fail without its change:\n"
         "  Assets/Tests/DoorTests.cs: no-runner: matches *Tests.cs; needs a C# runner, which Studio does not support yet\n"
-        "  Fix: fix what each reason names, such as adding a [gate.replay] runner whose files cover the test, "
-        "and check again; until it passes, a person reads the tests and decides before the branch is pushed.\n"
+        "  door_test.go: no-runner: matches *_test.go; needs a Go runner, which Studio does not support yet\n"
+        "  Fix: fix the listed reasons and check again. If the fix changes the gate config or pinned tests, "
+        "rebuild from the unit base with those fixes in place.\n"
         "  See .claude/commands/forge.md"
     ) in completed.stderr
     assert record_file(unit.repo).exists()
@@ -160,8 +167,10 @@ def test_a_red_unit_is_clean_and_lists_a_pinned_test_the_editor_changed(unit):
     launch(unit)
     unit.write("app.py", DOUBLE_CODE)
     unit.write("tests/test_double.py", DOUBLE_TEST)
+    unit.write("tests/test_old.py", DOUBLE_TEST)
     unit.commit("writer: demo")
     unit.write("tests/test_double.py", DOUBLE_TEST + "    assert app.double(3) == 6\n")
+    unit.delete("tests/test_old.py")
     unit.commit("editor: demo")
 
     completed, report = check(unit)
@@ -174,7 +183,8 @@ def test_a_red_unit_is_clean_and_lists_a_pinned_test_the_editor_changed(unit):
     assert (
         "These test files changed after the unit's first writer commit. They do not hold the unit, "
         "but a person should read each change before the branch is pushed:\n"
-        "  changed: tests/test_double.py"
+        "  changed: tests/test_double.py\n"
+        "  gone: tests/test_old.py"
     ) in completed.stderr
 
 
@@ -286,8 +296,8 @@ def test_a_declared_unit_with_a_red_case_is_declared_no_behavior_tests_red(unit)
         f"{report['base_replay']['unit_base']}, the commit this unit started from."
     ) in completed.stderr
     assert (
-        "  Fix: if the unit does add behavior, remove the `No new behavior` line from its spec entry and launch "
-        "the unit again; if it does not, change the test so it passes without this unit's change.\n"
+        "  Fix: rebuild from the unit base. If the unit adds behavior, first remove the `No new behavior` line "
+        "from its approved spec. Otherwise, make the test pass on base.\n"
         "  See .claude/commands/forge.md"
     ) in completed.stderr
     assert record_file(unit.repo).exists()
