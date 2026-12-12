@@ -13,7 +13,6 @@ from spec_rules import (
     DUE_FIELD as _DUE_FIELD,
     REQUIRED_HEADINGS as _REQUIRED_HEADINGS,
     SKELETON_TITLE as _SKELETON_TITLE,
-    STATUSES as _STATUSES,
     TITLE_AFTER_ID as _TITLE_AFTER_ID,
     duplicate_unit_ids,
     has_verification_section as _has_verification_section,
