@@ -295,12 +295,12 @@ args = ["--test", "--test-reporter=junit", "--test-reporter-destination={report}
 report = "node-junit"
 
 [vitest]
-argv = ["npx", "--no-install", "vitest"]
+argv = ["node_modules/.bin/vitest"]
 args = ["run", "{file}", "--reporter={studio}/replay_reporters/vitest.mjs", "--outputFile={report}"]
 report = "studio-phases"
 
 [playwright]
-argv = ["env", "CI=1", "STUDIO_REPLAY_REPORT={report}", "npx", "--no-install", "playwright"]
+argv = ["env", "CI=1", "STUDIO_REPLAY_REPORT={report}", "node_modules/.bin/playwright"]
 args = ["test", "{file}", "--reporter={studio}/replay_reporters/playwright.mjs", "--retries=0"]
 report = "studio-phases"
 ```
@@ -322,7 +322,10 @@ JSON document, the `studio-phases` dialect:
                        "outcome": "failed", "phase": "body", "message": "..."}]}]}
 ```
 
-`phase` is `body`, `hook`, `timeout` or `unknown`. Only a `body` failure can be red; any other phase
+`phase` is `body`, `hook`, `timeout` or `unknown`. A failed assertion in the test body is `body`, and so is
+an auto-retrying assertion that runs out its own `expect` timeout, as
+`await expect(page.getByTestId('new-element')).toBeVisible()` does when the element is absent. A test
+timeout or an action timeout is `timeout`. Only a `body` failure can be red; any other phase
 leaves the file `base-error`. A file's `path` comes from each test's own source location, and the
 reader keeps only cases whose path equals the target file. Both tools treat the file argument as a
 filter (Playwright as a regular expression), so a neighbour like `aa.spec.ts` can be selected beside
@@ -338,7 +341,12 @@ running, which tests the new code on base. Not reusing a server under replay is 
 the preset; the docs show the config line. `--retries=0` stops a retry hiding a failure. Browsers come
 from the machine's cache; Studio installs none.
 
-`npx --no-install` gives a repo without the tool a refusal, not a silent download.
+**The tool comes from the snapshot.** The web presets run `node_modules/.bin/<tool>` under `cwd`, never
+`npx`. `npx --no-install` was rejected: it refuses only when it would have to install, so in a repo
+without the tool it still runs a global install or a copy from the npx cache, which can be another
+version. After `setup` and before the test command, Studio checks that `node_modules/.bin/<tool>` exists
+in the snapshot under `cwd`. When it does not, the file reports
+`no-runner: <tool> is not installed in the snapshot` and no command starts.
 
 ### Data model
 
@@ -395,9 +403,9 @@ reason when refused. New reasons: `setup-failed`, `link-refused`. New problem:
 - **Packages reach a snapshot by `setup`, or by an opt-in private copy** (owner). Writable links were
   rejected earlier because a test can write through them into the checkout. A read-only view was
   dropped: no platform gives an unprivileged, stdlib-only process an enforced read-only mount. A
-  build-output denylist was cut: in `node_modules` the project's own code appears only as workspace
-  links, which now resolve into the snapshot, and a stale build in a linked folder fails in the safe
-  direction.
+  build-output denylist was cut: Studio cannot tell first-party code from a dependency by its path, so
+  `link` stays the repo's assertion that a folder holds only dependencies, and injected workspace
+  packages, generated code and build caches come from `setup`.
 - **Only the stacks in use now** (owner, 2026-12-12): every Studio install's web repo uses vitest, and
   two also have Playwright specs, which the replay already recognizes as test files. Other stacks are
   added one at a time through the same runner tables.
@@ -524,7 +532,7 @@ What gets built: the `vitest` preset, Studio's vitest reporter module, the `stud
 - [ ] On the fixture project with `setup = [["npm", "ci"]]`, a unit adding a test that fails in its body on base is `red`, and one importing a module the unit adds is `red_on_load`.
 - [ ] On base, a worker killed at top level is not `red_on_load`, and a failing `beforeAll` or `beforeEach` is `base-error`, not `red`.
 - [ ] A second test file whose path contains the target's name contributes no case to the target's result.
-- [ ] A repo without vitest installed gets a refusal and no package is downloaded, with a warm npm cache and a cold one.
+- [ ] A snapshot without `node_modules/.bin/vitest` reports `no-runner` and starts no command, with vitest in a warm npx cache, with a cold one, and with vitest installed globally.
 
 **Out of scope:** jest, vitest workspaces with several projects, browser mode.
 
@@ -533,10 +541,11 @@ What gets built: the `vitest` preset, Studio's vitest reporter module, the `stud
 What gets built: the `playwright` preset, Studio's Playwright reporter module, a fixture project with a `webServer`, docs.
 
 **Acceptance criteria:**
-- [ ] Studio's reporter, run by real Playwright of a recorded version, writes the expected file, phase and outcome for a pass, a failed assertion, an assertion timeout, a test timeout, a failing `beforeEach` and a skipped test; only the failed assertion is `body`.
-- [ ] On the fixture project, a unit adding a spec for a page element the unit adds is `red` on base, and a snapshot-specific response from the dev server shows the page came from the snapshot, not the checkout.
+- [ ] Studio's reporter, run by real Playwright of a recorded version, writes the expected file, phase and outcome for a pass, a failed assertion, an assertion that runs out its `expect` timeout, an action timeout, a test timeout, a failing `beforeEach` and a skipped test; the two assertions are `body`, the action and test timeouts are `timeout`.
+- [ ] On the fixture project, a unit adding a spec for a page element the unit adds, `await expect(page.getByTestId('new-element')).toBeVisible()`, is `red` on base, and a snapshot-specific response from the dev server shows the page came from the snapshot, not the checkout.
 - [ ] A config with two browser projects yields distinct case identities, and a target spec that registers no test beside a neighbour whose path the filter also matches is held, not red.
 - [ ] A server already listening on the configured port holds the file with a reason naming the failed start, and a spec that cannot load on base is held, not `red_on_load`.
+- [ ] A snapshot without `node_modules/.bin/playwright` reports `no-runner` and starts no command, with Playwright installed globally.
 - [ ] The docs state what the repo must have: browsers installed, a free port, and `setup` commands for anything the server needs built.
 
 **Out of scope:** installing browsers, component testing, sharding.
