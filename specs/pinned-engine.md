@@ -7,7 +7,7 @@ status: approved
 studio_run: studio/output/tech/run_tech_20261210_030923
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
-verification_due:
+verification_due: 2027-01-11
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
 # `shipped_changed` has no vocabulary check to catch it — so a spec could otherwise
@@ -976,6 +976,14 @@ mode, a separate `engine.json`, a separate `session-brief` command, automatic
   While its command names `.studio/source`, cleanup waits until the owner edits or removes it, so the
   files it runs are not deleted under it.
 - **No owner decision is open.**
+
+## Verification
+Added at the sprint review on 2026-12-12, when every unit had merged.
+
+- **Pass criterion.** Two repositories that used the old installer have merged their pinned-release PR and run `motora migrate` to `status: migrated`. In each one, a `/motora:spec` run and a `/motora:forge` run complete from the pinned engine. Neither repository has `.studio/source`, `.studio/MANIFEST.json` or an old hook left, and its guard blocks a destructive `git` command.
+- **Where the evidence goes.** `specs/pinned-engine-eval-results.md`.
+- **Stop condition.** While that file says `FILL_ME`, this spec stays `approved`; once it is filled in,
+  the next `/motora:sprint-review` brings it back.
 
 ## Build Plan
 
