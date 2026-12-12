@@ -8,7 +8,6 @@ import struct
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -174,18 +173,21 @@ def no_list(game: Path) -> None:
 
 
 def empty_list(game: Path) -> None:
-    write_model(game / OPTIMIZED_ROOT / "hero.glb", HERO)
     write_required(game, {})
 
 
 def list_with_no_names(game: Path) -> None:
-    write_model(game / OPTIMIZED_ROOT / "hero.glb", HERO)
     write_required(game, {"hero.glb": []})
 
 
 def model_absent_under_root(game: Path) -> None:
     write_model(game / "hero.glb", HERO)
     write_required(game, {"hero.glb": ["Muzzle"]})
+
+
+def model_path_leaving_root(game: Path) -> None:
+    write_model(game / "build" / "hero.glb", HERO)
+    write_required(game, {"../hero.glb": ["Muzzle"]})
 
 
 def text_that_is_not_gltf(game: Path) -> None:
@@ -199,9 +201,24 @@ def json_that_is_not_gltf(game: Path) -> None:
     write_required(game, {"hero.gltf": ["Muzzle"]})
 
 
+def json_without_an_asset_version(game: Path) -> None:
+    write_model(game / OPTIMIZED_ROOT / "hero.gltf", dict(HERO, asset={}))
+    write_required(game, {"hero.gltf": ["Muzzle"]})
+
+
 def binary_without_a_json_chunk(game: Path) -> None:
     (game / OPTIMIZED_ROOT).mkdir(parents=True)
     (game / OPTIMIZED_ROOT / "hero.glb").write_bytes(struct.pack("<IIIII", 0x46546C67, 2, 20, 0, 0x004E4942))
+    write_required(game, {"hero.glb": ["Muzzle"]})
+
+
+def binary_with_a_truncated_json_chunk(game: Path) -> None:
+    model = game / OPTIMIZED_ROOT / "hero.glb"
+    write_model(model, HERO)
+    data = bytearray(model.read_bytes())
+    chunk_length = struct.unpack_from("<I", data, 12)[0]
+    struct.pack_into("<I", data, 12, chunk_length + 4)
+    model.write_bytes(data)
     write_required(game, {"hero.glb": ["Muzzle"]})
 
 
@@ -223,9 +240,12 @@ def scene_reaching_a_node_the_model_lacks(game: Path) -> None:
         (empty_list, "the required-nodes list is empty", REQUIRED_LIST),
         (list_with_no_names, "the required-nodes list names no nodes for hero.glb", REQUIRED_LIST),
         (model_absent_under_root, "the model is missing", f"{OPTIMIZED_ROOT}/hero.glb"),
+        (model_path_leaving_root, "the model path is outside --root", "build/hero.glb"),
         (text_that_is_not_gltf, "the model is not a glTF file", f"{OPTIMIZED_ROOT}/hero.glb"),
         (json_that_is_not_gltf, "the model is not a glTF file", f"{OPTIMIZED_ROOT}/hero.gltf"),
+        (json_without_an_asset_version, "the model is not a glTF file", f"{OPTIMIZED_ROOT}/hero.gltf"),
         (binary_without_a_json_chunk, "the model is not a glTF file", f"{OPTIMIZED_ROOT}/hero.glb"),
+        (binary_with_a_truncated_json_chunk, "the model is not a glTF file", f"{OPTIMIZED_ROOT}/hero.glb"),
         (
             several_scenes_and_no_scene_entry,
             "the model has 2 scenes and no scene entry saying which one loads",
@@ -333,7 +353,7 @@ def test_a_model_the_optimizer_never_wrote_fails_check_packs_as_not_assessed(rep
 
 
 @pytest.fixture(scope="module")
-def release(tmp_path_factory):
+def release_remote(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("gltf-release").resolve()
     source = root / "studio-source"
     source.mkdir()
@@ -343,11 +363,11 @@ def release(tmp_path_factory):
     git(source, "tag", "-a", RELEASE_TAG, "-m", "release one")
     remote = root / "remote.git"
     git(root, "clone", "-q", "--bare", str(source), str(remote))
-    return SimpleNamespace(remote=remote)
+    return remote
 
 
-def test_the_pinned_engines_copy_measures_a_consuming_repository(release, tmp_path):
-    machine = Machine((tmp_path / "cache").resolve(), release.remote)
+def test_the_pinned_engines_copy_measures_a_consuming_repository(release_remote, tmp_path):
+    machine = Machine((tmp_path / "cache").resolve(), release_remote)
     project = _pinned(tmp_path / "game", RELEASE_TAG)
     write_model(project / OPTIMIZED_ROOT / "models" / "hero.glb", without_name(HERO, "Hand_R"))
     write_required(project, {"models/hero.glb": ["Muzzle", "Hand_R"]})

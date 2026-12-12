@@ -113,8 +113,7 @@ second pack exists and has shown the interface is generic.
 - **Routes** are the ways an asset gets made. *Code-built* suits anything you could measure with a
   ruler: props, buildings, generators. *Generated* means a model or texture generator, for organic
   shapes. *Hand-authored* means files made in an editor.
-- **Kinds** map each asset kind to the metrics its report must carry. v1 ships only the two kinds
-  with gathered rules behind them:
+- **Kinds** map each asset kind to the metrics its report must carry:
   - `mesh`: `triangles` (the budget), `part_gap` (the largest gap between parts that should sit
     flush), `extent` (the largest side of the bounding box, against the measurements written before
     building).
@@ -316,10 +315,8 @@ on an unbuilt enforcement-layer unit.
   variable in the repository's contract, a delete-before-run step and a "wrote no report" failure, all
   to keep a file fresh. Stdout is fresh by construction. A startup banner from a headless engine fails
   loudly, and the message quotes it.
-- **Two asset kinds, not four.** Texture and audio were cut: no gathered rule asks for any of their
-  numbers, and a required metric nobody asked for makes every repository measure it or fail. Adding a
-  kind is one line in `pack.json` once a real rule exists. The binary-extension list still covers
-  images, fonts and audio files for the code-only rule.
+- **Texture and audio were cut.** The binary-extension list still covers images, fonts and audio
+  files for the code-only rule.
 - **The code-only rule stays in v1, with the repository's own routes list.** It is the one check Studio
   can make with no stack knowledge at all. The depth contrarian's first pass cut it; it was reinstated
   because it was part of the request.
@@ -337,7 +334,7 @@ on an unbuilt enforcement-layer unit.
   from the command line.
 - Stale-report detection at session start. It needed per-repository source globs nobody declared.
 - A `schema` version field, and an `op`/`eq` limit form.
-- Departments other than art, and kinds other than mesh and animation.
+- Departments other than art.
 - A setup-wizard step for `[packs]`. The doc gives the TOML.
 - Running the asset command at session start.
 - Blocking commits or pushes.

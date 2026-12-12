@@ -52,12 +52,11 @@ function readRequiredNames(listPath) {
   if (!isPlainObject(list)) {
     throw new NotAssessed(`the required-nodes list must map model paths to node names: ${listPath}`);
   }
-  const models = Object.keys(list);
+  const models = Object.entries(list);
   if (models.length === 0) {
     throw new NotAssessed(`the required-nodes list is empty: ${listPath}`);
   }
-  for (const model of models) {
-    const names = list[model];
+  for (const [model, names] of models) {
     const usable = Array.isArray(names)
       && names.length > 0
       && names.every((name) => typeof name === 'string' && name !== '');
@@ -65,17 +64,25 @@ function readRequiredNames(listPath) {
       throw new NotAssessed(`the required-nodes list names no nodes for ${model}: ${listPath}`);
     }
   }
-  return list;
+  return models;
 }
 
 function glbJsonText(bytes, modelPath) {
-  const tooShort = bytes.length < GLB_HEADER_BYTES + GLB_CHUNK_HEADER_BYTES;
-  if (tooShort || bytes.readUInt32LE(GLB_HEADER_BYTES + 4) !== GLB_JSON_CHUNK) {
+  const chunkStart = GLB_HEADER_BYTES + GLB_CHUNK_HEADER_BYTES;
+  if (bytes.length < chunkStart || bytes.readUInt32LE(8) !== bytes.length) {
+    throw new NotAssessed(`the model is not a glTF file, its binary length is invalid: ${modelPath}`);
+  }
+  if (bytes.readUInt32LE(4) !== 2) {
+    throw new NotAssessed(`the model is not a glTF file, its binary version is unsupported: ${modelPath}`);
+  }
+  if (bytes.readUInt32LE(GLB_HEADER_BYTES + 4) !== GLB_JSON_CHUNK) {
     throw new NotAssessed(`the model is not a glTF file, its first binary chunk is not JSON: ${modelPath}`);
   }
-  const chunkLength = bytes.readUInt32LE(GLB_HEADER_BYTES);
-  const chunkStart = GLB_HEADER_BYTES + GLB_CHUNK_HEADER_BYTES;
-  return bytes.subarray(chunkStart, chunkStart + chunkLength).toString('utf8');
+  const chunkEnd = chunkStart + bytes.readUInt32LE(GLB_HEADER_BYTES);
+  if (chunkEnd > bytes.length) {
+    throw new NotAssessed(`the model is not a glTF file, its JSON chunk is truncated: ${modelPath}`);
+  }
+  return bytes.subarray(chunkStart, chunkEnd).toString('utf8');
 }
 
 function readGltf(modelPath) {
@@ -88,8 +95,9 @@ function readGltf(modelPath) {
   } catch {
     throw new NotAssessed(`the model is not a glTF file, its JSON does not parse: ${modelPath}`);
   }
-  if (!isPlainObject(gltf) || !isPlainObject(gltf.asset)) {
-    throw new NotAssessed(`the model is not a glTF file, it has no asset entry: ${modelPath}`);
+  const version = gltf?.asset?.version;
+  if (typeof version !== 'string' || !/^2\.\d+$/.test(version)) {
+    throw new NotAssessed(`the model is not a glTF file with a supported asset.version: ${modelPath}`);
   }
   return gltf;
 }
@@ -99,17 +107,15 @@ function targetScene(gltf, modelPath) {
   if (scenes.length === 0) {
     throw new NotAssessed(`the model has no scene: ${modelPath}`);
   }
-  if (gltf.scene === undefined) {
-    if (scenes.length > 1) {
-      throw new NotAssessed(
-        `the model has ${scenes.length} scenes and no scene entry saying which one loads: ${modelPath}`,
-      );
-    }
-    return scenes[0];
+  if (gltf.scene === undefined && scenes.length > 1) {
+    throw new NotAssessed(
+      `the model has ${scenes.length} scenes and no scene entry saying which one loads: ${modelPath}`,
+    );
   }
-  const scene = scenes[gltf.scene];
+  const sceneIndex = gltf.scene === undefined ? 0 : gltf.scene;
+  const scene = scenes[sceneIndex];
   if (!isPlainObject(scene)) {
-    throw new NotAssessed(`the model's scene entry ${JSON.stringify(gltf.scene)} names no scene: ${modelPath}`);
+    throw new NotAssessed(`the model's scene entry ${JSON.stringify(sceneIndex)} names no scene: ${modelPath}`);
   }
   return scene;
 }
@@ -160,10 +166,15 @@ function measureModel(modelPath, requiredNames, route) {
 function main() {
   const options = readOptions(process.argv.slice(2));
   const required = readRequiredNames(options['--required']);
+  const root = options['--root'];
   const assets = [];
-  for (const model of Object.keys(required)) {
-    const modelPath = path.join(options['--root'], model);
-    assets.push(measureModel(modelPath, required[model], options['--route']));
+  for (const [model, names] of required) {
+    const modelPath = path.join(root, model);
+    const relativeModelPath = path.relative(root, modelPath);
+    if (path.isAbsolute(model) || relativeModelPath === '..' || relativeModelPath.startsWith(`..${path.sep}`)) {
+      throw new NotAssessed(`the model path is outside --root: ${modelPath}`);
+    }
+    assets.push(measureModel(modelPath, names, options['--route']));
   }
   process.stdout.write(`${JSON.stringify({ assets })}\n`);
 }
