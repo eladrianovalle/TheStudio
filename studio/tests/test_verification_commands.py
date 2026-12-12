@@ -456,7 +456,7 @@ class TestTheScheduleRecipe(unittest.TestCase):
         plugin = re.search(r"--plugin-dir (\S+)", line)
         self.assertIsNotNone(plugin, "--setting-sources project loads no user-scope plugin, so the job loads it itself")
         self.assertTrue(plugin.group(1).startswith("/"), "launchd expands nothing")
-        self.assertTrue(plugin.group(1).endswith("/studio/launcher/studio/plugin/claude"))
+        self.assertTrue(plugin.group(1).endswith("/studio/launchers/<tag>/studio/plugin/claude"))
         program = self.section[self.section.index("<key>ProgramArguments</key>"):]
         arguments = re.findall(r"<string>(.*)</string>", program[:program.index("</array>")])
         self.assertEqual(arguments[arguments.index("--plugin-dir") + 1], plugin.group(1))

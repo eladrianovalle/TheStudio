@@ -340,13 +340,18 @@ A served body writes every Studio command as `motora <arguments>`. One rule says
 on any host:
 
 > Studio's instructions write every Studio command as `motora <arguments>`. Run it as written when
-> `motora` is on your PATH. Otherwise run
-> `python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/motora" <arguments>`.
-> If that file is missing, first run
-> `git clone --depth 1 <remote> "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.
+> `motora` is on your PATH. Otherwise let `<tag>` be the one line of the repository's `.studio/VERSION`,
+> or `main` where there is none, and run
+> `python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>/studio/plugin/claude/bin/motora" <arguments>`.
+> If that file is missing, first delete the folder `${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>`
+> if it is there, then run
+> `git clone --depth 1 --branch <tag> <remote> "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>"`.
 
 `<remote>` is the launcher's default remote. The launcher location is fixed. `STUDIO_CACHE` does not
-move it.
+move it. Each pin gets its own launcher, cloned from the pinned tag: a release always contains the
+launcher, so the clone cannot come out without one, and moving the pin brings a fresh clone instead of
+running whatever `main` held on the day of the first download. Deleting a folder that lacks the
+launcher clears an interrupted clone, which would otherwise make every later clone fail.
 
 The convention appears in two places:
 
@@ -355,7 +360,8 @@ The convention appears in two places:
   owner and is left alone, so the `AGENTS.md` line carries the convention by itself. The line is:
   "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/motora:spec`,
   `/motora:forge`, `/motora:run-phase` and `/motora:run-studio-phase`, run `motora prompt <name>`
-  and follow what it prints." followed by the convention text above.
+  and follow what it prints." followed by the convention text above. `migrate` rewrites the line an
+  earlier release wrote, and `init` replaces it in place instead of adding a second line.
 
 Instructions that the engine generates for an orchestrating session name the absolute interpreter
 and the absolute `run_phase.py` of `E`. They work in any shell and live only in untracked run
@@ -693,7 +699,7 @@ A section passes when every listed check is present and true.
 <cache>/engines/<key>/<tag>/.git/studio-engine.json   {"tag","commit","remote","engine_api"}
 <cache>/engines/<key>/.tmp-<pid>-<random>/     fill in progress; deleted by a later fill once its process is gone
 <cache>/hook-python                            the interpreter the hook commands run the launcher with
-${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/   optional launcher checkout for the motora convention
+${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>/   optional launcher checkout per pin, for the motora convention
 ```
 
 `studio.manifest.json` gains `"engine_api": 1`. Tags without it are refused. `update.toml` stays,

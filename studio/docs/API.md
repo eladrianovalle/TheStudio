@@ -201,7 +201,7 @@ git push origin <tag>
 Until the tag is on the remote, those commands exit 72 with `tag_not_found`, and the migration that a legacy
 repository's plugin commands ask for cannot run.
 
-**The `motora` convention.** Studio's instructions write every Studio command as `motora <arguments>`. Run it as written when `motora` is on your PATH. Otherwise run `python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/motora" <arguments>`. If that file is missing, first run `git clone --depth 1 https://github.com/eladrianovalle/TheStudio.git "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.
+**The `motora` convention.** Studio's instructions write every Studio command as `motora <arguments>`. Run it as written when `motora` is on your PATH. Otherwise let `<tag>` be the one line of the repository's `.studio/VERSION`, or `main` where there is none, and run `python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>/studio/plugin/claude/bin/motora" <arguments>`. If that file is missing, first delete the folder `${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>` if it is there, then run `git clone --depth 1 --branch <tag> https://github.com/eladrianovalle/TheStudio.git "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>"`.
 The same text is in the bridge template and in `pin.AGENTS_LINE`, the line for a repository's `AGENTS.md`.
 A sandboxed agent, such as Codex in its default sandbox, can neither fill the cache nor clone the launcher, so cache the pinned release once outside the sandbox, by running any `motora` command there, before an agent works in the repository.
 

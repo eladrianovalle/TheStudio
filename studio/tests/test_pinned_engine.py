@@ -223,6 +223,19 @@ def test_writer_launch_from_the_engine_is_sandboxed_and_names_absolute_engine_pa
     assert not (main / ".studio" / "output").exists()
 
 
+def test_init_replaces_the_agents_line_an_earlier_release_wrote_instead_of_adding_a_second(tmp_path):
+    project = (tmp_path / "game").resolve()
+    project.mkdir()
+    _git(project, "init", "-q", "-b", "main")
+    agents = project / "AGENTS.md"
+    agents.write_text("# Agents\n\n" + pin.PREVIOUS_AGENTS_LINES[0] + "\n\nOur own notes.\n", encoding="utf-8")
+
+    report, exit_code = pin.init(REPO / "studio", project, PINNED_TAG)
+
+    assert (report["status"], exit_code) == ("pinned", 0)
+    assert agents.read_text(encoding="utf-8") == "# Agents\n\n" + pin.AGENTS_LINE + "\n\nOur own notes.\n"
+
+
 @pytest.mark.parametrize("agents_md", ["link to CLAUDE.md", "link outside the repository", "directory"])
 def test_init_leaves_an_agents_md_that_is_not_a_regular_file_alone_and_says_so(tmp_path, capsys, agents_md):
     project = (tmp_path / "game").resolve()
