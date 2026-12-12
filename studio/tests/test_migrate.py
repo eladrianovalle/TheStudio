@@ -1118,6 +1118,19 @@ def test_cleanup_rewrites_only_the_installers_own_agents_line(machine, tmp_path,
     assert (project / "AGENTS.md").read_bytes() == (expected or content).encode()
 
 
+def test_migrate_in_a_pinned_repository_rewrites_the_agents_line_an_earlier_release_wrote(machine, tmp_path):
+    project = _pinned(tmp_path / "game", ONE)
+    (project / "AGENTS.md").write_text("# Agents\n\n" + pin.PREVIOUS_AGENTS_LINES[0] + "\n\nOur own notes.\n",
+                                       encoding="utf-8")
+    _observe(project, ONE)
+
+    report = _migrate(machine, project)
+
+    assert (report["status"], report["agents_md"]) == ("migrated", "rewritten")
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == (
+        "# Agents\n\n" + pin.AGENTS_LINE + "\n\nOur own notes.\n")
+
+
 def test_a_users_handler_beside_studios_survives_in_place(machine, tmp_path):
     project = _legacy(tmp_path / "game")
     first = {"type": "command", "command": "my-tool check-updates --quiet"}

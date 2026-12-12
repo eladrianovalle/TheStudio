@@ -20,10 +20,13 @@ REFUSED_EXIT = 2
 DEFAULT_REMOTE = "https://github.com/eladrianovalle/TheStudio.git"
 STUDIO_CONVENTION = (
     "Studio's instructions write every Studio command as `motora <arguments>`. Run it as written when "
-    "`motora` is on your PATH. Otherwise run "
-    '`python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/motora" <arguments>`. '
-    "If that file is missing, first run "
-    '`git clone --depth 1 ' + DEFAULT_REMOTE + ' "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.'
+    "`motora` is on your PATH. Otherwise let `<tag>` be the one line of the repository's `.studio/VERSION`, "
+    "or `main` where there is none, and run "
+    '`python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>/studio/plugin/claude/bin/motora" <arguments>`. '
+    "If that file is missing, first delete the folder `${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>` "
+    "if it is there, then run "
+    '`git clone --depth 1 --branch <tag> ' + DEFAULT_REMOTE
+    + ' "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launchers/<tag>"`.'
 )
 PIN_IGNORED_FIX = (
     "git ignores .studio/VERSION, so the pin cannot be committed. Ignore `.studio/*` instead of `.studio/` "
@@ -34,6 +37,15 @@ AGENTS_LINE = (
     "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/motora:spec`, "
     "`/motora:forge`, `/motora:run-phase` and `/motora:run-studio-phase`, run `motora prompt <name>` "
     "and follow what it prints. " + STUDIO_CONVENTION
+)
+PREVIOUS_AGENTS_LINES = (
+    "Read `CLAUDE.md` first: its rules apply to Codex too. For Studio's `/motora:spec`, "
+    "`/motora:forge`, `/motora:run-phase` and `/motora:run-studio-phase`, run `motora prompt <name>` "
+    "and follow what it prints. Studio's instructions write every Studio command as `motora <arguments>`. "
+    "Run it as written when `motora` is on your PATH. Otherwise run "
+    '`python3 "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher/studio/plugin/claude/bin/motora" <arguments>`. '
+    "If that file is missing, first run "
+    '`git clone --depth 1 ' + DEFAULT_REMOTE + ' "${XDG_CACHE_HOME:-$HOME/.cache}/studio/launcher"`.',
 )
 
 
@@ -164,11 +176,31 @@ def _refused(reason: str) -> tuple[dict, int]:
     return {"schema": 1, "status": "refused", "refused_because": reason}, REFUSED_EXIT
 
 
+def replace_agents_lines(agents: Path, recognized: tuple[str, ...]) -> bool:
+    try:
+        with agents.open(encoding="utf-8", newline="") as handle:
+            lines = handle.read().splitlines(keepends=True)
+    except (OSError, ValueError):
+        return False
+    rewritten = []
+    for line in lines:
+        text = line.rstrip("\r\n")
+        if text in recognized:
+            line = AGENTS_LINE + line[len(text):]
+        rewritten.append(line)
+    if rewritten == lines:
+        return False
+    write_through_rename(agents, "".join(rewritten).encode("utf-8"))
+    return True
+
+
 def _write_agents_line(project: Path) -> None:
     agents = project / "AGENTS.md"
     if agents.is_symlink() or (agents.exists() and not agents.is_file()):
         print("motora init: agents_md_skipped: AGENTS.md is a link or not a regular file, so init left it alone; "
               f"add this line to the file Codex reads: {AGENTS_LINE}", file=sys.stderr)
+        return
+    if agents.exists() and replace_agents_lines(agents, PREVIOUS_AGENTS_LINES):
         return
     content = agents.read_text(encoding="utf-8") if agents.exists() else ""
     if AGENTS_LINE in content.splitlines():

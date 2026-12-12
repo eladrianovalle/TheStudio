@@ -37,7 +37,7 @@ LEGACY_AGENTS_LINES = (
     "Studio is not set up in this checkout.",
     "For Studio's `/spec`, `/forge`, `/run-phase` and `/run-studio-phase`, follow the matching "
     "file in `.claude/commands/` and use `.studio/source/run_phase.py`.",
-)
+) + pin.PREVIOUS_AGENTS_LINES
 OLD_HANDLER_CONTEXT = (
     "An old Studio hook is still registered in .claude/settings.local.json. "
     "Tell the user: run `motora migrate` to retire it."
@@ -711,19 +711,7 @@ def _rewrite_agents_line(project: Path) -> None:
     agents = project / "AGENTS.md"
     if agents.is_symlink():
         return
-    try:
-        with agents.open(encoding="utf-8", newline="") as handle:
-            lines = handle.read().splitlines(keepends=True)
-    except (OSError, ValueError):
-        return
-    rewritten = []
-    for line in lines:
-        text = line.rstrip("\r\n")
-        if text in LEGACY_AGENTS_LINES:
-            line = pin.AGENTS_LINE + line[len(text):]
-        rewritten.append(line)
-    if rewritten != lines:
-        pin.write_through_rename(agents, "".join(rewritten).encode("utf-8"))
+    pin.replace_agents_lines(agents, LEGACY_AGENTS_LINES)
 
 
 def _delete_verified_files(project: Path, surveyed: Survey, report: dict) -> bool:

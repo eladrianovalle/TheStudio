@@ -370,7 +370,7 @@ def _spec_quote(start: str, end: str) -> str:
 
 
 def test_the_convention_text_is_the_specs_with_the_launchers_default_remote():
-    convention = _spec_quote("> Studio's instructions write every Studio command", 'studio/launcher"`.')
+    convention = _spec_quote("> Studio's instructions write every Studio command", 'studio/launchers/<tag>"`.')
     assert pin.DEFAULT_REMOTE == launcher.DEFAULT_REMOTE
     assert pin.STUDIO_CONVENTION == convention
 
@@ -415,9 +415,12 @@ def test_a_session_with_no_plugin_follows_the_convention_from_the_prompt_to_the_
     environment = machine.environment(PATH=SYSTEM_PATH, HOME=str(home), STUDIO_PYTHON=sys.executable)
     environment.pop("CLAUDE_PLUGIN_ROOT", None)
     environment.pop("XDG_CACHE_HOME", None)
-    run_as_written, clone = re.findall(r"`((?:python3|git clone) [^`]+)`", guide)
+    run_as_written, clone = (command.replace("<tag>", TWO)
+                             for command in re.findall(r"`((?:python3|git clone) [^`]+)`", guide))
     assert run_as_written.endswith(" <arguments>")
-    launcher_file = home / ".cache" / "studio" / "launcher" / "studio" / "plugin" / "claude" / "bin" / "motora"
+    launcher_folder = home / ".cache" / "studio" / "launchers" / TWO
+    launcher_file = launcher_folder / "studio" / "plugin" / "claude" / "bin" / "motora"
+    launcher_folder.mkdir(parents=True)
 
     def studio(arguments: str) -> subprocess.CompletedProcess:
         command = run_as_written.replace("<arguments>", arguments)
@@ -425,6 +428,7 @@ def test_a_session_with_no_plugin_follows_the_convention_from_the_prompt_to_the_
 
     assert shutil.which("motora", path=SYSTEM_PATH) is None
     assert not launcher_file.exists()
+    shutil.rmtree(launcher_folder)
     cloned = subprocess.run(["sh", "-c", clone.replace(pin.DEFAULT_REMOTE, shlex.quote(str(release.remote)))],
                             cwd=project, env=environment, capture_output=True, text=True)
     assert cloned.returncode == 0, cloned.stderr
