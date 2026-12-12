@@ -69,18 +69,35 @@ function handoffValue(value, schema) {
 const changesSchema = {type: 'array', items: {type: 'object', additionalProperties: false,
   required: ['path', 'blob'], properties: {path: {type: 'string'}, blob: {anyOf: [{type: 'string'}, {type: 'null'}]}}}}
 
-export function commentCheckCommand(unit) {
-  const python = process.env.STUDIO_FORGE_PYTHON || 'python3'
-  const checker = process.env.STUDIO_FORGE_COMMENT_CHECKER || fileURLToPath(new URL('./code_comments.py', import.meta.url))
-  return `"${python}" "${checker}" --repo "${unit.work_dir}" --base HEAD --working-tree`
+function forgePython() {
+  return process.env.STUDIO_FORGE_PYTHON || 'python3'
 }
 
-function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck) {
+export function commentCheckCommand(unit) {
+  const checker = process.env.STUDIO_FORGE_COMMENT_CHECKER || fileURLToPath(new URL('./code_comments.py', import.meta.url))
+  return `"${forgePython()}" "${checker}" --repo "${unit.work_dir}" --base HEAD --working-tree`
+}
+
+const roleGuardFailed = 'Studio guard (failed): the guard itself failed, with its error above, ' +
+  'so this command was stopped instead of going through unchecked.'
+
+export function roleGuardCommand(unit) {
+  const guard = fileURLToPath(new URL('./command_guard.py', import.meta.url))
+  const run = `STUDIO_PROJECT_ROOT=${shellQuote(unit.work_dir)} ${shellQuote(forgePython())} ${shellQuote(guard)}`
+  return `${run} || { echo ${shellQuote(roleGuardFailed)} >&2; exit 2; }`
+}
+
+function studioEntryPoint(unit) {
+  return `"${forgePython()}" "${unit.studio_entry_point}"`
+}
+
+function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, studioCommand) {
   if (stage === 'writer') {
     prompt = prompt.slice(0, prompt.indexOf('- When (and only when) tests pass, COMMIT'))
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
     prompt += '\nUse the full current base SHA for BOTH base_sha and writer_sha: ' + checkpoint
     prompt += '\nDo not edit files under .claude/. When one is a link, edit the file it points to and list that path.'
+    prompt += '\nTo run Studio itself, run ' + studioCommand + ' followed by its arguments.'
   } else {
     prompt = prompt.slice(0, prompt.indexOf('Deliver: if you KEPT'))
       .replace(/- If an edit breaks tests[\s\S]*?Never deliver red code from an edit\./,
@@ -145,7 +162,8 @@ function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkp
   const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
     properties: {handoff: transportSchema(loopSchema), changes: changesSchema}}
   const claude = runtime === 'claude'
-  let prompt = rolePrompt(loopPrompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit))
+  let prompt = rolePrompt(loopPrompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit),
+    studioEntryPoint(unit))
   if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
     prompt += '\nThe host expands and runs static checks containing {paths}. ' +
       'Run any other configured static checks yourself.'
@@ -240,17 +258,17 @@ function policyFiles(cwd) {
 
 function protectedPath(unit, path, listed) {
   if (path === '.claude/settings.json' || path === '.claude/settings.local.json' || path.startsWith('.claude/hooks/')) {
-    return '/forge roles may not change settings or hooks; make this change yourself'
+    return '/motora:forge roles may not change settings or hooks; make this change yourself'
   }
   const target = resolvedTarget(unit.work_dir, path)
   if (target && insideRepo(target) && target !== '.claude' && !target.startsWith('.claude/')) {
     return listed ? 'edit and list the file it points to: `' + target + '`' : null
   }
-  if (unit.studio_owned?.includes(path)) return 'this file is installed by Studio; fix it in Studio, then run studio-update'
+  if (unit.studio_owned?.includes(path)) return 'this file was installed by Studio; fix it in Studio, and run motora migrate to retire the installed copy'
   if (path.startsWith('.claude/commands/') || path.startsWith('.claude/skills/')) {
-    return 'run /studio-setup and accept moving your commands and skills out of .claude/, then run /forge again'
+    return 'run /motora:studio-setup and accept moving your commands and skills out of .claude/, then run /motora:forge again'
   }
-  return '/forge roles cannot edit files under .claude/; make this change yourself'
+  return '/motora:forge roles cannot edit files under .claude/; make this change yourself'
 }
 
 const REPLAY_EDITABLE = ['.claude/commands/', '.claude/workflows/']
@@ -300,7 +318,7 @@ function retryNote(stage, first, checkpoint) {
     if (kind === 'policy') lines.push(first.policy_files.length
       ? "this repository's settings can refuse actions: " + first.policy_files.join(', ')
       : "the rule is outside the repository's settings files")
-    if (kind === 'boundary') lines.push('outside the work directory or the network, which /forge roles cannot reach')
+    if (kind === 'boundary') lines.push('outside the work directory or the network, which /motora:forge roles cannot reach')
   }
   if (first.stashed_as) lines.push(`Your files from that attempt are stashed as "${first.stashed_as}"; the tree is back at ${checkpoint}.`)
   lines.push('Do not repeat a refused action. ' + (stage === 'writer'
@@ -406,7 +424,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     try {
       const runner = join(temp, 'gate_routes.py')
       writeFileSync(runner, gateRoutes)
-      const r = spawnSync(process.env.STUDIO_FORGE_PYTHON || 'python3', [runner, '--gate', '-', '--base', unit.base_sha],
+      const r = spawnSync(forgePython(), [runner, '--gate', '-', '--base', unit.base_sha],
         {cwd, input: JSON.stringify(unit.gate), encoding: 'utf8', stdio: ['pipe', 'pipe', 2], maxBuffer: 32 * 1024 * 1024})
       let report = null
       try { report = JSON.parse(r.stdout) } catch { report = null }
@@ -464,7 +482,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       }
       const checker = join(temp, 'code_comments.py')
       writeFileSync(checker, commentChecker)
-      execFileSync(process.env.STUDIO_FORGE_PYTHON || 'python3', [checker, '--base', checkpoint, '--tree', tree],
+      execFileSync(forgePython(), [checker, '--base', checkpoint, '--tree', tree],
         {cwd, stdio: ['ignore', 'pipe', 'pipe']})
       return tree
     } finally {
@@ -509,11 +527,11 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       optionalTextFields.every(name => name in record && (record[name] === null || typeof record[name] === 'string')) &&
       Array.isArray(record.problems)
     if (!readable) {
-      throw Error('unreadable-record: ' + loopRecord + ' is there but cannot be read as a /forge loop record. ' +
-        'A /forge run may still be holding this tree, so nothing was launched. Once no /forge run is using it, remove it and run Forge again.')
+      throw Error('unreadable-record: ' + loopRecord + ' is there but cannot be read as a /motora:forge loop record. ' +
+        'A /motora:forge run may still be holding this tree, so nothing was launched. Once no /motora:forge run is using it, remove it and run Forge again.')
     }
     if (record.checked_at === null && !isThisLaunch(record)) {
-      throw Error('unchecked-loop: the /forge run of ' + record.unit_id + ' on ' + record.branch + ', started ' +
+      throw Error('unchecked-loop: the /motora:forge run of ' + record.unit_id + ' on ' + record.branch + ', started ' +
         record.started_at + ', was never checked. Check it before launching another:\n\n    ' + unit.check_command)
     }
   }
@@ -575,8 +593,11 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       }
       let reply
       try {
+        const persistSession = (replay && stage === 'editor') ||
+          (stage === 'writer' && process.env.STUDIO_FORGE_PERSIST_WRITER === '1')
         reply = await adapter({cwd, model, schema: request.schema, execution: record,
-          prompt: request.prompt, commands: request.commands, ...(replay && stage === 'editor' ? {persistSession: true} : {})})
+          prompt: request.prompt, commands: request.commands, guardCommand: roleGuardCommand(unit),
+          ...(persistSession ? {persistSession: true} : {})})
       } catch (err) {
         const stop = refusalStop(unit, stage, record)
         leftover = status().map(line => line.slice(3))
@@ -704,7 +725,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         state.resume = resumeRecipe(unit, state, tip, commits, leftover)
       }
       if (recordPath) saveJson(recordPath, state)
-      if (state.resume) console.error('/forge stopped. Fix the cause above, then start the unit again:\n' + state.resume.join('\n'))
+      if (state.resume) console.error('/motora:forge stopped. Fix the cause above, then start the unit again:\n' + state.resume.join('\n'))
     } finally {
       try {
         if (!dispatched) dropUndispatchedRecord()
@@ -729,7 +750,7 @@ async function debateRole(runtime, prompt, record) {
     usage: record.usage ?? null}
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const input = readFileSync(0, 'utf8')
     if (process.argv[2] === 'debate-role') {

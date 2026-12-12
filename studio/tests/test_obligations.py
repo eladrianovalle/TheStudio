@@ -71,7 +71,7 @@ def test_an_unbuilt_unit_carries_its_spec_its_id_and_its_outcome():
         "`owed_one`, planned by `a-feature` in specs/a-feature.md, is not in any commit "
         '— "what owed_one is for"'
     )
-    assert owed.command == "/forge --spec specs/a-feature.md --unit owed_one"
+    assert owed.command == "/motora:forge --spec specs/a-feature.md --unit owed_one"
     assert owed.silence == (
         "open a PR adding `- **Dropped:** YYYY-MM-DD — <reason>` under that unit's heading "
         "in specs/a-feature.md"
@@ -113,7 +113,7 @@ def test_a_spec_with_every_unit_built_is_sent_to_sprint_review():
     )
     assert "status: shipped" not in owed.detail
     assert "shipped_impact" not in owed.detail
-    assert owed.command == "/sprint-review"
+    assert owed.command == "/motora:sprint-review"
     assert owed.silence == ""
 
 

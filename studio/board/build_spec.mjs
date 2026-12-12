@@ -41,7 +41,7 @@ export function playLine(spec, play) {
 export function forgeLines(spec, slug, ids) {
   const gate = section(spec, 'Gate')?.split(/\r?\n/).find(line => line.trim())
   const test = gate ? " --test '" + gate.replaceAll("'", "'\\''") + "'" : ''
-  return ids.map(id => '/forge --spec ' + slug + ' --unit ' + id + test + '\n').join('')
+  return ids.map(id => '/motora:forge --spec ' + slug + ' --unit ' + id + test + '\n').join('')
 }
 
 export function featureApproval(merged, slug, now, commandText) {
@@ -55,7 +55,7 @@ export function featureApproval(merged, slug, now, commandText) {
   const criterion = start && verification.slice(start.index + start[0].length).split(/^[-*] /m)[0].trim()
   if (!criterion) throw new Error('missing pass criterion in the Verification section')
   const template = commandText().match(/^([ \t]*)# <Feature> — Verification Results\r?\n[\s\S]*?(?=^[ \t]*```)/m)
-  if (!template) throw new Error('missing verification evidence skeleton in /spec')
+  if (!template) throw new Error('missing verification evidence skeleton in /motora:spec')
   const skeleton = template[0].replace(new RegExp('^' + template[1], 'gm'), '')
   const evidence = skeleton.replace('<Feature>', () => field(merged, 'feature')).replaceAll('<slug>', slug)
     .replace("> _Copy the iff from the spec's Verification section, word for word._", () => '> ' + criterion)

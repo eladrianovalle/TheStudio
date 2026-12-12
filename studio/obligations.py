@@ -19,7 +19,7 @@ EVIDENCE_SUFFIX = "-eval-results.md"
 EVIDENCE_PLACEHOLDER = "FILL_ME"
 
 _KIND_HEADINGS = {
-    STALE_STATUS: "Finished but still `approved` — waiting for /sprint-review",
+    STALE_STATUS: "Finished but still `approved` — waiting for /motora:sprint-review",
     EVIDENCE_FOLLOW_UP: "Evidence needs follow-up",
     EVIDENCE_OVERDUE: "Evidence overdue — the results file is still blank",
     UNBUILT_UNIT: "Planned and never built",
@@ -129,7 +129,7 @@ def _unbuilt_unit(unit: "PlannedUnit") -> Obligation:
             f"`{unit.unit_id}`, planned by `{unit.slug}` in {unit.spec_file}, is not in any "
             f"commit{outcome}"
         ),
-        command=f"/forge --spec {unit.spec_file} --unit {unit.unit_id}",
+        command=f"/motora:forge --spec {unit.spec_file} --unit {unit.unit_id}",
         silence=(
             f"open a PR adding `- **Dropped:** YYYY-MM-DD — <reason>` under that unit's "
             f"heading in {unit.spec_file}"
@@ -178,7 +178,7 @@ def _completed_spec(
             f"`status: approved`. Leave the frontmatter alone: finished specs are reviewed "
             f"with the human and flipped together in one pull request"
         ),
-        command="/sprint-review",
+        command="/motora:sprint-review",
         silence="",
         units_off_default_branch=units_off_default_branch,
     )

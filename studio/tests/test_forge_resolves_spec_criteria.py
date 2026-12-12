@@ -124,7 +124,7 @@ def test_each_refusal_exits_1_under_its_own_name_and_lists_the_unit_ids(repo, re
     assert [name for name in REASONS if name in completed.stderr] == [reason]
     assert "Traceback" not in completed.stderr
     assert "Fix:" in completed.stderr
-    assert "See .claude/commands/forge.md" in completed.stderr
+    assert "See studio/commands/forge.md" in completed.stderr
     if reason in {"missing-file", "no-build-plan"}:
         assert "Unit ids found" not in completed.stderr
     else:
@@ -199,7 +199,7 @@ def test_criteria_with_the_editor_off_exit_1_with_no_grader_naming_the_config(re
     assert "no-grader" in completed.stderr
     assert "loop.toml" in completed.stderr
     assert "Fix:" in completed.stderr
-    assert "See .claude/commands/forge.md" in completed.stderr
+    assert "See studio/commands/forge.md" in completed.stderr
 
 
 def test_the_editor_off_without_a_spec_still_prints_the_knobs(repo):

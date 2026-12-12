@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import shlex
 import subprocess
 import sys
@@ -11,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-import install
+import migrate
 import packs
 import run_phase
-from install import install_studio
+from legacy_install_support import legacy_handlers
 from packs import Department, binary_asset_problems, load_pack, report_problems, shipped_pack_names
 
 STUDIO_DIR = Path(__file__).resolve().parents[1]
@@ -535,37 +534,6 @@ def test_a_bad_packs_table_cannot_be_checked(repo, tmp_path, table, complaint):
         assert "Shipped packs: game." in result.stderr
 
 
-def test_install_ships_the_module_and_both_pack_files(tmp_path):
-    target = tmp_path / "installed"
-    target.mkdir()
-    install_studio(target, STUDIO_DIR, install_hook=False, install_finish_check=False)
-    source = target / ".studio" / "source"
-    assert (source / "packs.py").read_text() == (STUDIO_DIR / "packs.py").read_text()
-    assert (source / "packs" / "game" / "pack.json").read_text() == (STUDIO_DIR / "packs" / "game" / "pack.json").read_text()
-    assert (source / "packs" / "game" / "ASSET_PIPELINE.md").read_text() == GAME_DOC.read_text()
-
-
-def test_the_installed_check_runs_and_names_the_installed_doc(tmp_path):
-    target = tmp_path / "installed"
-    target.mkdir()
-    git(target, "init", "-q")
-    install_studio(target, STUDIO_DIR, install_hook=False, install_finish_check=False)
-    (target / ".studio" / "implementation_loop.toml").write_text(
-        "[packs.game.art]\n"
-        f"asset_command = {json.dumps(report_command(tmp_path, {'assets': [animation(route='generated')]}))}\n"
-        'routes = ["code-built"]\n'
-    )
-    result = subprocess.run(
-        [sys.executable, str(target / ".studio" / "source" / "run_phase.py"), "check-packs"],
-        cwd=target,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "STUDIO_DEBUG": "1"},
-    )
-    assert result.returncode == 1, result.stderr
-    assert result.stdout.splitlines()[-1] == "See .studio/source/packs/game/ASSET_PIPELINE.md"
-
-
 def test_check_packs_runs_in_process(repo, tmp_path, capsys):
     config = write_config(tmp_path, report_command(tmp_path, CLEAN_REPORT))
     assert packs.check_packs(config, cwd=repo) == 0
@@ -626,8 +594,13 @@ def owe_a_unit(repo: Path) -> None:
     (specs / "a-feature.md").write_text(OWED_SPEC)
 
 
-def announce_an_update(monkeypatch) -> None:
-    monkeypatch.setattr(install, "compute_update_check", lambda *args, **kwargs: types.SimpleNamespace(should_notify=True))
+def register_an_old_handler(repo: Path) -> None:
+    (repo / ".studio").mkdir(exist_ok=True)
+    (repo / ".studio" / "VERSION").write_text("v1.0.0\n")
+    settings = repo / ".claude" / "settings.local.json"
+    settings.parent.mkdir(exist_ok=True)
+    stop = [handler for event, _matcher, handler in legacy_handlers(repo) if event == "Stop"]
+    settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": stop}]}}))
 
 
 def brief(repo: Path, capsys) -> str | None:
@@ -673,26 +646,6 @@ def test_a_clean_saved_result_adds_nothing_to_the_doc_line(repo, tmp_path, capsy
     assert brief(repo, capsys) == DOC_SENTENCE
 
 
-def test_an_installed_repository_is_handed_a_doc_path_that_opens_from_its_root(tmp_path):
-    target = tmp_path / "installed"
-    target.mkdir()
-    git(target, "init", "-q")
-    install_studio(target, STUDIO_DIR, install_hook=False, install_finish_check=False)
-    (target / ".studio" / install.UPDATE_CHECK_SENTINEL).write_text("")
-    declare_game_art(target, "true")
-    result = subprocess.run(
-        [sys.executable, str(target / ".studio" / "source" / "run_phase.py"), "check-updates", "--target", str(target)],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
-    context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
-    doc = ".studio/source/packs/game/ASSET_PIPELINE.md"
-    assert context == f"This repository uses Studio's game pack. Read {doc} before building or changing an asset."
-    assert (target / doc).is_file()
-
-
 def test_saved_problems_add_their_count_and_the_first_one(repo, tmp_path, capsys):
     report = {"assets": [animation(id="hero_walk", route="generated"), animation(id="hero_run", route="generated")]}
     declare_game_art(repo, report_command(tmp_path, report))
@@ -733,14 +686,14 @@ def test_a_config_that_is_not_toml_is_reported_as_a_config_problem(repo, capsys,
     assert "pack problem" not in context
 
 
-def test_a_malformed_packs_table_keeps_the_update_notice_and_the_unfinished_work(repo, monkeypatch, capsys):
-    announce_an_update(monkeypatch)
+def test_a_malformed_packs_table_keeps_the_migrate_line_and_the_unfinished_work(repo, capsys):
+    register_an_old_handler(repo)
     owe_a_unit(repo)
     config = declare(repo, '[packs.music.art]\nasset_command = "true"\nroutes = ["code-built"]\n')
     blocks = brief(repo, capsys).split("\n\n")
-    assert blocks[0] == install.UPDATE_ADDITIONAL_CONTEXT
-    assert blocks[1] == run_phase._unfinished_context(repo)
-    assert blocks[2].startswith(f"1 pack problem; first: {config}: [packs.music]")
+    assert blocks[0] == run_phase._unfinished_context(repo)
+    assert blocks[1].startswith(f"1 pack problem; first: {config}: [packs.music]")
+    assert blocks[2] == migrate.OLD_HANDLER_CONTEXT
     assert len(blocks) == 3
 
 
@@ -758,22 +711,22 @@ def test_check_updates_exits_zero_with_a_malformed_packs_table(repo):
     "saved",
     [b"not json", b'{"problems": "oops"}', b"[]", b"\xff\xfe\x00", b'{"problems": [3, null]}'],
 )
-def test_a_malformed_saved_result_keeps_every_other_sentence(repo, monkeypatch, capsys, saved):
-    announce_an_update(monkeypatch)
+def test_a_malformed_saved_result_keeps_every_other_sentence(repo, capsys, saved):
+    register_an_old_handler(repo)
     owe_a_unit(repo)
     declare_game_art(repo, "true")
     path = saved_result_path(repo)
     path.parent.mkdir(parents=True)
     path.write_bytes(saved)
     blocks = brief(repo, capsys).split("\n\n")
-    assert blocks == [install.UPDATE_ADDITIONAL_CONTEXT, run_phase._unfinished_context(repo), DOC_SENTENCE]
+    assert blocks == [run_phase._unfinished_context(repo), DOC_SENTENCE, migrate.OLD_HANDLER_CONTEXT]
     result = check_updates(repo)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].endswith(DOC_SENTENCE)
+    assert DOC_SENTENCE in json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].split("\n\n")
 
 
-def test_a_session_note_that_raises_keeps_the_update_notice_and_the_unfinished_work(repo, monkeypatch, capsys):
-    announce_an_update(monkeypatch)
+def test_a_session_note_that_raises_keeps_the_migrate_line_and_the_unfinished_work(repo, monkeypatch, capsys):
+    register_an_old_handler(repo)
     owe_a_unit(repo)
     declare_game_art(repo, "true")
 
@@ -782,7 +735,7 @@ def test_a_session_note_that_raises_keeps_the_update_notice_and_the_unfinished_w
 
     monkeypatch.setattr(packs, "session_note", explode)
     blocks = brief(repo, capsys).split("\n\n")
-    assert blocks == [install.UPDATE_ADDITIONAL_CONTEXT, run_phase._unfinished_context(repo)]
+    assert blocks == [run_phase._unfinished_context(repo), migrate.OLD_HANDLER_CONTEXT]
 
 
 def test_the_session_note_runs_no_command_but_git_rev_parse(repo, monkeypatch):

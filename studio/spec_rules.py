@@ -86,7 +86,7 @@ def require_runnable_unit_id(unit_id: str, unit_ids: list[str] | None = None) ->
     if not RUNNABLE_UNIT_ID.fullmatch(unit_id):
         raise UnitRefusal(
             UNRUNNABLE_UNIT_ID,
-            f"`{unit_id}` is not a unit id /forge can run, because it names the branch, the record folder "
+            f"`{unit_id}` is not a unit id /motora:forge can run, because it names the branch, the record folder "
             "and the commits; it takes lower-case letters, digits and underscores, starting with a letter or digit.",
             unit_ids,
         )
@@ -219,7 +219,7 @@ def build_plan_problems(spec_file: str, spec_text: str) -> list[str]:
         return [
             f"{spec_file} is marked `status: approved` and has a `## Build Plan` "
             "section, but nothing in it opens a unit. Every unit starts with a heading like "
-            "``### 1. `some_unit_id` — one-line usable outcome``; the /spec Build Plan "
+            "``### 1. `some_unit_id` — one-line usable outcome``; the /motora:spec Build Plan "
             "template shows the whole shape. A plan with no readable units is a plan nothing "
             "can follow up on."
         ]
@@ -229,7 +229,7 @@ def build_plan_problems(spec_file: str, spec_text: str) -> list[str]:
         f"parsed as one: `{heading}`. Write it as ``### N. `some_unit_id` — one-line usable "
         "outcome``: the ordinal and the backticks around the id are both required, and a "
         "heading missing either is invisible to everything that reads the plan — the ledger, "
-        "`/forge --unit`, and the id-collision check alike."
+        "`/motora:forge --unit`, and the id-collision check alike."
         for heading in unreadable
     ]
     for entry in entries:
@@ -245,7 +245,7 @@ def build_plan_problems(spec_file: str, spec_text: str) -> list[str]:
             problems.append(
                 f"{spec_file} plans a unit whose id is `{entry.unit_id}`, which is not "
                 "snake_case (lower-case letters, digits and underscores, starting with a "
-                "letter, at least three characters). The id is what `/forge --spec <slug> "
+                "letter, at least three characters). The id is what `/motora:forge --spec <slug> "
                 "--unit <id>` takes and what the commit subject records, so an id outside that "
                 "shape cannot be matched back to the work."
             )
@@ -260,7 +260,7 @@ def build_plan_problems(spec_file: str, spec_text: str) -> list[str]:
         if not CRITERION.search(entry.body) and not DROPPED_LINE.search(entry.body):
             problems.append(
                 f"{spec_file}'s `{entry.unit_id}` unit has no `- [ ]` acceptance "
-                "criteria. Either write the checkable statements the /forge editor grades the "
+                "criteria. Either write the checkable statements the /motora:forge editor grades the "
                 "built unit against, or, if the unit was dropped on purpose, close it with "
                 "`- **Dropped:** YYYY-MM-DD — <reason>` inside the entry. Both the date and "
                 "the reason are required; a bare 'dropped' stops the nag without deciding "
@@ -297,7 +297,7 @@ def duplicate_unit_ids(specs: list[tuple[str, str]]) -> list[DuplicateUnitId]:
             duplicates.append(DuplicateUnitId(
                 owners[0],
                 f"`{unit_id}` is planned {len(spec_files)} times inside {owners[0]}. "
-                "`/forge --spec <slug> --unit <id>` is a direct lookup on the id and cannot "
+                "`/motora:forge --spec <slug> --unit <id>` is a direct lookup on the id and cannot "
                 "tell the two entries apart, so one of them would be built twice and the other "
                 "never. Rename one.",
             ))
@@ -401,7 +401,7 @@ def violations(
         problems.append(
             f"{spec_file} has a `## Verification` section and is marked "
             f"`status: {status}`, but {results_file} does not exist. Create it from the "
-            "skeleton in /spec's approval step — empty, with the criterion copied over — so "
+            "skeleton in /motora:spec's approval step — empty, with the criterion copied over — so "
             "the shape of the answer is committed before the answer is known."
         )
 
@@ -431,7 +431,7 @@ def violations(
             ):
                 problems.append(
                     f"{spec_file} is marked `status: shipped`, but nothing under '{heading}' "
-                    f"in {results_file} was written by you — every line there is one /spec's "
+                    f"in {results_file} was written by you — every line there is one /motora:spec's "
                     "skeleton printed, so the section is still asking its question with no answer "
                     "under it. Either write what you actually found, or set this spec back to "
                     "`status: approved`."
@@ -473,7 +473,7 @@ def violations(
                 f"{spec_file} is marked `status: approved` with "
                 f"`{DUE_FIELD}: {due.isoformat()}`, and that date has passed. Two honest "
                 f"ways out: fill in {results_file} with what you actually observed and run "
-                "/sprint-review, which flips finished specs with the human, or move the date to "
+                "/motora:sprint-review, which flips finished specs with the human, or move the date to "
                 "when you now expect the evidence. Moving the date is allowed and sometimes "
                 "correct — the point is that it becomes a visible edit somebody can question, "
                 "rather than silence nobody notices."

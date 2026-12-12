@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-COMMANDS_DIR = REPO_ROOT / ".claude" / "commands"
+COMMANDS_DIR = REPO_ROOT / "studio" / "commands"
 CREATE_COMMAND = COMMANDS_DIR / "create-verification-skill.md"
 MAINTAIN_COMMAND = COMMANDS_DIR / "maintain-verification-skill.md"
 USAGE_DOC = REPO_ROOT / "studio" / "docs" / "CLAUDE_CODE_USAGE.md"
@@ -40,7 +40,7 @@ Evidence after cleanup: <absolute path>  <bytes>   (one line per file, from ls -
 Stand-in gaps: none | <setup steps the proof's stand-in did that the real target will not>
 Map: <n> features (<names>); not yet driven: <names>
 Wired: CLAUDE.md line <n> | not wired: <why>
-Next: review and land as one PR; keep it honest with /maintain-verification-skill (schedule: CLAUDE_CODE_USAGE.md)."""
+Next: review and land as one PR; keep it honest with /motora:maintain-verification-skill (schedule: CLAUDE_CODE_USAGE.md)."""
 
 CURSOR_ONLY_NAMES = {
     "a .cursor/ path": re.compile(r"\.cursor/"),
@@ -192,7 +192,7 @@ class TestTheCreateCommandCarriesTheStudioSteps(unittest.TestCase):
     def test_it_refuses_when_a_verify_skill_already_exists(self):
         locate = self.body[: self.body.index("## 1.")]
         self.assertIn(".claude/skills/verify-*/", locate)
-        self.assertIn("/maintain-verification-skill", locate)
+        self.assertIn("/motora:maintain-verification-skill", locate)
         self.assertIn("stop", locate.lower())
 
     def test_it_seeds_read_only_from_smoke_and_the_observe_command(self):
@@ -227,12 +227,12 @@ class TestTheCreateCommandCarriesTheStudioSteps(unittest.TestCase):
 class TestTheDocsSayWhenToUseIt(unittest.TestCase):
     def test_readme_has_a_row(self):
         readme = read_text(REPO_ROOT / "README.md")
-        self.assertRegex(readme, r"(?m)^\| `/create-verification-skill` \| .{40,}\|$")
+        self.assertRegex(readme, r"(?m)^\| `/motora:create-verification-skill` \| .{40,}\|$")
 
     def test_the_utility_slash_commands_table_has_a_row(self):
         usage = read_text(REPO_ROOT / "studio" / "docs" / "CLAUDE_CODE_USAGE.md")
         table = usage.split("## Utility Slash Commands", 1)[1].split("\n## ", 1)[0]
-        self.assertRegex(table, r"(?m)^\| `/create-verification-skill` \| .{40,}\|$")
+        self.assertRegex(table, r"(?m)^\| `/motora:create-verification-skill` \| .{40,}\|$")
 
 
 PSTACK_OUTCOMES = (
@@ -330,7 +330,7 @@ class TestTheMaintainCommandCarriesTheStudioSteps(unittest.TestCase):
     def test_step_zero_looks_under_claude_skills(self):
         locate = maintain_step(self.body, 0)
         self.assertIn("`.claude/skills/verify-*/`", locate)
-        self.assertIn("/create-verification-skill", locate)
+        self.assertIn("/motora:create-verification-skill", locate)
 
     def test_several_candidates_end_blocked_when_headless(self):
         locate = maintain_step(self.body, 0)
@@ -424,7 +424,7 @@ class TestTheScheduleRecipe(unittest.TestCase):
         self.section = scheduling_section()
 
     def test_it_documents_the_hand_run(self):
-        self.assertIn("/maintain-verification-skill", self.section)
+        self.assertIn("/motora:maintain-verification-skill", self.section)
         self.assertIn("by hand", self.section.lower())
 
     def test_it_is_a_per_user_launch_agent(self):
@@ -446,10 +446,20 @@ class TestTheScheduleRecipe(unittest.TestCase):
         self.assertRegex(self.section, r"<key>PATH</key>\s*<string>[^<]*/opt/homebrew/bin")
 
     def test_it_gives_the_claude_line_with_project_settings_only(self):
-        line = re.search(r'claude -p "/maintain-verification-skill"[^\n`]*', self.section)
+        line = re.search(r'claude -p "/motora:maintain-verification-skill"[^\n`]*', self.section)
         self.assertIsNotNone(line, "the recipe must show the claude -p command it schedules")
         self.assertIn("--setting-sources project ", line.group(0) + " ")
         self.assertRegex(line.group(0), r"--settings \S+")
+
+    def test_the_job_loads_the_plugin_its_setting_sources_leave_out(self):
+        line = re.search(r'claude -p "/motora:maintain-verification-skill"[^\n`]*', self.section).group(0)
+        plugin = re.search(r"--plugin-dir (\S+)", line)
+        self.assertIsNotNone(plugin, "--setting-sources project loads no user-scope plugin, so the job loads it itself")
+        self.assertTrue(plugin.group(1).startswith("/"), "launchd expands nothing")
+        self.assertTrue(plugin.group(1).endswith("/studio/launcher/studio/plugin/claude"))
+        program = self.section[self.section.index("<key>ProgramArguments</key>"):]
+        arguments = re.findall(r"<string>(.*)</string>", program[:program.index("</array>")])
+        self.assertEqual(arguments[arguments.index("--plugin-dir") + 1], plugin.group(1))
 
     def plist_string(self, key: str) -> str:
         value = re.search(rf"<key>{key}</key>\s*<string>(.*)</string>", self.section)
@@ -495,12 +505,12 @@ class TestTheScheduleRecipe(unittest.TestCase):
 class TestTheMaintainCommandIsListed(unittest.TestCase):
     def test_readme_has_a_row(self):
         readme = read_text(REPO_ROOT / "README.md")
-        self.assertRegex(readme, r"(?m)^\| `/maintain-verification-skill` \| .{40,}\|$")
+        self.assertRegex(readme, r"(?m)^\| `/motora:maintain-verification-skill` \| .{40,}\|$")
 
     def test_the_utility_slash_commands_table_has_a_row(self):
         usage = read_text(USAGE_DOC)
         table = usage.split("## Utility Slash Commands", 1)[1].split("\n## ", 1)[0]
-        self.assertRegex(table, r"(?m)^\| `/maintain-verification-skill` \| .{40,}\|$")
+        self.assertRegex(table, r"(?m)^\| `/motora:maintain-verification-skill` \| .{40,}\|$")
 
 
 if __name__ == "__main__":

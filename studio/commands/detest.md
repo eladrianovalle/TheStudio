@@ -1,15 +1,15 @@
 ---
-description: "Use to audit and fix this repo's tests against the AI-TDD methodology: scenario-first tests, human-owned assertions, mutation verification, anti-pattern detection. Triggers include 'audit the tests', 'are these tests any good', and 'the tests pass but they do not test anything'. It is /unstale aimed at the test suite, so it changes test code rather than documentation."
+description: "Use to audit and fix this repo's tests against the AI-TDD methodology: scenario-first tests, human-owned assertions, mutation verification, anti-pattern detection. Triggers include 'audit the tests', 'are these tests any good', and 'the tests pass but they do not test anything'. It is /motora:unstale aimed at the test suite, so it changes test code rather than documentation."
 argument-hint: "[--focus unit|integration|<path>]"
 ---
 
 # Detest: Audit Tests Against AI-TDD Methodology
 
-Audit the current repo's test suite against the Studio's AI-TDD methodology, find violations, and fix them. Like `/unstale` but specifically for tests.
+Audit the current repo's test suite against the Studio's AI-TDD methodology, find violations, and fix them. Like `/motora:unstale` but specifically for tests.
 
 ## Arguments
 
-- `$ARGUMENTS`: Optional. Scope hint like `--focus unit` or `--focus integration` or a specific path (e.g., `tests/test_checkout.py`). Default: all tests.
+- The user's arguments: Optional. Scope hint like `--focus unit` or `--focus integration` or a specific path (e.g., `tests/test_checkout.py`). Default: all tests.
 
 ## Instructions
 
@@ -17,7 +17,7 @@ You are performing a methodology audit of this project's test suite. The goal: e
 
 ### Phase 1: Baseline
 
-Run the project's test suite to capture a baseline pass/fail/skip count before changing anything. Detect the runner from config files (`pyproject.toml`, `package.json`, `build.gradle`, `go.mod`, etc.). If `$ARGUMENTS` specifies a path or focus, narrow scope accordingly.
+Run the project's test suite to capture a baseline pass/fail/skip count before changing anything. Detect the runner from config files (`pyproject.toml`, `package.json`, `build.gradle`, `go.mod`, etc.). If the user's arguments specify a path or focus, narrow scope accordingly.
 
 ### Phase 2: Parallel Audit
 
@@ -73,7 +73,7 @@ Aggregate all findings from the three agents. For each finding:
 
 After all fixes:
 
-1. **Run the test suite:** execute the full test suite (or scoped subset if `$ARGUMENTS` narrowed it) to confirm all fixes pass.
+1. **Run the test suite:** execute the full test suite (or scoped subset if the user's arguments narrowed it) to confirm all fixes pass.
 2. **Spot mutation check:** pick 2-3 of the most critical assertions you fixed or flagged. Deliberately break the production code they guard (change `+` to `-`, flip a condition, return early). Run the relevant tests. If they still pass, the fix didn't work, so redo it. Revert the mutations after checking.
 3. **Summarize** what was fixed, grouped by category:
    - **Anti-patterns eliminated** (self-mocking, tautologies, hallucinated assertions)

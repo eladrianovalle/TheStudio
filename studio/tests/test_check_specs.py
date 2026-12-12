@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 import json
 import shlex
-import shutil
 import subprocess
 import sys
 import types
@@ -11,13 +10,12 @@ from pathlib import Path
 
 import pytest
 
-import install
 import run_phase
 import spec_rules
 
 STUDIO_DIR = Path(spec_rules.__file__).resolve().parent
 REPO_ROOT = STUDIO_DIR.parent
-SPEC_COMMAND = REPO_ROOT / ".claude" / "commands" / "spec.md"
+SPEC_COMMAND = STUDIO_DIR / "commands" / "spec.md"
 
 CLEAN_PLAN = (
     "## Build Plan\n\n"
@@ -83,8 +81,7 @@ def _brief(target: Path, capsys) -> str | None:
     return json.loads(out)["hookSpecificOutput"]["additionalContext"]
 
 
-def test_spec_rules_ships_and_imports_nothing_from_the_test_suite():
-    assert "spec_rules.py" in install.SOURCE_FILES
+def test_spec_rules_imports_nothing_from_the_test_suite():
     tree = ast.parse((STUDIO_DIR / "spec_rules.py").read_text(encoding="utf-8"))
     imported: list[str] = []
     for node in ast.walk(tree):
@@ -200,8 +197,8 @@ def test_the_brief_says_nothing_about_specs_check_specs_would_pass(tmp_path, cap
 
 
 @pytest.mark.parametrize("unreadable", ["a directory", "bytes that are not utf-8"])
-def test_an_unreadable_spec_keeps_the_update_notice_and_the_unfinished_work(
-    tmp_path, capsys, monkeypatch, unreadable,
+def test_an_unreadable_spec_keeps_the_unfinished_work_and_the_other_specs_problems(
+    tmp_path, capsys, unreadable,
 ):
     target = _init_repo(tmp_path / "repo")
     _approved_with_an_unbuilt_unit(target)
@@ -210,17 +207,13 @@ def test_an_unreadable_spec_keeps_the_update_notice_and_the_unfinished_work(
         (target / "specs" / "broken.md").mkdir()
     else:
         (target / "specs" / "broken.md").write_bytes(b"---\nstatus: \xff\xfe\n---\n")
-    monkeypatch.setattr(
-        install, "compute_update_check", lambda _target: types.SimpleNamespace(should_notify=True)
-    )
 
     blocks = _brief(target, capsys).split("\n\n")
 
-    assert blocks[0] == install.UPDATE_ADDITIONAL_CONTEXT
-    assert blocks[1].startswith("Unfinished work:")
-    assert "`still_owed`" in blocks[1]
-    assert blocks[2].startswith("The spec check found")
-    assert "specs/bad.md" in blocks[2]
+    assert blocks[0].startswith("Unfinished work:")
+    assert "`still_owed`" in blocks[0]
+    assert blocks[1].startswith("The spec check found")
+    assert "specs/bad.md" in blocks[1]
 
 
 def test_a_spec_check_that_raises_keeps_every_other_sentence(tmp_path, capsys, monkeypatch):
@@ -305,9 +298,9 @@ def _seed_every_rule(target: Path) -> None:
     _write(target / "specs" / "hollow-eval-results.md", _hollow_results())
 
 
-def test_without_the_spec_command_every_rule_but_the_skeleton_check_still_reports(tmp_path):
+def test_every_rule_reports_in_a_project_that_holds_no_command_file(tmp_path):
     _seed_every_rule(tmp_path)
-    assert not (tmp_path / ".claude" / "commands" / "spec.md").exists()
+    assert not (tmp_path / ".claude").exists()
 
     findings = dict(run_phase._spec_check_findings(tmp_path))
 
@@ -317,13 +310,11 @@ def test_without_the_spec_command_every_rule_but_the_skeleton_check_still_report
         assert any(expected in problem for problem in findings.get(f"specs/{name}", [])), (
             f"specs/{name} should report {expected!r}, got {findings.get(f'specs/{name}')}"
         )
-    assert "specs/hollow.md" not in findings
     assert _check_specs(tmp_path).returncode == 1
 
 
-def test_with_the_spec_command_the_skeleton_check_reports_too(tmp_path):
+def test_the_skeleton_check_reads_the_running_engines_spec_command(tmp_path):
     _seed_every_rule(tmp_path)
-    _write(tmp_path / ".claude" / "commands" / "spec.md", SPEC_COMMAND.read_text(encoding="utf-8"))
 
     findings = dict(run_phase._spec_check_findings(tmp_path))
 
@@ -340,10 +331,8 @@ def test_studios_own_specs_pass_check_specs():
 @pytest.mark.parametrize(
     ("root_name", "specs_folder"), [("repo", ".studio/specs"), (".studio", "specs")]
 )
-def test_the_spec_command_is_read_from_the_project_root(tmp_path, root_name, specs_folder):
+def test_the_skeleton_check_reports_in_either_specs_layout(tmp_path, root_name, specs_folder):
     target = tmp_path / root_name
-    (target / ".claude" / "commands").mkdir(parents=True)
-    shutil.copy(SPEC_COMMAND, target / ".claude" / "commands" / "spec.md")
     _write(
         target / specs_folder / "hollow.md",
         _spec(status="shipped", unit_id="hollow_unit", verification=True,

@@ -818,7 +818,7 @@ PREFLIGHT = {
     "not on PATH": (None, "{provider} is not on PATH"),
     "no status command": ((False, 0), "{provider} is unsupported: it has no status command `{status}`"),
     "signed out": ((True, 1), "{provider} is signed out: `{status}` exits 1"),
-    "pin drift": ((True, 0), "the measured pin for {provider} is 'drifted-model', but a real /forge editor on {provider} runs"),
+    "pin drift": ((True, 0), "the measured pin for {provider} is 'drifted-model', but a real /motora:forge editor on {provider} runs"),
 }
 
 
@@ -936,9 +936,3 @@ def test_the_command_exits_2_on_bad_arguments():
         capture_output=True, text=True,
     )
     assert result.returncode == 2
-
-
-def test_the_module_does_not_ship_to_installed_repositories():
-    import install
-
-    assert "editor_measure.py" not in install.SOURCE_FILES

@@ -1,1 +1,0 @@
-../../studio/commands/create-verification-skill.md

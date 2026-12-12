@@ -13,10 +13,7 @@ import sys
 import tempfile
 import tokenize
 
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib
+import tomllib
 
 
 LANGUAGES = {

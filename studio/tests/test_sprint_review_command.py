@@ -3,18 +3,19 @@ from pathlib import Path
 
 import pytest
 
-import install
+import served_prompts
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "sprint-review.md"
+COMMAND_FILE = REPO_ROOT / "studio" / "commands" / "sprint-review.md"
 SPEC_FILE = REPO_ROOT / "specs" / "sprint-review.md"
-SPEC_COMMAND_FILE = REPO_ROOT / ".claude" / "commands" / "spec.md"
+SPEC_COMMAND_FILE = REPO_ROOT / "studio" / "commands" / "spec.md"
 
 STOP_MESSAGES_BY_STEP = [
     (1, "Opening the batch needs the GitHub CLI signed in. Run `gh auth login` and try again."),
     (
         1,
-        "Batch #N (<url>) is still open. Merge or close it, then run /sprint-review again — "
+        "Batch #N (<url>) is still open. Merge or close it, then run /motora:sprint-review again — "
         "a second batch now would flip the same specs twice.",
     ),
     (
@@ -38,12 +39,12 @@ STOP_MESSAGES_BY_STEP = [
     (
         5,
         "`<slug>` changed on `<default>` during the meeting, so your answer was about an older "
-        "version; left out. Run /sprint-review again to review it as it is now.",
+        "version; left out. Run /motora:sprint-review again to review it as it is now.",
     ),
     (
         5,
         "Every answered spec changed on `<default>` during the meeting — nothing to commit, no "
-        "pull request. Run /sprint-review again to review them as they are now.",
+        "pull request. Run /motora:sprint-review again to review them as they are now.",
     ),
 ]
 
@@ -80,14 +81,14 @@ def hold_writes():
     return section[section.index("- **hold**"):]
 
 
-def test_command_file_exists_and_is_registered():
+def test_command_file_exists_and_is_served():
     assert COMMAND_FILE.is_file()
-    assert "sprint-review.md" in install.SLASH_COMMANDS
+    assert "sprint-review" in served_prompts.served_names(COMMAND_FILE.parent.parent)
 
 
-def test_steps_zero_to_five_appear_once_each_in_order():
+def test_steps_one_to_five_appear_once_each_in_order():
     step_numbers, _ = step_sections()
-    assert step_numbers == [0, 1, 2, 3, 4, 5]
+    assert step_numbers == [1, 2, 3, 4, 5]
 
 
 @pytest.mark.parametrize(("step_number", "message"), STOP_MESSAGES_BY_STEP)
@@ -173,7 +174,7 @@ def test_a_hold_sets_verification_due_thirty_days_out():
 
 def test_a_hold_points_at_the_spec_command_skeleton_instead_of_copying_it():
     hold = collapse_whitespace(hold_writes())
-    assert "the evidence skeleton in `.claude/commands/spec.md`" in hold
+    assert "the evidence skeleton that `motora prompt spec` prints" in hold
     spec_command_lines = SPEC_COMMAND_FILE.read_text(encoding="utf-8").splitlines()
     assert any(
         line.strip().startswith("# ") and "Verification Results" in line
@@ -185,7 +186,7 @@ def test_a_hold_points_at_the_spec_command_skeleton_instead_of_copying_it():
 @pytest.mark.parametrize("doc", ["README.md", "studio/docs/CLAUDE_CODE_USAGE.md"])
 def test_the_command_tables_list_sprint_review(doc):
     text = (REPO_ROOT / doc).read_text(encoding="utf-8")
-    assert re.search(r"^\| `/sprint-review` \|", text, re.MULTILINE)
+    assert re.search(r"^\| `/motora:sprint-review` \|", text, re.MULTILINE)
 
 
 @pytest.mark.parametrize(
@@ -194,32 +195,32 @@ def test_the_command_tables_list_sprint_review(doc):
         (
             "studio/docs/CLAUDE_CODE_USAGE.md",
             "is silenced by the edit it is asking for",
-            "A spec left at `approved` with all its work done points at `/sprint-review`",
+            "A spec left at `approved` with all its work done points at `/motora:sprint-review`",
         ),
         (
             "studio/docs/CLAUDE_CODE_USAGE.md",
             "When you flip a spec to `status: shipped`",
-            "`/sprint-review` goes through it with you and flips it to `status: shipped`",
+            "`/motora:sprint-review` goes through it with you and flips it to `status: shipped`",
         ),
         (
             "studio/docs/API.md",
             "A completed spec can flip to `status: shipped`",
-            "waits for `/sprint-review`",
+            "waits for `/motora:sprint-review`",
         ),
         (
             "studio/docs/API.md",
             "for a spec whose frontmatter or evidence file is what is owed",
-            "`/sprint-review` for a finished spec still at `approved`",
+            "`/motora:sprint-review` for a finished spec still at `approved`",
         ),
         (
             "studio/docs/ARCHITECTURE.md",
             "completed specs ready for a status flip",
-            "completed specs still at `approved`, which point at `/sprint-review`",
+            "completed specs still at `approved`, which point at `/motora:sprint-review`",
         ),
         (
-            ".claude/commands/spec.md",
+            "studio/commands/spec.md",
             "You set it to `shipped` when you fill the file in",
-            "`/sprint-review` flips it to `shipped` with the human",
+            "`/motora:sprint-review` flips it to `shipped` with the human",
         ),
     ],
 )

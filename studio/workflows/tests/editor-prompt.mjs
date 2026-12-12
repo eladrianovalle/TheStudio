@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { loadConst, loadFunction, declarationSource } from './load-from-source.mjs'
 
-const source = process.argv[3] ? pathToFileURL(process.argv[3]) : new URL('../implementation-loop.js', import.meta.url)
+const source = process.argv[3] ? pathToFileURL(process.argv[3]) : new URL('../../forge_loop.mjs', import.meta.url)
 const input = JSON.parse(readFileSync(0, 'utf8'))
 const gateNames = ['unconfirmedCriteria', 'passesExitGate']
 const dependencies = ['editorMandate', 'unitCriteria', 'runDir', 'concernsDir', 'concernsPath', 'gitIn', 'workDirPreamble', 'observeCommand', 'editorObserveLines', 'unitBase']

@@ -1,1 +1,0 @@
-../../studio/commands/maintain-verification-skill.md

@@ -1,5 +1,5 @@
 ---
-description: "Use to decide whether something is worth building, or what would make it fun, through a structured advocate/contrarian debate in a single discipline: market, design, or tech. Triggers include 'should we build this' and 'what makes this fun'. Use /run-studio-phase when the question cuts across several disciplines, and /spec when the question is a feature's architecture."
+description: "Use to decide whether something is worth building, or what would make it fun, through a structured advocate/contrarian debate in a single discipline: market, design, or tech. Triggers include 'should we build this' and 'what makes this fun'. Use /motora:run-studio-phase when the question cuts across several disciplines, and /motora:spec when the question is a feature's architecture."
 argument-hint: '--phase <market|design|tech> --text "<idea>" [--depth <lite|full>] [--max-iterations N] [--runtime <claude|codex>]'
 ---
 
@@ -10,7 +10,7 @@ lite: the alignment scope only, ending in a summary that names the next step.
 
 ## Arguments
 
-- `$ARGUMENTS`: Required. Format: `--phase <market|design|tech> --text "your idea or objective"`
+- The user's arguments: Required. Format: `--phase <market|design|tech> --text "your idea or objective"`
 - Optional: `--depth <lite|full>`. This command runs `lite` unless you pass it. `full` adds the depth and polish scopes and an Implementer step.
 - Optional: `--max-iterations N` (default 3)
 - Optional: `--runtime <claude|codex>`: the provider that writes the proposals. It defaults to the tool you are running in. The contrarian always runs on the other provider.
@@ -23,13 +23,11 @@ You are executing a Studio phase run. Follow these steps exactly:
 
 Run the prepare command to create a run directory and instructions:
 
-**Studio path:** Use `.studio/source/run_phase.py` for all commands below. If that file does not exist but `studio/run_phase.py` does, use `studio/run_phase.py` instead (you are in the Studio source repo).
-
 ```bash
-python ".studio/source/run_phase.py" prepare $ARGUMENTS --depth lite --json
+motora prepare <the user's arguments> --depth lite --json
 ```
 
-Leave out `--depth lite` when `$ARGUMENTS` already carries `--depth` or `--no-scopes`.
+Leave out `--depth lite` when the user's arguments already carry `--depth` or `--no-scopes`.
 
 If running from a repo that is NOT the Studio repo itself, artifacts will automatically land in the current repo under `.studio/output/`. A bridge doc will be created on first use.
 
@@ -43,7 +41,7 @@ Read the generated `instructions.md` file in the run directory. It contains the 
 
 For deliverable runs, include the Decision Point Protocol from `instructions.md` in every role prompt. The first advocate opens its file with the open questions; there is no separate pre-flight pass. Question-mode runs bypass the gate below.
 
-**Design phase: ground the debate before the first launch.** Write `{run_dir}/grounding.md` from evidence about the game as it is. If this repo keeps a design board, read the region that bears on the question, following `.studio/source/docs/DESIGN_BOARD.md` (`studio/docs/DESIGN_BOARD.md` in the Studio source repo). Otherwise read the game files that bear on it. Write the region name or the file paths, then the excerpt. If there is no evidence to read, write what is missing and why. `debate-role` refuses a design launch while this file is missing or blank, and hands its text to every role.
+**Design phase: ground the debate before the first launch.** Write `{run_dir}/grounding.md` from evidence about the game as it is. If this repo keeps a design board, read the region that bears on the question, following `"$(motora where --engine-dir)/docs/DESIGN_BOARD.md"`. Otherwise read the game files that bear on it. Write the region name or the file paths, then the excerpt. If there is no evidence to read, write what is missing and why. `debate-role` refuses a design launch while this file is missing or blank, and hands its text to every role.
 
 ### When the gate refuses
 
@@ -54,7 +52,7 @@ For deliverable runs, include the Decision Point Protocol from `instructions.md`
 3. **Held questions.** Ask the owner every `held` question in one message, with the `optional` P2s listed as optional. Fill in each entry's `answer` with the owner's own words, keep `answered_by` as `user`, add any P2 they answered, and save the list to `{run_dir}/answers.json`. Record it and retry:
 
    ```bash
-   python ".studio/source/run_phase.py" record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json
+   motora record-decisions --run-dir {run_dir} --decisions-file {run_dir}/answers.json
    ```
 
 Only the owner's answer releases a P0 or P1. Never record an assumption, or an answer the owner did not give, as theirs.
@@ -73,7 +71,7 @@ Run every role with the `debate-role` command in `instructions.md`. Pass the ass
 >
 > {If `{run_dir}/decisions.md` exists: "Read `{run_dir}/decisions.md` for settled constraints from prior iterations. Treat these as hard constraints; do not re-litigate."}
 >
-> {If `{run_dir}/clarity.json` exists, run `python ".studio/source/run_phase.py" show-clarity` and include the output here. Tell the agent: "**Clarity context:** Topics marked Settled are constraints; do not re-litigate. For topics marked Needs work, actively surface decision points. For Settling topics, only flag genuine new gaps."}
+> {If `{run_dir}/clarity.json` exists, run `motora show-clarity` and include the output here. Tell the agent: "**Clarity context:** Topics marked Settled are constraints; do not re-litigate. For topics marked Needs work, actively surface decision points. For Settling topics, only flag genuine new gaps."}
 >
 > Write a thorough advocate proposal. Structure it with clear sections, concrete recommendations, and actionable details. Save your output to `{run_dir}/advocate_{N}.md`.
 
@@ -101,7 +99,7 @@ Run every role with the `debate-role` command in `instructions.md`. Pass the ass
 After the closing contrarian, run:
 
 ```bash
-python ".studio/source/run_phase.py" held-decisions --run-dir {run_dir}
+motora held-decisions --run-dir {run_dir}
 ```
 
 Handle a refusal as in **When the gate refuses**. Go on only once it exits 0.
@@ -114,14 +112,14 @@ A lite run has no Implementer step: go straight to Step 6. For a full deliverabl
 
 Write a summary of the entire run (inputs, iterations, verdict, key recommendations) and save it to `{run_dir}/summary.md`. End it with a `## Hand-off` section naming the run's next step, as exactly one of these kinds:
 
-- **`spec`**: the debate found something worth building whose architecture still needs settling. The section's first line is the objective to pass to `/spec`.
+- **`spec`**: the debate found something worth building whose architecture still needs settling. The section's first line is the objective to pass to `/motora:spec`.
 - **`note`**: the next step belongs to a person, such as a proposal for the design board or a decision to share. The section is that note, written for them. Studio does not post the note; the person decides where it goes.
 - **`none`**: nothing here is worth building, or the run ended early. The section is the reason.
 
 ### Step 7: Finalize
 
 ```bash
-python ".studio/source/run_phase.py" finalize --phase {phase} --run-id {run_id} --status completed --handoff <spec|note|none>
+motora finalize --phase {phase} --run-id {run_id} --status completed --handoff <spec|note|none>
 ```
 
 Pass the kind you chose in Step 6. `finalize` records the verdict the last contrarian file ends with, and refuses a `--verdict` that

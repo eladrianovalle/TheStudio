@@ -47,8 +47,10 @@ from impl_loop import (
 
 
 @pytest.fixture(autouse=True)
-def _ignore_ambient_artifact_root(monkeypatch):
+def _ignore_ambient_artifact_root(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
+    monkeypatch.delenv("STUDIO_PROJECT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path_factory.mktemp("neutral-cwd"))
 
 
 _GATE = '[gate]\ntest_command = "make test"\n\n'
@@ -290,18 +292,21 @@ def test_load_loop_config_studio_override_beats_shipped_default():
         assert config.output_budget == 123
 
 
-def test_load_loop_config_installed_override_resolves_at_repo_root(tmp_path, monkeypatch):
+def test_load_loop_config_pinned_override_resolves_at_repo_root(tmp_path, monkeypatch):
     monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
     repo = _python_repo(tmp_path / "repo")
-    snapshot = repo / ".studio" / "source"
-    (snapshot / "config").mkdir(parents=True)
-    (snapshot / "config" / "implementation_loop.toml").write_text(
+    engine = tmp_path / "cache" / "studio"
+    (engine / "config").mkdir(parents=True)
+    (engine / "config" / "implementation_loop.toml").write_text(
         _GATE + "[editor]\noutput_budget = 400\n"
     )
+    (repo / ".studio").mkdir()
+    (repo / ".studio" / "VERSION").write_text("v1.0.0\n")
     (repo / ".studio" / "implementation_loop.toml").write_text(
         _GATE + "[editor]\noutput_budget = 42\n"
     )
-    config = load_loop_config(studio_root=snapshot)
+    monkeypatch.chdir(repo)
+    config = load_loop_config(studio_root=engine)
     assert config.output_budget == 42
 
 
@@ -457,12 +462,6 @@ def test_an_editor_model_must_be_a_non_empty_string(value):
         LoopConfig(test_command="make test", codex_model=value)
 
 
-def test_shipped_config_is_still_installed_into_consuming_repos():
-    from install import SOURCE_FILES
-
-    assert "config/implementation_loop.toml" in SOURCE_FILES
-
-
 def test_cli_no_arg_emits_default_knobs():
     knobs = json.loads(_cli(["impl_loop.py"]))
     assert knobs["editor_enabled"] is True
@@ -521,7 +520,7 @@ def test_validate_work_dir_rejects_a_path_that_would_break_the_quoting(tmp_path)
     assert "'\"' " + reason in message
     assert message.splitlines()[-2:] == [
         "  Fix: rename the directory so its path holds only the accepted characters, and pass the new path.",
-        "  See .claude/commands/forge.md",
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)",
     ]
 
 
@@ -588,7 +587,7 @@ def test_validate_work_dir_rejects_a_path_that_does_not_exist(tmp_path):
     assert str(absent.resolve()) in str(refused.value)
     assert str(refused.value).splitlines()[-2:] == [
         "  Fix: pass --work-dir the path of an existing worktree of this repository; `git worktree list` shows them.",
-        "  See .claude/commands/forge.md",
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)",
     ]
 
 
@@ -602,7 +601,7 @@ def test_validate_work_dir_rejects_a_directory_that_is_not_a_worktree(tmp_path):
     assert str(plain.resolve()) in str(refused.value)
     assert str(refused.value).splitlines()[-2:] == [
         "  Fix: make one with `git worktree add <path> <branch>` and pass that path, or drop --work-dir.",
-        "  See .claude/commands/forge.md",
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)",
     ]
 
 
@@ -615,8 +614,8 @@ def test_validate_work_dir_rejects_a_worktree_of_another_repository(tmp_path):
     assert WORK_DIR_DIFFERENT_REPO in str(refused.value)
     assert str(stranger.resolve()) in str(refused.value)
     assert str(refused.value).splitlines()[-2:] == [
-        "  Fix: pass a worktree of this repository, or run /forge from the repository that path belongs to.",
-        "  See .claude/commands/forge.md",
+        "  Fix: pass a worktree of this repository, or run /motora:forge from the repository that path belongs to.",
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)",
     ]
 
 
@@ -677,7 +676,7 @@ def test_validate_branch_rejects_a_tree_that_moved_to_another_branch(tmp_path):
     assert "someone-elses-work" in message
     assert message.splitlines()[-2:] == [
         "  Fix: check out the planned branch again, or give the run its own worktree with --work-dir.",
-        "  See .claude/commands/forge.md",
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)",
     ]
 
 
@@ -707,8 +706,8 @@ def test_validate_branch_rejects_the_main_branch_even_when_the_tree_is_on_it(tmp
     message = str(refused.value)
     assert BRANCH_PROTECTED in message
     assert message.splitlines()[-2:] == [
-        "  Fix: create a feature branch such as impl/<unit_id>, switch the tree to it, and run /forge again.",
-        "  See .claude/commands/forge.md",
+        "  Fix: create a feature branch such as impl/<unit_id>, switch the tree to it, and run /motora:forge again.",
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)",
     ]
 
 
@@ -723,8 +722,8 @@ def test_validate_branch_rejects_an_uncommitted_edit_and_names_the_file(tmp_path
     assert BRANCH_DIRTY_TREE in message
     assert "kept.txt" in message
     assert message.splitlines()[-2:] == [
-        "  Fix: commit or stash those paths, then run /forge again.",
-        "  See .claude/commands/forge.md",
+        "  Fix: commit or stash those paths, then run /motora:forge again.",
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)",
     ]
 
 
@@ -858,9 +857,9 @@ def test_without_the_branch_flag_the_cli_checks_no_branch(tmp_path, monkeypatch)
 
 
 def test_forge_invokes_the_host_that_checks_the_branch():
-    command = (STUDIO_ROOT.parent / ".claude" / "commands" / "forge.md").read_text()
-    assert "python .studio/source/run_phase.py forge" in command
-    assert "python studio/run_phase.py forge" in command
+    command = (STUDIO_ROOT / "commands" / "forge.md").read_text()
+    assert "`motora forge <the user's arguments> --plan`" in command
+    assert "`motora forge <the user's arguments>`" in command
     assert "Workflow({" not in command
 
 
@@ -962,7 +961,7 @@ def test_a_file_setting_all_four_keys_loads_to_every_value_it_writes(tmp_path):
     root = tmp_path / "sets-all-four-keys"
     root.mkdir()
     _override(root, (
-        "# /forge gate commands for this repo, written by hand.\n"
+        "# /motora:forge gate commands for this repo, written by hand.\n"
         "\n"
         "[gate]\n"
         'test_command = "make test"       # scripts/run_tests.py — the stdlib suite\n'
@@ -1023,7 +1022,7 @@ def test_a_leftover_tool_name_is_refused_and_the_message_says_what_to_write(tmp_
     config_file = root / ".studio" / "implementation_loop.toml"
     assert message.splitlines()[-2:] == [
         f'  Fix: replace "{name}" with "{replacement}" in {config_file}.',
-        "  See .claude/commands/forge.md",
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)",
     ]
 
 
@@ -1162,8 +1161,8 @@ def test_cli_exits_with_the_refusal_and_no_traceback(tmp_path):
     assert "Traceback" not in result.stderr
     fix_line, see_line = result.stderr.splitlines()[-2:]
     assert fix_line.startswith("  Fix: write ")
-    assert fix_line.endswith(" with a [gate] test_command, or run /studio-setup, which writes it.")
-    assert see_line == "  See .claude/commands/forge.md"
+    assert fix_line.endswith(" with a [gate] test_command, or run /motora:studio-setup, which writes it.")
+    assert see_line == "  See studio/commands/forge.md (`motora prompt forge` prints it)"
 
 
 def test_refusal_on_three_stacks_lists_all_of_them(tmp_path):
@@ -1208,7 +1207,7 @@ def test_the_refusal_says_that_having_no_tests_is_an_answer(tmp_path):
 
     for message in (_no_test_command_message(absent), _no_test_command_message(blank)):
         assert "no tests at all" in message
-        assert "/spec" in message
+        assert "/motora:spec" in message
 
 
 def test_the_refusal_wording_turns_on_whether_the_file_is_there(tmp_path):
@@ -1219,7 +1218,7 @@ def test_the_refusal_wording_turns_on_whether_the_file_is_there(tmp_path):
     assert "gate.test_command in it is blank or missing" in there
     assert str(blank) in there
     assert "no file at that path" not in there
-    assert "/studio-setup" not in there
+    assert "/motora:studio-setup" not in there
     assert there.splitlines()[-2] == (
         f"  Fix: fill in gate.test_command in {blank} with the command that runs this repo's tests."
     )
@@ -1227,10 +1226,10 @@ def test_the_refusal_wording_turns_on_whether_the_file_is_there(tmp_path):
     missing_file = tmp_path / ".studio" / "implementation_loop.toml"
     missing = _no_test_command_message(missing_file)
     assert "there is no file at that path." in missing
-    assert "/studio-setup" in missing
+    assert "/motora:studio-setup" in missing
     assert missing.splitlines()[-2:] == [
-        f"  Fix: write {missing_file} with a [gate] test_command, or run /studio-setup, which writes it.",
-        "  See .claude/commands/forge.md",
+        f"  Fix: write {missing_file} with a [gate] test_command, or run /motora:studio-setup, which writes it.",
+        "  See studio/commands/forge.md (`motora prompt forge` prints it)",
     ]
 
 
