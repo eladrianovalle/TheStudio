@@ -476,6 +476,41 @@ def shown_guide(root: Path) -> str:
         return str(GUIDE)
 
 
+def _behind_lockfile(name: str, sheet: Sheet, locked: str) -> str | None:
+    steps = []
+    if sheet.packages[name]["locked"] != locked:
+        steps.append(f"update [packages.{name}] locked")
+    stale_fact_ids = [
+        fact.id for fact in sheet.facts if fact.package == name and fact.verified_version != locked
+    ]
+    if stale_fact_ids:
+        steps.append(f"re-verify {', '.join(stale_fact_ids)}")
+    if not steps:
+        return None
+    return f"{name} is locked at {locked}, which the sheet does not record: {' and '.join(steps)}."
+
+
+def session_note(target: Path) -> str:
+    root = Path(target)
+    read = _working_tree_reader(root)
+    try:
+        sheet_text = read(SHEET_PATH)
+        if sheet_text is None:
+            return ""
+        sheet = parse_sheet(sheet_text, date.today())
+        now = current_versions(read, sheet)
+    except NotAssessed:
+        return ""
+    sentences = []
+    for name in sheet.packages:
+        sentence = _behind_lockfile(name, sheet, now[name].locked)
+        if sentence is not None:
+            sentences.append(sentence)
+    if not sentences:
+        return ""
+    return f"{SHEET_PATH} is behind {LOCKFILE}. {' '.join(sentences)} See {shown_guide(root)}."
+
+
 def check_engine_facts(base: str = "HEAD", cwd: Path | None = None, today: date | None = None) -> int:
     start = Path.cwd() if cwd is None else Path(cwd)
     try:

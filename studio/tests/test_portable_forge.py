@@ -436,6 +436,11 @@ else:
         pathlib.Path("hello.txt").write_text("editor edit")
         changes = [{"path": "hello.txt", "blob": git("hash-object", "--", "hello.txt")}]
         handoff["files_touched"] = ["hello.txt"]
+    if mode == "bump":
+        lockfile = pathlib.Path("package-lock.json")
+        lockfile.write_text(lockfile.read_text().replace('"version": "0.187.0"', '"version": "0.188.0"'))
+        changes = [{"path": "package-lock.json", "blob": git("hash-object", "--", "package-lock.json")}]
+        handoff["files_touched"] = ["package-lock.json"]
     handoff.update(mvi_verdict=True, edits="Reviewed", reverted=False, committed=False,
                    criteria_verdicts=[{"criterion": "Prints **demo**.", "verdict": "pass",
                                        "evidence": "Read hello.txt at the tested checkpoint."}])
@@ -558,6 +563,78 @@ def test_a_delivered_run_whose_final_check_fails_exits_1_and_keeps_the_problems(
     assert (record['unit_id'], record['branch'], record['base_sha']) == ('demo_unit', 'impl/demo_unit', state['base_sha'])
     assert record['checked_at'] is not None
     assert [problem.split(':', 1)[0] for problem in record['problems']] == ['tests-failed']
+    assert 'fact_check' in record and record['fact_check'] is None
+
+
+FACT_SHEET = '''
+[packages.three]
+declared = "^0.187.0"
+locked = "0.187.0"
+
+[[facts]]
+id = "three-old-thing"
+package = "three"
+verified = "VERIFIED_TODAY"
+verified_version = "0.187.0"
+pattern = 'THREE\\.OldThing\\b'
+paths = ["src/*"]
+replacement = "Use NewThing from 'three'."
+source = "https://example.com/three/migration-guide"
+'''
+
+
+def declare_engine_facts(project):
+    from datetime import date
+    fact_check = f'"{sys.executable}" "{STUDIO / "run_phase.py"}" check-engine-facts'
+    (project / '.studio/implementation_loop.toml').write_text(
+        f"[gate]\ntest_command = \"true\"\nstatic_checks = ['{fact_check}']\n")
+    (project / '.studio/engine-facts.toml').write_text(FACT_SHEET.replace('VERIFIED_TODAY', date.today().isoformat()))
+    dependencies = {'three': '^0.187.0'}
+    (project / 'package.json').write_text(json.dumps({'name': 'game', 'dependencies': dependencies}))
+    (project / 'package-lock.json').write_text(json.dumps({
+        'name': 'game', 'lockfileVersion': 3,
+        'packages': {'': {'name': 'game', 'dependencies': dependencies}, 'node_modules/three': {'version': '0.187.0'}},
+    }, indent=2))
+    command(project, 'git', 'add', '.', check=True)
+    command(project, 'git', 'commit', '-qm', 'declare the engine facts', check=True)
+    return fact_check
+
+
+@pytest.fixture
+def ast_grep():
+    import shutil
+    found = shutil.which('ast-grep')
+    if not found:
+        pytest.skip('the comment check on a changed lockfile requires ast-grep')
+    return found
+
+
+def test_a_bump_only_the_editor_added_fails_the_run_with_facts_failed(project, ast_grep, mixed_clis, monkeypatch):
+    (Path(os.environ['PATH']) / 'ast-grep').symlink_to(ast_grep)
+    fact_check = declare_engine_facts(project)
+    monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'bump')
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex')
+    assert run.returncode == 1, run.stdout + run.stderr
+    state = read_attempt(project, run)
+    assert 'error' not in state, state
+    assert state['result']['delivered'] is True
+    assert state['result']['writer'].get('static_ok') is not False
+    assert state['result']['editor']['committed'] is True
+    assert command(project, 'git', 'log', '-2', '--format=%s').stdout.split() == [
+        'editor:', 'demo_unit', 'writer:', 'demo_unit']
+    assert '"version": "0.188.0"' in command(project, 'git', 'show', 'HEAD:package-lock.json').stdout
+    record = json.loads((project / '.git' / 'studio-forge.json').read_text())
+    assert record['fact_check'] == f"{fact_check} --base {state['base_sha']}"
+    assert [problem.split(':', 1)[0] for problem in record['problems']] == ['facts-failed']
+    assert 'facts-failed: the engine fact check exited 1: .studio/engine-facts.toml: package-lock.json moved three ' \
+           'from 0.187.0 to 0.188.0' in run.stderr
+
+
+def test_a_registered_fact_check_with_no_bump_delivers_clean(project, mixed_clis):
+    declare_engine_facts(project)
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex')
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert not (project / '.git' / 'studio-forge.json').exists()
 
 
 def test_claude_roles_that_work_around_a_refused_command_still_deliver(project, mixed_clis, monkeypatch):

@@ -18,6 +18,7 @@ RECORD_FIELDS = {
     "base_sha",
     "test_command",
     "pack_check",
+    "fact_check",
     "suites",
     "gate_config",
     "gate_config_sha256",
@@ -126,6 +127,7 @@ def test_a_launch_writes_the_record_with_its_eleven_fields_into_the_tree_git_dir
         "base_sha": head,
         "test_command": workspace["test_command"],
         "pack_check": None,
+        "fact_check": None,
         "suites": {},
         "gate_config": None,
         "gate_config_sha256": None,
@@ -336,6 +338,7 @@ def test_check_is_clean_and_removes_the_record_when_every_check_passes(workspace
         "branch": "impl/demo",
         "tests": [{"suite": None, "command": workspace["test_command"], "exit_code": 0}],
         "packs": None,
+        "facts": None,
         "problems": [],
         "base_replay": {
             "verdict": "no-test-changes",

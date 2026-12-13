@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import types
 from datetime import date, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -11,7 +12,9 @@ import pytest
 
 import engine_facts
 from pinned_engine_support import REPO, clean_env, copy_engine, git, init_repository
+from run_phase import _do_check_updates
 from test_launcher import Machine, _commit_all, _pinned
+from test_packs import owe_a_unit
 
 STUDIO_DIR = REPO / "studio"
 RUN_PHASE = STUDIO_DIR / "run_phase.py"
@@ -947,3 +950,307 @@ def test_the_guide_says_how_to_run_the_check_and_where_the_sheet_lives():
     assert "motora check-engine-facts" in guide
     assert SHEET in guide
     assert '"motora check-engine-facts"' in guide
+
+
+IMPL_LOOP = STUDIO_DIR / "impl_loop.py"
+MOVED_LINE = f"{SHEET}: package-lock.json moved three from {OLD} to {NEW}, and the sheet has not caught up."
+REGISTERED = ["motora check-engine-facts"]
+
+
+def recorded_fact_check(base: str) -> str:
+    return f'"{sys.executable}" "{RUN_PHASE}" check-engine-facts --base {base}'
+
+
+def run_impl_loop(repository: Path, *arguments: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(IMPL_LOOP), *arguments],
+        cwd=repository, env=clean_env(), capture_output=True, text=True,
+    )
+
+
+def loop_record(repository: Path) -> Path:
+    return Path(git(repository, "rev-parse", "--absolute-git-dir")) / "studio-forge.json"
+
+
+def launch_unit(game: Path, tmp_path: Path, static_checks: list) -> str:
+    verified_today(game)
+    git(game, "checkout", "-q", "-B", "impl/demo")
+    config = tmp_path / "implementation_loop.toml"
+    config.write_text(f'[gate]\ntest_command = "true"\nstatic_checks = {json.dumps(static_checks)}\n')
+    launched = run_impl_loop(game, str(config), "--branch", "impl/demo", "--unit", "demo")
+    assert launched.returncode == 0, launched.stderr
+    return git(game, "rev-parse", "HEAD")
+
+
+def commit_writer(game: Path) -> None:
+    write_code(game, "src/built.js", CLEAN_CODE)
+    commit(game, "writer: demo")
+
+
+def final_check(game: Path) -> tuple:
+    checked = run_impl_loop(game, "--check")
+    return checked, json.loads(checked.stdout)
+
+
+@pytest.mark.parametrize(
+    "static_checks",
+    [
+        REGISTERED,
+        ["ruff check {paths}", f'"{sys.executable}" "{RUN_PHASE}" check-engine-facts', "npm run lint"],
+        ["  motora   check-engine-facts  "],
+    ],
+)
+def test_a_launch_records_studios_own_fact_check_against_the_unit_base(game, tmp_path, static_checks):
+    base = launch_unit(game, tmp_path, static_checks)
+
+    assert json.loads(loop_record(game).read_text())["fact_check"] == recorded_fact_check(base)
+
+
+@pytest.mark.parametrize(
+    "static_checks",
+    [
+        [],
+        ["ruff check {paths}"],
+        ["motora check-engine-facts --base main"],
+        ["echo not-check-engine-facts"],
+        ["check-engine-facts {paths}"],
+    ],
+)
+def test_a_launch_without_a_fact_check_entry_records_none(game, tmp_path, static_checks):
+    launch_unit(game, tmp_path, static_checks)
+
+    record = json.loads(loop_record(game).read_text())
+
+    assert "fact_check" in record
+    assert record["fact_check"] is None
+
+
+def test_a_fact_check_that_cannot_be_quoted_stops_the_launch(monkeypatch):
+    import impl_loop
+
+    monkeypatch.setattr(impl_loop.sys, "executable", '/opt/py"thon/bin/python3')
+
+    with pytest.raises(impl_loop.LoopConfigError) as refusal:
+        impl_loop.fact_check_command(REGISTERED, "abc123")
+
+    assert "static_checks registers check-engine-facts" in str(refusal.value)
+    assert '/opt/py"thon/bin/python3' in str(refusal.value)
+    assert impl_loop.fact_check_command(["ruff check {paths}"], "abc123") is None
+
+
+def test_a_bump_added_after_the_writer_fails_the_final_check(game, tmp_path):
+    base = launch_unit(game, tmp_path, REGISTERED)
+    commit_writer(game)
+    bump_lockfile(game)
+    commit(game, "editor: demo")
+
+    checked, report = final_check(game)
+
+    assert checked.returncode == 1
+    assert report["clean"] is False
+    assert report["facts"] == {"command": recorded_fact_check(base), "exit_code": 1}
+    assert report["problems"] == [
+        {"name": "facts-failed", "detail": f"the engine fact check exited 1: {MOVED_LINE}"}
+    ]
+    assert f"facts-failed: the engine fact check exited 1: {MOVED_LINE}" in checked.stderr
+    assert f"re-verify against three {NEW}" in checked.stderr
+    record = json.loads(loop_record(game).read_text())
+    assert record["checked_at"] is not None
+    assert record["problems"] == [f"facts-failed: the engine fact check exited 1: {MOVED_LINE}"]
+
+
+def test_a_bump_committed_before_the_unit_only_warns_at_the_final_check(game, tmp_path):
+    bump_lockfile(game)
+    commit(game, "bump outside the unit")
+    base = launch_unit(game, tmp_path, REGISTERED)
+    commit_writer(game)
+
+    checked, report = final_check(game)
+
+    assert checked.returncode == 0, checked.stderr
+    assert report["clean"] is True
+    assert report["facts"] == {"command": recorded_fact_check(base), "exit_code": 0}
+    assert (
+        f"warning: {SHEET}: [packages.three] locked says {OLD}, and package-lock.json has locked three at "
+        f"{NEW} since before this change."
+    ) in checked.stderr
+    assert not loop_record(game).exists()
+
+
+def test_a_record_without_the_field_checks_as_before(game, tmp_path):
+    launch_unit(game, tmp_path, REGISTERED)
+    record = json.loads(loop_record(game).read_text())
+    del record["fact_check"]
+    loop_record(game).write_text(json.dumps(record))
+    commit_writer(game)
+    bump_lockfile(game)
+    commit(game, "editor: demo")
+
+    checked, report = final_check(game)
+
+    assert checked.returncode == 0, checked.stderr
+    assert report["clean"] is True
+    assert report["facts"] is None
+    assert not loop_record(game).exists()
+
+
+def test_a_record_whose_fact_check_is_not_text_is_unreadable(game, tmp_path):
+    launch_unit(game, tmp_path, REGISTERED)
+    record = json.loads(loop_record(game).read_text())
+    record["fact_check"] = 3
+    loop_record(game).write_text(json.dumps(record))
+    commit_writer(game)
+
+    checked = run_impl_loop(game, "--check")
+
+    assert checked.returncode == 2
+    assert "its fact_check is neither text nor null" in checked.stderr
+    assert loop_record(game).exists()
+
+
+def test_a_sheet_the_unit_deleted_fails_the_final_check_as_not_assessed(game, tmp_path):
+    launch_unit(game, tmp_path, REGISTERED)
+    commit_writer(game)
+    (game / SHEET).unlink()
+    commit(game, "editor: demo")
+
+    checked, report = final_check(game)
+
+    assert checked.returncode == 1
+    assert report["facts"]["exit_code"] == 2
+    assert report["problems"] == [
+        {"name": "facts-failed", "detail": f"the engine fact check exited 2: not assessed: {SHEET}: is missing"}
+    ]
+
+
+def test_the_fact_check_does_not_run_when_a_git_check_fails(game, tmp_path):
+    base = launch_unit(game, tmp_path, REGISTERED)
+    bump_lockfile(game)
+    commit(game, "not the writer")
+
+    checked, report = final_check(game)
+
+    assert checked.returncode == 1
+    assert [problem["name"] for problem in report["problems"]] == ["no-writer-commit"]
+    assert report["facts"] == {"command": recorded_fact_check(base), "exit_code": None}
+
+
+def session_brief(repository: Path, capsys) -> str | None:
+    capsys.readouterr()
+    _do_check_updates(types.SimpleNamespace(target=str(repository)))
+    printed = capsys.readouterr().out
+    if not printed.strip():
+        return None
+    return json.loads(printed)["hookSpecificOutput"]["additionalContext"]
+
+
+def check_updates(repository: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(RUN_PHASE), "check-updates", "--target", str(repository)],
+        env=clean_env(), capture_output=True, text=True,
+    )
+
+
+def behind_note(*package_sentences: str) -> str:
+    return f"{SHEET} is behind package-lock.json. {' '.join(package_sentences)} See {GUIDE}."
+
+
+def test_the_session_brief_adds_nothing_without_a_sheet(game, capsys):
+    (game / SHEET).unlink()
+    bump_lockfile(game)
+
+    assert engine_facts.session_note(game) == ""
+    assert session_brief(game, capsys) is None
+
+
+def test_the_session_brief_adds_nothing_when_every_claim_is_right(game, capsys):
+    assert engine_facts.session_note(game) == ""
+    assert session_brief(game, capsys) is None
+
+
+def test_the_session_brief_names_the_package_and_fact_ids_behind_the_lockfile(game, capsys):
+    write_sheet(game, facts=[old_thing(), other_thing()])
+    bump_lockfile(game)
+
+    expected = behind_note(
+        f"three is locked at {NEW}, which the sheet does not record: update [packages.three] locked "
+        f"and re-verify three-old-thing, three-other-thing."
+    )
+
+    assert session_brief(game, capsys) == expected
+    result = check_updates(game)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] == expected
+
+
+def test_the_session_brief_names_only_the_facts_still_behind(game, capsys):
+    write_sheet(game, packages={"three": (RANGE, NEW)}, facts=[old_thing(verified_version=NEW), other_thing()])
+    bump_lockfile(game)
+
+    assert session_brief(game, capsys) == behind_note(
+        f"three is locked at {NEW}, which the sheet does not record: re-verify three-other-thing."
+    )
+
+
+def test_the_session_brief_names_a_package_whose_only_wrong_claim_is_its_locked_version(game, capsys):
+    write_sheet(game, facts=[])
+    bump_lockfile(game)
+
+    assert session_brief(game, capsys) == behind_note(
+        f"three is locked at {NEW}, which the sheet does not record: update [packages.three] locked."
+    )
+
+
+def test_the_session_note_runs_no_command(game, monkeypatch):
+    bump_lockfile(game)
+    commands = []
+    real_popen = subprocess.Popen
+
+    def recording_popen(arguments, *rest, **options):
+        commands.append(arguments)
+        return real_popen(arguments, *rest, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", recording_popen)
+
+    assert engine_facts.session_note(game) != ""
+    assert commands == []
+
+
+@pytest.mark.parametrize("arrange", [sheet_that_is_not_toml, no_lockfile, lockfile_version_one])
+def test_check_updates_exits_zero_and_keeps_its_other_lines_when_the_facts_cannot_be_read(game, arrange):
+    owe_a_unit(game)
+    bump_lockfile(game)
+    arrange(game)
+
+    result = check_updates(game)
+
+    assert engine_facts.session_note(game) == ""
+    assert result.returncode == 0, result.stderr
+    blocks = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].split("\n\n")
+    assert len(blocks) == 1
+    assert blocks[0].startswith("Unfinished work:")
+
+
+def test_a_fact_note_that_raises_keeps_the_other_lines(game, monkeypatch, capsys):
+    owe_a_unit(game)
+    bump_lockfile(game)
+
+    def explode(target):
+        raise RuntimeError("the fact note fell over")
+
+    monkeypatch.setattr(engine_facts, "session_note", explode)
+    blocks = session_brief(game, capsys).split("\n\n")
+
+    assert len(blocks) == 1
+    assert blocks[0].startswith("Unfinished work:")
+
+
+def test_the_fact_note_comes_after_the_unfinished_work(game, capsys):
+    owe_a_unit(game)
+    bump_lockfile(game)
+
+    blocks = session_brief(game, capsys).split("\n\n")
+
+    assert len(blocks) == 2
+    assert blocks[0].startswith("Unfinished work:")
+    assert blocks[1] == engine_facts.session_note(game)

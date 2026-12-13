@@ -309,7 +309,7 @@ Priority: `--artifact-root` flag > `STUDIO_ARTIFACT_ROOT` env > `STUDIO_PROJECT_
 
 You don't have to go looking for work an approved spec planned and nobody built. The Studio plugin
 registers a **SessionStart hook**. At the start of each
-Claude Code session it runs `check-updates`, which has four things it might tell you — and says
+Claude Code session it runs `check-updates`, which has five things it might tell you — and says
 nothing at all when it has none of them. It never checks for a newer Studio: a pinned repository
 changes release when someone edits `.studio/VERSION`.
 
@@ -352,6 +352,12 @@ brief names the pack's doc by a path you can open from the project root, so an a
 building an asset. If the last `check-packs` run found problems, it adds how many and the first one,
 read from the result that run saved; it never runs the asset command itself. A `[packs]` table
 Studio cannot read is reported the same way.
+
+**5. Engine facts behind the lockfile.** When `.studio/engine-facts.toml` records a locked version
+that `package-lock.json` no longer has, the brief names each such package, the version it is locked
+at now, and the ids of the facts to re-verify. It reads the sheet, the manifest and the lockfile and
+runs nothing. With no sheet, or one it cannot read, it adds nothing: `check-engine-facts` is what
+reports a broken sheet.
 
 - **Quiet and cheap.** It uses no network; the unfinished-work part is a single `git log` with a
   five-second ceiling. It never changes your files, and can never slow down or break a session —
@@ -550,7 +556,7 @@ With `--work-dir` the worktree is validated before the loop starts. The host rep
 
 **Letting `/motora:forge` look at the running product (`[gate] observe_command`).** Optional; empty or absent means off, and `/motora:forge` never refuses over it. Set it to your repo's own command that captures the running product, say a screenshot of a named scene or a timing readout, and both agents are told to run it: the writer while it builds, the editor while it grades. The agent appends arguments it reads from your repo's docs (usually its `CLAUDE.md`), so say there which scene or state to load and how. The command observes the checkout it runs in and must not hard-code a project path; it prints readouts plus absolute paths to the files it wrote, which the agents open, and it writes those files **outside the checkout** (anything inside would be committed, or vanish with a worktree). Exit 0 means it observed. The editor may then pass a player-visible criterion from a picture, naming the image's path in its evidence; a capture the unit broke is `fail`, and a command that could not run is `unverifiable`. Neither agent may commit what the command wrote. Studio never writes capture code or compares images. Four things to know before you rely on it: a "before this unit" capture is taken in a fresh worktree that starts **cold**, so a game engine's first import can blow the agent's command time limit and grade `unverifiable` unless your docs give a cached method; an engine editor a person has open on the same project can **lock** it and fail the capture the same way; captures **do not keep themselves**, since a path outside the checkout is often a temporary folder, so keeping the picture a grade names is your repo's job; and if the key is later removed or its command breaks, criteria written for it grade `unverifiable` and the unit ships flagged.
 
-**Checking engine facts at the gate.** Add `"motora check-engine-facts"` to `[gate] static_checks` to check code and npm dependency changes against `.studio/engine-facts.toml`. The [engine facts guide](../packs/game/ENGINE_FACTS.md) shows how to write a sheet and choose a base commit in CI.
+**Checking engine facts at the gate.** Add `"motora check-engine-facts"` to `[gate] static_checks` to check code and npm dependency changes against `.studio/engine-facts.toml`. An entry whose last word is `check-engine-facts` also makes `/motora:forge` run Studio's own copy of the check once more after the editor, against the commit the unit started from, so a dependency bump the editor added and did not re-verify fails the unit with `facts-failed`; a bump committed before the unit only warns. The [engine facts guide](../packs/game/ENGINE_FACTS.md) shows how to write a sheet and choose a base commit in CI.
 
 Full design, gate semantics, and portability rationale: [`IMPLEMENTATION_LOOP_SPEC.md`](IMPLEMENTATION_LOOP_SPEC.md).
 

@@ -12,7 +12,8 @@ import sys
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
 from claude_paths import studio_owned_claude_paths
-from impl_loop import (CheckError, check_command, check_loop, gate_command, load_knobs, load_loop_config,
+from impl_loop import (CheckError, check_command, check_loop, fact_check_command, gate_command, load_knobs,
+                       load_loop_config,
                        no_grader_message, open_loop_record, pack_check_command, project_config_root, runtime_knobs,
                        validate_work_dir, PROJECT_ROOT_ENV)
 import pin
@@ -180,7 +181,8 @@ def run(args):
     plan["launched_at"] = open_loop_record(
         cwd, unit_id=unit["unit_id"], branch=target, base_sha=base_sha, test_command=gate["test_command"],
         pack_check=pack_check_command(config), suites=gate["suites"], gate_config=gate_config,
-        gate_config_sha256=gate["gate_config_sha256"])
+        gate_config_sha256=gate["gate_config_sha256"],
+        fact_check=fact_check_command(knobs["static_checks"], base_sha))
     host = Path(__file__).with_name("forge_host.mjs")
     result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd, env=host_environment(cwd))
     if result.returncode:
