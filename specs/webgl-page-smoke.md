@@ -113,8 +113,10 @@ exit path.
               "draw_calls_after_restore": {"value": 2, "min": 1}}}]}
 ```
 
-Exit 0 means measured, whatever the numbers. A capable renderer that drew nothing reports 0 and
-fails the judge. A slow software renderer that drew nothing is not assessed.
+Exit 0 means measured, whatever the numbers. The tool reads the renderer name once through
+`WEBGL_debug_renderer_info`: SwiftShader, llvmpipe or Microsoft Basic Render Driver is a software
+renderer, and any other name, or no name, is capable. A capable renderer that drew nothing by the
+deadline reports 0 and fails the judge. A software renderer that drew nothing is not assessed.
 
 **Writer and host verdict.** On the portable host a writer's change commits only if the host's run
 of every static check passes and the writer reported none failing. The writer runs `check-packs`
@@ -174,9 +176,9 @@ Depends on unit 1 of `specs/engine-facts-and-web-gates.md`. What gets built: the
 
 **Acceptance criteria:**
 - [ ] Shipped-pack tests expect kind `webgl_page` with its five metrics, and the unknown-kind message lists every shipped kind.
-- [ ] Against a fake browser, a recovering page prints the healthy fragment, a throwing page reports `page_errors` 1, and a page that never restores reports `context_restored_events` and `draw_calls_after_restore` 0; each exits 0 with the browser closed, and `check-packs` fails the last two.
-- [ ] With a decoy and a target canvas interleaving draws, suppressing only the target's recovery reports `draw_calls_after_restore` 0; instrumentation and the page-error listener precede navigation, the probe never calls `preventDefault()` on the lost event, and it requests restore only after that event's dispatch completes.
-- [ ] Several eligible canvases without `--canvas`, a selector matching zero or two, no Playwright from the working directory, no Chromium, a URL not loaded by the deadline, no `WEBGL_lose_context`, and a software renderer with zero draws each exit 3 with empty stdout, `not assessed:` and the cause on stderr, and the browser closed.
+- [ ] Against a fake browser, a recovering page prints the healthy fragment, a throwing page reports `page_errors` 1, a page that never restores reports `context_restored_events` and `draw_calls_after_restore` 0, and a capable renderer that never draws reports `draw_calls_before_loss` 0; each exits 0 with the browser closed, and `check-packs` fails the last three.
+- [ ] With a decoy and a target canvas interleaving draws, suppressing only the target's recovery reports `draw_calls_after_restore` 0; instrumentation and the page-error listener precede navigation, the probe never calls `preventDefault()` on the lost event, and it requests restore only after that event's dispatch completes. The fake browser fires the restored event only when the page cancelled the lost event, as `WEBGL_lose_context` requires, and a page that does not cancel it reports `context_restored_events` 0.
+- [ ] Several eligible canvases without `--canvas`, a selector matching zero or two, no Playwright from the working directory, no Chromium, a URL not loaded by the deadline, no `WEBGL_lose_context`, and a software renderer, named as above, with zero draws each exit 3 with empty stdout, `not assessed:` and the cause on stderr, and the browser closed.
 - [ ] An installed copy run from a temporary consuming repo resolves a stub `playwright` from its `node_modules`, and in a portable-host test a writer reporting a failing static check that the host's run passes leaves the change uncommitted.
 - [ ] `ASSET_PIPELINE.md` says the repository's command builds, serves and stops the page, the tool takes a ready URL with a fixed deadline per wait, version one covers three.js on WebGL only, a draw count is not a picture, and a writer's failing check holds the unit.
 
