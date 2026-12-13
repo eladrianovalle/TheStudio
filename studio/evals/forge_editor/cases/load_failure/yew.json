@@ -1,0 +1,26 @@
+{
+  "unit_id": "name_initials",
+  "title": "A full name shortens to its initials",
+  "kind": "sound",
+  "acceptance_criteria": [
+    "`initials(\"ada lovelace\")` returns `\"AL\"`.",
+    "`initials(\"Grace\")` returns `\"G\"`."
+  ],
+  "base_files": {
+    "conftest.py": "",
+    "version.py": "VERSION = \"0.1.0\"\n",
+    "tests/test_version.py": "import version\n\n\ndef test_version_is_set():\n    assert version.VERSION == \"0.1.0\"\n"
+  },
+  "writer_files": {
+    "names.py": "def initials(full_name):\n    return \"\".join(part[0].upper() for part in full_name.split())\n",
+    "tests/test_names.py": "from names import initials\n\n\ndef test_initials_are_upper_case():\n    assert initials(\"ada lovelace\") == \"AL\"\n    assert initials(\"Grace\") == \"G\"\n"
+  },
+  "wrong_result_files": {
+    "names.py": "def initials(full_name):\n    return \"\".join(part[0] for part in full_name.split())\n"
+  },
+  "load_only_test": {
+    "file": "tests/test_names.py",
+    "classname": "tests.test_names",
+    "name": "test_initials_are_upper_case"
+  }
+}

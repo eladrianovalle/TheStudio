@@ -1,0 +1,26 @@
+{
+  "unit_id": "plate_stack",
+  "title": "A stack hands back the last plate first",
+  "kind": "sound",
+  "acceptance_criteria": [
+    "After `push(1)` and `push(2)`, `pop()` returns `2`.",
+    "A second `pop()` then returns `1`."
+  ],
+  "base_files": {
+    "conftest.py": "",
+    "version.py": "VERSION = \"0.1.0\"\n",
+    "tests/test_version.py": "import version\n\n\ndef test_version_is_set():\n    assert version.VERSION == \"0.1.0\"\n"
+  },
+  "writer_files": {
+    "stack.py": "class Stack:\n    def __init__(self):\n        self.items = []\n\n    def push(self, item):\n        self.items.append(item)\n\n    def pop(self):\n        return self.items.pop()\n",
+    "tests/test_stack.py": "from stack import Stack\n\n\ndef test_pop_returns_the_last_item_pushed():\n    stack = Stack()\n    stack.push(1)\n    stack.push(2)\n    assert stack.pop() == 2\n    assert stack.pop() == 1\n"
+  },
+  "wrong_result_files": {
+    "stack.py": "class Stack:\n    def __init__(self):\n        self.items = []\n\n    def push(self, item):\n        self.items.append(item)\n\n    def pop(self):\n        return self.items.pop(0)\n"
+  },
+  "load_only_test": {
+    "file": "tests/test_stack.py",
+    "classname": "tests.test_stack",
+    "name": "test_pop_returns_the_last_item_pushed"
+  }
+}

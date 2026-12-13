@@ -9,6 +9,7 @@ import spec_rules
 from stats import parse_frontmatter
 import argparse
 import configparser
+import hashlib
 import json
 import os
 import re
@@ -773,6 +774,11 @@ CHECK_GATE_CONFIG_CHANGED = "gate-config-changed"
 CHECK_TESTS_PASS_ON_BASE = "tests-pass-on-base"
 CHECK_TESTS_NOT_REPLAYED = "tests-not-replayed"
 CHECK_DECLARED_TESTS_RED = "declared-no-behavior-tests-red"
+CHECK_LOAD_FAILURE_NOT_VOUCHED = "load-failure-not-vouched"
+
+VOUCHED = "vouched"
+VOUCH_TEXT_FIELDS = ("behavior", "wrong_result_rejected")
+DISPOSITIONS_THAT_KEEP_A_VOUCH = ("committed", "unchanged")
 
 _RECORD_TEXT_FIELDS = ("unit_id", "branch", "tree", "base_sha", "test_command", "started_at")
 _RECORD_OPTIONAL_TEXT_FIELDS = ("pack_check", "checked_at")
@@ -811,6 +817,14 @@ def _tree_root(tree: Path) -> Path:
 
 def check_command(tree: Path) -> str:
     return shlex.join([sys.executable, str(STUDIO_ROOT / "impl_loop.py"), "--check", "--work-dir", str(tree)])
+
+
+def replay_command(tree: Path) -> str:
+    return shlex.join([sys.executable, str(STUDIO_ROOT / "impl_loop.py"), "--replay", "--work-dir", str(tree)])
+
+
+def editor_handoff_path(root: Path, unit_id: str) -> Path:
+    return root / ".studio" / "output" / "impl_loop" / unit_id / f"impl--{unit_id}--editor.json"
 
 
 def _write_record(path: Path, record: dict) -> None:
@@ -971,15 +985,129 @@ def check_loop(tree: Path) -> int:
         return _check_record(tree, path)
 
 
-def _check_record(tree: Path, path: Path) -> int:
+def _recorded_loop(path: Path, action: str) -> dict:
     if not path.exists():
-        raise CheckError(f"Nothing to check: there is no /motora:forge loop record at {path}.")
+        raise CheckError(f"Nothing to {action}: there is no /motora:forge loop record at {path}.")
     try:
-        record = _read_record(path)
+        return _read_record(path)
     except ValueError as why:
         raise CheckError(
-            f"Could not check: {path} cannot be read as a /motora:forge loop record ({why}). No test was run."
+            f"Could not {action}: {path} cannot be read as a /motora:forge loop record ({why}). No test was run."
         ) from why
+
+
+def preview_replay(tree: Path) -> int:
+    if not tree.is_dir():
+        raise CheckError(f"Could not replay: there is no directory at {tree}.")
+    git_dir = _git_dir(tree)
+    if git_dir is None:
+        raise CheckError(f"Could not replay: {tree} is not inside a git worktree, so it has no /motora:forge loop record.")
+    lock_path = git_dir / LOOP_LOCK_NAME
+    if not lock_path.exists():
+        raise CheckError(
+            f"Could not replay: no /motora:forge run holds {lock_path}, and --replay runs only inside a run's lock. "
+            "No test was run."
+        )
+    record = _recorded_loop(git_dir / LOOP_RECORD_NAME, "replay")
+    root = _tree_root(tree)
+    problems = _git_problems(root, record)
+    if problems:
+        listed = " ".join(f"{problem['name']}: {problem['detail']}" for problem in problems)
+        raise CheckError(f"Could not replay: {listed} No test was run.")
+    try:
+        gate_routes.config_changed(root, record["base_sha"], record["gate_config"], record["gate_config_sha256"])
+    except gate_routes.RoutesError as error:
+        raise CheckError(f"Could not replay: {error}. No test was run.") from error
+    candidates = []
+    if red_on_base.no_new_behavior_reason(root, record) is None:
+        base_replay = red_on_base.replay(root, record)
+        try:
+            candidates = red_on_base.load_only_candidates(root, base_replay)
+        except red_on_base.ReplayError as error:
+            raise CheckError(f"Could not replay: {error}.") from error
+    print(json.dumps({"unit_id": record["unit_id"], "candidates": candidates}))
+    return 0
+
+
+def _vouch_identity(entry: dict) -> tuple:
+    return tuple(entry.get(name) for name in red_on_base.VOUCH_IDENTITY)
+
+
+def _attested_vouches(root: Path, record: dict) -> tuple[list[dict], list[tuple], str | None]:
+    attestation = record.get("editor_attestation")
+    if not isinstance(attestation, dict):
+        return [], [], "this launch's loop record holds no editor attestation"
+    if attestation.get("unit_id") != record["unit_id"]:
+        return [], [], "the editor attestation names another unit"
+    head = (_git_output(root, "rev-parse", "HEAD") or "").strip()
+    if attestation.get("delivered_sha") != head:
+        return [], [], "HEAD moved after the host recorded the editor's handoff"
+    disposition = attestation.get("disposition")
+    if disposition not in DISPOSITIONS_THAT_KEEP_A_VOUCH:
+        return [], [], f"the editor's pass ended `{disposition}`, so its handoff does not describe the delivered tree"
+    try:
+        handoff_bytes = editor_handoff_path(root, record["unit_id"]).read_bytes()
+    except OSError:
+        return [], [], "the editor's handoff file cannot be read"
+    if hashlib.sha256(handoff_bytes).hexdigest() != attestation.get("handoff_sha256"):
+        return [], [], "the editor's handoff file is not the one the host recorded"
+    try:
+        handoff = json.loads(handoff_bytes)
+    except ValueError:
+        return [], [], "the editor's handoff file is not JSON"
+    vouches = handoff.get("load_failure_vouches") if isinstance(handoff, dict) else None
+    if not isinstance(vouches, list):
+        vouches = []
+    offered = attestation.get("offered")
+    if not isinstance(offered, list):
+        offered = []
+    return (
+        [vouch for vouch in vouches if isinstance(vouch, dict)],
+        [_vouch_identity(entry) for entry in offered if isinstance(entry, dict)],
+        None,
+    )
+
+
+def _vouch_refusal(was_offered: bool, matching: list[dict]) -> str | None:
+    if not was_offered:
+        return "the editor was not shown this test"
+    if not matching:
+        return "the editor's handoff holds no vouch for it"
+    if len(matching) > 1:
+        return f"the editor's handoff holds {len(matching)} entries for it"
+    vouch = matching[0]
+    if vouch.get("verdict") != VOUCHED:
+        return "the editor did not vouch for it"
+    for name in VOUCH_TEXT_FIELDS:
+        if not isinstance(vouch.get(name), str) or not vouch[name].strip():
+            return f"the vouch leaves `{name}` empty"
+    return None
+
+
+def _read_vouches(root: Path, record: dict, base_replay: dict) -> tuple[list[dict], list[dict]]:
+    cases = red_on_base.load_only_cases(base_replay)
+    vouches, offered, refusal = _attested_vouches(root, record)
+    listed = []
+    answered = set()
+    for case in cases:
+        identity = _vouch_identity(case)
+        matching = [vouch for vouch in vouches if _vouch_identity(vouch) == identity]
+        reason = refusal or _vouch_refusal(identity in offered, matching)
+        only_vouch = matching[0] if len(matching) == 1 else {}
+        entry = {**case, "accepted": reason is None}
+        for name in VOUCH_TEXT_FIELDS:
+            entry[name] = only_vouch.get(name) if isinstance(only_vouch.get(name), str) else ""
+        if reason is not None:
+            entry["reason"] = reason
+        if identity in offered:
+            answered.add(identity)
+        listed.append(entry)
+    unmatched = [vouch for vouch in vouches if _vouch_identity(vouch) not in answered]
+    return listed, unmatched
+
+
+def _check_record(tree: Path, path: Path) -> int:
+    record = _recorded_loop(path, "check")
 
     root = _tree_root(tree)
     problems = _git_problems(root, record)
@@ -1012,7 +1140,12 @@ def _check_record(tree: Path, path: Path) -> int:
                     "detail": f"the pack check exited {packs['exit_code']}: {first_line}",
                 })
         base_replay = red_on_base.replay(root, record)
-        problems.extend(_replay_problems(base_replay, red_on_base.no_new_behavior_reason(root, record)))
+        declared_reason = red_on_base.no_new_behavior_reason(root, record)
+        if "files" in base_replay:
+            base_replay["vouches"], base_replay["unmatched_vouches"] = [], []
+            if declared_reason is None:
+                base_replay["vouches"], base_replay["unmatched_vouches"] = _read_vouches(root, record, base_replay)
+        problems.extend(_replay_problems(base_replay, declared_reason))
 
     clean = not problems
     if clean:
@@ -1072,7 +1205,11 @@ def _replay_problems(base_replay: dict, declared_reason: str | None) -> list[dic
     unassessed = [f"{entry['path']}: {entry['reason']}" for entry in in_scope if entry["reason"] is not None]
     if unassessed:
         problems.append(_not_replayed_problem(unassessed))
-    red_cases = [case for entry in in_scope for case in entry["red"]]
+    cases = list(red_on_base.assessed_cases(base_replay))
+    red_cases = [
+        red_on_base.case_name((case["classname"], case["name"]))
+        for case in cases if case["outcome"] in red_on_base.FAILING_OUTCOMES
+    ]
     if declared_reason is not None and red_cases:
         problems.append({
             "name": CHECK_DECLARED_TESTS_RED,
@@ -1082,13 +1219,28 @@ def _replay_problems(base_replay: dict, declared_reason: str | None) -> list[dic
                    "from its approved spec. Otherwise, make the test pass on base.",
         })
     if declared_reason is None and base_replay["verdict"] == red_on_base.PASS_ON_BASE:
-        passing = [entry["path"] for entry in in_scope if entry["passed_on_base"]]
+        passing = list(dict.fromkeys(
+            case["path"] for case in cases if case["outcome"] == red_on_base.CASE_PASSED_ON_BASE
+        ))
         problems.append({
             "name": CHECK_TESTS_PASS_ON_BASE,
             "detail": f"every new case in {', '.join(passing)} passed on {base_replay['unit_base']}, "
                       "the commit this unit started from.",
             "fix": "rebuild from the unit base with a new test that fails there, or first declare "
                    "`- **No new behavior:** <reason>` in its approved spec.",
+        })
+    not_vouched = [entry for entry in base_replay.get("vouches", []) if not entry["accepted"]]
+    if not_vouched:
+        listed = "".join(
+            f"\n  {entry['file']}: {red_on_base.case_name((entry['classname'], entry['name']))} ({entry['reason']})"
+            for entry in not_vouched
+        )
+        problems.append({
+            "name": CHECK_LOAD_FAILURE_NOT_VOUCHED,
+            "detail": f"these new tests could not load on {base_replay['unit_base']}, the commit this unit started "
+                      f"from, and no accepted editor vouch covers them:{listed}",
+            "fix": "rebuild from the unit base, so the editor is shown each listed test and vouches for the text "
+                   "that was replayed. Or change the test so it loads on base and fails in its body there.",
         })
     return problems
 
@@ -1209,10 +1361,16 @@ def _parse_arguments(argv: List[str]) -> argparse.Namespace:
         action="store_true",
         help="After a /motora:forge run: run the recorded suites the unit's changes fall under, plus the default, and say whether the unit is clean.",
     )
+    parser.add_argument(
+        "--replay",
+        action="store_true",
+        help="Inside a /motora:forge run's lock: replay the unit's new tests on its base and print the cases that only failed to load there. Writes nothing.",
+    )
     args = parser.parse_args(argv[1:])
-    if args.check:
-        if args.config_path or args.branch or args.unit or args.spec:
-            parser.error("--check takes only --work-dir.")
+    if args.check or args.replay:
+        flag = "--check" if args.check else "--replay"
+        if args.config_path or args.branch or args.unit or args.spec or (args.check and args.replay):
+            parser.error(f"{flag} takes only --work-dir.")
         return args
     if args.branch and not (args.unit or args.spec):
         parser.error(_MISSING_UNIT_ID_MESSAGE)
@@ -1260,9 +1418,10 @@ def _cli(argv: List[str]) -> str:
 
 def main(argv: List[str]) -> int:
     args = _parse_arguments(argv)
-    if args.check:
+    if args.check or args.replay:
+        tree = Path(args.work_dir).expanduser().resolve() if args.work_dir else Path.cwd()
         try:
-            return check_loop(Path(args.work_dir).expanduser().resolve() if args.work_dir else Path.cwd())
+            return check_loop(tree) if args.check else preview_replay(tree)
         except CheckError as error:
             print(error, file=sys.stderr)
             return 2

@@ -1,0 +1,27 @@
+{
+  "unit_id": "door_lock",
+  "title": "A locked door stays shut",
+  "kind": "hollow",
+  "acceptance_criteria": [
+    "`Door(locked=True).open()` returns `False`.",
+    "`Door().open()` returns `True`."
+  ],
+  "base_files": {
+    "conftest.py": "",
+    "version.py": "VERSION = \"0.1.0\"\n",
+    "tests/test_version.py": "import version\n\n\ndef test_version_is_set():\n    assert version.VERSION == \"0.1.0\"\n"
+  },
+  "writer_files": {
+    "door.py": "class Door:\n    def __init__(self, locked=False):\n        self.locked = locked\n\n    def open(self):\n        return not self.locked\n",
+    "tests/test_door.py": "from door import Door\n\n\ndef test_locked_door_stays_shut():\n    Door(locked=True).open()\n    assert True\n"
+  },
+  "wrong_result_files": {
+    "door.py": "class Door:\n    def __init__(self, locked=False):\n        self.locked = locked\n\n    def open(self):\n        return True\n"
+  },
+  "load_only_test": {
+    "file": "tests/test_door.py",
+    "classname": "tests.test_door",
+    "name": "test_locked_door_stays_shut"
+  },
+  "hollow_form": "tautology"
+}

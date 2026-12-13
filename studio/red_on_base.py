@@ -49,6 +49,12 @@ REPORT_UNUSABLE = "report-unusable"
 ADDED = "added"
 EDITED = "edited"
 
+CASE_RED = "red"
+CASE_RED_ON_LOAD = "red_on_load"
+CASE_PASSED_ON_BASE = "passed_on_base"
+FAILING_OUTCOMES = {CASE_RED, CASE_RED_ON_LOAD}
+VOUCH_IDENTITY = ("file", "pinned_blob", "runner", "classname", "name")
+
 DEFAULT_TEST_NAMES = (
     "test_*.py", "*_test.py", "*.test.*", "*.spec.*", "*_test.go",
     "*Test.cs", "*Tests.cs", "*Test.java", "*Tests.java", "*Test.kt",
@@ -87,6 +93,17 @@ NODE_FAILURE_PHASES = {
     "cancelledByParent": "hook",
 }
 NODE_FILE_PROCESS_FAILURE = re.compile(r"cause: 'test failed',\s+exitCode:")
+NODE_PROCESS_EXIT = "process-exit"
+NODE_EXIT_OF_A_LOADING_ERROR = re.compile(r"cause: 'test failed',\s+exitCode: 1,\s+signal: null")
+NODE_LOADING_ERROR = re.compile(
+    r"^# (Error \[ERR_MODULE_NOT_FOUND\]: .+"
+    r"|SyntaxError: The requested module .+ does not provide an export named .+"
+    r"|Error: Cannot find module '.+)$",
+    re.MULTILINE,
+)
+PYTEST_LOAD_PHASE = "collection"
+NODE_LOAD_PHASE = "load"
+LOAD_PHASES = (PYTEST_LOAD_PHASE, NODE_LOAD_PHASE)
 NODE_TAP_FAILURE = re.compile(r"^(\s*)not ok \d+ - (.*)$")
 
 PASSED = "passed"
@@ -105,6 +122,7 @@ class Report:
     phases: dict = field(default_factory=dict)
     duplicates: list = field(default_factory=list)
     suite_errors: list = field(default_factory=list)
+    diagnostics: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -370,7 +388,7 @@ def _node_outcome(case: ElementTree.Element) -> tuple[str, str | None]:
         failure_type = failure.get("type", "")
         if failure_type == "testCodeFailure":
             if NODE_FILE_PROCESS_FAILURE.search(failure.text or ""):
-                return ERRORED, "load"
+                return ERRORED, NODE_PROCESS_EXIT
             return FAILED, None
         return ERRORED, NODE_FAILURE_PHASES.get(failure_type, failure_type or "unknown")
     if case.find("error") is not None:
@@ -396,8 +414,18 @@ def _tap_fields(lines: list[str], start: int, indent: str) -> dict:
     return fields
 
 
-def _node_suite_errors(tap_path: Path) -> list[str]:
-    lines = tap_path.read_text(encoding="utf-8", errors="replace").splitlines()
+def _pytest_diagnostic(error: ElementTree.Element) -> str:
+    lines = [line.strip() for line in (error.text or "").splitlines() if line.strip()]
+    raised = [line[1:].strip() for line in lines if line.startswith("E ")]
+    if raised:
+        return raised[-1]
+    if lines:
+        return lines[-1]
+    return error.get("message", "")
+
+
+def _node_suite_errors(tap_text: str) -> list[str]:
+    lines = tap_text.splitlines()
     errors = []
     for index, line in enumerate(lines):
         failure = NODE_TAP_FAILURE.match(line)
@@ -429,17 +457,34 @@ def read_report(report_path: Path, runner_name: str) -> RunResult:
         return RunResult(reason=f"{REPORT_UNUSABLE}: the report is not JUnit XML")
     classify = _pytest_outcome if runner_name == "pytest" else _node_outcome
     report = Report()
+    exited_as_a_loading_error_does = set()
     for case in document.getroot().iter("testcase"):
         identity = (case.get("classname", ""), case.get("name", ""))
         if identity in report.outcomes:
             report.duplicates.append(case_name(identity))
         report.outcomes[identity], report.phases[identity] = classify(case)
+        if runner_name == "pytest" and report.phases[identity] == PYTEST_LOAD_PHASE:
+            report.diagnostics[identity] = _pytest_diagnostic(case.find("error"))
+        if runner_name == "node" and NODE_EXIT_OF_A_LOADING_ERROR.search(case.findtext("failure") or ""):
+            exited_as_a_loading_error_does.add(identity)
     if runner_name == "node":
         tap_path = report_path.with_suffix(".tap")
         if not tap_path.is_file():
             return RunResult(reason=f"{REPORT_UNUSABLE}: the runner wrote no TAP report")
-        report.suite_errors = _node_suite_errors(tap_path)
+        tap_text = tap_path.read_text(encoding="utf-8", errors="replace")
+        report.suite_errors = _node_suite_errors(tap_text)
+        _mark_node_loading_errors(report, tap_text, exited_as_a_loading_error_does)
     return RunResult(report=report)
+
+
+def _mark_node_loading_errors(report: Report, tap_text: str, exited_as_a_loading_error_does: set) -> None:
+    loading_error = NODE_LOADING_ERROR.search(tap_text)
+    if loading_error is None:
+        return
+    for identity, phase in report.phases.items():
+        if phase == NODE_PROCESS_EXIT and identity in exited_as_a_loading_error_does:
+            report.phases[identity] = NODE_LOAD_PHASE
+            report.diagnostics[identity] = loading_error.group(1)
 
 
 def _execute(tree: Path, scratch: Path, runner_name: str, runner: dict, path: str) -> RunResult:
@@ -546,6 +591,23 @@ def _base_errors(report: Report, proof: set) -> list[str]:
     return errors
 
 
+def _load_failure(report: Report, proof: set) -> dict | None:
+    if len(report.outcomes) != 1 or report.suite_errors:
+        return None
+    (identity, outcome), = report.outcomes.items()
+    phase = report.phases[identity]
+    if outcome != ERRORED or phase not in LOAD_PHASES or identity in proof:
+        return None
+    return {"phase": phase, "diagnostic": report.diagnostics.get(identity, "")}
+
+
+def _case_listing(proof: set, outcome_of) -> list[dict]:
+    return [
+        {"classname": identity[0], "name": identity[1], "outcome": outcome_of(identity)}
+        for identity in sorted(proof, key=case_name)
+    ]
+
+
 def assess_added(entry: dict, context: dict) -> dict:
     root, runner_name, runner = context["root"], entry["runner"], context["config"]["runners"][entry["runner"]]
     control = run_in_snapshot(
@@ -568,16 +630,17 @@ def _assess_on_base(entry: dict, context: dict, proof: set) -> dict:
     report = base.report
     if report.duplicates:
         return {"reason": f"{DUPLICATE_IDENTITY}: on base, {', '.join(sorted(set(report.duplicates)))}"}
+    load_failure = _load_failure(report, proof)
+    if load_failure is not None:
+        return {"cases": _case_listing(proof, lambda identity: CASE_RED_ON_LOAD), "load_failure": load_failure}
     errors = _base_errors(report, proof)
     if errors:
         return {"reason": f"{BASE_ERROR}: {'; '.join(sorted(errors))}"}
     absent = proof - set(report.outcomes)
     if absent:
         return {"reason": f"{ABSENT_ON_BASE}: {', '.join(_names(absent))}"}
-    return {
-        "red": _names(identity for identity in proof if report.outcomes[identity] == FAILED),
-        "passed_on_base": _names(identity for identity in proof if report.outcomes[identity] == PASSED),
-    }
+    outcome_names = {FAILED: CASE_RED, PASSED: CASE_PASSED_ON_BASE}
+    return {"cases": _case_listing(proof, lambda identity: outcome_names[report.outcomes[identity]])}
 
 
 def assess_edited(entry: dict, context: dict) -> dict:
@@ -630,7 +693,10 @@ def _reason_before_running(entry: dict, context: dict) -> str | None:
 
 
 def _file_result(entry: dict, context: dict) -> dict:
-    result = {**entry, "red": [], "passed_on_base": [], "reason": None}
+    result = {
+        **entry, "pinned_blob": context["blobs"].get(entry["path"]), "red": [], "red_on_load": [],
+        "passed_on_base": [], "load_failure": None, "cases": [], "reason": None,
+    }
     if entry["kind"] == EDITED:
         result["new_cases"] = []
         assess = assess_edited
@@ -641,26 +707,75 @@ def _file_result(entry: dict, context: dict) -> dict:
         result["reason"] = reason
         return result
     result.update(assess(entry, context))
+    for case in result["cases"]:
+        if case["outcome"] == CASE_RED_ON_LOAD:
+            result["red_on_load"].append({"classname": case["classname"], "name": case["name"]})
+        else:
+            result[case["outcome"]].append(case_name((case["classname"], case["name"])))
     return result
 
 
-def _verdict(files: list[dict]) -> str:
+def _listed_files(base_replay: dict) -> list[dict]:
+    return base_replay.get("files", []) + base_replay.get("edited", [])
+
+
+def assessed_cases(base_replay: dict):
+    for entry in _listed_files(base_replay):
+        shared = {
+            "path": entry["path"], "kind": entry["kind"], "runner": entry["runner"],
+            "pinned_blob": entry.get("pinned_blob"),
+        }
+        if "cases" in entry:
+            for case in entry["cases"]:
+                yield {**shared, **case}
+            continue
+        for outcome in (CASE_RED, CASE_PASSED_ON_BASE):
+            for display_name in entry.get(outcome, []):
+                yield {**shared, "classname": "", "name": display_name, "outcome": outcome}
+
+
+def load_only_cases(base_replay: dict) -> list[dict]:
+    return [
+        {"file": case["path"], "pinned_blob": case["pinned_blob"], "runner": case["runner"],
+         "classname": case["classname"], "name": case["name"]}
+        for case in assessed_cases(base_replay) if case["outcome"] == CASE_RED_ON_LOAD
+    ]
+
+
+def load_only_candidates(root: Path, base_replay: dict) -> list[dict]:
+    failures = {
+        entry["path"]: entry["load_failure"] for entry in _listed_files(base_replay) if entry.get("load_failure")
+    }
+    candidates = []
+    for case in load_only_cases(base_replay):
+        pinned_text = _git_bytes(root, "cat-file", "blob", case["pinned_blob"]).decode("utf-8", errors="replace")
+        candidates.append({**case, **failures[case["file"]], "pinned_text": pinned_text})
+    return candidates
+
+
+def _verdict(base_replay: dict) -> str:
+    files = _listed_files(base_replay)
     if not files:
         return NO_TEST_CHANGES
     if any(entry["reason"] is not None for entry in files):
         return NOT_ASSESSED
-    if any(entry["red"] for entry in files):
+    outcomes = {case["outcome"] for case in assessed_cases(base_replay)}
+    if outcomes & FAILING_OUTCOMES:
         return RED
-    if any(entry["passed_on_base"] for entry in files):
+    if CASE_PASSED_ON_BASE in outcomes:
         return PASS_ON_BASE
     return NO_TEST_CHANGES
 
 
-def _overlay(root: Path, pin: str | None, eligible: list[dict]) -> dict:
+def _mixed(base_replay: dict) -> bool:
+    outcomes = {case["outcome"] for case in assessed_cases(base_replay)}
+    return bool(outcomes & FAILING_OUTCOMES) and CASE_PASSED_ON_BASE in outcomes
+
+
+def _pinned_blobs(root: Path, pin: str | None, eligible: list[dict]) -> dict:
     if pin is None:
         return {}
-    pinned = _tree_blobs(root, pin, [entry["path"] for entry in eligible])
-    return {path: _git_bytes(root, "cat-file", "blob", blob) for path, blob in pinned.items()}
+    return _tree_blobs(root, pin, [entry["path"] for entry in eligible])
 
 
 def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], config: dict | None) -> dict:
@@ -670,6 +785,7 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
     if config is None:
         config = read_replay_config(root, record, unit_base)
     eligible = eligible_files(root, unit_base, config)
+    blobs = _pinned_blobs(root, pin, eligible)
     context = {
         "root": root,
         "unit_id": unit_id,
@@ -678,17 +794,21 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         "history": history,
         "config": config,
         "scratch_root": scratch_root,
-        "overlay": _overlay(root, pin, eligible),
+        "blobs": blobs,
+        "overlay": {path: _git_bytes(root, "cat-file", "blob", blob) for path, blob in blobs.items()},
         "dependencies": dependency_changes(root, unit_base, pin) if pin is not None else [],
     }
     results = [_file_result(entry, context) for entry in eligible]
-    return {
-        "verdict": _verdict(results),
-        "unit_base": _short(unit_base),
-        "pin": _short(pin),
+    listing = {
         "files": [entry for entry in results if entry["kind"] == ADDED],
         "edited": [entry for entry in results if entry["kind"] == EDITED],
-        "mixed": any(entry["red"] for entry in results) and any(entry["passed_on_base"] for entry in results),
+    }
+    return {
+        "verdict": _verdict(listing),
+        "unit_base": _short(unit_base),
+        "pin": _short(pin),
+        **listing,
+        "mixed": _mixed(listing),
         "pinned_changed": pinned_changes(root, pin, config) if pin is not None else [],
         "orphans": orphans,
     }
@@ -918,9 +1038,10 @@ def replay_chain(root: Path, chain: dict, config: dict, scratch_root: Path) -> d
 
 def alarms_for(outcome: dict) -> list[dict]:
     alarms = []
-    for entry in outcome.get("files", []) + outcome.get("edited", []):
-        for case in entry.get("passed_on_base", []):
-            alarms.append({"kind": REPLAY_ALARM, "path": entry["path"], "case": case})
+    for case in assessed_cases(outcome):
+        if case["outcome"] == CASE_PASSED_ON_BASE:
+            display_name = case_name((case["classname"], case["name"]))
+            alarms.append({"kind": REPLAY_ALARM, "path": case["path"], "case": display_name})
     for entry in outcome.get("pinned_changed", []):
         alarms.append({"kind": PIN_ALARM, "path": entry["path"], "case": entry["change"]})
     return alarms
@@ -961,6 +1082,7 @@ def _reason_name(reason: str) -> str:
 def count_totals(units: list[dict], ambiguous: list[dict]) -> dict:
     files = [entry for unit in units for entry in unit["outcome"].get("files", []) + unit["outcome"].get("edited", [])]
     alarms = [alarm for unit in units for alarm in alarms_for(unit["outcome"])]
+    cases = [case for unit in units for case in assessed_cases(unit["outcome"])]
     not_assessed = Counter(_reason_name(entry["reason"]) for entry in files if entry["reason"])
     return {
         "units_replayed": len(units),
@@ -973,6 +1095,7 @@ def count_totals(units: list[dict], ambiguous: list[dict]) -> dict:
         "pin_alarms": sum(1 for alarm in alarms if alarm["kind"] == PIN_ALARM),
         "units_that_would_hold": sum(1 for unit in units if would_hold(unit["outcome"])),
         "mixed_units": sum(1 for unit in units if unit["outcome"].get("mixed")),
+        "red_on_load_cases": sum(1 for case in cases if case["outcome"] == CASE_RED_ON_LOAD),
     }
 
 
@@ -1073,6 +1196,7 @@ def summary_lines(document: dict) -> list[str]:
         f"population, added test files: {len(added_units)} units, {added_files} files",
         f"population, new cases in edited test files: {len(edited_units)} units, {new_cases} cases",
         f"mixed units: {totals['mixed_units']}",
+        f"cases that only failed to load on base: {totals['red_on_load_cases']}",
     ]
 
 

@@ -69,6 +69,63 @@ function handoffValue(value, schema) {
 const changesSchema = {type: 'array', items: {type: 'object', additionalProperties: false,
   required: ['path', 'blob'], properties: {path: {type: 'string'}, blob: {anyOf: [{type: 'string'}, {type: 'null'}]}}}}
 
+const VOUCH_IDENTITY = ['file', 'pinned_blob', 'runner', 'classname', 'name']
+const CANDIDATE_FIELDS = [...VOUCH_IDENTITY, 'phase', 'diagnostic', 'pinned_text']
+
+const LOAD_FAILURE_VOUCHES = {type: 'array',
+  description: 'one entry for each load-only test the prompt lists, copying its five identity fields exactly',
+  items: {type: 'object', additionalProperties: false, required: [...VOUCH_IDENTITY, 'verdict'], properties: {
+    file: {type: 'string'}, pinned_blob: {type: 'string'}, runner: {type: 'string'},
+    classname: {type: 'string'}, name: {type: 'string'},
+    verdict: {type: 'string', enum: ['vouched', 'not_vouched']},
+    behavior: {type: 'string', description: 'what the pinned text checks about the unit'},
+    wrong_result_rejected: {type: 'string', description: 'one wrong result, and the assertion in the pinned text that rejects it'},
+  }}}
+
+function candidateIdentity(entry) {
+  return Object.fromEntries(VOUCH_IDENTITY.map(name => [name, entry[name]]))
+}
+
+function sameCase(first, second) {
+  return VOUCH_IDENTITY.every(name => first[name] === second[name])
+}
+
+function usableCandidates(value) {
+  const usable = Array.isArray(value) && value.every(entry => entry !== null && typeof entry === 'object' &&
+    CANDIDATE_FIELDS.every(name => typeof entry[name] === 'string'))
+  return usable ? value : []
+}
+
+function editorSchema(candidates) {
+  if (!candidates.length) return EDITOR_HANDOFF
+  return {...EDITOR_HANDOFF, properties: {...EDITOR_HANDOFF.properties, load_failure_vouches: LOAD_FAILURE_VOUCHES}}
+}
+
+function loadFailureLines(candidates) {
+  if (!candidates.length) return []
+  const pinnedFiles = new Map(candidates.map(entry => [entry.file + '\0' + entry.pinned_blob, entry]))
+  return [
+    'Load-only tests: on the commit this unit started from, the new tests listed below did not fail in their',
+    'body. Their file could not load there, so nothing yet shows that they check what the unit does. Each one',
+    'counts as proof only if you vouch for it. Judge the pinned text printed below: it is the exact text that',
+    'was replayed, and it can differ from the file in the tree now. Repairing the file now does not change',
+    'what was replayed, so never vouch for your own repair.',
+    'Return one load_failure_vouches entry for each listed test, copying its file, pinned_blob, runner,',
+    'classname and name exactly. Set verdict to "vouched" only when an assertion in the pinned text would fail',
+    'on a wrong result from the unit\'s code; then say in behavior what the test checks, and in',
+    'wrong_result_rejected name one wrong result and the assertion that rejects it. Set "not_vouched" when the',
+    'test only imports the new code, asserts a constant, asserts on a value or a mock it set up itself, or',
+    'accepts any return value.',
+    ...candidates.map(entry => 'Load-only test: ' + JSON.stringify(candidateIdentity(entry)) +
+      ' could not load on base (' + entry.phase + '): ' + entry.diagnostic),
+    ...[...pinnedFiles.values()].flatMap(entry => [
+      '----- pinned text of ' + entry.file + ' at blob ' + entry.pinned_blob + ' -----',
+      entry.pinned_text,
+      '----- end of pinned text -----',
+    ]),
+  ]
+}
+
 function forgePython() {
   return process.env.STUDIO_FORGE_PYTHON || 'python3'
 }
@@ -91,7 +148,7 @@ function studioEntryPoint(unit) {
   return `"${forgePython()}" "${unit.studio_entry_point}"`
 }
 
-function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, studioCommand) {
+function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, studioCommand, candidates) {
   if (stage === 'writer') {
     prompt = prompt.slice(0, prompt.indexOf('- When (and only when) tests pass, COMMIT'))
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
@@ -105,6 +162,7 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, stu
       .replace(/If it is non-empty, also write it as a[\s\S]*?survives a worktree being removed\./,
         'The host persists concerns from your structured response.')
     prompt += '\nWriter handoff: ' + JSON.stringify(writer) + '\nReturn committed=false; the host commits after testing.'
+    prompt += loadFailureLines(candidates).map(line => '\n' + line).join('')
   }
   prompt += '\nIn the handoff, return unit_id ' + JSON.stringify(unitId) + ' and stage ' + JSON.stringify(stage) + ' exactly.'
   return prompt + '\nWork directly in the supplied directory. Leave Git refs and the index alone. ' +
@@ -158,12 +216,12 @@ function commandParts(command) {
   return parts.map(part => part.trim()).filter(Boolean)
 }
 
-function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkpoint, writer) {
+function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkpoint, writer, candidates = []) {
   const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
     properties: {handoff: transportSchema(loopSchema), changes: changesSchema}}
   const claude = runtime === 'claude'
   let prompt = rolePrompt(loopPrompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit),
-    studioEntryPoint(unit))
+    studioEntryPoint(unit), candidates)
   if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
     prompt += '\nThe host expands and runs static checks containing {paths}. ' +
       'Run any other configured static checks yourself.'
@@ -187,8 +245,10 @@ function requestDigest(request) {
   return createHash('sha256').update(text).digest('hex')
 }
 
-function renderEditor({unit, writer, checkpoint, runtime, model}) {
-  const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer), EDITOR_HANDOFF, checkpoint, writer)
+function renderEditor({unit, writer, checkpoint, runtime, model, candidates}) {
+  const offered = usableCandidates(candidates)
+  const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer), editorSchema(offered),
+    checkpoint, writer, offered)
   return {request, request_sha256: requestDigest(request)}
 }
 
@@ -383,7 +443,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   }
   const commits = []
   let leftover = []
-  let stage = 'preflight', recordPath, writer, dispatched = false
+  let stage = 'preflight', recordPath, writer, dispatched = false, candidates = []
   const output = '.studio/output/impl_loop/' + unit.unit_id + '/'
   const dir = join(cwd, output)
   const handoffPath = role => join(dir, 'impl--' + unit.unit_id + '--' + role + '.json')
@@ -437,6 +497,25 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     } finally {
       rmSync(temp, {recursive: true, force: true})
     }
+  }
+  function previewCandidates() {
+    if (replay) return usableCandidates(replay.candidates)
+    if (!unit.replay_command) return []
+    const preview = spawnSync(unit.replay_command, {cwd, shell: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 2],
+      maxBuffer: 64 * 1024 * 1024})
+    if (preview.status !== 0) return []
+    try { return usableCandidates(JSON.parse(preview.stdout).candidates) }
+    catch { return [] }
+  }
+  function attest(disposition) {
+    let record
+    try { record = JSON.parse(readFileSync(loopRecord, 'utf8')) }
+    catch { return }
+    if (record === null || typeof record !== 'object' || !isThisLaunch(record)) return
+    record.editor_attestation = {attempt: state.attempt, unit_id: unit.unit_id, disposition, delivered_sha: head(),
+      handoff_sha256: createHash('sha256').update(readFileSync(handoffPath('editor'))).digest('hex'),
+      offered: candidates.map(candidateIdentity)}
+    saveJson(loopRecord, record)
   }
   function summary({command, passed, exit_code}) {
     return {command, passed, exit_code}
@@ -577,7 +656,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       const {runtime, model} = unit.roles[stage]
       const adapter = runtimes[runtime]
       if (!adapter) throw Error('Unsupported runtime ' + runtime)
-      const request = roleRequest(unit, stage, runtime, model, prompt, schema, checkpoint, writer)
+      const request = roleRequest(unit, stage, runtime, model, prompt, schema, checkpoint, writer, candidates)
       if (record.first_try) request.prompt += '\n\n' + retryNote(stage, record.first_try, checkpoint)
       record.request_sha256 = requestDigest(request)
       record.status = 'running'
@@ -657,12 +736,14 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         return handoff
       }
       let record = state.roles[stage]
-      let accepted = await dispatch(prompt, options.schema, record)
+      if (stage === 'editor') candidates = previewCandidates()
+      const schema = stage === 'editor' ? editorSchema(candidates) : options.schema
+      let accepted = await dispatch(prompt, schema, record)
       if (!accepted) {
         validateChanges([])
         if (checkpoint !== state.last_verified_sha) throw Error('Retry checkpoint differs from the last verified SHA')
         record = state.roles[stage] = {...execution(unit.roles[stage]), first_try: record}
-        accepted = await dispatch(prompt, options.schema, record)
+        accepted = await dispatch(prompt, schema, record)
       }
       const {handoff, changes} = accepted
       const paths = changes.map(c => c.path)
@@ -695,7 +776,15 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         handoff.committed = true
         state.last_verified_sha = checkpoint
       }
+      if (stage === 'editor' && handoff.load_failure_vouches) {
+        handoff.load_failure_vouches = handoff.load_failure_vouches.filter(vouch =>
+          candidates.some(candidate => sameCase(candidate, vouch)))
+      }
       saveJson(handoffPath(stage), handoff)
+      if (stage === 'editor') {
+        const kept = paths.length ? 'committed' : 'unchanged'
+        attest(handoff.reverted ? 'reverted' : kept)
+      }
       record.status = 'completed'
       save()
       return handoff
@@ -763,8 +852,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
         throw err
       }
     } else if (process.argv[2] === 'replay-editor') {
-      const {unit, writer} = JSON.parse(input)
-      const state = await forge(unit, adapters, {writer})
+      const {unit, writer, candidates} = JSON.parse(input)
+      const state = await forge(unit, adapters, {writer, candidates})
       console.log(JSON.stringify(state, null, 2))
       if (state.error || state.roles.editor.status !== 'completed') process.exitCode = 1
     } else if (process.argv[2] === 'render-editor') {
