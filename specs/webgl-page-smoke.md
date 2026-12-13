@@ -3,11 +3,11 @@ feature: WebGL page smoke
 slug: webgl-page-smoke
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: draft
+status: approved
 studio_run: studio/output/tech/run_tech_20261211_023633
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
-verification_due:
+verification_due: 2027-01-12
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
 # `shipped_changed` has no vocabulary check to catch it — so a spec could otherwise
@@ -166,6 +166,16 @@ measured, a measured zero included.
   three.js may draw through a method the wrapper misses, which the live run settles.
 - **Cost.** The smoke runs twice per writer pass and again in the final check.
 - **The pinned engine moves the paths**, since its served-body check covers pack docs.
+
+## Verification
+Added on 2026-12-13, when the owner approved the spec for building. The criterion is the live run that
+"Live recovery is unverified" below already asks for.
+
+- **Pass criterion.** In the first consuming repository to adopt the smoke, under the real writer and host: the healthy built page has zero page errors, draws on the selected canvas before loss, delivers both context events and draws again on that canvas after restore; and on the same build and runtime, a planted startup throw, a disabled draw loop run on a known-capable renderer, and suppressed drawing after restore each produce the matching failure.
+- **Where the evidence goes.** `specs/webgl-page-smoke-eval-results.md`, with the actual exits and reports
+  of every arm and the feature-off baseline.
+- **Stop condition.** While that file says `FILL_ME`, this spec stays `approved`; once it is filled in,
+  the next `/motora:sprint-review` brings it back.
 
 ## Build Plan
 
