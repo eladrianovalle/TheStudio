@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import io
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tokenize
 import xml.etree.ElementTree as ElementTree
 from collections import Counter
 from dataclasses import dataclass, field
@@ -382,12 +384,15 @@ def _pytest_outcome(case: ElementTree.Element) -> tuple[str, str | None]:
     return PASSED, None
 
 
-def _node_outcome(case: ElementTree.Element) -> tuple[str, str | None]:
+def _node_outcome(case: ElementTree.Element, loading_diagnostic: str | None) -> tuple[str, str | None]:
     failure = case.find("failure")
     if failure is not None:
         failure_type = failure.get("type", "")
         if failure_type == "testCodeFailure":
-            if NODE_FILE_PROCESS_FAILURE.search(failure.text or ""):
+            failure_text = failure.text or ""
+            if NODE_FILE_PROCESS_FAILURE.search(failure_text):
+                if loading_diagnostic and NODE_EXIT_OF_A_LOADING_ERROR.search(failure_text):
+                    return ERRORED, NODE_LOAD_PHASE
                 return ERRORED, NODE_PROCESS_EXIT
             return FAILED, None
         return ERRORED, NODE_FAILURE_PHASES.get(failure_type, failure_type or "unknown")
@@ -455,36 +460,32 @@ def read_report(report_path: Path, runner_name: str) -> RunResult:
         return RunResult(reason=f"{REPORT_UNUSABLE}: the report could not be read ({error})")
     if document.getroot().tag not in ("testsuite", "testsuites"):
         return RunResult(reason=f"{REPORT_UNUSABLE}: the report is not JUnit XML")
-    classify = _pytest_outcome if runner_name == "pytest" else _node_outcome
     report = Report()
-    exited_as_a_loading_error_does = set()
-    for case in document.getroot().iter("testcase"):
-        identity = (case.get("classname", ""), case.get("name", ""))
-        if identity in report.outcomes:
-            report.duplicates.append(case_name(identity))
-        report.outcomes[identity], report.phases[identity] = classify(case)
-        if runner_name == "pytest" and report.phases[identity] == PYTEST_LOAD_PHASE:
-            report.diagnostics[identity] = _pytest_diagnostic(case.find("error"))
-        if runner_name == "node" and NODE_EXIT_OF_A_LOADING_ERROR.search(case.findtext("failure") or ""):
-            exited_as_a_loading_error_does.add(identity)
+    loading_diagnostic = None
     if runner_name == "node":
         tap_path = report_path.with_suffix(".tap")
         if not tap_path.is_file():
             return RunResult(reason=f"{REPORT_UNUSABLE}: the runner wrote no TAP report")
         tap_text = tap_path.read_text(encoding="utf-8", errors="replace")
         report.suite_errors = _node_suite_errors(tap_text)
-        _mark_node_loading_errors(report, tap_text, exited_as_a_loading_error_does)
+        loading_error = NODE_LOADING_ERROR.search(tap_text)
+        if loading_error is not None:
+            loading_diagnostic = loading_error.group(1)
+    for case in document.getroot().iter("testcase"):
+        identity = (case.get("classname", ""), case.get("name", ""))
+        if identity in report.outcomes:
+            report.duplicates.append(case_name(identity))
+        if runner_name == "pytest":
+            outcome, phase = _pytest_outcome(case)
+            if phase == PYTEST_LOAD_PHASE:
+                report.diagnostics[identity] = _pytest_diagnostic(case.find("error"))
+        else:
+            outcome, phase = _node_outcome(case, loading_diagnostic)
+            if phase == NODE_LOAD_PHASE and loading_diagnostic is not None:
+                report.diagnostics[identity] = loading_diagnostic
+        report.outcomes[identity] = outcome
+        report.phases[identity] = phase
     return RunResult(report=report)
-
-
-def _mark_node_loading_errors(report: Report, tap_text: str, exited_as_a_loading_error_does: set) -> None:
-    loading_error = NODE_LOADING_ERROR.search(tap_text)
-    if loading_error is None:
-        return
-    for identity, phase in report.phases.items():
-        if phase == NODE_PROCESS_EXIT and identity in exited_as_a_loading_error_does:
-            report.phases[identity] = NODE_LOAD_PHASE
-            report.diagnostics[identity] = loading_error.group(1)
 
 
 def _execute(tree: Path, scratch: Path, runner_name: str, runner: dict, path: str) -> RunResult:
@@ -748,7 +749,14 @@ def load_only_candidates(root: Path, base_replay: dict) -> list[dict]:
     }
     candidates = []
     for case in load_only_cases(base_replay):
-        pinned_text = _git_bytes(root, "cat-file", "blob", case["pinned_blob"]).decode("utf-8", errors="replace")
+        content = _git_bytes(root, "cat-file", "blob", case["pinned_blob"])
+        encoding = "utf-8"
+        if case["runner"] == "pytest":
+            try:
+                encoding, _ = tokenize.detect_encoding(io.BytesIO(content).readline)
+            except SyntaxError:
+                encoding = "utf-8"
+        pinned_text = content.decode(encoding, errors="replace")
         candidates.append({**case, **failures[case["file"]], "pinned_text": pinned_text})
     return candidates
 

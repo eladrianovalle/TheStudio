@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync, spawnSync} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
-import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -30,8 +30,9 @@ function vouch(entry, overrides = {}) {
     wrong_result_rejected: 'open() returning True fails the assert', ...overrides}
 }
 
-function tree(editorRuntime) {
+function tree(context, editorRuntime) {
   const cwd = mkdtempSync(join(tmpdir(), 'load-failure-host-'))
+  context.after(() => rmSync(cwd, {recursive: true, force: true}))
   const git = (...args) => execFileSync('git', args, {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim()
   git('init', '-q', '-b', 'impl/demo')
   git('config', 'user.name', 'Test')
@@ -56,7 +57,7 @@ function tree(editorRuntime) {
 }
 
 function preview(fixture, printed) {
-  const path = join(mkdtempSync(join(tmpdir(), 'load-failure-preview-')), 'preview.json')
+  const path = join(fixture.cwd, '.git', 'preview.json')
   writeFileSync(path, printed)
   fixture.unit.replay_command = 'cat ' + path
 }
@@ -99,8 +100,8 @@ function attestation(fixture) {
 }
 
 for (const editorRuntime of ['claude', 'codex']) {
-  test('a ' + editorRuntime + ' editor request holds each candidate\'s pinned text, not the tree\'s file', async () => {
-    const fixture = tree(editorRuntime)
+  test('a ' + editorRuntime + ' editor request holds each candidate\'s pinned text, not the tree\'s file', async context => {
+    const fixture = tree(context, editorRuntime)
     const offered = [candidate(), candidate({name: 'test_open_door_opens'})]
     preview(fixture, JSON.stringify({unit_id: 'demo', candidates: offered}))
     const calls = []
@@ -135,8 +136,8 @@ for (const editorRuntime of ['claude', 'codex']) {
     assert.equal(renderDigest({...request, candidates: []}), renderDigest(request))
   })
 
-  test('a replayed ' + editorRuntime + ' editor is shown the candidates it is given, with the fingerprint render-editor prints', async () => {
-    const fixture = tree(editorRuntime)
+  test('a replayed ' + editorRuntime + ' editor is shown the candidates it is given, with the fingerprint render-editor prints', async context => {
+    const fixture = tree(context, editorRuntime)
     writeFileSync(join(fixture.cwd, 'hello.txt'), 'pass')
     fixture.git('add', 'hello.txt')
     fixture.git('commit', '-qm', 'writer: demo')
@@ -154,8 +155,8 @@ for (const editorRuntime of ['claude', 'codex']) {
   })
 }
 
-test('the host keeps only vouches for candidates it sent and attests the saved handoff', async () => {
-  const fixture = tree('claude')
+test('the host keeps only vouches for candidates it sent and attests the saved handoff', async context => {
+  const fixture = tree(context, 'claude')
   const offered = candidate()
   const neverOffered = candidate({name: 'test_never_offered'})
   preview(fixture, JSON.stringify({candidates: [offered]}))
@@ -171,8 +172,8 @@ test('the host keeps only vouches for candidates it sent and attests the saved h
     handoff_sha256: createHash('sha256').update(handoffBytes).digest('hex'), offered: [identity(offered)]})
 })
 
-test('an editor edit the host commits is attested as committed at the new HEAD', async () => {
-  const fixture = tree('claude')
+test('an editor edit the host commits is attested as committed at the new HEAD', async context => {
+  const fixture = tree(context, 'claude')
   preview(fixture, JSON.stringify({candidates: [candidate()]}))
   const reply = () => {
     writeFileSync(join(fixture.cwd, 'hello.txt'), 'pass, edited')
@@ -187,8 +188,9 @@ test('an editor edit the host commits is attested as committed at the new HEAD',
   assert.equal(attestation(fixture).delivered_sha, fixture.git('rev-parse', 'HEAD'))
 })
 
-test('an editor that asks for recovery is attested as reverted at the writer commit', async () => {
-  const fixture = tree('claude')
+test('an editor that asks for recovery is attested as reverted at the writer commit', async context => {
+  const stderr = context.mock.method(console, 'error', () => {})
+  const fixture = tree(context, 'claude')
   preview(fixture, JSON.stringify({candidates: [candidate()]}))
   const reply = () => ({changes: [], handoff: editorHandoff({reverted: true, load_failure_vouches: [vouch(candidate())]})})
   const state = await forge(fixture.unit, adapters([], fixture, reply))
@@ -196,6 +198,8 @@ test('an editor that asks for recovery is attested as reverted at the writer com
   assert.equal(state.error, undefined)
   assert.equal(fixture.git('log', '-1', '--format=%s'), 'writer: demo')
   assert.equal(attestation(fixture).disposition, 'reverted')
+  assert.equal(stderr.mock.callCount(), 1)
+  assert.match(stderr.mock.calls[0].arguments[0], /^\/motora:forge stopped\./)
 })
 
 const unusablePreviews = [
@@ -207,8 +211,8 @@ const unusablePreviews = [
 ]
 
 for (const [name, arrange] of unusablePreviews) {
-  test('a preview that ' + name + ' gives the editor no candidates and an attestation that offered none', async () => {
-    const fixture = tree('claude')
+  test('a preview that ' + name + ' gives the editor no candidates and an attestation that offered none', async context => {
+    const fixture = tree(context, 'claude')
     arrange(fixture)
     const calls = []
     const reply = () => ({changes: [], handoff: editorHandoff()})
@@ -221,17 +225,20 @@ for (const [name, arrange] of unusablePreviews) {
   })
 }
 
-test('a vouch the editor returns when it was offered no candidate is a malformed handoff', async () => {
-  const fixture = tree('claude')
+test('a vouch the editor returns when it was offered no candidate is a malformed handoff', async context => {
+  const stderr = context.mock.method(console, 'error', () => {})
+  const fixture = tree(context, 'claude')
   const reply = () => ({changes: [], handoff: editorHandoff({load_failure_vouches: [vouch(candidate())]})})
   const state = await forge(fixture.unit, adapters([], fixture, reply))
 
   assert.match(state.error, /Malformed/)
   assert.equal(attestation(fixture), undefined)
+  assert.equal(stderr.mock.callCount(), 1)
+  assert.match(stderr.mock.calls[0].arguments[0], /^\/motora:forge stopped\./)
 })
 
-test('a loop record from another launch gets no attestation', async () => {
-  const fixture = tree('claude')
+test('a loop record from another launch gets no attestation', async context => {
+  const fixture = tree(context, 'claude')
   const record = JSON.parse(readFileSync(fixture.recordPath, 'utf8'))
   writeFileSync(fixture.recordPath, JSON.stringify({...record, started_at: '2026-11-30T00:00:00+00:00',
     checked_at: '2026-11-30T01:00:00+00:00'}))

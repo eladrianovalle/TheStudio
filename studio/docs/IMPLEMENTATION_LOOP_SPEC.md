@@ -606,8 +606,8 @@ vouched for the test text that was replayed (`specs/replay-runners.md`).
   instructions are added only when there is a candidate, so a unit with none sends the request it sent
   before. `render-editor` and `replay-editor` take the same `candidates` and render them the same way,
   so the measured fingerprint is the one a real run sends.
-- **The attestation.** After saving the editor's handoff, the host drops any vouch whose five identity
-  fields match no candidate it sent, then adds `editor_attestation` to this launch's loop record:
+- **The attestation.** The host drops vouches for cases it did not offer, saves the editor's handoff,
+  and adds `editor_attestation` to this launch's loop record:
   `{"attempt", "unit_id", "disposition", "delivered_sha", "handoff_sha256", "offered"}`. `disposition`
   is the host's own outcome (`committed`, `unchanged` or `reverted`), `handoff_sha256` is the digest of
   the saved handoff file, and `offered` lists the candidates the editor was shown.

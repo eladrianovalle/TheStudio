@@ -761,6 +761,18 @@ def test_the_candidates_carry_the_text_the_replay_ran_not_the_file_in_the_tree(u
     )
 
 
+def test_a_pytest_candidate_preserves_its_declared_source_encoding(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    source = "# coding: latin-1\n" + IMPORTING_DOUBLE_TEST.replace("== 4", '== 4, "résultat"')
+    (unit.repo / "tests/test_double.py").write_bytes(source.encode("latin-1"))
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+    candidate, = red_on_base.load_only_candidates(unit.repo, result)
+
+    assert candidate["pinned_text"] == source
+
+
 def test_a_node_load_failure_on_base_is_not_red_when_a_case_shares_the_files_name(unit):
     unit.write("app.mjs", OPEN_CODE)
     unit.write(
