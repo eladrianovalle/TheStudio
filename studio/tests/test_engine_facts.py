@@ -1041,6 +1041,8 @@ def test_a_fact_check_that_cannot_be_quoted_stops_the_launch(monkeypatch):
 def test_a_bump_added_after_the_writer_fails_the_final_check(game, tmp_path):
     base = launch_unit(game, tmp_path, REGISTERED)
     commit_writer(game)
+    verified = (date.today() - timedelta(days=91)).isoformat()
+    write_sheet(game, facts=[old_thing(verified=verified)])
     bump_lockfile(game)
     commit(game, "editor: demo")
 
@@ -1052,6 +1054,7 @@ def test_a_bump_added_after_the_writer_fails_the_final_check(game, tmp_path):
     assert report["problems"] == [
         {"name": "facts-failed", "detail": f"the engine fact check exited 1: {MOVED_LINE}"}
     ]
+    assert f"warning: {SHEET}: fact three-old-thing was verified on {verified}" in checked.stderr
     assert f"facts-failed: the engine fact check exited 1: {MOVED_LINE}" in checked.stderr
     assert f"re-verify against three {NEW}" in checked.stderr
     record = json.loads(loop_record(game).read_text())
@@ -1155,12 +1158,13 @@ def behind_note(*package_sentences: str) -> str:
     return f"{SHEET} is behind package-lock.json. {' '.join(package_sentences)} See {GUIDE}."
 
 
-def test_the_session_brief_adds_nothing_without_a_sheet(game, capsys):
+def test_the_session_brief_adds_nothing_without_a_sheet(game):
     (game / SHEET).unlink()
     bump_lockfile(game)
 
     assert engine_facts.session_note(game) == ""
-    assert session_brief(game, capsys) is None
+    result = check_updates(game)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
 
 
 def test_the_session_brief_adds_nothing_when_every_claim_is_right(game, capsys):
@@ -1168,18 +1172,18 @@ def test_the_session_brief_adds_nothing_when_every_claim_is_right(game, capsys):
     assert session_brief(game, capsys) is None
 
 
-def test_the_session_brief_names_the_package_and_fact_ids_behind_the_lockfile(game, capsys):
+def test_the_session_brief_names_the_package_and_fact_ids_behind_the_lockfile(game):
     write_sheet(game, facts=[old_thing(), other_thing()])
     bump_lockfile(game)
 
     expected = behind_note(
-        f"three is locked at {NEW}, which the sheet does not record: update [packages.three] locked "
+        f"three is locked at {NEW}: update [packages.three] locked "
         f"and re-verify three-old-thing, three-other-thing."
     )
 
-    assert session_brief(game, capsys) == expected
     result = check_updates(game)
     assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
     assert json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] == expected
 
 
@@ -1188,7 +1192,7 @@ def test_the_session_brief_names_only_the_facts_still_behind(game, capsys):
     bump_lockfile(game)
 
     assert session_brief(game, capsys) == behind_note(
-        f"three is locked at {NEW}, which the sheet does not record: re-verify three-other-thing."
+        f"three is locked at {NEW}: re-verify three-other-thing."
     )
 
 
@@ -1197,7 +1201,7 @@ def test_the_session_brief_names_a_package_whose_only_wrong_claim_is_its_locked_
     bump_lockfile(game)
 
     assert session_brief(game, capsys) == behind_note(
-        f"three is locked at {NEW}, which the sheet does not record: update [packages.three] locked."
+        f"three is locked at {NEW}: update [packages.three] locked."
     )
 
 
@@ -1226,6 +1230,7 @@ def test_check_updates_exits_zero_and_keeps_its_other_lines_when_the_facts_canno
 
     assert engine_facts.session_note(game) == ""
     assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
     blocks = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].split("\n\n")
     assert len(blocks) == 1
     assert blocks[0].startswith("Unfinished work:")

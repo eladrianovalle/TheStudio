@@ -470,9 +470,9 @@ changed. A rename counts as both its old and its new path. Each runs through the
 tree's root with its output on stderr, and every one runs even after another fails; each red one is
 its own `tests-failed`, naming the suite or "the default test command". Then the recorded pack check
 runs when there is one, giving `packs-failed` (whose detail carries the first line `check-packs`
-printed), and then the recorded fact check the same way, giving `facts-failed` on any non-zero
-exit: a dependency bump made since `base_sha` that the fact sheet has not caught up with, or a sheet
-or lockfile the check can no longer read. When the record's `gate_config` is among the changed files it adds `gate-config-changed`
+printed). The recorded fact check reports `facts-failed` on any non-zero exit and uses the first
+line after skipping warnings as the detail. A dependency bump the sheet has yet to catch up with
+or an unreadable sheet or lockfile can fail this check. When the record's `gate_config` is among the changed files it adds `gate-config-changed`
 and still runs the tests: the next launch on this branch would be gated by a config the unit wrote,
 so a person should read that change. Checking again cannot clear it, because `base_sha` is fixed; the
 fix line names the record file to delete once someone has read it, or relaunch. A per-unit `--test`

@@ -353,11 +353,10 @@ building an asset. If the last `check-packs` run found problems, it adds how man
 read from the result that run saved; it never runs the asset command itself. A `[packs]` table
 Studio cannot read is reported the same way.
 
-**5. Engine facts behind the lockfile.** When `.studio/engine-facts.toml` records a locked version
-that `package-lock.json` no longer has, the brief names each such package, the version it is locked
-at now, and the ids of the facts to re-verify. It reads the sheet, the manifest and the lockfile and
-runs nothing. With no sheet, or one it cannot read, it adds nothing: `check-engine-facts` is what
-reports a broken sheet.
+**5. Engine facts behind the lockfile.** The brief names packages whose `locked` claim or fact
+verification differs from `package-lock.json`. It gives the current version and any fact ids to
+re-verify. It reads the sheet, manifest and lockfile. With no sheet or unreadable inputs, the brief
+omits this block. `check-engine-facts` reports the problem.
 
 - **Quiet and cheap.** It uses no network; the unfinished-work part is a single `git log` with a
   five-second ceiling. It never changes your files, and can never slow down or break a session —
