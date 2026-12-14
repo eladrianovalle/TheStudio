@@ -170,7 +170,7 @@ the existing rule that a self-reported problem is not a delivery blocker.
 
 | Component | Criterion | Source |
 | --- | --- | --- |
-| Tests green | `tests.command` (unit-scoped) exits 0, run by the agent and recorded in the handoff. | `TEST_DRIVEN_GUIDE.md` |
+| Tests green | The configured tests exit 0. Portable Forge records the host gate result in `handoff.tests`. | `TEST_DRIVEN_GUIDE.md` |
 | Static checks | Every command in the repo's configured `static_checks` runs clean, and `static_ok` is the AND across them — `ruff check {paths}` in a Python repo, `npm run lint` in a Node one that declares a lint script, `[]` skips the check entirely. `/motora:forge` replaces `{paths}` with the paths the unit is scoped to; a command without the token runs as written. A repo that declares a pack also runs `check-packs`, which the loader adds (see §4). (mypy is **out** of the gate: `mypy . --strict` blocks virtually any real repo; opt-in only.) | `impl_loop.py`, `forge.md` |
 | Full suite at delivery | The complete test suite runs once before the unit is delivered, not on every gate check (keeps the inner loop fast). | n/a |
 

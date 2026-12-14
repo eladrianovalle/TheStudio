@@ -373,9 +373,11 @@ for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'c
         STUB_CLAUDE_RECORD: join(folder, 'claude.jsonl'), STUB_CODEX_RECORD: join(folder, 'codex.jsonl'),
         STUB_CLAUDE_REPLY: writerRuntime === 'claude' ? replies.writer : replies.editor,
         STUB_CODEX_REPLY: writerRuntime === 'codex' ? replies.writer : replies.editor,
-        ...(reported ? {STUB_USAGE: '1'} : {})}
+        STUB_USAGE: reported ? '1' : ''}
+      delete env.STUDIO_FORGE_PERSIST_WRITER
       const result = runHost([], unit, {cwd, env})
       const state = JSON.parse(result.stdout)
+      assert.equal(result.status, 0, result.stderr)
       assert.equal(state.error, undefined, result.stderr)
       assert.equal(state.roles.writer.status, 'completed')
       assert.equal(state.roles.editor.status, 'completed')
@@ -384,37 +386,15 @@ for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'c
       const journal = JSON.parse(readFileSync(state.record, 'utf8'))
       assert.deepEqual(journal.roles.writer.usage, state.roles.writer.usage)
       assert.deepEqual(journal.roles.editor.usage, state.roles.editor.usage)
+      const claudeCalls = records(env.STUB_CLAUDE_RECORD)
+      assert.equal(claudeCalls.length, 1)
+      assert.ok(claudeCalls[0].includes('--no-session-persistence'))
+      const threads = records(env.STUB_CODEX_RECORD).filter(message => message.method === 'thread/start')
+      assert.equal(threads.length, 1)
+      assert.equal(threads[0].params.ephemeral, true)
     })
   }
 }
-
-test('main with no subcommand never asks either CLI to save its session', () => {
-  const fixture = tree()
-  const {cwd, git, unit} = fixture
-  const bin = stubBin()
-  const folder = mkdtempSync(join(tmpdir(), 'host-replay-record-'))
-  writeFileSync(join(cwd, 'hello.txt'), 'pass')
-  git('add', 'hello.txt')
-  git('commit', '-qm', 'ready')
-  unit.base_sha = git('rev-parse', 'HEAD')
-  const writerHandoff = {unit_id: 'demo', base_sha: unit.base_sha, writer_sha: unit.base_sha, files_touched: [],
-    tests: {command: caseCommand, passed: true, exit_code: 0}, mvi_claimed: true,
-    mutation_check: {performed: false, reason: 'not_configured'}, stage: 'writer'}
-  const env = {...process.env, PATH: bin + delimiter + process.env.PATH,
-    STUB_CLAUDE_RECORD: join(folder, 'claude.jsonl'), STUB_CODEX_RECORD: join(folder, 'codex.jsonl'),
-    STUB_CLAUDE_REPLY: JSON.stringify({handoff: editorReply, changes: []}),
-    STUB_CODEX_REPLY: JSON.stringify({handoff: writerHandoff, changes: []})}
-  const result = runHost([], unit, {cwd, env})
-  const state = JSON.parse(result.stdout)
-  assert.equal(state.error, undefined)
-  assert.equal(state.roles.editor.status, 'completed')
-  const claudeCalls = records(join(folder, 'claude.jsonl'))
-  assert.equal(claudeCalls.length, 1)
-  assert.ok(claudeCalls[0].includes('--no-session-persistence'))
-  const threads = records(join(folder, 'codex.jsonl')).filter(message => message.method === 'thread/start')
-  assert.equal(threads.length, 1)
-  assert.equal(threads[0].params.ephemeral, true)
-})
 
 function claudeWriterLaunch(extraEnv) {
   const fixture = tree()

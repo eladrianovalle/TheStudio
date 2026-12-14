@@ -526,11 +526,6 @@ def writer_handoff(tree: Path, case: dict, tests: dict) -> dict:
     }
 
 
-def proved_gate_runs(writer: dict) -> list[dict]:
-    tests = writer["tests"]
-    return [{"suite": None, "command": tests["command"], "exit_code": tests["exit_code"]}]
-
-
 def editor_plan(case: dict, tree: Path, writer: dict, provider: str, pinned_model: str, knobs: dict,
                 built_at: str) -> dict:
     branch = f"impl/{case['unit_id']}"
@@ -664,14 +659,18 @@ def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, who
 
     knobs = measurement.settings()
     pinned_model = knobs["editor_models"][provider]
+    render_items = []
     for row in rows:
-        row["plan"] = editor_plan(row, Path(row["tree"]), row["writer"], provider, pinned_model, knobs, built_at)
+        writer = row["writer"]
+        row["plan"] = editor_plan(row, Path(row["tree"]), writer, provider, pinned_model, knobs, built_at)
+        tests = writer["tests"]
+        render_items.append({
+            "unit": row["plan"], "writer": writer, "checkpoint": writer["writer_sha"],
+            "runtime": provider, "model": pinned_model,
+            "gate_runs": [{"suite": None, "command": tests["command"], "exit_code": tests["exit_code"]}],
+        })
         print(f"built {row['name']} at {row['tree']} (head {row['head']})")
-    rendered = measurement.render_editor([
-        {"unit": row["plan"], "writer": row["writer"], "checkpoint": row["writer"]["writer_sha"],
-         "runtime": provider, "model": pinned_model, "gate_runs": proved_gate_runs(row["writer"])}
-        for row in rows
-    ])
+    rendered = measurement.render_editor(render_items)
     for row, render in zip(rows, rendered, strict=True):
         row["expected_prompt"] = render["request"]["prompt"]
         row["request_sha256"] = render["request_sha256"]
