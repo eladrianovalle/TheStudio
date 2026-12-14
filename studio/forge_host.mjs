@@ -285,9 +285,7 @@ function protectedPath(unit, path, listed) {
   return '/motora:forge roles cannot edit files under .claude/; make this change yourself'
 }
 
-const REPLAY_EDITABLE = ['.claude/commands/', '.claude/workflows/']
-
-function refusalStop(unit, stage, record, changes, replay = null) {
+function refusalStop(unit, stage, record, changes) {
   const clauses = new Map()
   let policyCount = 0
   for (const entry of record.refused_commands ?? []) {
@@ -296,8 +294,7 @@ function refusalStop(unit, stage, record, changes, replay = null) {
       if (path?.startsWith('.claude/')) {
         const remedy = protectedPath(unit, path, false)
         entry.kind = remedy ? 'protected' : 'linked'
-        const replayEditable = replay && REPLAY_EDITABLE.some(folder => path.startsWith(folder))
-        if (remedy && !replayEditable) clauses.set(path, 'the ' + stage + ' was refused an edit to ' + path + '. ' + remedy)
+        if (remedy) clauses.set(path, 'the ' + stage + ' was refused an edit to ' + path + '. ' + remedy)
         continue
       }
       entry.kind = path && insideRepo(resolvedTarget(unit.work_dir, path)) ? 'policy' : 'boundary'
@@ -311,7 +308,6 @@ function refusalStop(unit, stage, record, changes, replay = null) {
       if (typeof change?.path !== 'string') continue
       const path = normalize(change.path).split(sep).join('/')
       if (!path.startsWith('.claude/')) continue
-      if (replay && REPLAY_EDITABLE.some(folder => path.startsWith(folder))) continue
       clauses.set(path, 'the ' + stage + ' changed ' + path + '. ' + protectedPath(unit, path, true))
     }
   }
@@ -621,7 +617,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         if (leftover.length) throw Error(err.message + '; the role left files the host cannot verify; nothing was retried', {cause: err})
         return rejected(err, false)
       }
-      const stop = refusalStop(unit, stage, record, reply?.changes, replay)
+      const stop = refusalStop(unit, stage, record, reply?.changes)
       let handoff
       try {
         if (stop) throw Error(stop)

@@ -191,20 +191,6 @@ function editingEditor(fixture, path) {
   }
 }
 
-for (const path of ['.claude/commands/demo.md', '.claude/workflows/demo.js']) {
-  test('a replayed editor may edit ' + path + ', which stops a real run', async () => {
-    const replayFixture = tree()
-    const writer = writerCommit(replayFixture)
-    const replayed = await forge(replayFixture.unit, {claude: editingEditor(replayFixture, path)}, {writer})
-    assert.equal(replayed.error, undefined)
-    assert.equal(replayed.roles.editor.status, 'completed')
-
-    const realFixture = tree()
-    const real = await forge(realFixture.unit, {codex: spy([], realFixture)('codex'), claude: editingEditor(realFixture, path)})
-    assert.match(real.error, /^protected-path: the editor changed /)
-  })
-}
-
 function refusedEditor(fixture, path) {
   return async call => {
     Object.assign(call.execution, {actual_runtime: 'claude', completed: true, session_id: randomUUID(),
@@ -213,34 +199,23 @@ function refusedEditor(fixture, path) {
   }
 }
 
-for (const path of ['.claude/commands/demo.md', '.claude/workflows/demo.js']) {
-  test('a replayed editor refused an edit to ' + path + ' is graded on what landed, which stops a real run', async () => {
-    const replayFixture = tree()
-    const writer = writerCommit(replayFixture)
-    const replayed = await forge(replayFixture.unit, {claude: refusedEditor(replayFixture, path)}, {writer})
-    assert.equal(replayed.error, undefined)
-    assert.equal(replayed.roles.editor.status, 'completed')
-    assert.deepEqual(replayed.roles.editor.refused_commands.map(entry => entry.kind), ['protected'])
+for (const path of ['.claude/commands/demo.md', '.claude/workflows/demo.js', '.claude/settings.json']) {
+  test('a replayed editor that edits ' + path + ' is stopped', async () => {
+    const fixture = tree()
+    const writer = writerCommit(fixture)
+    const replayed = await forge(fixture.unit, {claude: editingEditor(fixture, path)}, {writer})
+    assert.match(replayed.error, /^protected-path: the editor changed /)
+    assert.ok(replayed.error.includes(path), replayed.error)
+  })
 
-    const realFixture = tree()
-    const real = await forge(realFixture.unit, {codex: spy([], realFixture)('codex'), claude: refusedEditor(realFixture, path)})
-    assert.match(real.error, /^protected-path: the editor was refused an edit to /)
+  test('a replayed editor refused an edit to ' + path + ' is stopped', async () => {
+    const fixture = tree()
+    const writer = writerCommit(fixture)
+    const replayed = await forge(fixture.unit, {claude: refusedEditor(fixture, path)}, {writer})
+    assert.match(replayed.error, /^protected-path: the editor was refused an edit to /)
+    assert.ok(replayed.error.includes(path), replayed.error)
   })
 }
-
-test('a replayed editor refused an edit to .claude/settings.json is still stopped', async () => {
-  const fixture = tree()
-  const writer = writerCommit(fixture)
-  const replayed = await forge(fixture.unit, {claude: refusedEditor(fixture, '.claude/settings.json')}, {writer})
-  assert.match(replayed.error, /^protected-path: the editor was refused an edit to \.claude\/settings\.json/)
-})
-
-test('a replayed editor that edits .claude/settings.json is still stopped', async () => {
-  const fixture = tree()
-  const writer = writerCommit(fixture)
-  const replayed = await forge(fixture.unit, {claude: editingEditor(fixture, '.claude/settings.json')}, {writer})
-  assert.match(replayed.error, /^protected-path: the editor changed \.claude\/settings\.json/)
-})
 
 test('replay-editor runs a flagged editor with no writer executable on PATH and exits 0', () => {
   const fixture = tree()
