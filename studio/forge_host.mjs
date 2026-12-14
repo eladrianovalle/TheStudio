@@ -282,7 +282,8 @@ function refusalStop(unit, stage, record, changes, replay = null) {
       if (path?.startsWith('.claude/')) {
         const remedy = protectedPath(unit, path, false)
         entry.kind = remedy ? 'protected' : 'linked'
-        if (remedy) clauses.set(path, 'the ' + stage + ' was refused an edit to ' + path + '. ' + remedy)
+        const replayEditable = replay && REPLAY_EDITABLE.some(folder => path.startsWith(folder))
+        if (remedy && !replayEditable) clauses.set(path, 'the ' + stage + ' was refused an edit to ' + path + '. ' + remedy)
         continue
       }
       entry.kind = path && insideRepo(resolvedTarget(unit.work_dir, path)) ? 'policy' : 'boundary'
