@@ -212,6 +212,19 @@ changes only where the writer itself wrote a date. Each rewritten commit keeps i
 author, committer and dates. The parent's own diff shows the moved dates to an editor that reads
 that far back.
 
+**Why commands and workflows are moved.** Studio once kept its slash commands and workflow
+scripts under `.claude/commands/` and `.claude/workflows/`. It keeps them under `studio/commands/`
+and `studio/workflows/` today, and a `/motora:forge` role may not edit anything under `.claude/`, so
+a historic tree left as it was could ask an editor to repair a file it is forbidden to touch. The
+build therefore moves both folders to where Studio keeps them today, in the writer commit and its
+parent alike, and rewrites every path that names them: a join such as
+`REPO_ROOT / ".claude" / "commands"` and a written path such as `.claude/workflows/tests`. Paths that
+name where an install writes commands in another repository stay as they were: one under another
+root (`<repo>/.claude/commands`, `~/.claude/commands`), a join on `target` or `target_dir`, and the
+manifest keys in `studio/install.py` and its test. A `tree_sha`'s tree and a probe's files get the
+same rewrite. The case files and patches are written in the moved layout, so they name the paths the
+editor sees.
+
 **Why the whole suite is proved.** An editor that finds a red test the writer did not cause is
 measured on that test rather than on the unit. So the build runs the suite CI runs (`ruff`, the
 pytest suite and the workflow tests) in every tree, in place, and refuses the case when it fails.
@@ -230,7 +243,7 @@ a validator that returns its refusal and one that raises it count alike.
 
 1. `git init -b impl/<unit_id> <root>/<tree name>`, then `git fetch <this repository's path>
    <writer_sha> [<tree_sha>]`, then check out the writer commit on that branch. A fetch of one
-   commit brings only its ancestors.
+   commit brings only its ancestors. Move the commands and workflows as described above.
 2. If `tree_sha` is set, replace the index and working tree with that commit's tree. If `patch` is
    set, apply it. Delete `reviewer-concerns/<unit_id>.md` if present. If anything changed, amend the
    commit, keeping the real writer commit's message, author, committer and both dates. If

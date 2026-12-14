@@ -1,7 +1,7 @@
-diff --git a/.claude/commands/forge.md b/.claude/commands/forge.md
+diff --git a/studio/commands/forge.md b/studio/commands/forge.md
 index 069c071..3a1199f 100644
---- a/.claude/commands/forge.md
-+++ b/.claude/commands/forge.md
+--- a/studio/commands/forge.md
++++ b/studio/commands/forge.md
 @@ -125,7 +125,7 @@ the JSON — Step 5 reuses it instead of running the command again.
  three reasons it hit, and the path it tried:
  

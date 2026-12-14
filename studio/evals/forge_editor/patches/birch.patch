@@ -1,7 +1,7 @@
-diff --git a/.claude/commands/spec.md b/.claude/commands/spec.md
+diff --git a/studio/commands/spec.md b/studio/commands/spec.md
 index 75ae8a2..328c69a 100644
---- a/.claude/commands/spec.md
-+++ b/.claude/commands/spec.md
+--- a/studio/commands/spec.md
++++ b/studio/commands/spec.md
 @@ -215,6 +215,9 @@ What gets built: the files, the behavior, the tests.
  
  ### 2. `<next_unit_id>` — <the next usable outcome>
@@ -259,8 +259,8 @@ index 4664e31..a3bc835 100644
 +            if parse_frontmatter(spec.read_text(encoding="utf-8")).get("status") != "shipped"
 +        ]
          docs = sorted(
--            [*SPECS_DIR.glob("*.md"), *(REPO_ROOT / ".claude" / "commands").glob("*.md"),
-+            [*unshipped_specs, *(REPO_ROOT / ".claude" / "commands").glob("*.md"),
+-            [*SPECS_DIR.glob("*.md"), *(REPO_ROOT / "studio" / "commands").glob("*.md"),
++            [*unshipped_specs, *(REPO_ROOT / "studio" / "commands").glob("*.md"),
               *(REPO_ROOT / "studio" / "docs").glob("*.md"),
               REPO_ROOT / "README.md", REPO_ROOT / "CLAUDE.md"]
          )
