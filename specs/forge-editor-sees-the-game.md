@@ -110,8 +110,9 @@ supply them.
    launch. The common git dir survives a linked worktree's removal.
 3. The configured command prefix runs through the shell as configured, followed by the marker's
    arguments each shell-quoted, with `cwd` the unit checkout and `STUDIO_CAPTURE_DIR` set to the
-   directory. It runs in its own process group and the group is killed at a fixed 15-minute
-   timeout, so a dev server cannot keep the port for the next criterion.
+   directory. It runs in its own process group, and the group is killed whenever the capture
+   ends: when the command exits, successfully or not, and at a fixed 15-minute timeout. A dev
+   server the command started and left behind cannot keep the port for the next criterion.
 4. `capture.json` is read and validated (contract below). Every path resolves, through symlinks, to
    a regular file inside the directory.
 5. `validateChanges([])` again, also after a timeout or invalid output. Unexpected visible files
@@ -132,9 +133,10 @@ ship flagged. A failed or malformed assessment keeps the host-tested commit, rec
 flags the affected criteria through an explicit path, not the outer catch
 (`studio/forge_host.mjs:716`).
 
-At the end the host writes a copy of `captures[]` and the final grades beside the evidence, in
-`studio-captures/<attempt uuid>/record.json`, so the outcome survives a removed worktree with the
-attempt record inside it.
+At the end the host writes a copy of `captures[]`, the final grades and the per-call usage of
+every role call in the attempt (writer, editor and assessment, retries included) beside the
+evidence, in `studio-captures/<attempt uuid>/record.json`, so the outcome and its cost survive a
+removed worktree with the attempt record inside it.
 
 **`studio/forge_loop.mjs`.**
 - `editorPrompt(unit, writer, evidence)` gains a host-evidence block per marked criterion: outcome
@@ -157,8 +159,9 @@ attempt record inside it.
 - Rendering and dispatch get the same resolved evidence. Today `renderEditor`
   (`studio/forge_host.mjs:191`) and dispatch (`studio/forge_host.mjs:580`) each build the request,
   and measurement pre-renders before launch (`studio/editor_measure.py:665`). An evidence-bearing
-  request is prepared once and the same evidence goes to both. A request with no evidence renders
-  byte-identical to today.
+  request is prepared once and the same evidence goes to both. A request with no evidence gets no
+  host-evidence block and no other change from this unit; it differs from today only by Unit 1's
+  gate runs and revised recovery line.
 - The merged grades are what the host writes as the editor handoff (`studio/forge_host.mjs:698`),
   which measurement reads (`studio/editor_results.py:558`).
 
@@ -223,10 +226,10 @@ out a stale manifest.
 | `evidence_dir` | The capture directory. |
 | `verdict`, `citation` | The final grade of this criterion on the delivered commit's capture, and the frame path its evidence cited, or why none counted. |
 
-With the per-call usage the adapters now record, a later session can answer the owner's three
-questions from plain JSON: `outcome` for whether it worked, `verdict` for whether the criterion
-passed, and `duration_ms` and usage against the off arm for whether it was worth it. No reporting
-command is built.
+With the per-call usage the adapters now record, copied into `record.json`, a later session can
+answer the owner's three questions from plain JSON: `outcome` for whether it worked, `verdict` for
+whether the criterion passed, and `duration_ms` and usage against the off arm for whether it was
+worth it. No reporting command is built.
 
 ### Dependencies
 
@@ -368,8 +371,8 @@ rule, the docs, and a probe of both runtimes reading frames by path from a linke
 - [ ] `motora forge --spec … --unit … --plan` shows each marked criterion's argument vector, keeps a quoted multi-word argument whole, and an unparsable marker refuses before any role starts.
 - [ ] With a fake observe command, an unchanged passing game ships unflagged with each marked pass citing a frame at `writer_sha`, and a broken game the editor leaves broken ships flagged.
 - [ ] A game the editor fixes is captured again at the delivered commit and graded by one read-only assessment whose grades and final verdict decide the exit gate, so it ships unflagged; a usability objection from the editor still flags it; a run with no edits makes one editor call and no assessment.
-- [ ] A failed, timed-out, manifest-less or invalid capture (fewer than two frames, a non-increasing time, a missing console log, a path leaving the directory) records its outcome and reason, leaves no child process, and its criterion cannot pass; a capture that leaves a visible file in the checkout stops the run naming it.
-- [ ] Two linked worktrees running the same unit keep separate evidence, and an uncited pass, a pass citing a writer frame after kept edits, or a duplicate verdict on a marked criterion leaves the unit flagged, with the exit gate's digest different from today's.
+- [ ] A failed, timed-out, manifest-less or invalid capture (fewer than two frames, a non-increasing time, a missing console log, a path leaving the directory) records its outcome and reason, leaves no child process, and its criterion cannot pass; a complete capture whose command exits 0 leaving a server child behind leaves no child process and the next criterion's capture can bind the same port; a capture that leaves a visible file in the checkout stops the run naming it.
+- [ ] Two linked worktrees running the same unit keep separate evidence, `record.json` holds the usage of every writer, editor and assessment call including retries, and an uncited pass, a pass citing a writer frame after kept edits, or a duplicate verdict on a marked criterion leaves the unit flagged, with the exit gate's digest different from today's.
 - [ ] On each editor runtime, from a linked worktree with the editor's real permissions, a role given two frames by absolute path reports what changed between them in order and a value present only in the console log.
 
 **Out of scope:** the adopter's manifest-writing command, which lands in its own repository.
