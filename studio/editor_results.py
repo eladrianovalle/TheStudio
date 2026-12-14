@@ -105,13 +105,20 @@ def fingerprints(cases, patches, knobs, host=FORGE_HOST):
     return {"cases_fingerprint": cases_fingerprint(cases, patches), "providers": providers}
 
 
+REFERENCE_GATE_RUNS = [
+    {"suite": None, "command": "python -m pytest -q", "exit_code": 0},
+    {"suite": "board", "command": "node --test board/tests", "exit_code": 1},
+]
+
+
 def provider_fingerprint(provider, knobs, host=FORGE_HOST):
     fixture = read(WORKFLOWS / "tests/fixtures/prompts-no-work-dir.json")
     unit = {**fixture["unit"], **knobs, "work_dir": "/studio/checkouts/reference",
             "acceptance_criteria": ["The profile is visible."]}
     writer = fixture["writer"]
     rendered, = render_editor([{"unit": unit, "writer": writer, "checkpoint": writer["writer_sha"],
-                                "runtime": provider, "model": knobs["editor_models"][provider]}],
+                                "runtime": provider, "model": knobs["editor_models"][provider],
+                                "gate_runs": REFERENCE_GATE_RUNS}],
                               host, "python3", "/studio/code_comments.py")
     return rendered["request_sha256"]
 

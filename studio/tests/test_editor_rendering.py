@@ -18,6 +18,9 @@ HOST_FILES = ("forge_host.mjs", "forge_loop.mjs", "forge_claude.mjs", "forge_cod
 SHARED_CHANGES = [
     ("forge_loop.mjs", "if (!graded.length) return true", "if (graded.length === 0) return true"),
     ("forge_loop.mjs", "editor.mvi_verdict && !unconfirmed.length", "editor.mvi_verdict && unconfirmed.length === 0"),
+    ("forge_host.mjs", "'default suite'", "'the default suite'"),
+    ("forge_host.mjs", "'suite ' + run.suite", "'the suite ' + run.suite"),
+    ("forge_host.mjs", "run by the host outside your sandbox", "run by the host"),
 ]
 PROVIDER_CHANGES = {
     "claude": [
