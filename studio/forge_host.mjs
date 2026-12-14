@@ -31,7 +31,8 @@ function saveJson(path, value) {
 
 function execution({runtime, model}) {
   return {requested_runtime: runtime, requested_model: model, actual_runtime: null, session_id: null,
-    observed_models: [], confirmed_aliases: [], reroutes: [], completed: false, status: 'skipped', policy_files: []}
+    observed_models: [], confirmed_aliases: [], reroutes: [], completed: false, status: 'skipped', policy_files: [],
+    usage: null}
 }
 
 function transportSchema(schema) {
@@ -91,7 +92,16 @@ function studioEntryPoint(unit) {
   return `"${forgePython()}" "${unit.studio_entry_point}"`
 }
 
-function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, studioCommand) {
+function gateRunLines(writer, gateRuns) {
+  if (!gateRuns.length) return ''
+  const lines = gateRuns.map(run => '- ' + (run.suite === null ? 'default suite' : 'suite ' + run.suite) +
+    ': `' + run.command + '` exited ' + run.exit_code)
+  return '\nHost gate runs at writer_sha ' + writer.writer_sha + ', run by the host outside your sandbox:\n' +
+    lines.join('\n') +
+    '\nThe host runs this gate again on your exact edits, and that result decides whether they are kept.'
+}
+
+function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, studioCommand, gateRuns) {
   if (stage === 'writer') {
     prompt = prompt.slice(0, prompt.indexOf('- When (and only when) tests pass, COMMIT'))
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
@@ -101,10 +111,13 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, stu
   } else {
     prompt = prompt.slice(0, prompt.indexOf('Deliver: if you KEPT'))
       .replace(/- If an edit breaks tests[\s\S]*?Never deliver red code from an edit\./,
-        '- If an edit breaks tests or needs a load_bearing change, request recovery by setting reverted=true.')
+        '- If an edit needs a load_bearing change, or leaves a product concern you cannot resolve, request recovery ' +
+        'by setting reverted=true. A test runner that fails or cannot start in your sandbox is not a reason to ' +
+        'request recovery: report its real command, exit code and result in tests and leave reverted=false.')
       .replace(/If it is non-empty, also write it as a[\s\S]*?survives a worktree being removed\./,
         'The host persists concerns from your structured response.')
-    prompt += '\nWriter handoff: ' + JSON.stringify(writer) + '\nReturn committed=false; the host commits after testing.'
+    prompt += '\nWriter handoff: ' + JSON.stringify(writer) + gateRunLines(writer, gateRuns) +
+      '\nReturn committed=false; the host commits after testing.'
   }
   prompt += '\nIn the handoff, return unit_id ' + JSON.stringify(unitId) + ' and stage ' + JSON.stringify(stage) + ' exactly.'
   return prompt + '\nWork directly in the supplied directory. Leave Git refs and the index alone. ' +
@@ -158,12 +171,12 @@ function commandParts(command) {
   return parts.map(part => part.trim()).filter(Boolean)
 }
 
-function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkpoint, writer) {
+function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkpoint, writer, gateRuns = []) {
   const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
     properties: {handoff: transportSchema(loopSchema), changes: changesSchema}}
   const claude = runtime === 'claude'
   let prompt = rolePrompt(loopPrompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit),
-    studioEntryPoint(unit))
+    studioEntryPoint(unit), gateRuns)
   if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
     prompt += '\nThe host expands and runs static checks containing {paths}. ' +
       'Run any other configured static checks yourself.'
@@ -187,8 +200,9 @@ function requestDigest(request) {
   return createHash('sha256').update(text).digest('hex')
 }
 
-function renderEditor({unit, writer, checkpoint, runtime, model}) {
-  const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer), EDITOR_HANDOFF, checkpoint, writer)
+function renderEditor({unit, writer, checkpoint, runtime, model, gate_runs: gateRuns = []}) {
+  const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer), EDITOR_HANDOFF, checkpoint, writer,
+    gateRuns)
   return {request, request_sha256: requestDigest(request)}
 }
 
@@ -578,7 +592,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       const {runtime, model} = unit.roles[stage]
       const adapter = runtimes[runtime]
       if (!adapter) throw Error('Unsupported runtime ' + runtime)
-      const request = roleRequest(unit, stage, runtime, model, prompt, schema, checkpoint, writer)
+      const request = roleRequest(unit, stage, runtime, model, prompt, schema, checkpoint, writer,
+        state.roles.writer.host_test?.runs)
       if (record.first_try) request.prompt += '\n\n' + retryNote(stage, record.first_try, checkpoint)
       record.request_sha256 = requestDigest(request)
       record.status = 'running'
@@ -635,6 +650,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         }
         return rejected(err, stop)
       }
+      record.role_test = summary(handoff.tests)
       if (canRetry && stage === 'writer' && handoff.stuck) {
         setAside(reply.changes)
         record.status = 'completed'
@@ -655,6 +671,11 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         }
         writer = handoff
         saveJson(handoffPath('writer'), handoff)
+        validateChanges([])
+        const replayed = verdict()
+        validateChanges([])
+        state.roles.writer.host_test = replayed
+        save()
         return handoff
       }
       let record = state.roles[stage]
@@ -669,8 +690,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       const paths = changes.map(c => c.path)
       const verified = verdict()
       validateChanges(changes)
-      const reportedPass = handoff.tests.passed && handoff.tests.exit_code === 0
-      handoff.tests = {...summary(verified), passed: verified.passed && reportedPass}
+      handoff.tests = summary(verified)
       record.host_test = verified
       if (stage === 'writer') {
         if (handoff.stuck) handoff.mvi_claimed = false

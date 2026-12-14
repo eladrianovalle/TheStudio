@@ -540,7 +540,7 @@ def test_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
     assert retry['roles']['editor'] == {
         'requested_runtime': 'codex', 'requested_model': 'gpt-6.2-sol', 'actual_runtime': None,
         'session_id': None, 'observed_models': [], 'confirmed_aliases': [], 'reroutes': [],
-        'completed': False, 'status': 'skipped', 'policy_files': [],
+        'completed': False, 'status': 'skipped', 'policy_files': [], 'usage': None,
     }
     assert json.loads(Path(first['record']).read_text()) == first
 

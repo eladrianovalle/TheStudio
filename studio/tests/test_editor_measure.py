@@ -667,7 +667,10 @@ def test_each_manifest_row_holds_the_case_the_writer_handoff_and_the_rendered_re
     assert plan["gate"]["suites"] == {} and plan["gate"]["test_command"] == case["test_command"]
     assert plan["test_command"] == case["test_command"] and plan["launched_at"] == manifest["built_at"]
     rendered, = measurement.render_editor([{"unit": plan, "writer": row["writer"],
-                                            "checkpoint": row["writer"]["writer_sha"], "runtime": provider, "model": pin}])
+                                            "checkpoint": row["writer"]["writer_sha"], "runtime": provider, "model": pin,
+                                            "gate_runs": [{"suite": None, "command": case["test_command"],
+                                                           "exit_code": 0}]}])
+    assert f"- default suite: `{case['test_command']}` exited 0" in row["expected_prompt"]
     assert row["expected_prompt"] == rendered["request"]["prompt"] and str(tree) in row["expected_prompt"]
     assert row["request_sha256"] == rendered["request_sha256"]
     assert not list(tree.rglob("impl--*--writer.json"))
@@ -898,7 +901,8 @@ def test_the_launched_request_is_the_one_the_build_rendered_when_no_python_is_ch
         "import { spawnSync } from 'node:child_process'\n"
         "const {unit, writer} = JSON.parse(readFileSync(0, 'utf8'))\n"
         "const item = {unit, writer, checkpoint: writer.writer_sha,\n"
-        "  runtime: unit.roles.editor.runtime, model: unit.roles.editor.model}\n"
+        "  runtime: unit.roles.editor.runtime, model: unit.roles.editor.model,\n"
+        "  gate_runs: [{suite: null, command: unit.gate.test_command, exit_code: 0}]}\n"
         f"const rendered = spawnSync('node', [{json.dumps(str(measurement.FORGE_HOST))}, 'render-editor'],\n"
         "  {input: JSON.stringify([item]), encoding: 'utf8'})\n"
         "const [render] = JSON.parse(rendered.stdout)\n"

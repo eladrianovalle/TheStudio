@@ -132,7 +132,7 @@ export async function runClaude({ cwd, prompt, schema, model, execution, command
         if (terminal) failure = 'Claude returned multiple role results';
         terminal = event;
         const usage = event.usage;
-        if (readOnly && Number.isSafeInteger(usage?.input_tokens) && Number.isSafeInteger(usage.output_tokens)) {
+        if (Number.isSafeInteger(usage?.input_tokens) && Number.isSafeInteger(usage.output_tokens)) {
           const cached = usage.cache_read_input_tokens ?? 0;
           execution.usage = {
             input_tokens: usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + cached,

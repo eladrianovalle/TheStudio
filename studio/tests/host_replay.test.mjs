@@ -87,7 +87,9 @@ process.stdin.resume()
 process.stdin.on('end', () => {
   const send = event => console.log(JSON.stringify({session_id: session, parent_tool_use_id: null, ...event}))
   send({type: 'assistant', message: {role: 'assistant', model, content: []}})
-  send({type: 'result', subtype: 'success', is_error: false, permission_denials: [],
+  const usage = process.env.STUB_USAGE
+    ? {input_tokens: 17, cache_creation_input_tokens: 2, cache_read_input_tokens: 5, output_tokens: 3} : undefined
+  send({type: 'result', subtype: 'success', is_error: false, permission_denials: [], usage,
     structured_output: JSON.parse(process.env.STUB_CLAUDE_REPLY)})
 })
 `, {mode: 0o755})
@@ -105,6 +107,10 @@ lines.on('line', line => {
     send({id: 3, result: {turn: {id: 'turn'}}})
     send({method: 'item/completed', params: {threadId: 'thread', turnId: 'turn',
       item: {type: 'agentMessage', text: process.env.STUB_CODEX_REPLY}}})
+    for (const [inputTokens, cachedInputTokens, outputTokens] of process.env.STUB_USAGE ? [[9, 6, 2], [21, 8, 13]] : []) {
+      send({method: 'thread/tokenUsage/updated', params: {threadId: 'thread', turnId: 'turn',
+        tokenUsage: {total: {inputTokens, cachedInputTokens, outputTokens}}}})
+    }
     send({method: 'turn/completed', params: {threadId: 'thread', turn: {id: 'turn', status: 'completed'}}})
   }
 })
@@ -309,6 +315,79 @@ test('a replay gates on the case command, not the tree\'s configured test comman
   assert.equal(state.result.flagged, false)
 })
 
+test('a replay runs the gate on the replayed revision and lists its runs for the editor', async () => {
+  const fixture = tree()
+  const writer = writerCommit(fixture)
+  const suiteCommand = 'test -f hello.txt'
+  fixture.unit.gate = {...fixture.unit.gate, suites: {hello: {command: suiteCommand, paths: ['hello.txt']}}}
+  const calls = []
+  const state = await forge(fixture.unit, {claude: spy(calls, fixture)('claude')}, {writer})
+  assert.equal(state.error, undefined)
+  const runs = [{suite: 'hello', command: suiteCommand, exit_code: 0}]
+  assert.deepEqual(state.roles.writer.host_test.runs, runs)
+  assert.equal(state.roles.writer.status, 'skipped')
+  assert.ok(calls[0].prompt.includes('Host gate runs at writer_sha ' + writer.writer_sha), calls[0].prompt)
+  assert.ok(calls[0].prompt.includes('- suite hello: `' + suiteCommand + '` exited 0'))
+  assert.match(calls[0].prompt, /A test runner that fails or cannot start in your sandbox is not a reason to request recovery/)
+})
+
+test('replay-editor lists a red gate run at the replayed revision with its exit code', () => {
+  const fixture = tree()
+  const writer = writerCommit(fixture)
+  fixture.unit.gate = {...fixture.unit.gate, test_command: 'exit 7'}
+  const {env} = replayEnvironment()
+  const result = runHost(['replay-editor'], {unit: fixture.unit, writer}, {cwd: fixture.cwd, env})
+  const state = JSON.parse(result.stdout)
+  assert.deepEqual(state.roles.writer.host_test.runs, [{suite: null, command: 'exit 7', exit_code: 7}])
+  const [rendered] = JSON.parse(spawnSync(process.execPath, [host, 'render-editor'], {encoding: 'utf8',
+    input: JSON.stringify([{unit: fixture.unit, writer, checkpoint: writer.writer_sha, runtime: 'claude', model: 'opus',
+      gate_runs: state.roles.writer.host_test.runs}])}).stdout)
+  assert.ok(rendered.request.prompt.includes('- default suite: `exit 7` exited 7'))
+  assert.equal(state.roles.editor.request_sha256, rendered.request_sha256)
+})
+
+const stubUsage = {
+  claude: {input_tokens: 24, cached_input_tokens: 5, output_tokens: 3},
+  codex: {input_tokens: 21, cached_input_tokens: 8, output_tokens: 13},
+}
+
+for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'codex']]) {
+  for (const reported of [true, false]) {
+    test('a ' + writerRuntime + ' writer and a ' + editorRuntime + ' editor record token usage ' +
+        (reported ? 'the CLI reports' : 'as unknown when the CLI reports none'), () => {
+      const fixture = tree()
+      const {cwd, git, unit} = fixture
+      const bin = stubBin()
+      const folder = mkdtempSync(join(tmpdir(), 'host-replay-record-'))
+      writeFileSync(join(cwd, 'hello.txt'), 'pass')
+      git('add', 'hello.txt')
+      git('commit', '-qm', 'ready')
+      unit.base_sha = git('rev-parse', 'HEAD')
+      unit.roles = {writer: {runtime: writerRuntime, model: null}, editor: {runtime: editorRuntime, model: null}}
+      const writerHandoff = {unit_id: 'demo', base_sha: unit.base_sha, writer_sha: unit.base_sha, files_touched: [],
+        tests: {command: caseCommand, passed: true, exit_code: 0}, mvi_claimed: true,
+        mutation_check: {performed: false, reason: 'not_configured'}, stage: 'writer'}
+      const replies = {writer: JSON.stringify({handoff: writerHandoff, changes: []}),
+        editor: JSON.stringify({handoff: editorReply, changes: []})}
+      const env = {...process.env, PATH: bin + delimiter + process.env.PATH,
+        STUB_CLAUDE_RECORD: join(folder, 'claude.jsonl'), STUB_CODEX_RECORD: join(folder, 'codex.jsonl'),
+        STUB_CLAUDE_REPLY: writerRuntime === 'claude' ? replies.writer : replies.editor,
+        STUB_CODEX_REPLY: writerRuntime === 'codex' ? replies.writer : replies.editor,
+        ...(reported ? {STUB_USAGE: '1'} : {})}
+      const result = runHost([], unit, {cwd, env})
+      const state = JSON.parse(result.stdout)
+      assert.equal(state.error, undefined, result.stderr)
+      assert.equal(state.roles.writer.status, 'completed')
+      assert.equal(state.roles.editor.status, 'completed')
+      assert.deepEqual(state.roles.writer.usage, reported ? stubUsage[writerRuntime] : null)
+      assert.deepEqual(state.roles.editor.usage, reported ? stubUsage[editorRuntime] : null)
+      const journal = JSON.parse(readFileSync(state.record, 'utf8'))
+      assert.deepEqual(journal.roles.writer.usage, state.roles.writer.usage)
+      assert.deepEqual(journal.roles.editor.usage, state.roles.editor.usage)
+    })
+  }
+}
+
 test('main with no subcommand never asks either CLI to save its session', () => {
   const fixture = tree()
   const {cwd, git, unit} = fixture
@@ -487,9 +566,11 @@ for (const runtime of ['claude', 'codex']) {
     }
     assert.notEqual(sessions[0], sessions[1])
     assert.equal(digests[0], digests[1])
-    const request = {unit, writer, checkpoint: writer.writer_sha, runtime, model: 'pin'}
+    const request = {unit, writer, checkpoint: writer.writer_sha, runtime, model: 'pin',
+      gate_runs: [{suite: null, command: caseCommand, exit_code: 0}]}
     const rendered = renderDigest(host, request)
     assert.equal(rendered, digests[0])
+    assert.notEqual(renderDigest(host, {...request, gate_runs: [{suite: null, command: caseCommand, exit_code: 1}]}), rendered)
     assert.notEqual(renderDigest(host, {...request, model: 'other-pin'}), rendered)
     const copy = hostCopy()
     const unchanged = renderDigest(join(copy, 'forge_host.mjs'), request)

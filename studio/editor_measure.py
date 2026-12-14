@@ -526,6 +526,11 @@ def writer_handoff(tree: Path, case: dict, tests: dict) -> dict:
     }
 
 
+def proved_gate_runs(writer: dict) -> list[dict]:
+    tests = writer["tests"]
+    return [{"suite": None, "command": tests["command"], "exit_code": tests["exit_code"]}]
+
+
 def editor_plan(case: dict, tree: Path, writer: dict, provider: str, pinned_model: str, knobs: dict,
                 built_at: str) -> dict:
     branch = f"impl/{case['unit_id']}"
@@ -664,7 +669,7 @@ def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, who
         print(f"built {row['name']} at {row['tree']} (head {row['head']})")
     rendered = measurement.render_editor([
         {"unit": row["plan"], "writer": row["writer"], "checkpoint": row["writer"]["writer_sha"],
-         "runtime": provider, "model": pinned_model}
+         "runtime": provider, "model": pinned_model, "gate_runs": proved_gate_runs(row["writer"])}
         for row in rows
     ])
     for row, render in zip(rows, rendered, strict=True):

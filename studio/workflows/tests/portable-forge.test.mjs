@@ -756,6 +756,179 @@ test('the writer verdict, the editor verdict and the recovery all run the routed
   assert.equal(state.gate_config_changed, false)
 })
 
+const sandboxFailure = {command: 'npx playwright test', passed: false, exit_code: 134}
+
+for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'codex']]) {
+  test('a ' + writerRuntime + ' writer and a ' + editorRuntime + ' editor whose own test runs fail keep a host pass', async () => {
+    const {cwd, git, unit} = fixture()
+    unit.roles = {writer: {runtime: writerRuntime, model: null}, editor: {runtime: editorRuntime, model: null}}
+    const check = unit.gate.test_command
+    const prompts = []
+    let count = 0
+    const adapter = async ({execution, prompt}) => {
+      count++
+      prompts.push(prompt)
+      Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
+      if (count === 1) {
+        writeFileSync(join(cwd, 'hello.txt'), 'pass')
+        return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+          handoff: {...writer, tests: sandboxFailure, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
+      }
+      writeFileSync(join(cwd, 'notes.txt'), 'kept')
+      return {changes: [{path: 'notes.txt', blob: git('hash-object', 'notes.txt')}],
+        handoff: {...editor, tests: sandboxFailure, committed: false, files_touched: ['notes.txt']}}
+    }
+    const state = await forge(unit, {codex: adapter, claude: adapter})
+    assert.equal(state.error, undefined)
+    assert.equal(count, 2)
+    assert.equal(state.result.flagged, false)
+    assert.equal(state.result.delivered, true)
+    assert.equal(git('log', '--format=%s', unit.base_sha + '..HEAD'), 'editor: demo\nwriter: demo')
+    assert.equal(git('show', 'HEAD:notes.txt'), 'kept')
+    assert.equal(state.last_verified_sha, git('rev-parse', 'HEAD'))
+    const passed = {command: check, passed: true, exit_code: 0}
+    const journal = JSON.parse(readFileSync(state.record, 'utf8'))
+    for (const role of ['writer', 'editor']) {
+      assert.deepEqual(state.result[role].tests, passed)
+      const saved = JSON.parse(readFileSync(join(cwd, '.studio/output/impl_loop/demo/impl--demo--' + role + '.json'), 'utf8'))
+      assert.deepEqual(saved.tests, passed)
+      assert.deepEqual(journal.roles[role].role_test, sandboxFailure)
+      assert.deepEqual(journal.roles[role].host_test, {...passed, runs: [{suite: null, command: check, exit_code: 0}]})
+      assert.equal(journal.roles[role].usage, null)
+    }
+    assert.equal(state.result.editor.reverted, false)
+    assert.equal(state.result.editor.committed, true)
+    assert.equal(state.result.editor.reverted_edit_tests, undefined)
+    const writerSha = git('rev-parse', 'HEAD^')
+    assert.doesNotMatch(prompts[0], /Host gate runs/)
+    assert.ok(prompts[1].includes('Host gate runs at writer_sha ' + writerSha + ', run by the host outside your sandbox:\n' +
+      '- default suite: `' + check + '` exited 0\n'), prompts[1])
+    assert.match(prompts[1], /A test runner that fails or cannot start in your sandbox is not a reason to request recovery: report its real command, exit code and result in tests/)
+    assert.doesNotMatch(prompts[1], /If an edit breaks tests/)
+  })
+}
+
+test('an editor that reports failing tests and requests recovery is recovered although the host gate passes', async t => {
+  t.mock.method(console, 'error', () => {})
+  const {cwd, git, unit} = fixture()
+  let count = 0
+  const adapter = async ({execution}) => {
+    count++
+    Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
+    const path = count === 1 ? 'hello.txt' : 'notes.txt'
+    writeFileSync(join(cwd, path), 'pass')
+    const changes = [{path, blob: git('hash-object', path)}]
+    if (count === 1) return {changes, handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
+    return {changes, handoff: {...editor, tests: sandboxFailure, reverted: true, files_touched: [path]}}
+  }
+  const state = await forge(unit, {codex: adapter, claude: adapter})
+  assert.equal(state.error, undefined)
+  assert.equal(state.result.editor.reverted, true)
+  assert.equal(state.result.editor.committed, false)
+  assert.equal(state.result.editor.reverted_edit_tests.passed, true)
+  assert.equal(existsSync(join(cwd, 'notes.txt')), false)
+  assert.equal(git('log', '--format=%s', unit.base_sha + '..HEAD'), 'writer: demo')
+  assert.deepEqual(state.roles.editor.role_test, sandboxFailure)
+})
+
+for (const [label, stopped] of [['claims no MVI', {mvi_claimed: false}], ['is stuck', {stuck: 'missing schema', mvi_claimed: false}]]) {
+  test('a writer that ' + label + ' is not made eligible by the host pass', async t => {
+    t.mock.method(console, 'error', () => {})
+    const {cwd, git, unit} = fixture()
+    let count = 0
+    const adapter = async ({execution}) => {
+      count++
+      Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
+      writeFileSync(join(cwd, 'hello.txt'), 'pass')
+      return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+        handoff: {...writer, ...stopped, tests: sandboxFailure, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
+    }
+    const state = await forge(unit, {codex: adapter, claude: adapter})
+    assert.equal(state.roles.editor.status, 'skipped')
+    assert.equal(state.result.flagged, true)
+    assert.equal(state.result.editorRan, false)
+    assert.equal(state.result.writer.tests.passed, true)
+    assert.notEqual(git('log', '-1', '--format=%s'), 'writer: demo')
+    assert.equal(count, label === 'is stuck' ? 2 : 1)
+    assert.deepEqual(state.roles.writer.role_test, sandboxFailure)
+    if (label === 'is stuck') {
+      assert.deepEqual(state.roles.writer.first_try.role_test, sandboxFailure)
+      assert.equal(state.roles.writer.first_try.host_test, undefined)
+    }
+  })
+}
+
+for (const reported of [tests, sandboxFailure]) {
+  test('a red host gate decides for both roles when the role reports passed=' + reported.passed, async t => {
+    t.mock.method(console, 'error', () => {})
+    for (const offender of ['writer', 'editor']) {
+      const {cwd, git, unit} = fixture()
+      let count = 0
+      const adapter = async ({execution}) => {
+        count++
+        Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
+        const role = count === 1 ? 'writer' : 'editor'
+        writeFileSync(join(cwd, 'hello.txt'), role === offender ? 'broken' : 'pass')
+        const changes = [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}]
+        if (role === 'writer') {
+          return {changes, handoff: {...writer, tests: reported, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
+        }
+        return {changes, handoff: {...editor, tests: reported, files_touched: ['hello.txt']}}
+      }
+      const state = await forge(unit, {codex: adapter, claude: adapter})
+      assert.equal(state.error, undefined)
+      assert.equal(state.result.flagged, true)
+      assert.deepEqual(state.roles[offender].role_test, reported)
+      assert.equal(state.roles[offender].host_test.passed, false)
+      if (offender === 'writer') {
+        assert.equal(count, 1)
+        assert.equal(state.result.editorRan, false)
+        assert.equal(state.result.writer.tests.passed, false)
+        assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+      } else {
+        assert.equal(state.result.editor.reverted, true)
+        assert.equal(state.result.editor.committed, false)
+        assert.equal(state.result.editor.reverted_edit_tests.passed, false)
+        assert.equal(state.result.editor.tests.passed, true)
+        assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+        assert.equal(git('log', '--format=%s', unit.base_sha + '..HEAD'), 'writer: demo')
+      }
+    }
+  })
+}
+
+test('every role call keeps the token usage its adapter recorded, the retried call included', async () => {
+  const checkout = fixture()
+  const {unit} = checkout
+  const spent = [
+    {input_tokens: 10, cached_input_tokens: 4, output_tokens: 2},
+    {input_tokens: 30, cached_input_tokens: 0, output_tokens: 7},
+    {input_tokens: 50, cached_input_tokens: 9, output_tokens: 5},
+  ]
+  let calls = 0
+  const state = await forge(unit, {codex: ({execution}) => {
+    assert.equal(execution.usage, null)
+    execution.usage = spent[calls++]
+    Object.assign(execution, {actual_runtime: 'codex', completed: true})
+    const reply = writerReply(unit, [writeHello(checkout)])
+    if (calls === 1) {
+      execution.refused_commands = [{tool: 'Bash', path: null}]
+      reply.handoff.unit_id = 'incorrect'
+    }
+    return reply
+  }, claude: ({execution}) => {
+    assert.equal(execution.usage, null)
+    execution.usage = spent[calls++]
+    Object.assign(execution, {actual_runtime: 'claude', completed: true})
+    return {changes: [], handoff: editor}
+  }})
+  assert.equal(state.error, undefined)
+  const journal = JSON.parse(readFileSync(state.record, 'utf8'))
+  assert.deepEqual(journal.roles.writer.first_try.usage, spent[0])
+  assert.deepEqual(journal.roles.writer.usage, spent[1])
+  assert.deepEqual(journal.roles.editor.usage, spent[2])
+})
+
 const runnerStubs = {
   'runner prints no JSON': 'echo routed',
   'runner exits 2 after printing a report': 'echo \'{"runs": [], "unclaimed": [], "config_changed": false}\'; exit 2',
