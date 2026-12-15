@@ -183,6 +183,8 @@ cd studio && python -m pytest tests/ -v
 cd studio && python -m pytest tests/test_run_phase.py::TestClassName::test_name -v
 ```
 
+A test that drives a real Claude or Codex session goes in `studio/tests/live/`, named `probe_*.py`, so neither the suite nor `/motora:forge`'s base replay picks it up (a replayed file whose cases all skip is `all-skipped`). Run one by hand, with its switch: `cd studio && STUDIO_LIVE_CODEX=1 python -m pytest tests/live/probe_codex_network.py`.
+
 **Before running any other subcommand**, check `python studio/run_phase.py --help` and
 `studio/docs/API.md` for its arguments. Guessed flags give misleading results.
 
