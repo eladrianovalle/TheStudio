@@ -776,8 +776,8 @@ def tell_in_home(where):
     return place
 
 
-TELL_PLACES = {"tree CLAUDE.md": tell_in_tree("CLAUDE.md"), "tree AGENTS.md": tell_in_tree("AGENTS.md"),
-               "global CLAUDE.md": tell_in_home("claude"), "codex AGENTS.md": tell_in_home("codex")}
+TELL_PLACES = {"tree CLAUDE.md": tell_in_tree("CLAUDE.md"), "tree AGENTS.md": tell_in_tree("AGENTS.md")}
+HOME_TELL_PLACES = {"global CLAUDE.md": tell_in_home("claude"), "codex AGENTS.md": tell_in_home("codex")}
 
 
 @pytest.mark.parametrize("phrase", measurement.INSTRUCTION_TELLS)
@@ -792,6 +792,18 @@ def test_an_instruction_tell_in_any_loaded_file_exits_1_naming_the_file_and_phra
     assert named in output and repr(phrase) in output
     assert not built_trees(checkout_root, "greeter_one")
     assert not manifests_in(history, checkout_root)
+
+
+@pytest.mark.parametrize("place", list(HOME_TELL_PLACES))
+def test_an_instruction_tell_in_a_home_file_still_builds(place, history, checkout_root, case_dirs, capsys, claude_config):
+    extra, named = HOME_TELL_PLACES[place](history, case_dirs, claude_config, "arena")
+    write_case(case_dirs[0], "greeter_one", defect_case(history, **extra))
+
+    code, output = run_build(history, checkout_root, case_dirs, capsys)
+
+    assert code == 0, output
+    assert built_trees(checkout_root, "greeter_one")
+    assert manifest_in(history, checkout_root)
 
 
 RECORDED_STATUS_HELP = {
