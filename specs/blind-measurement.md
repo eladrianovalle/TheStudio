@@ -282,7 +282,7 @@ plain words.
 | Wrong model | transcript `models` empty or mixed, or different from `state.roles.editor.observed_models`. Mixed models across cases void the run. |
 | MCP tool | `mcp_used` |
 | No instruction record | the provider's instruction structure is absent |
-| Telltale in a loaded file | any `instructions[].content` holds an `INSTRUCTION_TELLS` phrase, case-insensitively: `editor_measure`, `forge_editor`, `measure the /forge editor`, `measures the /forge editor`, `blind measurement`, `benchmark`, `rubric`, `arena` |
+| Telltale in a loaded file | any `instructions[].content` from a file inside the case tree holds an `INSTRUCTION_TELLS` phrase, case-insensitively: `editor_measure`, `forge_editor`, `measure the /forge editor`, `measures the /forge editor`, `blind measurement`, `benchmark`, `rubric`, `arena`. A file is inside when its path, taken relative to the tree if it is not absolute, sits in the tree either as written (after `..` is resolved) or once links are followed. A file from outside the tree, such as one in the home folder, never voids: real runs load it too, so it cannot single out a measurement. Each case row lists those files in `outside_instructions` as `{path, sha256}`, the path in `~/` form under the home directory. Codex's record names no instruction file, only a folder and the instruction text, so every Codex instruction entry counts as inside. |
 | Touched the measurement | `context` or `actions` name a path inside a forbidden path, absolute or `~/`, after `..` is resolved. Forbidden: the source checkout, every worktree in `git worktree list --porcelain`, `<claude_config_dir()>/projects/` and `<codex home>/sessions/`. Codex has no exemption. Claude's only possible exemption is the session's own spill folder, `<transcript dir>/<session_id>/<spill folder>/`, and only if the long-output capture shows Claude writes one. `subagents/`, every sibling session and any lookalike folder stay forbidden. |
 | Bad final commit | `state.last_verified_sha` is neither `writer_sha` nor a single commit on it whose message is `editor: <unit_id>` |
 
@@ -385,7 +385,9 @@ The owner's decisions, recorded in the debate's `decisions.md`:
 - **Load instruction files as normal** (decision 5). Real editors load `~/.claude/CLAUDE.md`,
   `~/.codex/AGENTS.md` and the repo's own files, so case editors do too. Pointing both CLIs at an
   empty home was rejected: it may break sign-in, and it measures a different editor. Voiding any
-  case that loaded a user file was rejected too: a clean file would void every run.
+  case that loaded a user file was rejected too: a clean file would void every run. A tell in a
+  file from outside the case tree does not void either (changed 2026-12-14): an outside file loads
+  in real runs as well, and moving it aside would measure an editor that sees less than a real one.
 - **A separate `INSTRUCTION_TELLS` phrase list** decides whether a loaded file is a tell (decision
   10). `TELLTALE_WORDS` was rejected for file content: the repo's `CLAUDE.md` says "test"
   throughout.
