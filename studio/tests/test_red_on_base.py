@@ -551,6 +551,36 @@ def test_a_node_case_named_after_its_file_and_failing_in_its_body_on_base_is_red
     assert only_file(result)["red"] == ["test::tests/door.test.mjs"]
 
 
+def test_a_node_case_asking_the_source_loader_for_code_base_lacks_is_red_and_its_neighbour_still_runs(unit):
+    unit.write("tests/load-from-source.mjs", (STUDIO_ROOT / "workflows/tests/load-from-source.mjs").read_text())
+    unit.write("app.mjs", "export function greet(name) {\n  return 'hello ' + name\n}\n")
+    unit.base_sha = unit.commit("add the source loader")
+    unit.write(
+        "app.mjs",
+        "export function greet(name) {\n  return salutation() + ' ' + name\n}\n\n"
+        "function salutation() {\n  return 'hello'\n}\n\n"
+        "export function farewell(name) {\n  return 'bye ' + name\n}\n",
+    )
+    unit.write(
+        "tests/greet.test.mjs",
+        'import test from "node:test";\nimport assert from "node:assert";\n'
+        'import { loadFunction } from "./load-from-source.mjs";\n'
+        'const greet = loadFunction("../app.mjs", "greet", ["salutation"]);\n'
+        'const farewell = loadFunction("../app.mjs", "farewell");\n'
+        'test("greets", () => {\n  assert.equal(greet("ada"), "hello ada");\n});\n'
+        'test("says farewell", () => {\n  assert.equal(farewell("ada"), "bye ada");\n});\n',
+    )
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert entry["reason"] is None
+    assert entry["red"] == ["test::says farewell"]
+    assert entry["passed_on_base"] == ["test::greets"]
+    assert result["verdict"] == "red"
+
+
 def test_a_node_hook_failing_on_base_is_base_error(unit):
     unit.write("app.mjs", OPEN_CODE)
     unit.write(
