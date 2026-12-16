@@ -58,7 +58,7 @@ function writerCommit({cwd, git, base}) {
     mutation_check: {performed: false, reason: 'not_configured'}, load_bearing: [], stage: 'writer'}
 }
 
-function spy(calls, {cwd, git, base}, editor = editorReply) {
+function spy(calls, {cwd, base}, editor = editorReply) {
   return runtime => async call => {
     calls.push({runtime, ...call})
     const {execution} = call
@@ -66,7 +66,7 @@ function spy(calls, {cwd, git, base}, editor = editorReply) {
       observed_models: call.model ? [call.model] : []})
     if (call.prompt.includes('You are the WRITER')) {
       writeFileSync(join(cwd, 'hello.txt'), 'pass')
-      return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+      return {changes: ['hello.txt'],
         handoff: {unit_id: 'demo', base_sha: base, writer_sha: base, files_touched: ['hello.txt'],
           tests: {command: caseCommand, passed: true, exit_code: 0}, mvi_claimed: true,
           mutation_check: {performed: false, reason: 'not_configured'}, stage: 'writer'}}
@@ -186,7 +186,7 @@ function editingEditor(fixture, path) {
       observed_models: call.model ? [call.model] : []})
     mkdirSync(join(fixture.cwd, path, '..'), {recursive: true})
     writeFileSync(join(fixture.cwd, path), 'edited\n')
-    return {changes: [{path, blob: fixture.git('hash-object', path)}],
+    return {changes: [path],
       handoff: {...structuredClone(editorReply), files_touched: [path]}}
   }
 }

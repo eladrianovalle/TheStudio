@@ -383,7 +383,9 @@ measured mark (`suspended-editor`). The host calls
 selected runtime and the editor on the opposite runtime. Each agent edits the worktree and
 returns a structured handoff. The host tells each role the unit ID and stage its handoff must
 return. It then verifies the role's identity and changed files, runs the configured gates, and
-makes the Git commits. The host's gate result is the one that counts for both roles: `handoff.tests`
+makes the Git commits. A role lists only the paths it changed. The host refuses the reply unless
+those paths are exactly the ones `git status` shows, then hashes each file itself and refuses to
+commit one whose content changed after that. The host's gate result is the one that counts for both roles: `handoff.tests`
 is that result alone, so a role whose sandbox cannot start the tests no longer overturns a pass the
 host measured. The role's own report is kept beside `host_test` in the attempt record as
 `role_test: {command, exit_code, passed}`. The editor's prompt lists each gate run at `writer_sha`

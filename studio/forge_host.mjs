@@ -67,8 +67,7 @@ function handoffValue(value, schema) {
   return value
 }
 
-const changesSchema = {type: 'array', items: {type: 'object', additionalProperties: false,
-  required: ['path', 'blob'], properties: {path: {type: 'string'}, blob: {anyOf: [{type: 'string'}, {type: 'null'}]}}}}
+const changesSchema = {type: 'array', items: {type: 'string'}}
 
 function forgePython() {
   return process.env.STUDIO_FORGE_PYTHON || 'python3'
@@ -125,8 +124,7 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, stu
     'Do not reword an existing comment either: when your change makes one wrong, delete it. ' +
     'Before you return, run ' + commentCheck + ' and fix what it names until it prints nothing. ' +
     'The host owns staging, commits, recovery and all run records. Return the structured envelope. ' +
-    'For changes list ONLY files you personally changed with their final repository-relative path and ' +
-    'exact blob from git hash-object -- <path> (null for a deletion). Recheck your changes before hashing. ' +
+    'For changes list ONLY files you personally changed, created or deleted, each by its final repository-relative path. ' +
     'Include all of these paths in handoff.files_touched. Use [] for no changes. ' +
     'Do not write handoff files or reviewer concern records yourself.'
 }
@@ -233,8 +231,8 @@ function refusalStop(unit, stage, record, changes) {
   }
   if (Array.isArray(changes)) {
     for (const change of changes) {
-      if (typeof change?.path !== 'string') continue
-      const path = normalize(change.path).split(sep).join('/')
+      if (typeof change !== 'string') continue
+      const path = normalize(change).split(sep).join('/')
       if (!path.startsWith('.claude/')) continue
       clauses.set(path, 'the ' + stage + ' changed ' + path + '. ' + protectedPath(unit, path, true))
     }
@@ -334,25 +332,26 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       .split('\0').filter(line => line && !(line.startsWith('?? ' + output) &&
         /^(attempt-[0-9a-f-]{36}|impl--[a-z0-9_]+--(writer|editor))\.json$/.test(line.slice(3 + output.length))))
   }
-  function validateChanges(changes) {
+  function validateChanges(changes, handoffBlobs = null) {
     ensureLocation()
     if (!Array.isArray(changes)) throw Error('Missing change manifest; preserving checkout')
     const entries = status()
     if (entries.length !== changes.length) throw Error('Ambiguous edits; preserving checkout')
-    const manifest = new Map(changes.map(c => [c.path, c.blob]))
+    const blobs = new Map()
     for (const line of entries) {
       const code = line.slice(0, 2), path = line.slice(3)
-      if (![' M', ' D', '??'].includes(code) || !manifest.has(path) || isAbsolute(path) ||
+      if (![' M', ' D', '??'].includes(code) || !changes.includes(path) || isAbsolute(path) ||
           normalize(path) !== path || path.startsWith('../')) throw Error('Ambiguous or staged edits; preserving checkout')
       const info = code === ' D' ? null : lstatSync(join(cwd, path))
       if (info && !info.isFile()) throw Error('Unsupported file type; preserving checkout')
       const blob = info ? git('hash-object', '--', path).trim() : null
-      if (blob !== manifest.get(path)) throw Error('Change content differs from role handoff; preserving checkout')
+      if (handoffBlobs && blob !== handoffBlobs.get(path)) throw Error('Change content differs from role handoff; preserving checkout')
+      blobs.set(path, blob)
       if (code === ' M' && git('diff', '--summary', '--', path).includes('mode change')) {
         throw Error('Unverified file mode change; preserving checkout')
       }
     }
-    return entries
+    return {entries, blobs}
   }
   function test(command) {
     const r = spawnSync(command, {cwd, shell: true, stdio: ['ignore', 2, 2]})
@@ -380,8 +379,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   function summary({command, passed, exit_code}) {
     return {command, passed, exit_code}
   }
-  function recover(changes) {
-    const entries = validateChanges(changes)
+  function recover(changes, handoffBlobs = null) {
+    const {entries} = validateChanges(changes, handoffBlobs)
     for (const entry of entries) {
       const path = entry.slice(3)
       if (entry.startsWith('??')) unlinkSync(join(cwd, path))
@@ -394,7 +393,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     return summary(restored)
   }
   function setAside(changes) {
-    const entries = validateChanges(changes)
+    const {entries} = validateChanges(changes)
     if (!entries.length) return null
     const message = 'forge rejected writer ' + state.attempt
     git('stash', 'push', '--include-untracked', '-m', message, '--', ...entries.map(entry => entry.slice(3)))
@@ -402,8 +401,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     state.roles.writer.stashed_as = message
     return message
   }
-  function checkComments(changes) {
-    const paths = changes.map(change => change.path)
+  function checkComments(paths, handoffBlobs) {
     if (!paths.length) return git('rev-parse', checkpoint + '^{tree}').trim()
     const temp = mkdtempSync(join(tmpdir(), 'studio-index-'))
     try {
@@ -414,10 +412,10 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       const tree = snapshot('write-tree').trim()
       const staged = git('diff', '--name-only', '--no-renames', '-z', checkpoint, tree).split('\0').filter(Boolean)
       if (staged.length !== paths.length || staged.some(p => !paths.includes(p))) throw Error('Unexpected staged paths')
-      for (const {path, blob} of changes) {
+      for (const path of paths) {
         const entry = git('ls-tree', '-z', tree, '--', path)
         const stagedBlob = entry ? entry.split('\t', 1)[0].split(' ')[2] : null
-        if (stagedBlob !== blob) throw Error('Staged content changed; preserving index')
+        if (stagedBlob !== handoffBlobs.get(path)) throw Error('Staged content changed; preserving index')
       }
       const checker = join(temp, 'code_comments.py')
       writeFileSync(checker, commentChecker)
@@ -428,9 +426,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       rmSync(temp, {recursive: true, force: true})
     }
   }
-  function commit(changes, label, checkedTree) {
-    validateChanges(changes)
-    const paths = changes.map(c => c.path)
+  function commit(paths, label, checkedTree, handoffBlobs) {
+    validateChanges(paths, handoffBlobs)
     if (paths.length) git('add', '--', ...paths)
     ensureLocation()
     const tree = git('write-tree').trim()
@@ -546,7 +543,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         return rejected(err, false)
       }
       const stop = refusalStop(unit, stage, record, reply?.changes)
-      let handoff
+      let handoff, handoffBlobs
       try {
         if (stop) throw Error(stop)
         handoff = handoffValue(reply?.handoff, schema)
@@ -554,8 +551,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
             (stage === 'writer' && (handoff.base_sha !== checkpoint || handoff.writer_sha !== checkpoint))) {
           throw Error('Wrong handoff identity')
         }
-        validateChanges(reply.changes)
-        if (reply.changes.some(c => !handoff.files_touched?.includes(c.path))) {
+        handoffBlobs = validateChanges(reply.changes).blobs
+        if (reply.changes.some(path => !handoff.files_touched?.includes(path))) {
           throw Error('Changes absent from handoff.files_touched')
         }
         checkIdentity(record)
@@ -581,7 +578,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         record.handoff = handoff
         return null
       }
-      return {handoff, changes: reply.changes}
+      return {handoff, changes: reply.changes, handoffBlobs}
     }
     async function agent(prompt, options) {
       stage = options.label.split(':')[0]
@@ -610,10 +607,9 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         record = state.roles[stage] = {...execution(unit.roles[stage]), first_try: record}
         accepted = await dispatch(prompt, options.schema, record)
       }
-      const {handoff, changes} = accepted
-      const paths = changes.map(c => c.path)
+      const {handoff, changes: paths, handoffBlobs} = accepted
       const verified = verdict()
-      validateChanges(changes)
+      validateChanges(paths, handoffBlobs)
       handoff.tests = summary(verified)
       record.host_test = verified
       if (stage === 'writer') {
@@ -623,20 +619,20 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         for (const cmd of checks) {
           if (!test(cmd.replaceAll('{paths}', quoted)).passed) handoff.static_ok = false
         }
-        const checkedTree = checkComments(changes)
+        const checkedTree = checkComments(paths, handoffBlobs)
         if (handoff.stuck || (handoff.tests.passed && handoff.mvi_claimed && (!checks.length || handoff.static_ok !== false))) {
-          commit(changes, handoff.stuck ? 'writer(stuck)' : 'writer', checkedTree)
+          commit(paths, handoff.stuck ? 'writer(stuck)' : 'writer', checkedTree, handoffBlobs)
           if (!handoff.stuck) state.last_verified_sha = checkpoint
         }
         handoff.writer_sha = checkpoint
         writer = handoff
       } else if (!handoff.tests.passed || handoff.reverted) {
         handoff.reverted_edit_tests = handoff.tests
-        handoff.tests = recover(changes)
+        handoff.tests = recover(paths, handoffBlobs)
         handoff.reverted = true
         handoff.committed = false
       } else {
-        if (paths.length) commit(changes, 'editor', checkComments(changes))
+        if (paths.length) commit(paths, 'editor', checkComments(paths, handoffBlobs), handoffBlobs)
         handoff.committed = true
         state.last_verified_sha = checkpoint
       }

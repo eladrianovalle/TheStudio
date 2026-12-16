@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync, existsSync} from 'node:fs'
+import {chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync, existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {delimiter, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
@@ -62,7 +62,7 @@ function fixture() {
 }
 
 for (const scenario of ['pass', 'separate pins', 'missing grade', 'red writer', 'red editor', 'bad pin', 'malformed',
-  'wrong unit', 'wrong hash', 'extra file', 'unexpected commit', 'branch movement', 'concurrent']) {
+  'wrong unit', 'unlisted edit', 'extra file', 'unexpected commit', 'branch movement', 'concurrent']) {
   test('linked worktree: ' + scenario, async () => {
     const {cwd, git, unit} = fixture()
     let count = 0
@@ -81,7 +81,7 @@ for (const scenario of ['pass', 'separate pins', 'missing grade', 'red writer', 
       if (count === 1) {
         if (scenario === 'concurrent') await assert.rejects(forge(unit, {codex: adapter}), /owns this worktree/)
         writeFileSync(join(cwd, 'hello.txt'), scenario === 'red writer' ? 'fail' : 'pass')
-        return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+        return {changes: ['hello.txt'],
           handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
       }
       if (scenario === 'malformed') return {}
@@ -89,11 +89,9 @@ for (const scenario of ['pass', 'separate pins', 'missing grade', 'red writer', 
       if (scenario === 'branch movement') git('switch', '-qc', 'other')
       if (scenario === 'extra file') writeFileSync(join(cwd, 'unrelated'), 'keep')
       const changes = []
-      if (scenario === 'red editor' || scenario === 'wrong hash') {
-        writeFileSync(join(cwd, 'hello.txt'), 'failed edit')
-        changes.push({path: 'hello.txt', blob: scenario === 'wrong hash' ? 'incorrect' : git('hash-object', 'hello.txt')})
-      }
-      return {changes, handoff: {...editor, files_touched: changes.map(c => c.path),
+      if (scenario === 'red editor' || scenario === 'unlisted edit') writeFileSync(join(cwd, 'hello.txt'), 'failed edit')
+      if (scenario === 'red editor') changes.push('hello.txt')
+      return {changes, handoff: {...editor, files_touched: changes,
         unit_id: scenario === 'wrong unit' ? 'other' : 'demo',
         criteria_verdicts: scenario === 'missing grade' ? [] : [grade]}}
     }
@@ -127,7 +125,10 @@ for (const scenario of ['pass', 'separate pins', 'missing grade', 'red writer', 
       assert.equal(state.failed_stage, 'editor')
       assert.equal(git('show', state.last_verified_sha + ':hello.txt'), 'pass')
       if (scenario === 'extra file') assert.ok(existsSync(join(cwd, 'unrelated')))
-      if (scenario === 'wrong hash') assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'failed edit')
+      if (scenario === 'unlisted edit') {
+        assert.equal(state.error, 'Ambiguous edits; preserving checkout')
+        assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'failed edit')
+      }
       if (scenario === 'unexpected commit') assert.equal(git('log', '-1', '--format=%s'), 'external')
       if (scenario === 'branch movement') assert.equal(git('branch', '--show-current'), 'other')
     }
@@ -142,8 +143,7 @@ for (const scenario of ['verified writer', 'unverified writer']) {
       calls++
       Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true, session_id: 'rejected'})
       writeFileSync(join(cwd, 'hello.txt'), 'pass')
-      const blob = scenario === 'verified writer' ? git('hash-object', 'hello.txt') : 'incorrect'
-      return {changes: [{path: 'hello.txt', blob}],
+      return {changes: scenario === 'verified writer' ? ['hello.txt'] : [],
         handoff: {...writer, unit_id: 'guessed', base_sha: unit.base_sha, writer_sha: unit.base_sha}}
     }
     const state = await forge(unit, {codex: rejected, claude: rejected})
@@ -203,7 +203,7 @@ exec git "$@"
     const adapter = async ({execution}) => {
       Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
       writeFileSync(join(cwd, 'hello.txt'), 'pass')
-      return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+      return {changes: ['hello.txt'],
         handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
     }
     const state = await forge(unit, {codex: adapter, claude: adapter})
@@ -225,13 +225,13 @@ function wrapGit(script) {
   return () => { process.env.PATH = originalPath }
 }
 
-function writerReply(unit, changes, filesTouched = changes.map(change => change.path)) {
+function writerReply(unit, changes, filesTouched = changes) {
   return {changes, handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha, files_touched: filesTouched}}
 }
 
-function writeHello({cwd, git}) {
+function writeHello({cwd}) {
   writeFileSync(join(cwd, 'hello.txt'), 'pass')
-  return {path: 'hello.txt', blob: git('hash-object', 'hello.txt')}
+  return 'hello.txt'
 }
 
 function stashedHello({cwd, git, unit}, state) {
@@ -240,6 +240,12 @@ function stashedHello({cwd, git, unit}, state) {
   assert.equal(existsSync(join(cwd, 'hello.txt')), false)
   assert.match(git('stash', 'list'), new RegExp(state.attempt))
   assert.equal(git('show', 'stash@{0}^3:hello.txt'), 'pass')
+}
+
+function unstashedHello({cwd, git, unit}) {
+  assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
+  assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
+  assert.equal(git('stash', 'list'), '')
 }
 
 const ownCommand = '.claude/commands/foo.md'
@@ -356,7 +362,7 @@ test('a protected file in the editor manifest stops review and restores the writ
       Object.assign(execution, {actual_runtime: 'claude', completed: true})
       mkdirSync(join(cwd, '.claude/commands'), {recursive: true})
       writeFileSync(join(cwd, ownCommand), 'demo')
-      return {changes: [{path: ownCommand, blob: git('hash-object', '--', ownCommand)}],
+      return {changes: [ownCommand],
         handoff: {...editor, files_touched: [ownCommand]}}
     },
   })
@@ -381,8 +387,8 @@ for (const runtime of ['claude', 'codex']) {
     unit.base_sha = git('rev-parse', 'HEAD')
     const state = await forge(unit, {[runtime]: ({execution}) => {
       Object.assign(execution, {actual_runtime: runtime, completed: true})
-      const {blob} = writeHello(checkout)
-      return writerReply(unit, [{path: ownCommand, blob}])
+      writeHello(checkout)
+      return writerReply(unit, [ownCommand])
     }})
     assert.ok(state.error.startsWith('protected-path: the writer changed ' + ownCommand +
       '. edit and list the file it points to: `hello.txt`'), state.error)
@@ -398,18 +404,39 @@ const writerRefusals = [
     preserved: stashedHello},
   {refusal: 'a change the role reports but never made', stage: 'writer',
     error: /^Ambiguous edits; preserving checkout$/,
-    reply: checkout => writerReply(checkout.unit, [writeHello(checkout), {path: 'ghost.txt', blob: 'a'.repeat(40)}]),
+    reply: checkout => writerReply(checkout.unit, [writeHello(checkout), 'ghost.txt']),
+    preserved: unstashedHello},
+  {refusal: 'a changed file the role leaves out of its list', stage: 'writer',
+    error: /^Ambiguous edits; preserving checkout$/,
+    reply: checkout => {
+      writeHello(checkout)
+      return writerReply(checkout.unit, [])
+    },
+    preserved: unstashedHello},
+  {refusal: 'an unchanged file the role lists in place of the one it changed', stage: 'writer',
+    error: /^Ambiguous or staged edits; preserving checkout$/,
+    reply: checkout => {
+      writeHello(checkout)
+      return writerReply(checkout.unit, ['.gitignore'])
+    },
+    preserved: unstashedHello},
+  {refusal: 'a listed file whose content changes after the handoff', stage: 'writer',
+    error: /^Change content differs from role handoff; preserving checkout$/,
+    arrange: ({unit}) => {
+      unit.gate.test_command = 'test "$(cat hello.txt)" = pass && printf rewritten > hello.txt'
+      return () => {}
+    },
+    reply: checkout => writerReply(checkout.unit, [writeHello(checkout)]),
     preserved: ({cwd, git, unit}) => {
       assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
-      assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'pass')
-      assert.equal(git('stash', 'list'), '')
+      assert.equal(readFileSync(join(cwd, 'hello.txt'), 'utf8'), 'rewritten')
     }},
   {refusal: 'a symlink', stage: 'writer',
     error: /^Unsupported file type; preserving checkout$/,
     reply: checkout => {
       const hello = writeHello(checkout)
       symlinkSync('hello.txt', join(checkout.cwd, 'link'))
-      return writerReply(checkout.unit, [hello, {path: 'link', blob: checkout.git('hash-object', 'link')}])
+      return writerReply(checkout.unit, [hello, 'link'])
     },
     preserved: ({cwd, git, unit}) => {
       assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
@@ -420,8 +447,7 @@ const writerRefusals = [
     error: /^Unverified file mode change; preserving checkout$/,
     reply: checkout => {
       chmodSync(join(checkout.cwd, '.gitignore'), 0o755)
-      const gitignore = {path: '.gitignore', blob: checkout.git('hash-object', '.gitignore')}
-      return writerReply(checkout.unit, [gitignore, writeHello(checkout)])
+      return writerReply(checkout.unit, ['.gitignore', writeHello(checkout)])
     },
     preserved: ({cwd, git, unit}) => {
       assert.equal(git('rev-parse', 'HEAD'), unit.base_sha)
@@ -496,6 +522,33 @@ for (const row of writerRefusals) {
   })
 }
 
+test('a role that lists only the paths it changed has the content on disk committed', async () => {
+  const {cwd, git, unit} = fixture()
+  const prompts = []
+  const adapter = async ({execution, prompt}) => {
+    prompts.push(prompt)
+    Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
+    if (prompts.length === 1) {
+      writeFileSync(join(cwd, 'hello.txt'), 'pass')
+      writeFileSync(join(cwd, 'notes.txt'), 'draft')
+      return writerReply(unit, ['hello.txt', 'notes.txt'])
+    }
+    unlinkSync(join(cwd, 'notes.txt'))
+    writeFileSync(join(cwd, 'README.md'), 'Says pass.')
+    return {changes: ['notes.txt', 'README.md'], handoff: {...editor, files_touched: ['notes.txt', 'README.md']}}
+  }
+  const state = await forge(unit, {codex: adapter, claude: adapter})
+  assert.equal(state.error, undefined)
+  assert.equal(state.result.delivered, true)
+  assert.equal(git('log', '--format=%s', unit.base_sha + '..HEAD'), 'editor: demo\nwriter: demo')
+  assert.equal(git('show', 'HEAD^:notes.txt'), 'draft')
+  assert.equal(git('ls-tree', 'HEAD', '--', 'notes.txt'), '')
+  assert.equal(git('show', 'HEAD:README.md'), 'Says pass.')
+  assert.equal(git('rev-parse', 'HEAD:hello.txt'), git('hash-object', 'hello.txt'))
+  assert.equal(git('status', '--porcelain'), '')
+  for (const prompt of prompts) assert.doesNotMatch(prompt, /hash-object/)
+})
+
 for (const [label, replay] of [
   ['no writer handoff', {}],
   ['a writer handoff without writer_sha', {writer: {...writer}}],
@@ -533,7 +586,7 @@ for (const writerRuntime of ['codex', 'claude']) {
         if (stage === 'writer') {
           assert.match(prompt, /You are the WRITER/)
           writeFileSync(join(cwd, 'hello.txt'), 'pass')
-          return {changes: [{path: 'hello.txt', blob: git('hash-object', '--', 'hello.txt')}],
+          return {changes: ['hello.txt'],
             handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
         }
         const writerSha = git('rev-parse', 'HEAD')
@@ -580,7 +633,7 @@ for (const offender of ['writer', 'editor']) {
       Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
       const role = existsSync(join(cwd, 'app.py')) ? 'editor' : 'writer'
       writeFileSync(join(cwd, 'app.py'), role === offender ? 'x = 2 # note\n' : 'x = 1\n')
-      return {changes: [{path: 'app.py', blob: git('hash-object', 'app.py')}],
+      return {changes: ['app.py'],
         handoff: {...(role === 'writer' ? {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha} : editor),
           files_touched: ['app.py']}}
     }
@@ -596,7 +649,7 @@ for (const offender of ['writer', 'editor']) {
 
 for (const offender of ['writer', 'editor']) {
   test('the ' + offender + ' can find and delete its own comment with the check its prompt names', async () => {
-    const {cwd, git, unit} = fixture()
+    const {cwd, unit} = fixture()
     unit.test_command = 'true'
     unit.gate.test_command = 'true'
     const originalPython = process.env.STUDIO_FORGE_PYTHON
@@ -617,7 +670,7 @@ for (const offender of ['writer', 'editor']) {
       const before = check()
       writeFileSync(join(cwd, 'app.py'), role === 'writer' ? 'x = 1\n' : 'x = 2\n')
       checks.push({role, before, after: check()})
-      return {changes: [{path: 'app.py', blob: git('hash-object', 'app.py')}],
+      return {changes: ['app.py'],
         handoff: {...(role === 'writer' ? {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha} : editor),
           files_touched: ['app.py']}}
     }
@@ -636,7 +689,7 @@ for (const offender of ['writer', 'editor']) {
 }
 
 test('the writer verdict, the editor verdict and the recovery all run the routed gate', async () => {
-  const {cwd, git, unit} = fixture()
+  const {cwd, unit} = fixture()
   const check = 'test "$(cat hello.txt)" = pass'
   unit.test_command = 'false'
   unit.gate = {test_command: 'true', suites: {hello: {command: check, paths: ['hello.txt']}}, gate_config: null}
@@ -645,7 +698,7 @@ test('the writer verdict, the editor verdict and the recovery all run the routed
     count++
     Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
     writeFileSync(join(cwd, 'hello.txt'), count === 1 ? 'pass' : 'broken')
-    const changes = [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}]
+    const changes = ['hello.txt']
     if (count === 1) return {changes, handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
     return {changes, handoff: {...editor, files_touched: ['hello.txt']}}
   }
@@ -677,11 +730,11 @@ for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'c
       Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
       if (count === 1) {
         writeFileSync(join(cwd, 'hello.txt'), 'pass')
-        return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+        return {changes: ['hello.txt'],
           handoff: {...writer, tests: sandboxFailure, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
       }
       writeFileSync(join(cwd, 'notes.txt'), 'kept')
-      return {changes: [{path: 'notes.txt', blob: git('hash-object', 'notes.txt')}],
+      return {changes: ['notes.txt'],
         handoff: {...editor, tests: sandboxFailure, committed: false, files_touched: ['notes.txt']}}
     }
     const state = await forge(unit, {codex: adapter, claude: adapter})
@@ -723,7 +776,7 @@ test('an editor that reports failing tests and requests recovery is recovered al
     Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
     const path = count === 1 ? 'hello.txt' : 'notes.txt'
     writeFileSync(join(cwd, path), 'pass')
-    const changes = [{path, blob: git('hash-object', path)}]
+    const changes = [path]
     if (count === 1) return {changes, handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
     return {changes, handoff: {...editor, tests: sandboxFailure, reverted: true, files_touched: [path]}}
   }
@@ -746,7 +799,7 @@ for (const [label, stopped] of [['claims no MVI', {mvi_claimed: false}], ['is st
       count++
       Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
       writeFileSync(join(cwd, 'hello.txt'), 'pass')
-      return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+      return {changes: ['hello.txt'],
         handoff: {...writer, ...stopped, tests: sandboxFailure, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
     }
     const state = await forge(unit, {codex: adapter, claude: adapter})
@@ -775,7 +828,7 @@ for (const reported of [tests, sandboxFailure]) {
         Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
         const role = count === 1 ? 'writer' : 'editor'
         writeFileSync(join(cwd, 'hello.txt'), role === offender ? 'broken' : 'pass')
-        const changes = [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}]
+        const changes = ['hello.txt']
         if (role === 'writer') {
           return {changes, handoff: {...writer, tests: reported, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
         }
@@ -851,7 +904,7 @@ for (const failure of Object.keys(runnerStubs)) {
       const adapter = async ({execution}) => {
         Object.assign(execution, {actual_runtime: execution.requested_runtime, completed: true})
         writeFileSync(join(cwd, 'hello.txt'), 'pass')
-        return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+        return {changes: ['hello.txt'],
           handoff: {...writer, base_sha: unit.base_sha, writer_sha: unit.base_sha}}
       }
       const state = await forge(unit, {codex: adapter, claude: adapter})

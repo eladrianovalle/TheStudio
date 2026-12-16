@@ -488,11 +488,11 @@ handoff = {"stage": stage, "unit_id": "demo_unit", "files_touched": [],
 if stage == "writer":
     if not pathlib.Path("hello.txt").exists():
         pathlib.Path("hello.txt").write_text("demo")
-        changes = [{"path": "hello.txt", "blob": git("hash-object", "--", "hello.txt")}]
+        changes = ["hello.txt"]
     if mode == "unity":
         pathlib.Path("Player.cs.meta").write_text("fileFormatVersion: 2\nguid: 0123456789abcdef0123456789abcdef\n")
         pathlib.Path("sound.wav").write_bytes(b"RIFF$\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0D\xac\0\0")
-        changes += [{"path": p, "blob": git("hash-object", "--", p)} for p in ("Player.cs.meta", "sound.wav")]
+        changes += ["Player.cs.meta", "sound.wav"]
     edited = []
     if mode in {"web", "tamper"}:
         pathlib.Path("web/page.txt").write_text("broken")
@@ -505,9 +505,9 @@ if stage == "writer":
         config = pathlib.Path(".studio/implementation_loop.toml")
         config.write_text(config.read_text() + "static_checks = []\n")
         edited.append(".studio/implementation_loop.toml")
-    changes += [{"path": p, "blob": git("hash-object", "--", p)} for p in edited]
+    changes += edited
     sha = git("rev-parse", "HEAD")
-    handoff.update(base_sha=sha, writer_sha=sha, files_touched=[c["path"] for c in changes], mvi_claimed=True,
+    handoff.update(base_sha=sha, writer_sha=sha, files_touched=changes, mvi_claimed=True,
                    mutation_check={"performed": False, "reason": "not_configured"})
 else:
     assert git("log", "-1", "--format=%s") == "writer: demo_unit"
@@ -518,7 +518,7 @@ else:
     assert "Writer handoff:" in prompt and "Prints **demo**." in prompt
     if mode in {"conflict", "reroute", "breaks"}:
         pathlib.Path("hello.txt").write_text("editor edit")
-        changes = [{"path": "hello.txt", "blob": git("hash-object", "--", "hello.txt")}]
+        changes = ["hello.txt"]
         handoff["files_touched"] = ["hello.txt"]
     handoff.update(mvi_verdict=True, edits="Reviewed", reverted=False, committed=False,
                    criteria_verdicts=[{"criterion": "Prints **demo**.", "verdict": "pass",
@@ -558,8 +558,7 @@ for line in sys.stdin:
         if "You are the WRITER" in prompt:
             pathlib.Path("hello.txt").write_text("demo")
             sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-            blob = subprocess.check_output(["git", "hash-object", "hello.txt"], text=True).strip()
-            changes.append({"path": "hello.txt", "blob": blob})
+            changes.append("hello.txt")
             handoff.update(stage="writer", base_sha=sha, writer_sha=sha, mvi_claimed=True,
                            files_touched=["hello.txt"], mutation_check={"performed": False, "reason": "not_configured"})
         else:
