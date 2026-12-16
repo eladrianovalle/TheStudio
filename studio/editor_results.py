@@ -601,6 +601,18 @@ def editor_suspension(results, provider):
     return {"run_ids": run_ids, **pooled_judgment(runs, results["mark"][provider])}
 
 
+def current_editor_fingerprints(provider):
+    knobs = runtime_knobs(load_loop_config(STUDIO / ".studio" / "implementation_loop.toml"))
+    return {"pinned_model": knobs["editor_models"][provider],
+            "prompt_fingerprint": provider_fingerprint(provider, knobs),
+            "cases_fingerprint": cases_fingerprint(DATASET / "cases", DATASET / "patches")}
+
+
+def measured_on_the_current_editor(results, provider, run_ids):
+    current_runs = pooled_runs(results, provider, current_editor_fingerprints(provider))
+    return set(run_ids) <= {run["run_id"] for run in current_runs}
+
+
 def read_results(path):
     return read(path) if path.exists() else {"judge": JUDGE, "mark": None, "runs": []}
 

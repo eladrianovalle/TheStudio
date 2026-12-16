@@ -765,4 +765,4 @@ One Product + Engineering role iteration applied to the first draft:
 
 ## Changing the editor prompt
 
-Edit the prompt by hand on a feature branch and, in a fresh worktree of it, run `python studio/editor_measure.py run --provider claude` and `--provider codex` from a terminal. Commit the matching measurements with the prompt change. Once measurements exist, the suite requires a matching run before the branch can pass the entry gate, and a provider whose matching runs, pooled, are over its mark must be recorded as suspended, which keeps it from editing.
+Edit the prompt by hand on a feature branch and, in a fresh worktree of it, run `python studio/editor_measure.py run --provider claude` and `--provider codex` from a terminal. Commit the matching measurements with the prompt change. Once measurements exist, the suite requires a matching run before the branch can pass the entry gate, and a provider whose matching runs, pooled, are over its mark must be recorded as suspended, which keeps it from editing. A suspended provider needs no matching run: it stays suspended until it is measured within its mark.

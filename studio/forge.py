@@ -98,10 +98,14 @@ def suspended_editor_refusal(editor):
     if suspension is None:
         return None
     other = opposite_runtime(editor)
+    if editor_results.measured_on_the_current_editor(results, editor, suspension["run_ids"]):
+        when_measured = ""
+    else:
+        when_measured = ", measured on an earlier editor prompt,"
     return (f"suspended-editor: the {editor} editor is suspended because it is over its measured mark: "
-            f"runs {', '.join(suspension['run_ids'])} missed {suspension['missed']} cases in all against an allowance "
-            f"of {suspension['allowed_missed']}, and raised {suspension['false_alarms']} false alarms against an "
-            f"allowance of {suspension['allowed_false_alarms']}.\n"
+            f"runs {', '.join(suspension['run_ids'])}{when_measured} missed {suspension['missed']} cases in all "
+            f"against an allowance of {suspension['allowed_missed']}, and raised {suspension['false_alarms']} "
+            f"false alarms against an allowance of {suspension['allowed_false_alarms']}.\n"
             f"  Fix: use the {other} editor (--editor-runtime {other}, or --runtime {editor} to write with {editor}), "
             f"or measure {editor} within its mark again with "
             f"`python studio/editor_measure.py run --provider {editor}` in a Studio checkout and lift its suspension "

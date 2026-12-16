@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+import editor_results
 from pinned_engine_support import copy_engine, copy_engine_with_results
 
 
@@ -334,11 +335,13 @@ def test_plan_takes_the_editor_model_from_forge_editor_model_only(project, monke
                              'editor': {'runtime': 'codex', 'model': 'resolved-codex-None'}}
 
 
-def suspended_engine(directory, provider):
+def suspended_engine(directory, provider, fingerprints=None):
     cases = [{'case': 'oak', 'outcome': 'missed'}, {'case': 'elm', 'outcome': 'false_alarm'}]
+    measured_on = fingerprints or {}
     results = {'judge': 'studio/forge_loop.mjs::editorPrompt',
                'mark': {provider: {'max_missed': 0, 'max_false_alarms': 1}},
-               'runs': [{'run_id': f'{provider}-{number}', 'provider': provider, 'cases': cases} for number in (1, 2)],
+               'runs': [{'run_id': f'{provider}-{number}', 'provider': provider, **measured_on, 'cases': cases}
+                        for number in (1, 2)],
                'suspended': {provider: [f'{provider}-1', f'{provider}-2']}}
     return copy_engine_with_results(directory, results) / 'run_phase.py'
 
@@ -350,7 +353,7 @@ def claude_suspended_engine(tmp_path_factory):
 
 CLAUDE_SUSPENDED = (
     'Error: suspended-editor: the claude editor is suspended because it is over its measured mark: '
-    'runs claude-1, claude-2 missed 2 cases in all against an allowance of 0, '
+    'runs claude-1, claude-2, measured on an earlier editor prompt, missed 2 cases in all against an allowance of 0, '
     'and raised 2 false alarms against an allowance of 2.\n'
     '  Fix: use the codex editor (--editor-runtime codex, or --runtime claude to write with claude), '
     'or measure claude within its mark again with `python studio/editor_measure.py run --provider claude` '
@@ -399,6 +402,15 @@ def test_the_default_pairing_builds_while_claude_is_suspended(project, mixed_cli
     state = read_attempt(project, run)
     assert state['roles']['editor']['actual_runtime'] == 'codex'
     assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
+
+
+def test_a_suspension_measured_on_the_current_editor_names_its_runs_without_the_earlier_prompt_note(
+        project, tmp_path_factory):
+    current = editor_results.current_editor_fingerprints('claude')
+    engine = suspended_engine(tmp_path_factory.mktemp('claude-suspended-current-engine'), 'claude', current)
+    r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', entry=engine)
+    assert r.returncode == 1
+    assert r.stderr == CLAUDE_SUSPENDED.replace(', measured on an earlier editor prompt,', '')
 
 
 def test_a_suspended_codex_editor_refuses_the_default_launch(project, tmp_path_factory):

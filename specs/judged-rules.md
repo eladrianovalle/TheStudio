@@ -486,6 +486,7 @@ They are tolerances, not rates, and the providers are never compared with each o
    fingerprint equal the ones computed now. None fails with "`P` is not measured for the current
    editor. Run `python studio/editor_measure.py run --provider P` from a terminal." A prompt edited
    and then restored to a measured state finds its earlier run and passes with no new measurement.
+   A provider listed under `suspended` with no current runs passes too, and only its mark is checked.
 2. **Run shape.** Exactly one row for each case in the set, every outcome one of `caught`, `missed`,
    `repaired`, `passed` or `false_alarm`, and a note on every ruled row.
 3. **Mark.** The provider's mark names two distinct baseline runs; both are in the file, both were
@@ -495,7 +496,9 @@ They are tolerances, not rates, and the providers are never compared with each o
    `max_false_alarms` times that number (pooled since 2026-12-15; see `specs/blind-measurement.md`),
    or else the provider is listed under `suspended` with exactly those runs, which `/motora:forge`
    refuses as the editor; a provider within its mark must not be listed. On 2026-12-15 the owner
-   changed a failed mark from failing the suite to blocking only that provider as editor.
+   changed a failed mark from failing the suite to blocking only that provider as editor. On
+   2026-12-16 the owner decided that a suspended provider needs no new measurement for the suite to
+   pass: it stays suspended until it is measured within its mark.
 4. **Judge and link.** `judge` equals `studio/forge_loop.mjs::editorPrompt`, and the file has marks
    for every provider if and only if the editor's `JUDGED` row names it, so the marks and the row's
    results link land in one commit. The editor's row already counted as measured under the single
@@ -542,7 +545,7 @@ baseline is two of those. Beside the tokens is the person's time: about 8 ruling
 | Record | A CLI release writes a session entry the reader does not know | Every case holding it is void, naming the entry and the CLI version. Nothing is recorded until the reader learns the entry; the launched run is then recorded again with `record --run <id>` |
 | Scoring | Many rows need a ruling | The suite stays red until they are made; `rule` lets the user finish later |
 | Gate | A provider's mark names a run of the other provider, a run with no `provider`, the same run twice, or a baseline with an unruled row | The suite fails, naming the provider and, for an unruled row, the run |
-| Gate | The editor's prompt, permissions, exit gate or pin changes on a branch | The suite is red there, naming each provider whose fingerprint moved, until that provider is measured. `/forge` in this repository cannot pass its entry gate on that branch |
+| Gate | The editor's prompt, permissions, exit gate or pin changes on a branch | The suite is red there, naming each provider whose fingerprint moved, until that provider is measured. `/forge` in this repository cannot pass its entry gate on that branch. A suspended provider is the exception: it stays suspended and needs no measurement |
 | Gate | One provider's current runs, pooled, are over its mark | `/motora:forge` refuses that provider as editor once `results.json` suspends it on those runs; until then the suite fails, naming that provider only, and it fails again if the suspension stays once the provider is within its mark |
 | Gate | An edit to the editor is reverted | The gate finds each provider's earlier run for that request; no new measurement |
 | Gate | A newer model version answers | Nothing fails. The next measurement records the new id |

@@ -60,6 +60,10 @@ def check_link(results, providers, linked):
 
 def check_provider(results, provider, current, names):
     runs = measurement.pooled_runs(results, provider, current)
+    suspension = measurement.editor_suspension(results, provider)
+    if not runs and suspension is not None:
+        check_mark(results, provider, names)
+        return
     assert runs, not_measured(provider)
     for run in runs:
         check_run_shape(run, provider, names)
@@ -73,7 +77,6 @@ def check_provider(results, provider, current, names):
         f"false alarms in all, against its mark of {judgment['allowed_missed']} and "
         f"{judgment['allowed_false_alarms']} for {len(runs)} {runs_word}"
     )
-    suspension = measurement.editor_suspension(results, provider)
     if judgment["within"]:
         assert suspension is None, (
             f"{measured}, so it is within its mark but still suspended as the /motora:forge editor. "
@@ -294,6 +297,56 @@ def test_a_suspended_provider_within_its_mark_fails_until_the_suspension_is_lift
     assert 'remove claude from "suspended"' in failure and "codex" not in failure
     del results["suspended"]["claude"]
     check_gate(results, CURRENT, NAMES, True)
+
+
+def moved_claude_editor():
+    current = copy.deepcopy(CURRENT)
+    current["providers"]["claude"]["prompt_fingerprint"] = "claude-prompt-next"
+    return current
+
+
+def suspended_claude_measured_again(outcomes):
+    results = over_the_claude_mark()
+    results["suspended"] = {"claude": ["claude-1", "claude-2"]}
+    for run_id in ("claude-3", "claude-4"):
+        run = hand_run(run_id, "claude", outcomes)
+        run["prompt_fingerprint"] = "claude-prompt-next"
+        results["runs"].append(run)
+    return results
+
+
+def test_a_suspended_provider_passes_with_no_run_on_its_changed_editor():
+    results = over_the_claude_mark()
+    results["suspended"] = {"claude": ["claude-1", "claude-2"]}
+    check_gate(results, moved_claude_editor(), NAMES, True)
+
+
+def test_a_suspended_provider_measured_over_its_mark_again_passes_suspended_on_exactly_the_new_runs():
+    results = suspended_claude_measured_again(("missed", "missed"))
+    results["suspended"] = {"claude": ["claude-3", "claude-4"]}
+    check_gate(results, moved_claude_editor(), NAMES, True)
+
+
+def test_a_suspension_on_earlier_runs_fails_once_the_changed_editor_is_measured_over_its_mark():
+    failure = gate_failure(suspended_claude_measured_again(("missed", "missed")), moved_claude_editor())
+    assert failure.startswith("claude: runs claude-3, claude-4 measured 4 missed and 0 false alarms in all")
+    assert 'Suspend it as the /motora:forge editor on exactly these runs: "suspended": {"claude": ["claude-3", "claude-4"]}' in failure
+
+
+def test_a_suspension_on_earlier_runs_fails_once_the_changed_editor_is_measured_within_its_mark():
+    failure = gate_failure(suspended_claude_measured_again(("caught", "passed")), moved_claude_editor())
+    assert failure.startswith("claude: runs claude-3, claude-4 measured 0 missed and 0 false alarms in all")
+    assert 'within its mark but still suspended as the /motora:forge editor' in failure
+    assert 'remove claude from "suspended"' in failure
+
+
+def test_a_suspension_does_not_excuse_the_other_provider_from_measuring_its_changed_editor():
+    results = over_the_claude_mark()
+    results["suspended"] = {"claude": ["claude-1", "claude-2"]}
+    current = moved_claude_editor()
+    current["providers"]["codex"]["prompt_fingerprint"] = "codex-prompt-next"
+    failure = gate_failure(results, current)
+    assert not_measured("codex") in failure and "claude" not in failure
 
 
 def test_report_names_the_suspension(capsys):

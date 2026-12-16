@@ -330,7 +330,8 @@ For each provider `P` in `editor_models`:
 
 1. **Current runs.** Every run with `provider == P` and both fingerprints equal to today's.
    None fails with: "`P` is not measured for the current editor. Run
-   `python studio/editor_measure.py run --provider P` from a terminal."
+   `python studio/editor_measure.py run --provider P` from a terminal." A provider listed under
+   `suspended` with no current runs passes instead, and only its mark is checked.
 2. **Run shape.** Each current run has exactly one row per case, every outcome one of `caught`,
    `missed`, `repaired`, `passed` or `false_alarm`, and a note on every ruled row.
 3. **Mark.** `mark[P]` names two distinct `baseline_runs`. Both exist, both have `provider == P`,
@@ -346,7 +347,10 @@ For each provider `P` in `editor_models`:
    consequence on 2026-12-15 as well: a failed mark used to fail the suite, which blocked every
    build, including builds the other provider edits; now it blocks only that provider as editor.
    Claude was the first provider suspended, that day, on runs `6dc6ba6b` and `fed7a6b6` (11 missed
-   against an allowance of 10).
+   against an allowance of 10). On 2026-12-16 the owner decided that a suspended provider needs no
+   new measurement for the suite to pass: it stays suspended until it is measured within its mark.
+   Once it has current runs, they decide as above, and until then `forge.py`'s refusal names the
+   runs it was suspended on and says when they were measured on an earlier editor prompt.
 4. **Judge and link.** `results["judge"] == JUDGE`, and both marks are set if and only if the
    editor's `JUDGED` row carries the results link.
 
