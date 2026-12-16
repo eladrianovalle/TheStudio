@@ -166,7 +166,7 @@ for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'c
     const [realEditor, replayEditor] = [realCalls[1], replayCalls[0]]
     assert.equal(replayEditor.runtime, editorRuntime)
     assert.deepEqual(Object.keys(replayEditor).sort(), [...Object.keys(realEditor), 'persistSession'].sort())
-    for (const field of ['prompt', 'schema', 'commands', 'model', 'cwd']) {
+    for (const field of ['prompt', 'schema', 'guardCommand', 'model', 'cwd']) {
       assert.deepEqual(replayEditor[field], realEditor[field], field)
     }
     assert.equal(replayEditor.persistSession, true)
@@ -284,7 +284,6 @@ test('a replay gates on the case command, not the tree\'s configured test comman
   assert.equal(state.gate_config_changed, false)
   assert.equal(calls.length, 1)
   assert.ok(calls[0].prompt.includes(caseCommand))
-  assert.ok(calls[0].commands.includes(caseCommand))
   assert.equal(state.roles.editor.host_test.runs[0].command, caseCommand)
   assert.equal(state.roles.editor.host_test.passed, true)
   assert.equal(state.result.flagged, false)
@@ -415,10 +414,27 @@ test('read-only Claude roles retain their launch arguments', () => {
   ])
 })
 
-test('a Claude write role with an empty command list still runs in the sandbox', () => {
-  const args = claudeLaunch({schema: {type: 'object'}, commands: []})
-  assert.ok(args.includes('--settings'))
-  assert.ok(!args.includes('--allowedTools'))
+test('a Claude editor launches in the writer\'s sandbox with the same guard hook and no allow-list', () => {
+  const fixture = tree()
+  const writer = writerCommit(fixture)
+  const {env, record} = replayEnvironment()
+  const result = runHost(['replay-editor'], {unit: fixture.unit, writer}, {cwd: fixture.cwd, env})
+  assert.equal(result.status, 0, result.stderr)
+  const [editorArgs] = records(record)
+  const writerArgs = claudeWriterLaunch({})
+  const settings = args => JSON.parse(args[args.indexOf('--settings') + 1])
+  const {hooks: editorHooks, ...editorSandbox} = settings(editorArgs)
+  const {hooks: writerHooks, ...writerSandbox} = settings(writerArgs)
+  assert.deepEqual(editorSandbox, writerSandbox)
+  assert.equal(editorSandbox.sandbox.enabled, true)
+  assert.equal(editorSandbox.sandbox.allowUnsandboxedCommands, false)
+  const guardedPatterns = hooks => hooks.PreToolUse.flatMap(group => group.hooks.map(hook => hook.if))
+  assert.deepEqual(guardedPatterns(editorHooks), guardedPatterns(writerHooks))
+  for (const args of [editorArgs, writerArgs]) {
+    assert.ok(!args.includes('--allowedTools'))
+    assert.ok(!args.some(arg => arg.startsWith('Bash(')))
+    assert.equal(args[args.indexOf('--permission-mode') + 1], 'acceptEdits')
+  }
 })
 
 test('persistSession changes only the session-saving switch each CLI receives', async () => {
@@ -489,7 +505,7 @@ const sharedChanges = [
 const runtimeChanges = {
   claude: [
     ['forge_claude.mjs', "'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput'", "'Read,Edit,Write,Grep,Bash,StructuredOutput'"],
-    ['forge_claude.mjs', "['git hash-object -- *', ...commands]", "['git log *', ...commands]"],
+    ['forge_claude.mjs', 'allowUnsandboxedCommands: false', 'allowUnsandboxedCommands: true'],
     ['forge_claude.mjs', "'acceptEdits'", "'default'"],
     ['forge_claude.mjs', "'--setting-sources', 'project,local'", "'--setting-sources', 'user,project,local'"],
   ],

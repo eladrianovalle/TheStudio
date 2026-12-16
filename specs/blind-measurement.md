@@ -178,8 +178,8 @@ The plan, built by `editor_measure`:
 ```
 
 `suites` is `{}` because `check_suites` in `gate_routes.py` refuses anything but a table. The case's
-command is set at the top level after the merge and in `gate`, because the editor prompt, Claude's
-allowed commands and the host's test verdict each read a different one of those fields.
+command is set at the top level after the merge and in `gate`, because the editor prompt and the
+host's test verdict each read a different one of those fields.
 
 The writer handoff is the shape the real host persists after its commit (`forge_host.mjs:419-434`):
 `{unit_id, base_sha: HEAD^, writer_sha: HEAD, files_touched, tests: {command: case.test_command,

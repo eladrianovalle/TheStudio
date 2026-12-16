@@ -458,7 +458,7 @@ reads them.
 
 - `prompt_fingerprint`, per provider: the `request_sha256` that `forge_host.mjs render-editor`
   gives for one fixed reference unit on that provider, with its pinned model. It covers the wrapped
-  editor prompt, the transport schema, Claude's tool list, allowed commands, permission mode and
+  editor prompt, the transport schema, Claude's tool list, sandbox settings, permission mode and
   setting sources, Codex's approval policy and sandbox, the pinned model, one of `read_scope`,
   `output_budget` and `observe_command`, and the source of `unconfirmedCriteria` and
   `passesExitGate`. The reference unit names a fixed checkout path and a fixed comment-checker path,

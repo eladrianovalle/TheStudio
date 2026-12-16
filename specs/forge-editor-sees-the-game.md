@@ -146,9 +146,8 @@ removed worktree with the attempt record inside it.
   capture failed, decide fail or unverifiable as the approved observe spec says. If the editor
   keeps edits it leaves the marked criteria out of its verdicts and records any usability objection;
   the assessment grades them on the delivered code.
-- **Older specs keep working.** Unmarked criteria keep today's observe lines, and `editorCommands`
-  (`studio/forge_host.mjs:121-131`) keeps the observe entries, so a Claude editor can still run the
-  command itself where its runtime can. A unit can mix both kinds.
+- **Older specs keep working.** Unmarked criteria keep today's observe lines, so a Claude editor
+  can still run the command itself in its sandbox where its runtime can. A unit can mix both kinds.
 - **The citation rule lives inside the fingerprinted gate.** `unconfirmedCriteria` and
   `passesExitGate` take the validated frames for this attempt, criterion and delivered commit. A
   pass on a marked criterion counts only when its evidence contains one of those frame paths as a

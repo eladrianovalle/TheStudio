@@ -410,7 +410,7 @@ def test_a_suspended_codex_editor_refuses_the_default_launch(project, tmp_path_f
 
 
 CLAUDE_FORGE_FIXTURE = r'''
-import json, os, pathlib, re, subprocess, sys
+import json, os, pathlib, subprocess, sys
 
 args = sys.argv[1:]
 init, turn = map(json.loads, sys.stdin.readlines())
@@ -449,18 +449,12 @@ assert guard_group["matcher"] == "Bash"
 assert [handler["if"] for handler in guard_group["hooks"]] == ["Bash(git *)", "Bash(gh *)"]
 assert all("command_guard.py" in handler["command"] for handler in guard_group["hooks"])
 assert os.environ.get("STUDIO_FORGE_ROLE") == "1"
-if stage == "writer":
-    assert settings == {
-        "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
-                    "allowUnsandboxedCommands": False, "network": {"allowLocalBinding": True}},
-        "permissions": {"deny": ["WebFetch"]},
-    }
-    assert "--allowedTools" not in args and not any(arg.startswith("Bash(") for arg in args)
-else:
-    assert settings == {}
-    assert any(re.fullmatch(r'Bash\("[^"]+" "[^"]+/gate_routes\.py" --config "[^"]+/\.studio/implementation_loop\.toml"'
-                            r' --base [0-9a-f]{40}\)', a) for a in args)
-    assert any(re.fullmatch(r"Bash\(git -C .+ diff [0-9a-f]+\.\.[0-9a-f]+\)", a) for a in args)
+assert settings == {
+    "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
+                "allowUnsandboxedCommands": False, "network": {"allowLocalBinding": True}},
+    "permissions": {"deny": ["WebFetch"]},
+}
+assert "--allowedTools" not in args and not any(arg.startswith("Bash(") for arg in args)
 assert args[args.index("--permission-mode") + 1] == "acceptEdits"
 assert args[args.index("--setting-sources") + 1] == "project,local"
 assert "--strict-mcp-config" in args and "--disable-slash-commands" in args
@@ -507,7 +501,7 @@ else:
     assert git("log", "-1", "--format=%s") == "writer: demo_unit"
     if "EXPECTED_REVIEW_BASE" in os.environ:
         span = os.environ["EXPECTED_REVIEW_BASE"] + ".." + git("rev-parse", "HEAD")
-        assert any(arg.endswith(" diff " + span + ")") for arg in args)
+        assert " diff " + span + "`" in prompt
         assert "hello.txt" in git("diff", "--name-only", span).splitlines()
     assert "Writer handoff:" in prompt and "Prints **demo**." in prompt
     if mode in {"conflict", "reroute", "breaks"}:
