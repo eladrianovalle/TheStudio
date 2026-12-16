@@ -319,6 +319,11 @@ def read_claude(path, case_name):
             session["task_messages"].append((index, text))
             session["context"].append(text)
             continue
+        if kind == "call-started":
+            session["actions"].append(row.get("input"))
+            if str(row.get("name", "")).startswith("mcp__"):
+                session["mcp_used"] = True
+            continue
         if kind == "assistant":
             session["models"].append(row["message"].get("model"))
             for block in row["message"]["content"]:
