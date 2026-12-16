@@ -111,14 +111,30 @@ REFERENCE_GATE_RUNS = [
 ]
 
 
+REFERENCE_CRITERIA = ["The profile is visible.", "The title shows the logo (observe: `title --seconds 3`)"]
+REFERENCE_EVIDENCE = "/studio/checkouts/reference.git/studio-captures/reference/writer-2"
+
+
+def reference_captures(commit):
+    return [{
+        "criterion_index": 2, "commit": commit, "outcome": "complete", "reason": None, "exit_code": 0,
+        "duration_ms": 4000, "frame_count": 2, "span_ms": 1500, "evidence_dir": REFERENCE_EVIDENCE,
+        "frames": [{"elapsed_ms": 0, "path": f"{REFERENCE_EVIDENCE}/frame-000.png"},
+                   {"elapsed_ms": 1500, "path": f"{REFERENCE_EVIDENCE}/frame-001.png"}],
+        "console_log": f"{REFERENCE_EVIDENCE}/console.log", "end_state": {"scene": "title", "errors": 0},
+        "verdict": None, "citation": None,
+    }]
+
+
 def provider_fingerprint(provider, knobs, host=FORGE_HOST):
     fixture = read(WORKFLOWS / "tests/fixtures/prompts-no-work-dir.json")
     unit = {**fixture["unit"], **knobs, "work_dir": "/studio/checkouts/reference",
-            "acceptance_criteria": ["The profile is visible."]}
+            "acceptance_criteria": REFERENCE_CRITERIA}
     writer = fixture["writer"]
     rendered, = render_editor([{"unit": unit, "writer": writer, "checkpoint": writer["writer_sha"],
                                 "runtime": provider, "model": knobs["editor_models"][provider],
-                                "gate_runs": REFERENCE_GATE_RUNS}],
+                                "gate_runs": REFERENCE_GATE_RUNS,
+                                "captures": reference_captures(writer["writer_sha"])}],
                               host, "python3", "/studio/code_comments.py")
     return rendered["request_sha256"]
 

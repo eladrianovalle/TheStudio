@@ -115,7 +115,8 @@ unit's tests, with no browser and no Play mode, and some criteria simply can't b
 there. A repo that sets `[gate] observe_command` (below) gives it one way to look: the editor may
 then grade a player-visible criterion `pass` from a capture, naming the image's absolute path in
 the evidence. A capture the unit broke is `fail`; a command that could not run for reasons outside
-the unit is `unverifiable`. Anything short of `pass` means the unit ships **flagged** — nothing reverts, and there is no
+the unit is `unverifiable`. On the portable host, a criterion that ends in an observe marker is
+graded from a run the host recorded instead ("Host captures for marked criteria", below). Anything short of `pass` means the unit ships **flagged** — nothing reverts, and there is no
 retry. A run with no criteria (no spec pointer) returns the field empty and the editor judges
 against the unit's `title`, exactly as it always did.
 
@@ -352,6 +353,112 @@ files alone, and keep only a file it generated for one of the unit's own new fil
 `.meta`). A "before this unit" comparison is captured at `<writer_sha>^` by the repo's documented
 method or in a separate worktree, never by moving the unit's checkout.
 
+**Host captures for marked criteria (portable host).** A role's sandbox often cannot draw the
+product: a browser in the Codex sandbox gets no WebGL context. So for a criterion the spec marks,
+the host looks, and the editor grades from what the host recorded
+(`specs/forge-editor-sees-the-game.md`).
+
+- **The marker.** A criterion names its capture by ending in ``(observe: `<arguments>`)``, for
+  example ``- [ ] The title screen shows the logo above a Start button (observe: `title --seconds 3`)``.
+  `spec_rules.unit_criteria` parses the arguments as shell words, so `"forest clearing"` stays one
+  argument, and `forge.py` carries them into the plan as
+  `acceptance_captures: [{criterion_index, argv}]`, where `criterion_index` counts from 1 as the
+  prompts number the criteria. The criterion keeps its marker in its text. A full stop may follow
+  the marker; one in the middle of a sentence is plain text. A marker that does not parse (unbalanced
+  quotes, no arguments, arguments outside one pair of backticks, no closing parenthesis) refuses the
+  launch with `bad-observe-marker`, naming the criterion. Studio does not restrict the arguments: the
+  repository's command validates its own scenarios.
+- **When it runs.** After the writer's commit passes the entry gate, once per marked criterion at
+  `writer_sha`. If the host keeps an editor edit, once more per marked criterion at the delivered
+  commit. Never for the writer, and never on the base commit.
+- **How it runs.** The host checks that the checkout is clean, makes a new empty directory
+  `<git common dir>/studio-captures/<attempt id>/<writer|delivered>-<criterion_index>/`, and runs
+  `observe_command` through the shell followed by the marker's arguments, each shell-quoted, in the
+  unit checkout with `STUDIO_CAPTURE_DIR` set to that directory. The command gets its own process
+  group, and the host kills the group when the command exits, whatever its exit code, and after 15
+  minutes, so a dev server it left running cannot hold a port for the next criterion. Interrupting
+  the host kills the group too. A process the command moved to a group of its own is the command's to
+  stop. The attempt id
+  keeps two worktrees building the same unit, and a retry, out of each other's evidence. Nothing in
+  `studio-captures/` is pruned.
+- **What the command writes.** With `STUDIO_CAPTURE_DIR` set, it starts the product fresh, plays the
+  scenario its arguments name, and writes `capture.json` into the directory:
+
+  ```json
+  {
+    "version": 1,
+    "frames": [
+      {"elapsed_ms": 0, "image": "frame-000.png"},
+      {"elapsed_ms": 1500, "image": "frame-001.png"}
+    ],
+    "console_log": "console.log",
+    "end_state": {"scene": "title", "errors": 0}
+  }
+  ```
+
+  `version` is `1`. `frames` holds at least two entries whose `elapsed_ms` are non-negative integers
+  that increase from one to the next; each `image` is a `.png`, `.jpg` or `.webp` path relative to
+  the manifest. `console_log` is a relative path to a readable text file, which may be empty but
+  must exist, so silence and a missing log can be told apart. `end_state` is a JSON object the
+  repository chooses; the prompt quotes it, cut at 2,000 characters. Every path, the manifest's own
+  included, has to resolve, through symlinks, to a regular file inside the directory. Without `STUDIO_CAPTURE_DIR` the command
+  behaves as the contract above says, so a writer can still run it while building.
+- **Outcomes.** Exit 0 with a valid manifest is `complete`. A non-zero exit with a valid manifest is
+  `partial`: the editor sees its frames and the end of stderr, and they can support `fail` but never
+  `pass`. Everything else is `failed`, with a `reason` that starts `not configured` (the marker is
+  there but `observe_command` is empty, which does not refuse the launch), `timed out`,
+  `process failure` (with the exit code, or the signal that killed it), `no manifest` or `invalid
+  manifest`, followed by the validation message or the last 2,000 characters of stderr.
+- **A capture must leave the checkout clean.** After every capture the host checks again. A file
+  the command left where `git status` shows it stops the run with `capture-left-files`, naming the
+  files, and the recovery lines tell you to commit or stash them. Ignored files, such as an engine
+  cache, are left alone.
+- **What the editor is told.** Its prompt gains a host-evidence block: per marked criterion the
+  outcome and reason, the commit, each frame's `elapsed_ms` and absolute path in order, the console
+  log's path and the end state. It must open every frame in order before grading, must not run the
+  observe command for those criteria, and must name a listed frame's path in a pass. Unmarked
+  criteria keep the observe lines above, and a unit may mix both kinds: the observe lines and the
+  general grading line then name only the unmarked criteria by number, so no criterion gets two
+  instructions, and a unit whose criteria are all marked gets neither. A request with no marked
+  criterion has no such block.
+- **A fix gets graded on the code that ships.** An editor that keeps edits leaves the marked
+  criteria out of its verdicts. The host records them again at the delivered commit and starts one
+  read-only assessment on the editor's runtime and model. It is not a third role: it has no config,
+  no handoff file of its own, and its record is `roles.editor.assessment` in the attempt record. It
+  gets the delivered commit, the fresh evidence, the editor's grades for the unmarked criteria and
+  the editor's own verdict and edit notes, and returns the marked criteria's grades and
+  `mvi_verdict`. The editor handoff the host writes holds the merged grades, and its `mvi_verdict`
+  is true only when the assessment's is and the editor's was: an editor that set `mvi_verdict`
+  false raised a usability objection, and the unit ships flagged whatever the assessment found.
+  A failed or malformed assessment keeps the host-tested commit, records its error under
+  `assessment.error`, and leaves the marked criteria ungraded, so the unit ships flagged. A run
+  whose editor kept no edit makes one editor call and no assessment.
+- **The citation rule is in the exit gate.** For a marked criterion the gate counts a pass only when
+  there is exactly one verdict for it, the capture at the delivered commit is `complete`, and one
+  word of the evidence equals one of that capture's frame paths. A span inside backticks or double
+  quotes is one word, spaces included; otherwise words split at whitespace and between a markdown
+  link's text and target. Quotes, backticks, brackets, a `label:` prefix, trailing punctuation and
+  a trailing `:<line number>` around a word are set aside.
+  A frame recorded at `writer_sha` does not count once an edit is kept. The rule lives in
+  `unconfirmedCriteria`, whose source is part of the editor request digest, so changing it moves the
+  digest.
+- **The record.** Each capture is one entry in `captures[]` of the attempt record:
+  `criterion_index`, `commit`, `outcome`, `reason`, `exit_code`, `duration_ms`, `frame_count`,
+  `span_ms`, `evidence_dir`, the frames, console log and end state the prompt listed, and, for the
+  delivered commit's captures, `verdict` (the criterion's final grade) and `citation` (the frame
+  path its evidence named, or why none counted). The attempt record also stores the criterion texts
+  once, as `criteria`. When the run ends the host writes `studio-captures/<attempt id>/record.json`
+  beside the evidence: the same `captures[]`, the final grades, the final `mvi_verdict`, and `calls`,
+  the token usage of every writer, editor and assessment call including a retried one. It sits in
+  the common git directory, so it outlives a removed worktree.
+- **Replays and measurement.** `replay-editor` records the run itself at the replayed revision.
+  `render-editor` takes the capture entries as `captures` on each item and renders the same
+  request, so a digest can be reproduced from a run's recorded `captures[]`.
+  `studio/tests/live/probe_frames_by_path.py` checks, against signed-in CLIs, that each runtime can
+  open two frames by absolute path from a linked worktree with the editor's permissions and with the
+  assessment's. Run it by hand, outside any sandbox:
+  `cd studio && STUDIO_LIVE_CLAUDE=1 STUDIO_LIVE_CODEX=1 python -m pytest tests/live/probe_frames_by_path.py`.
+
 Notes on what was cut vs the first draft:
 
 - **`max_unit_iterations` removed.** The pipeline is one-way with a single revert branch; there is
@@ -401,7 +508,10 @@ no transcript by default. Set `STUDIO_FORGE_PERSIST_WRITER=1` to keep the writer
 calls can be read afterwards. A rejected editor's verified changes are rolled back the same way. A rejected
 writer's verified files are stashed, which leaves the tree clean for the next run, and the error
 names the stash. Files that don't match the reply stay where they are. The host writes both role
-handoffs and the attempt record under `.studio/output/impl_loop/<unit_id>/`.
+handoffs and the attempt record under `.studio/output/impl_loop/<unit_id>/`. For a unit with marked
+criteria it also records the product outside any sandbox, hands the editor the recorded files, and
+grades a kept edit with one read-only assessment; the captures and their record live under
+`<git common dir>/studio-captures/<attempt id>/` ("Host captures for marked criteria", above).
 
 The host names the engine it runs from by absolute path. The writer's prompt gives the comment
 checker as the host's interpreter plus the engine's `code_comments.py`, and gives Studio's entry

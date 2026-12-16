@@ -49,7 +49,7 @@ Claude Code exposes Studio’s slash commands directly. In Codex, ask for the sa
 **Build**
 | Command | What it does |
 |---------|--------------|
-| `/motora:forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product |
+| `/motora:forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product; end a criterion with ``(observe: `<arguments>`)`` and the host records that run outside the sandbox for the editor to grade from |
 | `/motora:smoke` | Stand up a live, running version so you can hand-test it (stack-agnostic) |
 | `/motora:create-verification-skill` | Run once when agents can't launch, drive or capture your running product: writes a verification skill and feature map into `.claude/skills/verify-<app>/`, proves it end to end, and leaves it uncommitted for you to review. Adapted from Lauren Tan's pstack (MIT) |
 

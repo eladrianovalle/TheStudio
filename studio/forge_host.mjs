@@ -1,10 +1,10 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { accessSync, constants, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, isAbsolute, normalize, relative, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { runLoop, editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate } from './forge_loop.mjs'
+import { runLoop, editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate, assessmentPrompt, ASSESSMENT } from './forge_loop.mjs'
 import { codexThread, runCodex } from './forge_codex.mjs'
 import { claudeLaunch, runClaude } from './forge_claude.mjs'
 
@@ -154,9 +154,9 @@ function requestDigest(request) {
   return createHash('sha256').update(text).digest('hex')
 }
 
-function renderEditor({unit, writer, checkpoint, runtime, model, gate_runs: gateRuns = []}) {
-  const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer), EDITOR_HANDOFF, checkpoint, writer,
-    gateRuns)
+function renderEditor({unit, writer, checkpoint, runtime, model, gate_runs: gateRuns = [], captures = []}) {
+  const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer, captures), EDITOR_HANDOFF, checkpoint,
+    writer, gateRuns)
   return {request, request_sha256: requestDigest(request)}
 }
 
@@ -272,6 +272,129 @@ function shellQuote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
 }
 
+const CAPTURE_TIMEOUT_MS = 15 * 60 * 1000
+const FRAME_IMAGE = /\.(png|jpg|webp)$/
+const HOST_INTERRUPTIONS = ['SIGINT', 'SIGTERM', 'SIGHUP']
+
+function fileInside(folder, name, label) {
+  if (typeof name !== 'string' || !name || isAbsolute(name)) throw Error(label + ' must be a path relative to the manifest')
+  let resolved
+  try { resolved = realpathSync(join(folder, name)) }
+  catch { throw Error(label + ' ' + name + ' does not exist') }
+  const inside = relative(folder, resolved)
+  if (inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside)) {
+    throw Error(label + ' ' + name + ' leaves the capture directory')
+  }
+  if (!statSync(resolved).isFile()) throw Error(label + ' ' + name + ' is not a regular file')
+  return resolved
+}
+
+function readManifest(folder) {
+  if (!existsSync(join(folder, 'capture.json'))) return null
+  const path = fileInside(folder, 'capture.json', 'manifest')
+  let manifest
+  try { manifest = JSON.parse(readFileSync(path, 'utf8')) }
+  catch { throw Error('capture.json is not JSON') }
+  const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+  if (!isObject(manifest)) throw Error('capture.json is not an object')
+  if (manifest.version !== 1) throw Error('version must be 1')
+  if (!Array.isArray(manifest.frames) || manifest.frames.length < 2) throw Error('frames needs at least two entries')
+  const frames = []
+  for (const frame of manifest.frames) {
+    if (!isObject(frame) || !Number.isInteger(frame.elapsed_ms) || frame.elapsed_ms < 0) {
+      throw Error('each frame needs a non-negative integer elapsed_ms')
+    }
+    if (frames.length && frame.elapsed_ms <= frames.at(-1).elapsed_ms) {
+      throw Error('elapsed_ms must increase from one frame to the next')
+    }
+    if (typeof frame.image !== 'string' || !FRAME_IMAGE.test(frame.image)) {
+      throw Error('each frame image must be a .png, .jpg or .webp file')
+    }
+    frames.push({elapsed_ms: frame.elapsed_ms, path: fileInside(folder, frame.image, 'frame image')})
+  }
+  const consoleLog = fileInside(folder, manifest.console_log, 'console_log')
+  try { accessSync(consoleLog, constants.R_OK) }
+  catch { throw Error('console_log ' + manifest.console_log + ' cannot be read') }
+  if (!isObject(manifest.end_state)) throw Error('end_state must be an object')
+  return {frames, console_log: consoleLog, end_state: manifest.end_state}
+}
+
+async function endProcessGroup(groupId) {
+  for (let waited = 0; waited < 5000; waited += 20) {
+    try { process.kill(-groupId, 'SIGKILL') }
+    catch { return }
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+}
+
+function runCaptureCommand(command, cwd, captureDir, timeoutMs) {
+  return new Promise(resolve => {
+    const started = Date.now()
+    const child = spawn(command, {cwd, shell: true, detached: true, stdio: ['ignore', 'ignore', 'pipe'],
+      env: {...process.env, STUDIO_CAPTURE_DIR: captureDir}})
+    let stderr = ''
+    let timedOut = false
+    let finished = false
+    function endWithHost(signal) {
+      try { process.kill(-child.pid, 'SIGKILL') } catch {}
+      stopWatchingHost()
+      process.kill(process.pid, signal)
+    }
+    function stopWatchingHost() {
+      for (const signal of HOST_INTERRUPTIONS) process.off(signal, endWithHost)
+    }
+    if (child.pid) {
+      for (const signal of HOST_INTERRUPTIONS) process.on(signal, endWithHost)
+    }
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2000) })
+    async function finish(exitCode, exitSignal = null) {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      if (child.pid) await endProcessGroup(child.pid)
+      stopWatchingHost()
+      child.stderr.destroy()
+      resolve({exit_code: exitCode, exit_signal: exitSignal, timed_out: timedOut, stderr: stderr.trim(), duration_ms: Date.now() - started})
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      finish(null)
+    }, timeoutMs)
+    child.on('error', error => {
+      stderr = error.message
+      finish(null)
+    })
+    child.on('exit', finish)
+  })
+}
+
+function captureOutcome(run, folder) {
+  if (run.timed_out) return {outcome: 'failed', reason: 'timed out after ' + run.duration_ms + ' ms'}
+  let manifest = null
+  let invalid = null
+  try { manifest = readManifest(folder) }
+  catch (err) { invalid = err.message }
+  if (run.exit_code !== 0) {
+    const ending = run.exit_signal ? 'killed by ' + run.exit_signal : 'exit ' + run.exit_code
+    const reason = 'process failure: ' + ending + (run.stderr ? ': ' + run.stderr : '')
+    return manifest ? {outcome: 'partial', reason, manifest} : {outcome: 'failed', reason}
+  }
+  if (invalid) return {outcome: 'failed', reason: 'invalid manifest: ' + invalid}
+  if (!manifest) return {outcome: 'failed', reason: 'no manifest: the command wrote no capture.json'}
+  return {outcome: 'complete', reason: null, manifest}
+}
+
+function roleCalls(roles) {
+  const calls = []
+  for (const role of ['writer', 'editor']) {
+    const record = roles[role]
+    if (record.first_try) calls.push({role, call: 'first_try', usage: record.first_try.usage ?? null})
+    if (record.status !== 'skipped') calls.push({role, call: 'final', usage: record.usage ?? null})
+    if (record.assessment) calls.push({role: 'assessment', call: 'final', usage: record.assessment.usage ?? null})
+  }
+  return calls
+}
+
 function resumeRecipe(unit, state, tip, commits, leftover) {
   const lines = []
   if (leftover.length) lines.push('Commit or stash the files the role left before resuming: ' + leftover.map(shellQuote).join(', '))
@@ -295,7 +418,7 @@ function resumeRecipe(unit, state, tip, commits, leftover) {
   return lines
 }
 
-export async function forge(unit, runtimes = adapters, replay = null) {
+export async function forge(unit, runtimes = adapters, replay = null, captureTimeoutMs = CAPTURE_TIMEOUT_MS) {
   if (unit.roles.writer.runtime === unit.roles.editor.runtime || unit.editor_enabled === false) {
     throw Error('Forge requires an editor on the opposite runtime')
   }
@@ -307,11 +430,13 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   const head = () => git('rev-parse', 'HEAD').trim()
   const branch = () => git('branch', '--show-current').trim()
   const state = {attempt: randomUUID(), branch: unit.branch, base_sha: null, last_verified_sha: null,
-    gate_config_changed: false,
+    gate_config_changed: false, criteria: unit.acceptance_criteria ?? [], captures: [],
     roles: {writer: execution(unit.roles.writer), editor: execution(unit.roles.editor)}}
   const gitDir = git('rev-parse', '--absolute-git-dir').trim()
   const lock = join(gitDir, 'studio-forge.lock')
   const loopRecord = join(gitDir, 'studio-forge.json')
+  const marked = unit.acceptance_captures ?? []
+  const captureRoot = join(git('rev-parse', '--path-format=absolute', '--git-common-dir').trim(), 'studio-captures', state.attempt)
   let fd
   try { fd = openSync(lock, 'wx') }
   catch (err) {
@@ -580,6 +705,98 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       }
       return {handoff, changes: reply.changes, handoffBlobs}
     }
+    async function capture(entry, tree) {
+      const resumed = stage
+      stage = 'capture'
+      validateChanges([])
+      const record = {criterion_index: entry.criterion_index, commit: checkpoint, outcome: 'failed',
+        reason: 'not configured: this repository sets no [gate] observe_command', exit_code: null, duration_ms: 0,
+        frame_count: 0, span_ms: 0, evidence_dir: null, frames: [], console_log: null, end_state: null,
+        verdict: null, citation: null}
+      const prefix = typeof unit.observe_command === 'string' ? unit.observe_command.trim() : ''
+      if (prefix) {
+        mkdirSync(captureRoot, {recursive: true})
+        const folder = join(captureRoot, tree + '-' + entry.criterion_index)
+        mkdirSync(folder)
+        record.evidence_dir = realpathSync(folder)
+        const command = [prefix, ...entry.argv.map(shellQuote)].join(' ')
+        const run = await runCaptureCommand(command, cwd, record.evidence_dir, captureTimeoutMs)
+        const {outcome, reason, manifest} = captureOutcome(run, record.evidence_dir)
+        Object.assign(record, {outcome, reason, exit_code: run.exit_code, duration_ms: run.duration_ms})
+        if (manifest) {
+          Object.assign(record, manifest, {frame_count: manifest.frames.length,
+            span_ms: manifest.frames.at(-1).elapsed_ms - manifest.frames[0].elapsed_ms})
+        }
+      }
+      state.captures.push(record)
+      save()
+      ensureLocation()
+      const left = status().map(line => line.slice(3))
+      if (left.length) {
+        leftover = left
+        throw Error('capture-left-files: the capture for criterion ' + entry.criterion_index +
+          ' left files in the checkout: ' + left.join(', '))
+      }
+      stage = resumed
+      return record
+    }
+    async function captureAll(tree) {
+      const records = []
+      for (const entry of marked) records.push(await capture(entry, tree))
+      return records
+    }
+    async function evidence(tree) {
+      if (tree === 'writer') return captureAll(tree)
+      return state.captures.filter(record => record.commit === checkpoint)
+    }
+    async function assess(handoff, record, fresh) {
+      const {runtime, model} = unit.roles.editor
+      const criteria = new Set(fresh.map(entry => unit.acceptance_criteria[entry.criterion_index - 1].trim()))
+      const isMarked = entry => criteria.has(entry.criterion.trim())
+      const retained = (handoff.criteria_verdicts ?? []).filter(entry => !isMarked(entry))
+      const assessment = record.assessment = {...execution(unit.roles.editor), status: 'running',
+        editor_mvi_verdict: handoff.mvi_verdict}
+      save()
+      let graded = []
+      let verdict = false
+      try {
+        const reply = await runtimes[runtime]({cwd, model, schema: transportSchema(ASSESSMENT), execution: assessment,
+          prompt: assessmentPrompt(unit, handoff, retained, checkpoint, fresh), readOnly: true})
+        const value = handoffValue(reply, ASSESSMENT)
+        checkIdentity(assessment)
+        graded = value.criteria_verdicts.filter(isMarked)
+        verdict = value.mvi_verdict
+        assessment.mvi_verdict = verdict
+        assessment.status = 'completed'
+      } catch (err) {
+        assessment.status = 'failed'
+        assessment.error = err.message
+      }
+      validateChanges([])
+      handoff.criteria_verdicts = [...retained, ...graded]
+      handoff.mvi_verdict = handoff.mvi_verdict && verdict
+    }
+    function citedFrame(record, criterion, cited) {
+      const pass = [{criterion, verdict: 'pass', evidence: cited}]
+      return record.frames.find(frame => !unconfirmedCriteria([criterion],
+        pass, [{criterion_index: 1, outcome: 'complete', frames: [frame]}]).length)
+    }
+    function gradeCaptures() {
+      const editor = state.result.editor
+      const verdicts = editor && !editor.reverted ? state.result.criteriaVerdicts : []
+      for (const record of state.captures.filter(entry => entry.commit === checkpoint)) {
+        const criterion = unit.acceptance_criteria[record.criterion_index - 1]
+        const graded = verdicts.filter(entry => typeof entry?.criterion === 'string' && entry.criterion.trim() === criterion.trim())
+        if (graded.length !== 1) {
+          record.citation = graded.length ? 'duplicate verdicts' : 'no verdict on the delivered commit'
+          continue
+        }
+        record.verdict = graded[0].verdict
+        const frame = citedFrame(record, criterion, graded[0].evidence)
+        if (record.outcome !== 'complete') record.citation = 'the capture is ' + record.outcome + ', so no frame can support a pass'
+        else record.citation = frame ? frame.path : 'the evidence names no frame of this capture'
+      }
+    }
     async function agent(prompt, options) {
       stage = options.label.split(':')[0]
       if (replay && stage === 'writer') {
@@ -635,13 +852,18 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         if (paths.length) commit(paths, 'editor', checkComments(paths, handoffBlobs), handoffBlobs)
         handoff.committed = true
         state.last_verified_sha = checkpoint
+        if (checkpoint !== writer.writer_sha && marked.length) {
+          record.status = 'completed'
+          await assess(handoff, record, await captureAll('delivered'))
+        }
       }
       saveJson(handoffPath(stage), handoff)
       record.status = 'completed'
       save()
       return handoff
     }
-    state.result = await runLoop(unit, {agent, log: () => {}, phase: () => {}})
+    state.result = await runLoop(unit, {agent, evidence, log: () => {}, phase: () => {}})
+    gradeCaptures()
     if (state.result.pendingCommentCheck) {
       state.result.pendingCommentCheck = false
       state.result.delivered = true
@@ -666,6 +888,13 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         state.resume = resumeRecipe(unit, state, tip, commits, leftover)
       }
       if (recordPath) saveJson(recordPath, state)
+      if (state.captures.length) {
+        mkdirSync(captureRoot, {recursive: true})
+        saveJson(join(captureRoot, 'record.json'), {attempt: state.attempt, unit_id: unit.unit_id, criteria: state.criteria,
+          captures: state.captures, grades: state.result?.criteriaVerdicts ?? [],
+          mvi_verdict: state.result?.editor?.mvi_verdict ?? null, flagged: state.result?.flagged ?? null,
+          calls: roleCalls(state.roles)})
+      }
       if (state.resume) console.error('/motora:forge stopped. Fix the cause above, then start the unit again:\n' + state.resume.join('\n'))
     } finally {
       try {

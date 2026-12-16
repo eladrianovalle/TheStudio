@@ -154,6 +154,60 @@ def test_invalid_specs_stop_before_dispatch(project, spec, expected):
     assert r.returncode and expected in r.stderr
 
 
+MARKED_SPEC = ('---\nstatus: approved\n---\n## Build Plan\n### 1. `demo_unit` — Show a demo\n'
+               '- [ ] The title shows the logo (observe: `title --seconds 3`)\n'
+               '- [ ] Prints **demo**.\n'
+               '- [ ] The clearing loads with its sign\n  (observe: `scene "forest clearing" --sign "it\'s open"`)\n')
+
+
+def test_plan_shows_each_marked_criterion_argument_vector_and_keeps_a_quoted_argument_whole(project):
+    (project / '.studio/specs/demo.md').write_text(MARKED_SPEC)
+    r = cli(project, '--spec', 'demo', '--plan')
+    assert r.returncode == 0, r.stderr
+    plan = json.loads(r.stdout)
+    assert plan['acceptance_captures'] == [
+        {'criterion_index': 1, 'argv': ['title', '--seconds', '3']},
+        {'criterion_index': 3, 'argv': ['scene', 'forest clearing', '--sign', "it's open"]},
+    ]
+    assert plan['acceptance_criteria'] == [
+        'The title shows the logo (observe: `title --seconds 3`)',
+        'Prints **demo**.',
+        'The clearing loads with its sign (observe: `scene "forest clearing" --sign "it\'s open"`)',
+    ]
+    assert plan['observe_command'] == ''
+
+
+def test_a_plan_without_markers_or_without_a_spec_carries_no_captures(project):
+    assert json.loads(cli(project, '--spec', 'demo', '--plan').stdout)['acceptance_captures'] == []
+    assert json.loads(cli(project, 'Build a demo', '--plan').stdout)['acceptance_captures'] == []
+
+
+@pytest.mark.parametrize(('marker', 'problem'), [
+    ('(observe: `scene "forest clearing`)', 'do not parse as shell words'),
+    ('(observe: ``)', 'it names no arguments'),
+    ('(observe: `   `)', 'it names no arguments'),
+    ('(observe: title --seconds 3)', 'one pair of backticks'),
+    ('(observe: `title` and `menu`)', 'one pair of backticks'),
+    ('(observe: `title)', 'one pair of backticks'),
+    ('(observe: `title`', 'its closing parenthesis is missing'),
+    ('(observe: `scene "north (old)"`', 'its closing parenthesis is missing'),
+])
+@pytest.mark.parametrize('plan_only', [True, False])
+def test_an_unparsable_observe_marker_refuses_before_any_role_starts(project, mixed_clis, marker, problem, plan_only):
+    (project / '.studio/specs/demo.md').write_text(MARKED_SPEC.replace('(observe: `title --seconds 3`)', marker))
+    command(project, 'git', 'commit', '-qam', 'bad marker', check=True)
+    r = cli(project, '--spec', 'demo', *(['--plan'] if plan_only else []))
+    assert r.returncode != 0
+    assert r.stdout == ''
+    assert 'bad-observe-marker: criterion 1 ends in an observe marker that cannot be read' in r.stderr
+    assert problem in r.stderr
+    assert f'The title shows the logo {marker}' in r.stderr
+    assert 'Fix the marker in the spec.' in r.stderr
+    assert not (project / '.git' / 'studio-forge.json').exists()
+    assert not (project / '.studio' / 'output').exists()
+    assert command(project, 'git', 'branch', '--show-current').stdout.strip() == 'main'
+
+
 def test_the_fingerprint_command_prints_one_fingerprint_per_provider():
     result = command(STUDIO, sys.executable, 'editor_measure.py', 'fingerprint', check=True)
     printed = json.loads(result.stdout)

@@ -226,6 +226,43 @@ def test_criteria_end_at_a_blank_line_a_nested_list_item_or_an_unindented_line()
     assert spec_rules.criteria_in(body) == ["First continues.", "Second is checked", "Third"]
 
 
+MARKED_ENTRY = TWO_UNIT_SPEC.replace("- [ ] It works.", "- [ ] It works.\n- [ ] The title shows (observe: `title \"main menu\"`)")
+
+
+def test_the_shared_resolver_parses_a_trailing_observe_marker_and_keeps_the_criterion_text():
+    marked = spec_rules.unit_criteria(MARKED_ENTRY, "second_unit")
+
+    assert marked.acceptance_criteria == ["It works.", 'The title shows (observe: `title "main menu"`)']
+    assert marked.acceptance_captures == [{"criterion_index": 2, "argv": ["title", "main menu"]}]
+    assert spec_rules.unit_criteria(MARKED_ENTRY, "first_unit").acceptance_captures == []
+
+
+def test_an_observe_marker_counts_only_at_the_end_of_a_criterion():
+    spec = TWO_UNIT_SPEC.replace("- [ ] It works.", "- [ ] The marker (observe: `title`) sits mid-sentence.")
+
+    assert spec_rules.unit_criteria(spec, "second_unit").acceptance_captures == []
+
+
+@pytest.mark.parametrize(("criterion", "arguments"), [
+    ("The title shows (observe: `title`).", ["title"]),
+    ("After (observe: `title`) the menu opens (observe: `menu --open`)", ["menu", "--open"]),
+    ("The sign reads (observe: `scene 'north (old)'`)", ["scene", "north (old)"]),
+])
+def test_an_observe_marker_is_the_last_one_in_the_criterion_and_may_end_the_sentence(criterion, arguments):
+    assert spec_rules.observe_arguments(criterion) == arguments
+
+
+def test_the_resolver_refuses_an_unparsable_observe_marker_with_the_way_out(repo):
+    (repo / "specs" / "feature.md").write_text(
+        TWO_UNIT_SPEC.replace("- [ ] It works.", "- [ ] The title shows (observe: `title 'main menu`)"), encoding="utf-8")
+
+    completed = resolve(repo, "--spec", "feature", "--unit", "second_unit")
+
+    assert completed.returncode == 1
+    assert "bad-observe-marker: criterion 1 ends in an observe marker that cannot be read" in completed.stderr
+    assert "rewrite the marker as (observe: `<arguments>`)" in completed.stderr
+
+
 def test_the_resolver_and_portable_forge_refuse_the_same_unit_id(repo):
     (repo / "specs" / "feature.md").write_text(
         "---\nstatus: approved\n---\n## Build Plan\n\n### 1. `Legacy-Unit` — old\n\n- [ ] A criterion.\n",

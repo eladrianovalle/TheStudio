@@ -501,6 +501,9 @@ function renderDigest(hostPath, request) {
 const sharedChanges = [
   ['forge_loop.mjs', 'if (!graded.length) return true', 'if (graded.length === 0) return true'],
   ['forge_loop.mjs', 'editor.mvi_verdict && !unconfirmed.length', 'editor.mvi_verdict && unconfirmed.length === 0'],
+  ['forge_loop.mjs', "if (graded.length !== 1 || capture.outcome !== 'complete') return true",
+    "if (graded.length !== 1 || capture.outcome === 'failed') return true"],
+  ['forge_loop.mjs', 'if (!citesFrame) return true', 'if (citesFrame === false) return true'],
 ]
 const runtimeChanges = {
   claude: [
@@ -552,11 +555,11 @@ for (const runtime of ['claude', 'codex']) {
   })
 }
 
-test('the loop exports the editor request parts after runLoop, and nothing else new', () => {
+test('the loop exports the editor and assessment request parts after runLoop, and nothing else new', () => {
   assert.deepEqual(Object.keys(loop).sort(),
-    ['EDITOR_HANDOFF', 'editorPrompt', 'passesExitGate', 'runLoop', 'unconfirmedCriteria'])
+    ['ASSESSMENT', 'EDITOR_HANDOFF', 'assessmentPrompt', 'editorPrompt', 'passesExitGate', 'runLoop', 'unconfirmedCriteria'])
   const source = readFileSync(join(studio, 'forge_loop.mjs'), 'utf8')
-  const exportLine = 'export { editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate }'
+  const exportLine = 'export { editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate, assessmentPrompt, ASSESSMENT }'
   assert.ok(source.indexOf(exportLine) > source.indexOf('export async function runLoop('))
   assert.equal(source.trimEnd().split('\n').at(-1), exportLine)
 })

@@ -64,7 +64,7 @@ def resolve_unit(args, cwd):
         if not title:
             raise ValueError("Supply a unit title or --spec")
         return {"unit_id": args.unit or re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_"),
-                "title": title, "acceptance_criteria": [], "instructions": title}
+                "title": title, "acceptance_criteria": [], "acceptance_captures": [], "instructions": title}
 
     path = cwd / args.spec
     if not path.is_file() and not args.spec.endswith(".md"):
@@ -77,12 +77,15 @@ def resolve_unit(args, cwd):
         spec = path.read_text()
         unit = spec_rules.unit_criteria(spec, args.unit)
     except spec_rules.UnitRefusal as refusal:
-        raise ValueError(f"{refusal} Spec: {path}. Add criteria or run without --spec and provide a title.") from refusal
+        fix = ("Fix the marker in the spec." if refusal.reason == spec_rules.BAD_OBSERVE_MARKER
+               else "Add criteria or run without --spec and provide a title.")
+        raise ValueError(f"{refusal} Spec: {path}. {fix}") from refusal
     status = parse_frontmatter(spec).get("status", "unknown")
     if status != "approved" and not args.allow_draft:
         raise ValueError(f"{path} has status {status}; acknowledge with --allow-draft")
     return {"unit_id": unit.unit_id, "title": unit.title, "acceptance_criteria": unit.acceptance_criteria,
-            "spec": str(path), "instructions": f"Implement only {unit.unit_id} in {path}. {title}".strip()}
+            "acceptance_captures": unit.acceptance_captures, "spec": str(path),
+            "instructions": f"Implement only {unit.unit_id} in {path}. {title}".strip()}
 
 
 def editor_model(runtime, override, config_path=None, test_command_fallback=None):

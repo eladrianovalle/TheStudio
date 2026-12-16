@@ -46,7 +46,7 @@ test('concernsDisplayPath stays a bare relative path without a work dir', () => 
 
 const unitCriteria = loadFunction('../../forge_loop.mjs', 'unitCriteria')
 const writerPrompt = loadFunction('../../forge_loop.mjs', 'writerPrompt', ['unitCriteria', 'staticCheckCommands', 'runDir', 'gitIn', 'workDirPreamble', 'observeCommand', 'writerObserveLines'])
-const editorPrompt = loadFunction('../../forge_loop.mjs', 'editorPrompt', ['editorMandate', 'unitCriteria', 'runDir', 'concernsDir', 'concernsPath', 'gitIn', 'workDirPreamble', 'observeCommand', 'editorObserveLines', 'unitBase'])
+const editorPrompt = loadFunction('../../forge_loop.mjs', 'editorPrompt', ['editorMandate', 'unitCriteria', 'runDir', 'concernsDir', 'concernsPath', 'gitIn', 'workDirPreamble', 'observeCommand', 'editorObserveLines', 'unitBase', 'evidenceListing', 'evidenceGradingLines', 'hostEvidenceLines', 'criterionNumbers'])
 
 const UNIT = {
   unit_id: 'unit_demo',
@@ -238,6 +238,53 @@ test('a junk verdict entry confirms nothing', () => {
 test('a unit that carried no criteria has nothing to confirm', () => {
   assert.deepEqual(unconfirmedCriteria([], []), [])
   assert.deepEqual(unconfirmedCriteria([], [passing('never asked for')]), [])
+})
+
+const FRAME = '/repo/.git/studio-captures/attempt/writer-1/frame-001.png'
+const recorded = (overrides = {}) => [{ criterion_index: 1, outcome: 'complete', frames: [{ elapsed_ms: 0, path: FRAME }], ...overrides }]
+const citing = (evidence) => [{ criterion: 'a', verdict: 'pass', evidence }]
+
+test('a pass on a recorded criterion counts only when it names one of its frames as a whole path', () => {
+  for (const evidence of [FRAME, `The logo is in ${FRAME}.`, `Read \`${FRAME}\`, then "${FRAME}"`, `(${FRAME})`, `frame:${FRAME}, shown`,
+    `${FRAME}.bak is not it, ${FRAME} is`, `Is the logo in ${FRAME}?`, `<${FRAME}>`, `[frame-001.png](${FRAME})`, `${FRAME}:12`,
+    `See ${FRAME}:12.`, `\`${FRAME}:3\``]) {
+    assert.deepEqual(unconfirmedCriteria(['a'], citing(evidence), recorded()), [], evidence)
+  }
+  for (const evidence of ['The logo is on screen.', `${FRAME}.bak`, `${FRAME}2`, `${FRAME}/thumb`, `/elsewhere${FRAME}`, `/backup/${FRAME}`,
+    `x${FRAME}`, FRAME.replace('writer-1', 'delivered-1'), FRAME.slice(0, -4), `${FRAME}+copy.png`, `${FRAME}#x`, `${FRAME}?raw=1`,
+    `${FRAME}(1).png`, `file://${FRAME}`, `${FRAME}:copy.png`, `${FRAME}:12+copy.png`, `${FRAME}+copy.png:12`]) {
+    assert.deepEqual(unconfirmedCriteria(['a'], citing(evidence), recorded()), ['a'], evidence)
+  }
+})
+
+const SPACED_FRAME = '/Users/someone/My Games/demo/.git/studio-captures/attempt/writer-1/frame-001.png'
+const recordedWithSpace = () => recorded({ frames: [{ elapsed_ms: 0, path: SPACED_FRAME }] })
+
+test('a frame path with a space counts when it is cited inside backticks or double quotes', () => {
+  for (const evidence of [`\`${SPACED_FRAME}\``, `"${SPACED_FRAME}"`, `The logo is in \`${SPACED_FRAME}\`.`,
+    `frame: "${SPACED_FRAME}", shown`, `\`${SPACED_FRAME}:12\``]) {
+    assert.deepEqual(unconfirmedCriteria(['a'], citing(evidence), recordedWithSpace()), [], evidence)
+  }
+  for (const evidence of [SPACED_FRAME, `The logo is in ${SPACED_FRAME}.`, `\`${SPACED_FRAME}+copy.png\``,
+    `"${SPACED_FRAME}+copy.png"`, `${SPACED_FRAME}+copy.png`, `\`/backup/${SPACED_FRAME}\``, `"The logo is in ${SPACED_FRAME}"`]) {
+    assert.deepEqual(unconfirmedCriteria(['a'], citing(evidence), recordedWithSpace()), ['a'], evidence)
+  }
+})
+
+test('a recorded criterion needs exactly one verdict and a complete capture', () => {
+  assert.deepEqual(unconfirmedCriteria(['a'], [...citing(FRAME), ...citing(FRAME)], recorded()), ['a'])
+  for (const outcome of ['partial', 'failed']) {
+    assert.deepEqual(unconfirmedCriteria(['a'], citing(FRAME), recorded({ outcome })), ['a'])
+  }
+  assert.deepEqual(unconfirmedCriteria(['a'], [{ criterion: 'a', verdict: 'fail', evidence: FRAME }], recorded()), ['a'])
+  assert.deepEqual(unconfirmedCriteria(['a'], [], recorded()), ['a'])
+})
+
+test('a recording belongs to the criterion at its index, and the others keep the old rule', () => {
+  const second = recorded({ criterion_index: 2 })
+  assert.deepEqual(unconfirmedCriteria(['a', 'b'], [passing('a'), passing('b')], second), ['b'])
+  assert.deepEqual(unconfirmedCriteria(['a', 'b'], [passing('a'), { criterion: 'b', verdict: 'pass', evidence: FRAME }], second), [])
+  assert.deepEqual(unconfirmedCriteria(['a', 'b'], [passing('a'), passing('a'), { criterion: 'b', verdict: 'pass', evidence: FRAME }], second), [])
 })
 
 const GREEN = { tests: { command: 'pytest -q', passed: true, exit_code: 0 }, mvi_verdict: true }
@@ -492,6 +539,45 @@ test('the observe lines pin every git command they name to the work dir', () => 
     const bare = [...body.matchAll(/`git (?!-C)/g)].map((m) => body.slice(m.index, m.index + 44))
     assert.deepEqual(bare, [], `unpinned git command found in a prompt: ${JSON.stringify(bare)}`)
   }
+})
+
+const MIXED_CRITERIA = ['The title shows the logo (observe: `title`)', 'A deleted profile 404s', 'The plant sways (observe: `plant`)']
+const MIXED_UNIT = { ...UNIT, acceptance_criteria: MIXED_CRITERIA, observe_command: OBSERVE }
+const hostCapture = (criterionIndex) => {
+  const folder = `/repo/.git/studio-captures/attempt/writer-${criterionIndex}`
+  return { criterion_index: criterionIndex, commit: WRITER.writer_sha, outcome: 'complete', reason: null,
+    frames: [{ elapsed_ms: 0, path: `${folder}/frame-000.png` }, { elapsed_ms: 1500, path: `${folder}/frame-001.png` }],
+    console_log: `${folder}/console.log`, end_state: { scene: 'title' } }
+}
+const numbersIn = (text) => [...text.matchAll(/\d+/g)].map((match) => Number(match[0]))
+
+function instructedCriteria(prompt) {
+  const lines = prompt.split('\n')
+  const every = MIXED_CRITERIA.map((criterion, index) => index + 1)
+  const gradingLine = lines.find((line) => line.startsWith('For EACH criterion'))
+  const excepted = gradingLine ? numbersIn(gradingLine.split(',')[0]) : every
+  const runLine = lines.find((line) => line.startsWith('- Before grading'))
+  const runFor = runLine ? numbersIn(runLine.split(':')[0]) : []
+  return {
+    leftOutWhenEditing: lines.filter((line) => line.startsWith('- Criterion ')).map((line) => numbersIn(line)[0]),
+    gradedByTheGeneralLine: every.filter((number) => !excepted.includes(number)),
+    toldToRunTheObserveCommand: runLine && !runFor.length ? every : runFor,
+  }
+}
+
+test('with host evidence each criterion gets one grading instruction and no recorded one is sent to the observe command', () => {
+  assert.deepEqual(instructedCriteria(editorPrompt(MIXED_UNIT, WRITER, [hostCapture(1), hostCapture(3)])),
+    { leftOutWhenEditing: [1, 3], gradedByTheGeneralLine: [2], toldToRunTheObserveCommand: [2] })
+  assert.deepEqual(instructedCriteria(editorPrompt(MIXED_UNIT, WRITER, [1, 2, 3].map(hostCapture))),
+    { leftOutWhenEditing: [1, 2, 3], gradedByTheGeneralLine: [], toldToRunTheObserveCommand: [] })
+  assert.deepEqual(instructedCriteria(editorPrompt(MIXED_UNIT, WRITER)),
+    { leftOutWhenEditing: [], gradedByTheGeneralLine: [1, 2, 3], toldToRunTheObserveCommand: [1, 2, 3] })
+})
+
+test('with host evidence the usability verdict asks only for the criteria the editor grades to pass', () => {
+  const prompt = flat(editorPrompt(MIXED_UNIT, WRITER, [hostCapture(1)]))
+  assert.match(prompt, /set mvi_verdict from usability and the other criteria alone/)
+  assert.doesNotMatch(prompt, /AND every criterion passes/)
 })
 
 const editorMandate = loadFunction('../../forge_loop.mjs', 'editorMandate')

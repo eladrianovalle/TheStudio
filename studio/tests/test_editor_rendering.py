@@ -21,6 +21,17 @@ SHARED_CHANGES = [
     ("forge_host.mjs", "'default suite'", "'the default suite'"),
     ("forge_host.mjs", "'suite ' + run.suite", "'the suite ' + run.suite"),
     ("forge_host.mjs", "run by the host outside your sandbox", "run by the host"),
+    ("forge_loop.mjs", "Host evidence: for each criterion listed here", "Host evidence, for each criterion listed here"),
+    ("forge_loop.mjs", "`  - frame at ${frame.elapsed_ms} ms: ${frame.path}`", "`  - frame ${frame.elapsed_ms} ms in: ${frame.path}`"),
+    ("forge_loop.mjs", "`  - console log: ${capture.console_log}`", "`  - console: ${capture.console_log}`"),
+    ("forge_loop.mjs", "`  - end state: ${JSON.stringify(capture.end_state).slice(0, 2000)}`",
+     "`  - final state: ${JSON.stringify(capture.end_state).slice(0, 2000)}`"),
+    ("forge_loop.mjs", "A pass that names no listed frame does not count.", "A pass that names no frame does not count."),
+    ("forge_loop.mjs", "If you keep any edit, leave these criteria out of criteria_verdicts",
+     "If you keep an edit, leave these criteria out of criteria_verdicts"),
+    ("forge_loop.mjs", "if (graded.length !== 1 || capture.outcome !== 'complete') return true",
+     "if (graded.length !== 1 || capture.outcome === 'failed') return true"),
+    ("forge_loop.mjs", "if (!citesFrame) return true", "if (citesFrame === false) return true"),
 ]
 PROVIDER_CHANGES = {
     "claude": [
