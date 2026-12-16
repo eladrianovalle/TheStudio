@@ -249,6 +249,26 @@ test('an unchanged passing game ships unflagged with its pass citing a frame rec
   assert.deepEqual(JSON.parse(readFileSync(state.record, 'utf8')).captures, saved.captures)
 })
 
+test('only the editor of a unit with marked criteria is given its run\'s capture folder to read', async () => {
+  const marked = fixture('marked')
+  const markedRun = play([
+    () => writerReply(marked),
+    ({prompt}) => editorReply([visibleGrade('pass', 'The logo is in ' + listedFrames(prompt)[1] + '.'), plainPass]),
+  ])
+  const state = await forge(marked.unit, markedRun.runtimes)
+  assert.equal(state.error, undefined)
+  const [writerCall, editorCall] = markedRun.calls
+  assert.equal(writerCall.evidenceDir, undefined)
+  assert.equal(editorCall.evidenceDir, join(marked.repo, '.git', 'studio-captures', state.attempt))
+  assert.ok(listedFrames(editorCall.prompt).every(path => path.startsWith(editorCall.evidenceDir + '/')))
+  const unmarked = fixture('unmarked')
+  unmarked.unit.acceptance_captures = []
+  const unmarkedRun = play([() => writerReply(unmarked), () => editorReply([visibleGrade('pass', 'Read the scene.'), plainPass])])
+  const plainState = await forge(unmarked.unit, unmarkedRun.runtimes)
+  assert.equal(plainState.error, undefined)
+  assert.deepEqual(unmarkedRun.calls.map(call => call.evidenceDir), [undefined, undefined])
+})
+
 test('a broken game the editor leaves broken ships flagged', async () => {
   const checkout = fixture()
   const {calls, runtimes} = play([

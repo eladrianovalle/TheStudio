@@ -29,8 +29,8 @@ DRIVER = """
 import {runClaude} from %(claude)s
 import {runCodex} from %(codex)s
 import {roleGuardCommand} from %(host)s
-const {runtime, readOnly, prompt, schema, unit} = JSON.parse(process.env.FRAME_PROBE)
-const call = {cwd: process.cwd(), prompt, schema, model: null,
+const {runtime, readOnly, prompt, schema, unit, evidenceDir} = JSON.parse(process.env.FRAME_PROBE)
+const call = {cwd: process.cwd(), prompt, schema, model: null, evidenceDir,
   execution: {observed_models: [], reroutes: [], confirmed_aliases: []}}
 let reply
 if (runtime === 'claude' && readOnly) reply = await runClaude({...call, readOnly: true})
@@ -96,7 +96,7 @@ def test_a_live_role_in_a_linked_worktree_reads_two_frames_by_path_in_order_and_
         "put the exact error in its field instead of guessing. Return changes as an empty list."
     )
     probe = {"runtime": runtime, "readOnly": read_only, "prompt": prompt, "schema": SCHEMA,
-             "unit": {"work_dir": str(linked), "test_command": "true"}}
+             "unit": {"work_dir": str(linked), "test_command": "true"}, "evidenceDir": str(evidence.parent)}
     driver = DRIVER % {name: json.dumps((STUDIO / f"forge_{name}.mjs").as_uri()) for name in ("claude", "codex", "host")}
     completed = subprocess.run([NODE, "--input-type=module", "-e", driver], cwd=linked, capture_output=True, text=True,
                                timeout=900, env={**os.environ, "FRAME_PROBE": json.dumps(probe)})

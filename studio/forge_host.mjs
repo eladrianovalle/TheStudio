@@ -661,6 +661,7 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
           (stage === 'writer' && process.env.STUDIO_FORGE_PERSIST_WRITER === '1')
         reply = await adapter({cwd, model, schema: request.schema, execution: record,
           prompt: request.prompt, guardCommand: roleGuardCommand(unit),
+          ...(stage === 'editor' && marked.length ? {evidenceDir: captureRoot} : {}),
           ...(persistSession ? {persistSession: true} : {})})
       } catch (err) {
         const stop = refusalStop(unit, stage, record)

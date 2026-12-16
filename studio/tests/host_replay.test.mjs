@@ -414,6 +414,17 @@ test('read-only Claude roles retain their launch arguments', () => {
   ])
 })
 
+test('a Claude editor given a capture folder may read that folder and gains no other permission', () => {
+  const schema = {type: 'object'}
+  const settings = args => JSON.parse(args[args.indexOf('--settings') + 1])
+  const plain = settings(claudeLaunch({schema}))
+  const withEvidence = settings(claudeLaunch({schema, evidenceDir: '/repo/.git/studio-captures/run'}))
+  assert.deepEqual(withEvidence.permissions, {deny: ['WebFetch'], allow: ['Read(//repo/.git/studio-captures/run/**)']})
+  assert.deepEqual({...withEvidence, permissions: plain.permissions}, plain)
+  assert.deepEqual(claudeLaunch({schema, readOnly: true, evidenceDir: '/repo/.git/studio-captures/run'}),
+    claudeLaunch({schema, readOnly: true}))
+})
+
 test('a Claude editor launches in the writer\'s sandbox with the same guard hook and no allow-list', () => {
   const fixture = tree()
   const writer = writerCommit(fixture)

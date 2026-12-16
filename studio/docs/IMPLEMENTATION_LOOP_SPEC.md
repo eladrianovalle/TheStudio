@@ -756,6 +756,8 @@ that `impl_loop.py --branch` prints. Claude writers and editors can run this run
 commands inside Claude Code's sandbox. The launch uses `acceptEdits` and loads project and local
 settings. Bash requires the sandbox to start and cannot retry outside it. The sandbox permits local
 port binding, blocks internet access and adds no writable paths. Both roles also deny `WebFetch`.
+The editor of a unit with marked criteria may also read its attempt's capture folder, which lies
+outside the checkout; it cannot write there.
 The editor ran on an exact command allow-list until a measured comparison moved it into the sandbox
 on 2026-12-16 (see that amendment in `specs/forge-role-permissions.md`).
 
