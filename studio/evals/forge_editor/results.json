@@ -20,6 +20,12 @@
       "set_on": "2026-12-01"
     }
   },
+  "suspended": {
+    "claude": [
+      "6dc6ba6b",
+      "fed7a6b6"
+    ]
+  },
   "runs": [
     {
       "run_id": "wf_d2ced8b1-b74",

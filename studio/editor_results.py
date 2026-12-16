@@ -593,6 +593,14 @@ def pooled_judgment(runs, mark):
             "within": missed <= allowed_missed and false_alarms <= allowed_false_alarms}
 
 
+def editor_suspension(results, provider):
+    run_ids = results.get("suspended", {}).get(provider)
+    if run_ids is None:
+        return None
+    runs = [run for run in results["runs"] if run["run_id"] in run_ids]
+    return {"run_ids": run_ids, **pooled_judgment(runs, results["mark"][provider])}
+
+
 def read_results(path):
     return read(path) if path.exists() else {"judge": JUDGE, "mark": None, "runs": []}
 
@@ -673,6 +681,9 @@ def report(results, run):
             print(f"Pooled over {', '.join(r['run_id'] for r in pool)}: missed {judgment['missed']}/{judgment['allowed_missed']},"
                   f" false alarms {judgment['false_alarms']}/{judgment['allowed_false_alarms']},"
                   f" {verdict} the {run['provider']} mark")
+        suspension = editor_suspension(results, run["provider"]) if run.get("provider") else None
+        if suspension is not None:
+            print(f"{run['provider']} is suspended as the /motora:forge editor on runs {', '.join(suspension['run_ids'])}")
     for key in ("source", "breaks_criterion"):
         groups = {}
         for row in run["cases"]:

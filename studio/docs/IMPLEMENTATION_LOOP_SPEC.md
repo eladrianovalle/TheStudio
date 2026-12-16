@@ -376,7 +376,9 @@ Notes on what was cut vs the first draft:
 
 ## Production executor
 
-Both `/motora:forge` and `run_phase.py forge` use `studio/forge_host.mjs`. The host calls
+Both `/motora:forge` and `run_phase.py forge` use `studio/forge_host.mjs`, once `forge.py` has
+refused an editor whose provider `studio/evals/forge_editor/results.json` suspends for being over its
+measured mark (`suspended-editor`). The host calls
 `runLoop` from `studio/forge_loop.mjs` with an agent callback that launches the writer on the
 selected runtime and the editor on the opposite runtime. Each agent edits the worktree and
 returns a structured handoff. The host tells each role the unit ID and stage its handoff must
@@ -768,4 +770,4 @@ One Product + Engineering role iteration applied to the first draft:
 
 ## Changing the editor prompt
 
-Edit the prompt by hand on a feature branch and, in a fresh worktree of it, run `python studio/editor_measure.py run --provider claude` and `--provider codex` from a terminal. Commit the matching measurements with the prompt change. Once measurements exist, the suite requires a matching run before the branch can pass the entry gate.
+Edit the prompt by hand on a feature branch and, in a fresh worktree of it, run `python studio/editor_measure.py run --provider claude` and `--provider codex` from a terminal. Commit the matching measurements with the prompt change. Once measurements exist, the suite requires a matching run before the branch can pass the entry gate, and a provider whose matching runs, pooled, are over its mark must be recorded as suspended, which keeps it from editing.

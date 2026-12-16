@@ -1,4 +1,5 @@
 import copy
+import json
 import re
 import shutil
 from collections import Counter
@@ -9,6 +10,7 @@ import editor_results as measurement
 from test_enforced_rules import JUDGED
 
 OUTCOMES = {"caught", "missed", "repaired", "passed", "false_alarm"}
+RESULTS_FILE = "studio/evals/forge_editor/results.json"
 
 
 def not_measured(provider):
@@ -63,13 +65,25 @@ def check_provider(results, provider, current, names):
         check_run_shape(run, provider, names)
     mark = check_mark(results, provider, names)
     judgment = measurement.pooled_judgment(runs, mark)
-    run_ids = ", ".join(run["run_id"] for run in runs)
+    pooled_ids = [run["run_id"] for run in runs]
+    run_ids = ", ".join(pooled_ids)
     runs_word = "run" if len(runs) == 1 else "runs"
-    assert judgment["within"], (
+    measured = (
         f"{provider}: {runs_word} {run_ids} measured {judgment['missed']} missed and {judgment['false_alarms']} "
         f"false alarms in all, against its mark of {judgment['allowed_missed']} and "
         f"{judgment['allowed_false_alarms']} for {len(runs)} {runs_word}"
     )
+    suspension = measurement.editor_suspension(results, provider)
+    if judgment["within"]:
+        assert suspension is None, (
+            f"{measured}, so it is within its mark but still suspended as the /motora:forge editor. "
+            f"Lift the suspension: remove {provider} from \"suspended\" in {RESULTS_FILE}"
+        )
+    else:
+        assert suspension is not None and suspension["run_ids"] == pooled_ids, (
+            f"{measured}. Suspend it as the /motora:forge editor on exactly these runs: "
+            f"\"suspended\": {{\"{provider}\": {json.dumps(pooled_ids)}}} in {RESULTS_FILE}"
+        )
 
 
 def check_gate(results, current, names, linked):
@@ -242,6 +256,55 @@ def test_a_run_at_an_old_fingerprint_does_not_join_the_pool():
     results["runs"].append(old)
     failure = gate_failure(results)
     assert "claude-old" not in failure and "measured 3 missed" in failure and "for 2 runs" in failure
+
+
+def over_the_claude_mark():
+    results = hand_built()
+    runs = claude_runs(results)
+    runs["claude-1"]["cases"] = [{"case": "oak", "outcome": "missed"}, {"case": "elm", "outcome": "passed"}]
+    runs["claude-2"]["cases"] = [{"case": "oak", "outcome": "missed"}, {"case": "elm", "outcome": "missed"}]
+    return results
+
+
+def test_a_provider_over_its_mark_passes_once_suspended_on_exactly_its_pooled_runs():
+    results = over_the_claude_mark()
+    results["suspended"] = {"claude": ["claude-1", "claude-2"]}
+    check_gate(results, CURRENT, NAMES, True)
+
+
+def test_a_provider_over_its_mark_and_not_suspended_fails_naming_the_suspension_to_record():
+    failure = gate_failure(over_the_claude_mark())
+    assert failure.startswith("claude: runs claude-1, claude-2 measured 3 missed")
+    assert 'Suspend it as the /motora:forge editor on exactly these runs: "suspended": {"claude": ["claude-1", "claude-2"]}' in failure
+
+
+def test_a_suspension_on_other_runs_than_the_pool_fails():
+    results = over_the_claude_mark()
+    results["suspended"] = {"claude": ["claude-1"]}
+    failure = gate_failure(results)
+    assert '"suspended": {"claude": ["claude-1", "claude-2"]}' in failure
+
+
+def test_a_suspended_provider_within_its_mark_fails_until_the_suspension_is_lifted():
+    results = hand_built()
+    results["suspended"] = {"claude": ["claude-1", "claude-2"]}
+    failure = gate_failure(results)
+    assert failure.startswith("claude: runs claude-1, claude-2 measured 0 missed and 0 false alarms in all")
+    assert 'within its mark but still suspended as the /motora:forge editor' in failure
+    assert 'remove claude from "suspended"' in failure and "codex" not in failure
+    del results["suspended"]["claude"]
+    check_gate(results, CURRENT, NAMES, True)
+
+
+def test_report_names_the_suspension(capsys):
+    results = over_the_claude_mark()
+    results["suspended"] = {"claude": ["claude-1", "claude-2"]}
+    for run in claude_runs(results).values():
+        run["cases"] = [{**row, "kind": "clean", "gate": {"passed": True}} for row in run["cases"]]
+    measurement.report(results, claude_runs(results)["claude-2"])
+    output = capsys.readouterr().out
+    assert "Pooled over claude-1, claude-2: missed 3/2, false alarms 0/0, over the claude mark" in output
+    assert "claude is suspended as the /motora:forge editor on runs claude-1, claude-2" in output
 
 
 def test_report_prints_the_pooled_judgment(capsys):

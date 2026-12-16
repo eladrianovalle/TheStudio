@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from pinned_engine_support import copy_engine
+from pinned_engine_support import copy_engine, copy_engine_with_results
 
 
 STUDIO = Path(__file__).resolve().parents[1]
@@ -34,19 +34,20 @@ def project(tmp_path):
     return tmp_path
 
 
-def cli(repo, *args, entry=None):
+def cli(repo, *args, entry=None, environment=None):
     return command(repo, sys.executable, str(entry or STUDIO / 'run_phase.py'), 'forge', *args,
-                   env={k: v for k, v in os.environ.items() if k not in {'STUDIO_ARTIFACT_ROOT', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDECODE'}})
+                   env={**{k: v for k, v in os.environ.items() if k not in {'STUDIO_ARTIFACT_ROOT', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDECODE'}},
+                        **(environment or {})})
 
 
 @pytest.mark.parametrize('legacy_manifest', [True, False])
-def test_plan_uses_target_layout_and_preserves_tree(project, legacy_manifest):
+def test_plan_uses_target_layout_and_preserves_tree(project, legacy_manifest, unsuspended_engine):
     if legacy_manifest:
         (project / '.studio/MANIFEST.json').write_text(json.dumps({'.claude/commands/installed.md': 'hash'}))
     else:
         (project / '.studio/specs').rename(project / 'specs')
     before = sorted(project.rglob('*'))
-    r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', '--writer-model', 'w')
+    r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', '--writer-model', 'w', entry=unsuspended_engine)
     assert r.returncode == 0, r.stderr
     plan = json.loads(r.stdout)
     assert plan['studio_owned'] == (['.claude/commands/installed.md'] if legacy_manifest else [])
@@ -167,7 +168,7 @@ def test_existing_target_at_different_commit_refuses_before_dispatch(project):
     assert command(project, 'git', 'branch', '--show-current').stdout.strip() == 'main'
 
 
-def test_missing_selected_editor_is_reported_before_writer(project, tmp_path_factory, monkeypatch):
+def test_missing_selected_editor_is_reported_before_writer(project, tmp_path_factory, monkeypatch, unsuspended_engine):
     import shutil
     binaries = tmp_path_factory.mktemp('bin')
     for name in ('git', 'node'):
@@ -177,7 +178,7 @@ def test_missing_selected_editor_is_reported_before_writer(project, tmp_path_fac
     codex.write_text(f'#!/bin/sh\ntouch "{sentinel}"\n')
     codex.chmod(0o755)
     monkeypatch.setenv('PATH', str(binaries))
-    r = cli(project, 'Build a demo', '--writer-runtime', 'codex', '--editor-runtime', 'claude')
+    r = cli(project, 'Build a demo', '--writer-runtime', 'codex', '--editor-runtime', 'claude', entry=unsuspended_engine)
     state = json.loads(r.stdout)
     assert r.returncode and state['failed_stage'] == 'editor'
     assert state['roles']['writer']['status'] == 'skipped'
@@ -185,7 +186,8 @@ def test_missing_selected_editor_is_reported_before_writer(project, tmp_path_fac
 
 
 @pytest.mark.parametrize('record', ['unchecked', 'not json', 'missing fields'])
-def test_an_unchecked_native_launch_refuses_the_portable_run(project, tmp_path_factory, monkeypatch, record):
+def test_an_unchecked_native_launch_refuses_the_portable_run(project, tmp_path_factory, monkeypatch, record,
+                                                             unsuspended_engine):
     import shutil
     from impl_loop import open_loop_record
     record_file = project / '.git' / 'studio-forge.json'
@@ -205,7 +207,7 @@ def test_an_unchecked_native_launch_refuses_the_portable_run(project, tmp_path_f
     codex.write_text(f'#!/bin/sh\ntouch "{sentinel}"\n')
     codex.chmod(0o755)
     monkeypatch.setenv('PATH', str(binaries))
-    r = cli(project, 'Build a demo', '--runtime', 'codex')
+    r = cli(project, 'Build a demo', '--runtime', 'codex', entry=unsuspended_engine)
     assert r.returncode
     assert ('unchecked-loop' if record == 'unchecked' else 'unreadable-record') in r.stderr
     if record == 'unchecked':
@@ -282,8 +284,8 @@ def test_extensionless_path_preserves_wrapped_criterion(project):
     (['--runtime', 'claude', '--writer-runtime', 'codex'], 'codex', 'claude'),
     (['--runtime', 'claude', '--editor-runtime', 'codex'], 'claude', 'codex'),
 ])
-def test_plan_resolves_role_overrides_independently(project, selection, writer_runtime, editor_runtime):
-    r = cli(project, 'Build a demo', '--plan', '--writer-model', 'w', '--editor-model', 'e', *selection)
+def test_plan_resolves_role_overrides_independently(project, selection, writer_runtime, editor_runtime, unsuspended_engine):
+    r = cli(project, 'Build a demo', '--plan', '--writer-model', 'w', '--editor-model', 'e', *selection, entry=unsuspended_engine)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)['roles'] == {
         'writer': {'runtime': writer_runtime, 'model': 'w'},
@@ -292,22 +294,23 @@ def test_plan_resolves_role_overrides_independently(project, selection, writer_r
 
 
 @pytest.mark.parametrize('editor_runtime', ['claude', 'codex'])
-def test_plan_pins_the_editor_to_its_runtime_model_and_leaves_the_writer_unpinned(project, editor_runtime):
+def test_plan_pins_the_editor_to_its_runtime_model_and_leaves_the_writer_unpinned(project, editor_runtime, unsuspended_engine):
     selection = ['--editor-runtime', editor_runtime]
-    plan = json.loads(cli(project, 'Build a demo', '--plan', *selection).stdout)
+    plan = json.loads(cli(project, 'Build a demo', '--plan', *selection, entry=unsuspended_engine).stdout)
     assert plan['editor_models'] == {'claude': 'opus', 'codex': 'gpt-6.2-sol'}
     assert plan['roles']['editor'] == {'runtime': editor_runtime, 'model': plan['editor_models'][editor_runtime]}
     assert plan['roles']['writer']['model'] is None
-    overridden = json.loads(cli(project, 'Build a demo', '--plan', '--editor-model', 'X', *selection).stdout)
+    overridden = json.loads(cli(project, 'Build a demo', '--plan', '--editor-model', 'X', *selection,
+                                entry=unsuspended_engine).stdout)
     assert overridden['roles']['editor'] == {'runtime': editor_runtime, 'model': 'X'}
     assert overridden['roles']['writer']['model'] is None
 
 
-def test_plan_reads_the_editor_pin_from_the_project_config(project):
+def test_plan_reads_the_editor_pin_from_the_project_config(project, unsuspended_engine):
     (project / '.studio/implementation_loop.toml').write_text(
         '[gate]\ntest_command="true"\n[editor]\ncodex_model="gpt-project"\n')
     for runtime, pinned in (('codex', 'gpt-project'), ('claude', 'opus')):
-        plan = json.loads(cli(project, 'Build a demo', '--plan', '--editor-runtime', runtime).stdout)
+        plan = json.loads(cli(project, 'Build a demo', '--plan', '--editor-runtime', runtime, entry=unsuspended_engine).stdout)
         assert plan['roles']['editor']['model'] == pinned == plan['editor_models'][runtime]
 
 
@@ -329,6 +332,81 @@ def test_plan_takes_the_editor_model_from_forge_editor_model_only(project, monke
     assert calls == [('codex', None)]
     assert plan['roles'] == {'writer': {'runtime': 'claude', 'model': 'w'},
                              'editor': {'runtime': 'codex', 'model': 'resolved-codex-None'}}
+
+
+def suspended_engine(directory, provider):
+    cases = [{'case': 'oak', 'outcome': 'missed'}, {'case': 'elm', 'outcome': 'false_alarm'}]
+    results = {'judge': 'studio/forge_loop.mjs::editorPrompt',
+               'mark': {provider: {'max_missed': 0, 'max_false_alarms': 1}},
+               'runs': [{'run_id': f'{provider}-{number}', 'provider': provider, 'cases': cases} for number in (1, 2)],
+               'suspended': {provider: [f'{provider}-1', f'{provider}-2']}}
+    return copy_engine_with_results(directory, results) / 'run_phase.py'
+
+
+@pytest.fixture(scope='module')
+def claude_suspended_engine(tmp_path_factory):
+    return suspended_engine(tmp_path_factory.mktemp('claude-suspended-engine'), 'claude')
+
+
+CLAUDE_SUSPENDED = (
+    'Error: suspended-editor: the claude editor is suspended because it is over its measured mark: '
+    'runs claude-1, claude-2 missed 2 cases in all against an allowance of 0, '
+    'and raised 2 false alarms against an allowance of 2.\n'
+    '  Fix: use the codex editor (--editor-runtime codex, or --runtime claude to write with claude), '
+    'or measure claude within its mark again with `python studio/editor_measure.py run --provider claude` '
+    'in a Studio checkout and lift its suspension in studio/evals/forge_editor/results.json.\n'
+)
+
+
+@pytest.mark.parametrize('preview', [['--plan'], []])
+@pytest.mark.parametrize(('selection', 'environment'), [
+    (['--editor-runtime', 'claude'], {}),
+    (['--writer-runtime', 'codex'], {}),
+    (['--runtime', 'codex'], {}),
+    ([], {'CODEX_THREAD_ID': 'codex-thread'}),
+])
+def test_every_route_to_a_suspended_editor_is_refused_before_any_role_starts(
+        project, tmp_path_factory, monkeypatch, claude_suspended_engine, selection, environment, preview):
+    import shutil
+    binaries = tmp_path_factory.mktemp('bin')
+    for name in ('git', 'node'):
+        (binaries / name).symlink_to(shutil.which(name))
+    monkeypatch.setenv('PATH', str(binaries))
+    r = cli(project, '--spec', 'demo', *preview, *selection, entry=claude_suspended_engine, environment=environment)
+    assert r.returncode == 1
+    assert r.stdout == ''
+    assert r.stderr == CLAUDE_SUSPENDED
+    assert not (project / '.git' / 'studio-forge.json').exists()
+    assert command(project, 'git', 'branch', '--list', 'impl/*').stdout == ''
+
+
+@pytest.mark.parametrize(('selection', 'environment'), [
+    ([], {}),
+    ([], {'CLAUDECODE': '1'}),
+    (['--runtime', 'claude'], {}),
+    (['--writer-runtime', 'claude'], {}),
+    (['--editor-runtime', 'codex'], {}),
+])
+def test_a_codex_editor_is_planned_while_claude_is_suspended(project, claude_suspended_engine, selection, environment):
+    r = cli(project, '--spec', 'demo', '--plan', *selection, entry=claude_suspended_engine, environment=environment)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)['roles']['editor']['runtime'] == 'codex'
+
+
+def test_the_default_pairing_builds_while_claude_is_suspended(project, mixed_clis, claude_suspended_engine):
+    run = cli(project, '--spec', 'demo', entry=claude_suspended_engine)
+    assert run.returncode == 0, run.stdout + run.stderr
+    state = read_attempt(project, run)
+    assert state['roles']['editor']['actual_runtime'] == 'codex'
+    assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
+
+
+def test_a_suspended_codex_editor_refuses_the_default_launch(project, tmp_path_factory):
+    engine = suspended_engine(tmp_path_factory.mktemp('codex-suspended-engine'), 'codex')
+    r = cli(project, '--spec', 'demo', '--plan', entry=engine)
+    assert r.returncode == 1
+    assert r.stderr.startswith('Error: suspended-editor: the codex editor is suspended')
+    assert 'use the claude editor (--editor-runtime claude, or --runtime codex to write with codex)' in r.stderr
 
 
 CLAUDE_FORGE_FIXTURE = r'''
@@ -580,13 +658,13 @@ def test_unity_metadata_and_binary_assets_pass_the_writer_comment_gate(project, 
     assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
 
 
-def test_a_reverted_editor_edit_ships_the_green_writer_version_flagged(project, mixed_clis, monkeypatch):
+def test_a_reverted_editor_edit_ships_the_green_writer_version_flagged(project, mixed_clis, monkeypatch, unsuspended_engine):
     (project / '.studio/implementation_loop.toml').write_text(
         '[gate]\ntest_command = "IFS= read -r line < hello.txt; [ \\"$line\\" = demo ]"\n'
         'require_mutation_check = false\n')
     command(project, 'git', 'commit', '-qam', 'gate reads hello.txt', check=True)
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'breaks')
-    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex')
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex', entry=unsuspended_engine)
     assert run.returncode == 1, run.stdout + run.stderr
     state = read_attempt(project, run)
     editor = state['result']['editor']
@@ -601,9 +679,10 @@ def test_a_reverted_editor_edit_ships_the_green_writer_version_flagged(project, 
 @pytest.mark.parametrize(('mode', 'error'), [
     ('denied', 'authentication_failed'), ('conflict', 'Unverified model pin'), ('reroute', 'Unverified model pin'),
 ])
-def test_claude_editor_failure_preserves_writer_checkpoint(project, mixed_clis, monkeypatch, mode, error):
+def test_claude_editor_failure_preserves_writer_checkpoint(project, mixed_clis, monkeypatch, mode, error, unsuspended_engine):
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', mode)
-    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex', '--editor-model', 'editor-pin')
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex', '--editor-model', 'editor-pin',
+              entry=unsuspended_engine)
     assert run.returncode != 0
     state = read_attempt(project, run)
     assert state['failed_stage'] == 'editor' and error in state['error']
@@ -763,12 +842,12 @@ def test_portable_entry_refuses_an_explicit_protected_branch(project, branch):
 
 
 @pytest.mark.parametrize('value', ['strict', 'allow', 'other', True])
-def test_plan_validates_refusal_policy_and_quotes_relaunch(project, value):
+def test_plan_validates_refusal_policy_and_quotes_relaunch(project, value, unsuspended_engine):
     config = project / '.studio/implementation_loop.toml'
     config.write_text(config.read_text() + f'[loop]\nrefusals = {json.dumps(value)}\n')
     title = "it's a demo $(false)"
     run = cli(project, title, '--spec', 'demo', '--allow-draft', '--editor-runtime', 'claude',
-              '--editor-model', 'chosen', '--test', 'true', '--plan')
+              '--editor-model', 'chosen', '--test', 'true', '--plan', entry=unsuspended_engine)
     if value not in ('allow', 'strict'):
         assert run.returncode
         assert run.stderr.strip() == "Error: loop.refusals must be one of ('allow', 'strict')"
@@ -785,11 +864,11 @@ def test_plan_validates_refusal_policy_and_quotes_relaunch(project, value):
 
 
 @pytest.mark.parametrize('role', ['writer', 'editor'])
-def test_an_unusable_refused_claude_reply_gets_one_private_retry(project, mixed_clis, monkeypatch, role):
+def test_an_unusable_refused_claude_reply_gets_one_private_retry(project, mixed_clis, monkeypatch, role, unsuspended_engine):
     prompts = project / '.git/prompts.jsonl'
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'retry')
     monkeypatch.setenv('CLAUDE_PROMPTS', str(prompts))
-    run = cli(project, '--spec', 'demo', f'--{role}-runtime', 'claude')
+    run = cli(project, '--spec', 'demo', f'--{role}-runtime', 'claude', entry=unsuspended_engine)
     assert run.returncode == 0, run.stdout + run.stderr
     state = read_attempt(project, run)
     assert 'resume' not in state and '/forge stopped' not in run.stderr
@@ -806,9 +885,10 @@ def test_an_unusable_refused_claude_reply_gets_one_private_retry(project, mixed_
 
 
 @pytest.mark.parametrize('after_stop', ['resume', 'moved', 'dirty'])
-def test_resume_recipe_preserves_the_stop_and_reviews_from_the_original_base(project, mixed_clis, monkeypatch, after_stop):
+def test_resume_recipe_preserves_the_stop_and_reviews_from_the_original_base(project, mixed_clis, monkeypatch, after_stop,
+                                                                             unsuspended_engine):
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'denied')
-    run = cli(project, '--spec', 'demo', '--writer-runtime', 'codex')
+    run = cli(project, '--spec', 'demo', '--writer-runtime', 'codex', entry=unsuspended_engine)
     assert run.returncode == 1
     stop = read_attempt(project, run)
     check, guarded = stop['resume'][:2]

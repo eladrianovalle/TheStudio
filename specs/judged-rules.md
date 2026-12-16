@@ -492,7 +492,10 @@ They are tolerances, not rates, and the providers are never compared with each o
    measured on that provider, both share their fingerprints, and both pass the run-shape check, so
    an older baseline with an unruled row fails, naming that run. The current runs' missed counts sum
    to at most `max_missed` times the number of current runs, and their false alarms to at most
-   `max_false_alarms` times that number (pooled since 2026-12-15; see `specs/blind-measurement.md`).
+   `max_false_alarms` times that number (pooled since 2026-12-15; see `specs/blind-measurement.md`),
+   or else the provider is listed under `suspended` with exactly those runs, which `/motora:forge`
+   refuses as the editor; a provider within its mark must not be listed. On 2026-12-15 the owner
+   changed a failed mark from failing the suite to blocking only that provider as editor.
 4. **Judge and link.** `judge` equals `studio/forge_loop.mjs::editorPrompt`, and the file has marks
    for every provider if and only if the editor's `JUDGED` row names it, so the marks and the row's
    results link land in one commit. The editor's row already counted as measured under the single
@@ -540,7 +543,7 @@ baseline is two of those. Beside the tokens is the person's time: about 8 ruling
 | Scoring | Many rows need a ruling | The suite stays red until they are made; `rule` lets the user finish later |
 | Gate | A provider's mark names a run of the other provider, a run with no `provider`, the same run twice, or a baseline with an unruled row | The suite fails, naming the provider and, for an unruled row, the run |
 | Gate | The editor's prompt, permissions, exit gate or pin changes on a branch | The suite is red there, naming each provider whose fingerprint moved, until that provider is measured. `/forge` in this repository cannot pass its entry gate on that branch |
-| Gate | One provider's current runs, pooled, are over its mark | The suite fails, naming that provider only |
+| Gate | One provider's current runs, pooled, are over its mark | `/motora:forge` refuses that provider as editor once `results.json` suspends it on those runs; until then the suite fails, naming that provider only, and it fails again if the suspension stays once the provider is within its mark |
 | Gate | An edit to the editor is reverted | The gate finds each provider's earlier run for that request; no new measurement |
 | Gate | A newer model version answers | Nothing fails. The next measurement records the new id |
 | Results | Two branches each measure an edit to the editor | They conflict in `results.json`, and once merged the request is one neither measured; the gate fails until each moved provider is measured |

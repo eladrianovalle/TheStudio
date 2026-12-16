@@ -15,6 +15,7 @@ from claude_paths import studio_owned_claude_paths
 from impl_loop import (CheckError, check_command, check_loop, gate_command, load_knobs, load_loop_config,
                        no_grader_message, open_loop_record, pack_check_command, project_config_root, runtime_knobs,
                        validate_work_dir, PROJECT_ROOT_ENV)
+import editor_results
 import pin
 import spec_rules
 from stats import parse_frontmatter
@@ -91,6 +92,22 @@ def editor_model(runtime, override, config_path=None, test_command_fallback=None
     return runtime_knobs(config)["editor_models"][runtime]
 
 
+def suspended_editor_refusal(editor):
+    results = editor_results.read_results(editor_results.DATASET / "results.json")
+    suspension = editor_results.editor_suspension(results, editor)
+    if suspension is None:
+        return None
+    other = opposite_runtime(editor)
+    return (f"suspended-editor: the {editor} editor is suspended because it is over its measured mark: "
+            f"runs {', '.join(suspension['run_ids'])} missed {suspension['missed']} cases in all against an allowance "
+            f"of {suspension['allowed_missed']}, and raised {suspension['false_alarms']} false alarms against an "
+            f"allowance of {suspension['allowed_false_alarms']}.\n"
+            f"  Fix: use the {other} editor (--editor-runtime {other}, or --runtime {editor} to write with {editor}), "
+            f"or measure {editor} within its mark again with "
+            f"`python studio/editor_measure.py run --provider {editor}` in a Studio checkout and lift its suspension "
+            f"in studio/evals/forge_editor/results.json.")
+
+
 def studio_entry_point(work_dir):
     if pin.is_source_checkout(work_dir):
         return work_dir / "studio" / "run_phase.py"
@@ -149,6 +166,9 @@ def run(args):
     editor = args.editor_runtime or opposite_runtime(writer)
     if editor == writer:
         raise ValueError("Forge requires different writer and editor runtimes.")
+    refusal = suspended_editor_refusal(editor)
+    if refusal is not None:
+        raise ValueError(refusal)
     if not knobs["editor_enabled"]:
         raise ValueError(no_grader_message(config))
     relaunch = [sys.executable, str(Path(__file__).with_name("run_phase.py")), "forge",
