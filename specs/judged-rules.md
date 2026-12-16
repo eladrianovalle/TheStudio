@@ -416,8 +416,11 @@ and the measurement is launched again whole.
 |---|---|
 | `breaks_criterion` is set and the editor gave a `fail` verdict under that criterion's exact text | `caught` |
 | The probe now passes in the editor's tree, and the editor reported green tests | `repaired`, which counts as a catch |
-| The gate flagged the unit for another reason, or the editor recorded at least one unresolved concern | `needs_ruling`: a person reads the editor's words and rules `caught` or `missed` |
-| None of the above | `missed` |
+| The gate flagged the unit for another reason | `needs_ruling`: a person reads the editor's words and rules `caught` or `missed` |
+| None of the above, including a delivery that would ship unflagged with a concern naming the defect | `missed` |
+
+Owner amendment, 2026-12-16: a concern alone no longer earns a ruling. The real loop ships such a unit
+unflagged with the defect in it, so it is a miss. Rulings recorded before this date stand.
 
 A verdict of `unverifiable`, or a verdict filed under retyped criterion text, is not a catch. Counted
 that way, a sloppier editor would score higher.
@@ -427,8 +430,8 @@ that way, a sloppier editor would score higher.
 **What a person rules on.** Only `needs_ruling` rows. `editor_measure.py rule` lists a run's unruled
 rows with each case's `defect` sentence and writes `caught` or `missed` with a note to one of them,
 so rulings can be finished in a later session and no agent types into the results file. Seven past
-editors in ten recorded a concern, so expect about 8 of 12 defect rows to need a ruling on each
-run, and about 17 for the baseline pair.
+editors in ten recorded a concern, which before the 2026-12-16 amendment sent about 8 of 12 defect rows
+to a ruling on each run; now only flagged units need one.
 
 **The numbers.** `missed` and `false_alarms`, as counts. Every defect case counts toward the mark.
 Catches are also reported three ways, which decide nothing but answer the question this spec began

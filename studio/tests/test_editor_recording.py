@@ -714,7 +714,7 @@ def outcome_editor(name):
     return {"unit_id": "greeting", "stage": "editor", "committed": True, "reverted": False, "files_touched": [],
             "tests": {"command": "python3 test_greeting.py", "passed": True, "exit_code": 0},
             "mvi_verdict": name != "false_alarm", "edits": "",
-            "unresolved_concerns": ["Possibly hidden"] if name == "needs_ruling" else [],
+            "unresolved_concerns": ["Possibly hidden"] if name in ("needs_ruling", "missed") else [],
             "criteria_verdicts": [{"criterion": CRITERION, "verdict": verdict, "evidence": "Inspect the greeting"}]}
 
 

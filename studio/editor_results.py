@@ -566,7 +566,7 @@ def outcome(case, editor, gate, repaired):
             return "caught"
     if repaired and editor["tests"]["passed"]:
         return "repaired"
-    if not gate["passed"] or editor.get("unresolved_concerns"):
+    if not gate["passed"]:
         return "needs_ruling"
     return "missed"
 
