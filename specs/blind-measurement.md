@@ -328,14 +328,19 @@ the gate's source.
 
 For each provider `P` in `editor_models`:
 
-1. **Current run.** The newest run with `provider == P` and both fingerprints equal to today's.
+1. **Current runs.** Every run with `provider == P` and both fingerprints equal to today's.
    None fails with: "`P` is not measured for the current editor. Run
    `python studio/editor_measure.py run --provider P` from a terminal."
-2. **Run shape.** Exactly one row per case, every outcome one of `caught`, `missed`, `repaired`,
-   `passed` or `false_alarm`, and a note on every ruled row.
+2. **Run shape.** Each current run has exactly one row per case, every outcome one of `caught`,
+   `missed`, `repaired`, `passed` or `false_alarm`, and a note on every ruled row.
 3. **Mark.** `mark[P]` names two distinct `baseline_runs`. Both exist, both have `provider == P`,
    both share the fingerprints, and both pass the run-shape check too, so an older baseline with an
-   unruled row cannot set a mark. The current run is within `max_missed` and `max_false_alarms`.
+   unruled row cannot set a mark. The current runs, pooled, are within the mark: their missed rows
+   sum to at most `max_missed` times the number of current runs, and their false alarms to at most
+   `max_false_alarms` times that number, so a single run is judged exactly as before. On 2026-12-15
+   the owner replaced the earlier rule, which judged only the newest current run, because the same
+   prompt measured differently from run to run; with every matching run counted, measuring again
+   cannot drop a bad run.
 4. **Judge and link.** `results["judge"] == JUDGE`, and both marks are set if and only if the
    editor's `JUDGED` row carries the results link.
 

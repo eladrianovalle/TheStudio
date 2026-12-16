@@ -575,6 +575,24 @@ def totals(run):
     return Counter(row["outcome"] for row in run["cases"])
 
 
+POOL_KEYS = ("pinned_model", "prompt_fingerprint", "cases_fingerprint")
+
+
+def pooled_runs(results, provider, fingerprints):
+    return [run for run in results["runs"]
+            if run.get("provider") == provider and all(run.get(key) == fingerprints[key] for key in POOL_KEYS)]
+
+
+def pooled_judgment(runs, mark):
+    missed = sum(totals(run)["missed"] for run in runs)
+    false_alarms = sum(totals(run)["false_alarm"] for run in runs)
+    allowed_missed = mark["max_missed"] * len(runs)
+    allowed_false_alarms = mark["max_false_alarms"] * len(runs)
+    return {"missed": missed, "false_alarms": false_alarms,
+            "allowed_missed": allowed_missed, "allowed_false_alarms": allowed_false_alarms,
+            "within": missed <= allowed_missed and false_alarms <= allowed_false_alarms}
+
+
 def read_results(path):
     return read(path) if path.exists() else {"judge": JUDGE, "mark": None, "runs": []}
 
@@ -648,6 +666,13 @@ def report(results, run):
     if mark := run_mark(results, run):
         print(f"Missed {counts['missed']}/{mark['max_missed']}, false alarms {counts['false_alarm']}/{mark['max_false_alarms']}"
               f" against the {run.get('provider') or 'legacy'} mark")
+        pool = pooled_runs(results, run["provider"], run) if run.get("provider") else [run]
+        if len(pool) > 1:
+            judgment = pooled_judgment(pool, mark)
+            verdict = "within" if judgment["within"] else "over"
+            print(f"Pooled over {', '.join(r['run_id'] for r in pool)}: missed {judgment['missed']}/{judgment['allowed_missed']},"
+                  f" false alarms {judgment['false_alarms']}/{judgment['allowed_false_alarms']},"
+                  f" {verdict} the {run['provider']} mark")
     for key in ("source", "breaks_criterion"):
         groups = {}
         for row in run["cases"]:

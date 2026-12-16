@@ -482,7 +482,7 @@ They are tolerances, not rates, and the providers are never compared with each o
 
 *With marks,* for each provider in `[editor]`, and every failure names the provider:
 
-1. **Current run.** The newest run of that provider whose pin, prompt fingerprint and cases
+1. **Current runs.** Every run of that provider whose pin, prompt fingerprint and cases
    fingerprint equal the ones computed now. None fails with "`P` is not measured for the current
    editor. Run `python studio/editor_measure.py run --provider P` from a terminal." A prompt edited
    and then restored to a measured state finds its earlier run and passes with no new measurement.
@@ -490,8 +490,9 @@ They are tolerances, not rates, and the providers are never compared with each o
    `repaired`, `passed` or `false_alarm`, and a note on every ruled row.
 3. **Mark.** The provider's mark names two distinct baseline runs; both are in the file, both were
    measured on that provider, both share their fingerprints, and both pass the run-shape check, so
-   an older baseline with an unruled row fails, naming that run. The current run's missed count is at
-   most `max_missed` and its false alarms at most `max_false_alarms`.
+   an older baseline with an unruled row fails, naming that run. The current runs' missed counts sum
+   to at most `max_missed` times the number of current runs, and their false alarms to at most
+   `max_false_alarms` times that number (pooled since 2026-12-15; see `specs/blind-measurement.md`).
 4. **Judge and link.** `judge` equals `studio/forge_loop.mjs::editorPrompt`, and the file has marks
    for every provider if and only if the editor's `JUDGED` row names it, so the marks and the row's
    results link land in one commit. The editor's row already counted as measured under the single
@@ -539,7 +540,7 @@ baseline is two of those. Beside the tokens is the person's time: about 8 ruling
 | Scoring | Many rows need a ruling | The suite stays red until they are made; `rule` lets the user finish later |
 | Gate | A provider's mark names a run of the other provider, a run with no `provider`, the same run twice, or a baseline with an unruled row | The suite fails, naming the provider and, for an unruled row, the run |
 | Gate | The editor's prompt, permissions, exit gate or pin changes on a branch | The suite is red there, naming each provider whose fingerprint moved, until that provider is measured. `/forge` in this repository cannot pass its entry gate on that branch |
-| Gate | One provider's newest run is over its mark | The suite fails, naming that provider only |
+| Gate | One provider's current runs, pooled, are over its mark | The suite fails, naming that provider only |
 | Gate | An edit to the editor is reverted | The gate finds each provider's earlier run for that request; no new measurement |
 | Gate | A newer model version answers | Nothing fails. The next measurement records the new id |
 | Results | Two branches each measure an edit to the editor | They conflict in `results.json`, and once merged the request is one neither measured; the gate fails until each moved provider is measured |
@@ -586,7 +587,7 @@ portable host and each provider's saved sessions. The enforcement-layer spec's
   agent typed, 19 did not hold the criterion text at all.
 - **A catch needs a `fail` verdict under the criterion's exact text.** Of 26 criteria that past
   editors left unconfirmed, only 9 were a `fail`.
-- **The gate reads the newest run for the current prompt,** so undoing a bad edit costs nothing.
+- **The gate reads the runs for the current prompt,** so undoing a bad edit costs nothing.
 - **A void run is relaunched whole.** Resuming would re-run agents against trees their cached
   neighbours never touched.
 - **No rulings file for the candidate fix commits.** A tested ledger of about 55 commits that become

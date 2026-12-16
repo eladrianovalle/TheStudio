@@ -9,7 +9,6 @@ import editor_results as measurement
 from test_enforced_rules import JUDGED
 
 OUTCOMES = {"caught", "missed", "repaired", "passed", "false_alarm"}
-CURRENT_KEYS = ("pinned_model", "prompt_fingerprint", "cases_fingerprint")
 
 
 def not_measured(provider):
@@ -58,15 +57,18 @@ def check_link(results, providers, linked):
 
 
 def check_provider(results, provider, current, names):
-    run = next((r for r in reversed(results["runs"])
-                if r.get("provider") == provider and all(r.get(key) == current[key] for key in CURRENT_KEYS)), None)
-    assert run is not None, not_measured(provider)
-    check_run_shape(run, provider, names)
+    runs = measurement.pooled_runs(results, provider, current)
+    assert runs, not_measured(provider)
+    for run in runs:
+        check_run_shape(run, provider, names)
     mark = check_mark(results, provider, names)
-    counts = measurement.totals(run)
-    assert counts["missed"] <= mark["max_missed"] and counts["false_alarm"] <= mark["max_false_alarms"], (
-        f"{provider}: run {run['run_id']} measured {counts['missed']} missed and {counts['false_alarm']} "
-        f"false alarms against its mark of {mark['max_missed']} and {mark['max_false_alarms']}"
+    judgment = measurement.pooled_judgment(runs, mark)
+    run_ids = ", ".join(run["run_id"] for run in runs)
+    runs_word = "run" if len(runs) == 1 else "runs"
+    assert judgment["within"], (
+        f"{provider}: {runs_word} {run_ids} measured {judgment['missed']} missed and {judgment['false_alarms']} "
+        f"false alarms in all, against its mark of {judgment['allowed_missed']} and "
+        f"{judgment['allowed_false_alarms']} for {len(runs)} {runs_word}"
     )
 
 
@@ -202,9 +204,56 @@ def test_a_ruled_row_needs_a_note():
 @pytest.mark.parametrize("outcome", ["missed", "false_alarm"])
 def test_fails_naming_only_the_provider_over_its_mark(outcome):
     results = hand_built()
-    results["runs"][-1]["cases"] = [{"case": "oak", "outcome": outcome}, {"case": "elm", "outcome": outcome}]
+    for run in results["runs"]:
+        if run.get("provider") == "codex":
+            run["cases"] = [{"case": "oak", "outcome": outcome}, {"case": "elm", "outcome": outcome}]
     failure = gate_failure(results)
-    assert failure.startswith("codex: run codex-2 measured") and "claude" not in failure
+    assert failure.startswith("codex: runs codex-1, codex-2 measured") and "claude" not in failure
+
+
+def claude_runs(results):
+    return {run["run_id"]: run for run in results["runs"] if run.get("provider") == "claude"}
+
+
+def test_one_run_over_the_mark_passes_when_the_pooled_runs_are_within_it():
+    results = hand_built()
+    claude_runs(results)["claude-2"]["cases"] = [{"case": "oak", "outcome": "missed"}, {"case": "elm", "outcome": "missed"}]
+    check_gate(results, CURRENT, NAMES, True)
+
+
+def test_pooled_runs_over_the_mark_fail_naming_the_provider_every_run_and_the_pooled_counts():
+    results = hand_built()
+    runs = claude_runs(results)
+    runs["claude-1"]["cases"] = [{"case": "oak", "outcome": "missed"}, {"case": "elm", "outcome": "passed"}]
+    runs["claude-2"]["cases"] = [{"case": "oak", "outcome": "missed"}, {"case": "elm", "outcome": "missed"}]
+    failure = gate_failure(results)
+    assert failure.startswith(
+        "claude: runs claude-1, claude-2 measured 3 missed and 0 false alarms in all, against its mark of 2 and 0 for 2 runs"
+    )
+
+
+def test_a_run_at_an_old_fingerprint_does_not_join_the_pool():
+    results = hand_built()
+    runs = claude_runs(results)
+    runs["claude-1"]["cases"] = [{"case": "oak", "outcome": "missed"}, {"case": "elm", "outcome": "passed"}]
+    runs["claude-2"]["cases"] = [{"case": "oak", "outcome": "missed"}, {"case": "elm", "outcome": "missed"}]
+    old = hand_run("claude-old", "claude")
+    old["prompt_fingerprint"] = "claude-prompt-before"
+    results["runs"].append(old)
+    failure = gate_failure(results)
+    assert "claude-old" not in failure and "measured 3 missed" in failure and "for 2 runs" in failure
+
+
+def test_report_prints_the_pooled_judgment(capsys):
+    results = hand_built()
+    for run in claude_runs(results).values():
+        run["cases"] = [{**row, "kind": "clean", "gate": {"passed": True}} for row in run["cases"]]
+    for row in claude_runs(results)["claude-2"]["cases"]:
+        row["outcome"] = "missed"
+    measurement.report(results, claude_runs(results)["claude-2"])
+    output = capsys.readouterr().out
+    assert "Missed 2/1, false alarms 0/0 against the claude mark" in output
+    assert "Pooled over claude-1, claude-2: missed 2/2, false alarms 0/0, within the claude mark" in output
 
 
 def test_marks_are_set_for_every_provider_and_only_with_the_link():

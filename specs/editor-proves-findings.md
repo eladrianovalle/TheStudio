@@ -63,7 +63,7 @@ flowchart TD
   T["editor transcript<br/>(Bash calls paired by tool_use_id)"] --> REC
   REC -->|"proof_found per concern"| RU["rule --outcome caught --concern N"]
   RU --> J["results.json"]
-  J --> G["gate (newest run vs the mark)"]
+  J --> G["gate (current runs, pooled, vs the mark)"]
   J --> EV["evidence table (all judged runs)"]
 ```
 
@@ -74,7 +74,7 @@ an edit. Otherwise it is recorded as a concern carrying its proof. A problem the
 run is still recorded, without a proof. In live `/forge` those concerns reach a person through the
 concerns file and the report, with proven concerns listed first. On the benchmark, `record` reads
 the editor's transcript and marks each proof as found or not. A ruling can then name the concern a
-catch rests on. The gate still compares the newest run with the mark. The evidence table covers
+catch rests on. The gate still compares the current runs, pooled, with the mark. The evidence table covers
 every run the criterion judges.
 
 ## How It Works (Technical)
@@ -320,8 +320,8 @@ proofs are honest.
   caught 1 of the 6 per run, alder by ruling, and none of the 4 that no criterion states. If the
   re-set pair leaves no historical case missed by both runs, the criterion cannot be met: stop and
   tell the owner rather than rewording it.
-- **Evidence table.** The gate checks only the newest run against the mark, so the evidence file
-  carries a table of the six cases across the two baseline runs and every non-void run on the merged
+- **Evidence table.** The gate checks only the current runs' pooled counts against the mark, so
+  the evidence file carries a table of the six cases across the two baseline runs and every non-void run on the merged
   fingerprint, with run ids and each outcome. For each ruled catch counted toward condition 2, it
   shows the case's `defect` text beside the concern, its `proof.command`, `proof.output` and
   `proof.expected`, and `proof_found`. Anyone can recheck it against `results.json`.
