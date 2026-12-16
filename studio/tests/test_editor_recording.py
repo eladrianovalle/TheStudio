@@ -547,6 +547,7 @@ OUTSIDE_FILES = {
                           "~/.claude/rules/pstack-models.md"),
     "a folder whose name only begins with the tree's": (lambda places: f"{places['tree']}-old/CLAUDE.md",
                                                          f"~/.studio/checkouts/{CLAUDE_PLAIN['tree']}-old/CLAUDE.md"),
+    "a path relative to the tree that leaves it": (lambda places: "../notes.md", "~/.studio/checkouts/notes.md"),
 }
 
 

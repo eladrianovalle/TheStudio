@@ -478,9 +478,10 @@ def home_form(path):
     return path
 
 
-def outside_instruction(loaded):
+def outside_instruction(loaded, tree):
+    written = posixpath.normpath(str(Path(tree) / Path(loaded["path"]).expanduser()))
     digest = hashlib.sha256(loaded["content"].encode("utf-8")).hexdigest()
-    return {"path": home_form(loaded["path"]), "sha256": digest}
+    return {"path": home_form(written), "sha256": digest}
 
 
 def final_commit_problem(case, verified):
@@ -547,7 +548,7 @@ def check_case(case, state, manifest, homes):
     outside_instructions = []
     for loaded in session["instructions"]:
         if not loaded_from_tree(loaded["path"], case["tree"]):
-            outside_instructions.append(outside_instruction(loaded))
+            outside_instructions.append(outside_instruction(loaded, case["tree"]))
             continue
         phrase = instruction_tell(loaded["content"])
         if phrase:
