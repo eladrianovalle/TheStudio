@@ -452,10 +452,12 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
   function ensureLocation(expected = unit.branch) {
     if (branch() !== expected || head() !== checkpoint) throw Error('Branch or HEAD moved; preserving checkout')
   }
-  function status() {
-    return git('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all')
-      .split('\0').filter(line => line && !(line.startsWith('?? ' + output) &&
-        /^(attempt-[0-9a-f-]{36}|impl--[a-z0-9_]+--(writer|editor))\.json$/.test(line.slice(3 + output.length))))
+  function status(includeRunRecords = false) {
+    const entries = git('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all')
+      .split('\0').filter(Boolean)
+    if (includeRunRecords) return entries
+    return entries.filter(line => !(line.startsWith('?? ' + output) &&
+      /^(attempt-[0-9a-f-]{36}|impl--[a-z0-9_]+--(writer|editor))\.json$/.test(line.slice(3 + output.length))))
   }
   function validateChanges(changes, handoffBlobs = null) {
     ensureLocation()
@@ -709,6 +711,7 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
       const resumed = stage
       stage = 'capture'
       validateChanges([])
+      const beforeCapture = new Set(status(true))
       const record = {criterion_index: entry.criterion_index, commit: checkpoint, outcome: 'failed',
         reason: 'not configured: this repository sets no [gate] observe_command', exit_code: null, duration_ms: 0,
         frame_count: 0, span_ms: 0, evidence_dir: null, frames: [], console_log: null, end_state: null,
@@ -731,7 +734,7 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
       state.captures.push(record)
       save()
       ensureLocation()
-      const left = status().map(line => line.slice(3))
+      const left = status(true).filter(line => !beforeCapture.has(line)).map(line => line.slice(3))
       if (left.length) {
         leftover = left
         throw Error('capture-left-files: the capture for criterion ' + entry.criterion_index +
@@ -831,7 +834,7 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
       record.host_test = verified
       if (stage === 'writer') {
         if (handoff.stuck) handoff.mvi_claimed = false
-        const quoted = paths.map(p => "'" + p.replaceAll("'", "'\\''") + "'").join(' ')
+        const quoted = paths.map(shellQuote).join(' ')
         const checks = unit.static_checks.filter(cmd => quoted || !cmd.includes('{paths}'))
         for (const cmd of checks) {
           if (!test(cmd.replaceAll('{paths}', quoted)).passed) handoff.static_ok = false
@@ -888,7 +891,7 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
         state.resume = resumeRecipe(unit, state, tip, commits, leftover)
       }
       if (recordPath) saveJson(recordPath, state)
-      if (state.captures.length) {
+      if (marked.length && (dispatched || state.captures.length)) {
         mkdirSync(captureRoot, {recursive: true})
         saveJson(join(captureRoot, 'record.json'), {attempt: state.attempt, unit_id: unit.unit_id, criteria: state.criteria,
           captures: state.captures, grades: state.result?.criteriaVerdicts ?? [],

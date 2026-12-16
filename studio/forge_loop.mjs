@@ -438,7 +438,7 @@ function assessmentPrompt(u, editor, retained, deliveredSha, evidence) {
     ...workDirPreamble(u),
     `You are finishing an EDITOR's review in an implementation writer/editor loop, read-only. The editor changed`,
     `the code, so the recording it graded from no longer shows what ships. The host recorded the product again`,
-    `at the delivered commit ${deliveredSha}. Change no file and run no command.`,
+    `at the delivered commit ${deliveredSha}. Use read-only tools or commands to inspect the evidence.`,
     ``,
     `The unit: ${u.title}`,
     `Its ACCEPTANCE CRITERIA from the approved spec:`,

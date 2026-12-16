@@ -237,8 +237,13 @@ def test_the_shared_resolver_parses_a_trailing_observe_marker_and_keeps_the_crit
     assert spec_rules.unit_criteria(MARKED_ENTRY, "first_unit").acceptance_captures == []
 
 
-def test_an_observe_marker_counts_only_at_the_end_of_a_criterion():
-    spec = TWO_UNIT_SPEC.replace("- [ ] It works.", "- [ ] The marker (observe: `title`) sits mid-sentence.")
+@pytest.mark.parametrize("criterion", [
+    "The marker (observe: `title`) sits mid-sentence.",
+    "The marker (observe: `title`) sits mid-sentence (as text).",
+    "The label says `(observe: literal)`.",
+])
+def test_an_observe_marker_counts_only_at_the_end_of_a_criterion(criterion):
+    spec = TWO_UNIT_SPEC.replace("- [ ] It works.", f"- [ ] {criterion}")
 
     assert spec_rules.unit_criteria(spec, "second_unit").acceptance_captures == []
 
@@ -247,6 +252,7 @@ def test_an_observe_marker_counts_only_at_the_end_of_a_criterion():
     ("The title shows (observe: `title`).", ["title"]),
     ("After (observe: `title`) the menu opens (observe: `menu --open`)", ["menu", "--open"]),
     ("The sign reads (observe: `scene 'north (old)'`)", ["scene", "north (old)"]),
+    ("The sign reads (observe: `scene 'north (observe: old)'`)", ["scene", "north (observe: old)"]),
 ])
 def test_an_observe_marker_is_the_last_one_in_the_criterion_and_may_end_the_sentence(criterion, arguments):
     assert spec_rules.observe_arguments(criterion) == arguments

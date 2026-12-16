@@ -48,7 +48,7 @@ CRITERION_BULLET = re.compile(r"^(\s*)[-*]\s+\[[ xX]\]\s+(\S.*)$")
 
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 
-OBSERVE_MARKER_OPENING = "(observe:"
+OBSERVE_MARKER_TOKEN = re.compile(r"`[^`]*`|(\(observe:)")
 
 OBSERVE_ARGUMENTS = re.compile(r"\s*`([^`]*)`\s*")
 
@@ -158,14 +158,15 @@ def criteria_in(entry_body: str) -> list[str]:
 
 
 def observe_arguments(criterion: str) -> list[str] | None:
-    _, opening, rest = criterion.rpartition(OBSERVE_MARKER_OPENING)
-    if not opening:
+    openings = [match.end() for match in OBSERVE_MARKER_TOKEN.finditer(criterion) if match.group(1)]
+    if not openings:
         return None
-    marker = rest.strip().removesuffix(".").rstrip()
-    if not marker.endswith(")"):
-        if ")" in BACKTICK_SPAN.sub("", marker):
-            return None
+    marker = criterion[openings[-1]:].strip().removesuffix(".").rstrip()
+    _, closing, tail = BACKTICK_SPAN.sub("``", marker).partition(")")
+    if not closing:
         raise ValueError("its closing parenthesis is missing")
+    if tail.strip(")"):
+        return None
     quoted = OBSERVE_ARGUMENTS.fullmatch(marker.removesuffix(")"))
     if quoted is None:
         raise ValueError("its arguments have to sit in one pair of backticks, as in (observe: `title --seconds 3`)")

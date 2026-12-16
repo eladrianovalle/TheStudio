@@ -17,6 +17,12 @@ const gateCommand = 'test "$(cat hello.txt)" = pass'
 const tests = {command: gateCommand, passed: true, exit_code: 0}
 const plainPass = {criterion: plain, verdict: 'pass', evidence: 'the gate command exited 0'}
 
+test.beforeEach(t => {
+  t.mock.method(console, 'error', message => {
+    assert.match(message, /^\/motora:forge stopped\. Fix the cause above,/)
+  })
+})
+
 const fakeObserve = String.raw`
 const fs = require('node:fs')
 const path = require('node:path')
@@ -77,7 +83,7 @@ if (scenario === 'title') {
   process.kill(process.pid, 'SIGKILL')
 } else if (scenario === 'litter') {
   record()
-  fs.writeFileSync('stray.png', 'left behind')
+  fs.writeFileSync(rest[0] || 'stray.png', 'left behind')
 } else if (scenario === 'litterwhenfixed') {
   record()
   if (scene === 'logo') fs.writeFileSync('stray.png', 'left behind')
@@ -485,8 +491,7 @@ test('a complete capture that leaves a server behind leaves no process and the n
   assert.equal(state.result.flagged, false)
 })
 
-test('a capture that leaves a visible file in the checkout stops the run naming it', async t => {
-  const errors = t.mock.method(console, 'error', () => {})
+test('a capture that leaves a visible file in the checkout stops the run naming it', async () => {
   const checkout = fixture()
   const {unit, cwd} = checkout
   unit.acceptance_captures = [{criterion_index: 1, argv: ['litter']}]
@@ -500,11 +505,27 @@ test('a capture that leaves a visible file in the checkout stops the run naming 
   assert.equal(state.captures[0].outcome, 'complete')
   assert.ok(existsSync(join(cwd, 'stray.png')))
   assert.equal(state.resume[0], "Commit or stash the files the role left before resuming: 'stray.png'")
-  assert.match(errors.mock.calls[0].arguments[0], /stray\.png/)
+  assert.match(console.error.mock.calls[0].arguments[0], /stray\.png/)
 })
 
-test('a capture of the repaired game that leaves a file stops the run and keeps the editor\'s commit', async t => {
-  t.mock.method(console, 'error', () => {})
+test('a new visible file with a run-record name still stops the capture', async () => {
+  const checkout = fixture()
+  const {unit, cwd, git} = checkout
+  writeFileSync(join(cwd, '.gitignore'), '')
+  git('commit', '-qam', 'show run records in status')
+  unit.base_sha = git('rev-parse', 'HEAD')
+  const visibleFile = '.studio/output/impl_loop/demo/impl--demo--editor.json'
+  unit.acceptance_captures = [{criterion_index: 1, argv: ['litter', visibleFile]}]
+  const {calls, runtimes} = play([() => writerReply(checkout)])
+
+  const state = await forge(unit, runtimes)
+
+  assert.equal(calls.length, 1)
+  assert.equal(state.failed_stage, 'capture')
+  assert.equal(state.error, 'capture-left-files: the capture for criterion 1 left files in the checkout: ' + visibleFile)
+})
+
+test('a capture of the repaired game that leaves a file stops the run and keeps the editor\'s commit', async () => {
   const checkout = fixture()
   const {git, unit} = checkout
   unit.acceptance_captures = [{criterion_index: 1, argv: ['litterwhenfixed']}]
@@ -631,6 +652,26 @@ test('a unit with no marked criterion records nothing and makes no capture folde
   assert.doesNotMatch(calls[1].prompt, /Host evidence/)
   assert.deepEqual(observeRuns(checkout), [])
   assert.equal(existsSync(join(repo, '.git', 'studio-captures')), false)
+})
+
+test('a marked run that stops at the entry gate still records the writer call and its usage', async () => {
+  const checkout = fixture()
+  const usage = {input_tokens: 10, cached_input_tokens: 0, output_tokens: 2}
+  const {calls, runtimes} = play([({execution}) => {
+    execution.usage = usage
+    const reply = writerReply(checkout)
+    reply.handoff.mvi_claimed = false
+    return reply
+  }])
+
+  const state = await forge(checkout.unit, runtimes)
+
+  assert.equal(calls.length, 1)
+  assert.equal(state.result.editorRan, false)
+  assert.deepEqual(observeRuns(checkout), [])
+  const saved = JSON.parse(readFileSync(join(checkout.repo, '.git', 'studio-captures', state.attempt, 'record.json'), 'utf8'))
+  assert.deepEqual(saved.captures, [])
+  assert.deepEqual(saved.calls, [{role: 'writer', call: 'final', usage}])
 })
 
 const baseGateSourceSha256 = '1393a753b9187f412ceb8d4326d280a1b5fb3f4e5ff729f6e09649093f64eeb3'
