@@ -2624,6 +2624,19 @@ def _default_branch(target: Path) -> Optional[str]:
     return present[0] if len(present) == 1 else None
 
 
+def _hand_built_unit_ids(target: Path, planned: List[PlannedUnit], revision: str) -> set:
+    hand_built = set()
+    for unit in planned:
+        if not unit.built_by_hand:
+            continue
+        commit = _git(target, "rev-parse", "--verify", "--quiet", unit.built_by_hand + "^{commit}")
+        if commit is None:
+            continue
+        if revision == "--all" or _git(target, "merge-base", "--is-ancestor", commit, revision) is not None:
+            hand_built.add(unit.unit_id)
+    return hand_built
+
+
 def _merged_unit_ids(target: Path, branch: str) -> Optional[set]:
     unit_ids = _unit_ids_in_log(target, f"refs/remotes/origin/{branch}")
     if unit_ids is None:
@@ -2673,6 +2686,7 @@ def show_stats(args: argparse.Namespace) -> None:
             merged_ids = _merged_unit_ids(root, default_branch)
         queue, ledger = _obligations_and_ledger(
             root, today=date.today(), specs_dir=get_specs_dir(), merged_ids=merged_ids,
+            merged_revision=f"refs/remotes/origin/{default_branch}" if default_branch is not None else None,
         )
         obligations = None
         if ledger.built_known:
@@ -2967,6 +2981,7 @@ def _obligations_and_ledger(
     specs_dir: Optional[Path] = None,
     mentioned_ids: Optional[set] = None,
     merged_ids: Optional[set] = None,
+    merged_revision: Optional[str] = None,
 ) -> Tuple[List[Obligation], UnitLedger]:
     specs_dir = specs_dir or _specs_dir_for(target)
     display_root = _project_root_for_specs(specs_dir)
@@ -2994,6 +3009,10 @@ def _obligations_and_ledger(
 
     built_ids = _built_unit_ids(target)
     built, escalated = built_ids if built_ids is not None else (None, set())
+    if built is not None:
+        built = built | _hand_built_unit_ids(target, planned, "--all")
+    if merged_ids is not None and merged_revision is not None:
+        merged_ids = merged_ids | _hand_built_unit_ids(target, planned, merged_revision)
     ledger = reconcile_units(planned, built, escalated, mentioned_ids or set())
     return derive(views, ledger, today=today, merged_ids=merged_ids), ledger
 

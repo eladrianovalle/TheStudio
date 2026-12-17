@@ -711,6 +711,8 @@ and the writer handoff file, tested against a throwaway repository.
 
 ### 4. `editor_case_set` — the editor has a fixed set of proven cases: real review-fixed pairs first, plants to fill
 
+- **Built by hand:** 733efd5 — the 18 proven cases landed in one commit outside /motora:forge.
+
 What gets built: the case files and patches under `studio/evals/forge_editor/` and the tests of
 their shape. The user sorts the candidate fix commits first.
 
@@ -726,6 +728,8 @@ carries no criteria.
 
 ### 5. `editor_prompt_renders_from_source` — the editor's prompt, schema, model and exit gate can be produced outside the loop from the loop's own code, with a fingerprint of the result
 
+- **Built by hand:** ad5ebb6 — built outside /motora:forge with the measure command and the gate.
+
 What gets built: `load-from-source.mjs`, `editor-prompt.mjs` with `render` and `gate`, the loader's
 removal from the test file, and `editor_measure.py fingerprint`. Depends on unit 2.
 
@@ -738,6 +742,8 @@ removal from the test file, and `editor_measure.py fingerprint`. Depends on unit
 **Out of scope:** the writer prompt; running any agent; the results file.
 
 ### 6. `measure_editor_command` — the user runs /measure-editor and gets one scored measurement of the editor in a tracked file
+
+- **Built by hand:** ad5ebb6 — built outside /motora:forge with the prompt rendering and the gate.
 
 What gets built: `measure-runner.js`, the runner and manifest step of `build`, `record` and `rule`
 with the scoring, `measure-editor.md`, the one name in `test_install.py`, and the README and usage
@@ -755,6 +761,8 @@ docs. Depends on units 3, 4 and 5.
 editor.
 
 ### 7. `editor_measurement_gate` — the suite goes red when the editor's prompt, model or cases changed since they were last measured, or when that measurement is worse than the mark
+
+- **Built by hand:** ad5ebb6 — built outside /motora:forge with the prompt rendering and the measure command.
 
 What gets built: `studio/tests/test_editor_measurement.py`, tested against made-up results files,
 and the sentences in the loop spec saying how an editor-prompt edit is made. Depends on units 1

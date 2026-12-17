@@ -178,6 +178,10 @@ DROPPED_LINE = re.compile(
     r"^\s*-\s+\*\*Dropped:\*\*\s+(\d{4}-\d{2}-\d{2})\s+(?:—|--|-)\s+(\S.+)$", re.M
 )
 
+BUILT_BY_HAND_LINE = re.compile(
+    r"^\s*-\s+\*\*Built by hand:\*\*\s+([0-9a-f]{7,40})\s+(?:—|--|-)\s+(\S.+)$", re.M
+)
+
 _LOOP_COMMIT = re.compile(
     r"^\s*(?:[*+-]\s+)?(writer|editor)(\(stuck\))?:\s+([a-z][a-z0-9_]{2,})\b", re.M
 )
@@ -195,6 +199,7 @@ class PlannedUnit:
     dropped_on: str
     dropped_reason: str
     spec_file: str
+    built_by_hand: str = ""
 
 
 @dataclass(frozen=True)
@@ -230,7 +235,9 @@ def parse_build_plan(spec_text: str, slug: str, spec_file: str) -> List[PlannedU
             if _ENTRY_BOUNDARY.match(lines[offset]):
                 end = offset
                 break
-        dropped = DROPPED_LINE.search("\n".join(lines[index + 1:end]))
+        entry = "\n".join(lines[index + 1:end])
+        dropped = DROPPED_LINE.search(entry)
+        built_by_hand = BUILT_BY_HAND_LINE.search(entry)
         units.append(
             PlannedUnit(
                 slug=slug,
@@ -239,6 +246,7 @@ def parse_build_plan(spec_text: str, slug: str, spec_file: str) -> List[PlannedU
                 dropped_on=dropped.group(1) if dropped else "",
                 dropped_reason=dropped.group(2).strip() if dropped else "",
                 spec_file=spec_file,
+                built_by_hand=built_by_hand.group(1) if built_by_hand else "",
             )
         )
     return units

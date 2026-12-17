@@ -334,7 +334,15 @@ that unit in the spec:
 ```
 
 Both the date and the reason are required — a bare "dropped" is a way to silence the nudge without
-deciding anything. A spec left at `approved` with all its work done points at `/motora:sprint-review`, which
+deciding anything. A unit someone built without `/motora:forge` has no `writer:` commit to find, so
+say which commit built it instead:
+
+```markdown
+- **Built by hand:** 733efd5 — built before /motora:forge read this plan.
+```
+
+The unit then counts as built once that commit is in the repository, and as merged once it is on the
+default branch. A commit id the repository doesn't have leaves the unit unbuilt. A spec left at `approved` with all its work done points at `/motora:sprint-review`, which
 reviews every finished spec with you and flips the ones you approve in one pull request; leave its
 frontmatter alone until then. Built work is
 read from **all** branches, unmerged ones included, so a teammate who hasn't fetched can see a
