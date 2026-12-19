@@ -132,7 +132,8 @@ def _unbuilt_unit(unit: "PlannedUnit") -> Obligation:
         command=f"/motora:forge --spec {unit.spec_file} --unit {unit.unit_id}",
         silence=(
             f"open a PR adding `- **Dropped:** YYYY-MM-DD — <reason>` under that unit's "
-            f"heading in {unit.spec_file}"
+            f"heading in {unit.spec_file}, or `- **Built by hand:** <commit> — <reason>` "
+            f"if it was built without /motora:forge"
         ),
     )
 
