@@ -39,6 +39,8 @@ PROVIDER_CHANGES = {
         ("forge_claude.mjs", "allowUnsandboxedCommands: false", "allowUnsandboxedCommands: true"),
         ("forge_claude.mjs", "'acceptEdits'", "'default'"),
         ("forge_claude.mjs", "'--setting-sources', 'project,local'", "'--setting-sources', 'user,project,local'"),
+        ("forge_claude.mjs", "allow: ['Read(/' + evidenceDir + '/**)']",
+         "allow: ['Read(/' + evidenceDir + '/**)', 'Write(/' + evidenceDir + '/**)']"),
     ],
     "codex": [
         ("forge_codex.mjs", "approvalPolicy: 'never'", "approvalPolicy: 'on-request'"),

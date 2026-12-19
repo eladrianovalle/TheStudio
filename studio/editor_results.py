@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from impl_loop import load_loop_config, runtime_knobs
+from spec_rules import acceptance_captures
 
 STUDIO = Path(__file__).resolve().parent
 WORKFLOWS = STUDIO / "workflows"
@@ -129,7 +130,8 @@ def reference_captures(commit):
 def provider_fingerprint(provider, knobs, host=FORGE_HOST):
     fixture = read(WORKFLOWS / "tests/fixtures/prompts-no-work-dir.json")
     unit = {**fixture["unit"], **knobs, "work_dir": "/studio/checkouts/reference",
-            "acceptance_criteria": REFERENCE_CRITERIA}
+            "acceptance_criteria": REFERENCE_CRITERIA,
+            "acceptance_captures": acceptance_captures(REFERENCE_CRITERIA, [fixture["unit"]["unit_id"]])}
     writer = fixture["writer"]
     rendered, = render_editor([{"unit": unit, "writer": writer, "checkpoint": writer["writer_sha"],
                                 "runtime": provider, "model": knobs["editor_models"][provider],

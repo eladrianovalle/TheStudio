@@ -757,7 +757,7 @@ commands inside Claude Code's sandbox. The launch uses `acceptEdits` and loads p
 settings. Bash requires the sandbox to start and cannot retry outside it. The sandbox permits local
 port binding, blocks internet access and adds no writable paths. Both roles also deny `WebFetch`.
 The editor of a unit with marked criteria may also read its attempt's capture folder, which lies
-outside the checkout; it cannot write there.
+outside the checkout; it cannot write there. The editor's measured fingerprint covers that permission with a fixed stand-in folder, so it moves when the permission changes but not with where the checkout sits.
 The editor ran on an exact command allow-list until a measured comparison moved it into the sandbox
 on 2026-12-16 (see that amendment in `specs/forge-role-permissions.md`).
 

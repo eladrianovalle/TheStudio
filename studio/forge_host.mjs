@@ -139,7 +139,9 @@ function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkp
     prompt += '\nThe host expands and runs static checks containing {paths}. ' +
       'Run any other configured static checks yourself.'
   }
-  const launch = claude ? claudeLaunch({schema, model}) : codexThread({cwd: unit.work_dir, model})
+  const readsCaptures = stage === 'editor' && (unit.acceptance_captures ?? []).length > 0
+  const captureFolderStandIn = readsCaptures ? {evidenceDir: '/studio-captures/attempt'} : {}
+  const launch = claude ? claudeLaunch({schema, model, ...captureFolderStandIn}) : codexThread({cwd: unit.work_dir, model})
   return {prompt, schema, launch}
 }
 
