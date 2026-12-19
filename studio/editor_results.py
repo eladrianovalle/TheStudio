@@ -464,6 +464,26 @@ def instruction_tell(text):
     return next((phrase for phrase in INSTRUCTION_TELLS if phrase in lowered), None)
 
 
+def loaded_from_tree(path, tree):
+    written = Path(tree) / Path(path).expanduser()
+    if is_inside(posixpath.normpath(str(written)), tree):
+        return True
+    return is_inside(str(written.resolve()), str(Path(tree).resolve()))
+
+
+def home_form(path):
+    home = str(Path.home())
+    if path.startswith(home + "/"):
+        return "~" + path[len(home):]
+    return path
+
+
+def outside_instruction(loaded, tree):
+    written = posixpath.normpath(str(Path(tree) / Path(loaded["path"]).expanduser()))
+    digest = hashlib.sha256(loaded["content"].encode("utf-8")).hexdigest()
+    return {"path": home_form(written), "sha256": digest}
+
+
 def final_commit_problem(case, verified):
     writer_sha = case["writer"]["writer_sha"]
     if verified == writer_sha:
@@ -525,7 +545,11 @@ def check_case(case, state, manifest, homes):
         raise Void("the editor called an MCP tool")
     if session["instructions"] is None:
         raise Void(f"the saved session has no record of the instructions {provider} loaded")
+    outside_instructions = []
     for loaded in session["instructions"]:
+        if not loaded_from_tree(loaded["path"], case["tree"]):
+            outside_instructions.append(outside_instruction(loaded, case["tree"]))
+            continue
         phrase = instruction_tell(loaded["content"])
         if phrase:
             raise Void(f"the loaded instruction file {loaded['path']} holds {phrase!r}")
@@ -546,7 +570,8 @@ def check_case(case, state, manifest, homes):
     if problem:
         raise Void(problem)
     return {"model": next(iter(models)), "session_id": editor["session_id"],
-            "cli_version": session["cli_version"], "verified_sha": verified}
+            "cli_version": session["cli_version"], "verified_sha": verified,
+            "outside_instructions": outside_instructions}
 
 
 def outcome(case, editor, gate, repaired):
@@ -609,7 +634,7 @@ def record(output, run_id, path, homes, probe):
                        "breaks_criterion": case.get("breaks_criterion"), "defect": case.get("defect"),
                        "session_id": found["session_id"], "verified_sha": found["verified_sha"],
                        "outcome": outcome(case, editor, gate, repaired), "gate": gate, "editor": editor,
-                       "probe_passed": repaired})
+                       "probe_passed": repaired, "outside_instructions": found["outside_instructions"]})
     versions = sorted({str(found["cli_version"]) for found in checked.values()})
     run = {"run_id": run_id, "provider": manifest["provider"], "pinned_model": manifest["pinned_model"],
            "model": models.pop() if models else None, "cli_version": ", ".join(versions) or None,

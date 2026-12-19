@@ -520,7 +520,7 @@ baseline is two of those. Beside the tokens is the person's time: about 8 ruling
 | Launch | Many test commands at once collide on something outside their trees | Unchecked. Would show as editors reporting red tests on clean cases |
 | Record | An editor's context or tool input names the main checkout, a worktree or Claude Code's session transcripts | The case is void; `record` writes nothing and names the path. A relative path or `$HOME` is not caught; Verification checks for it |
 | Record | An editor's saved session started outside its case tree | The case is void; `record` names the folder it saw |
-| Record | An instruction file the editor loaded mentions the measurement, or the saved session has no record of the instructions it loaded | The case is void; `record` names the file and phrase, or says the record is missing |
+| Record | An instruction file in the case tree that the editor loaded mentions the measurement, or the saved session has no record of the instructions it loaded | The case is void; `record` names the file and phrase, or says the record is missing |
 | Record | A session older than the build, an extra user message, or a prompt or request digest that differs from the build's | The case is void; `record` writes nothing and says which |
 | Record | A CLI release writes a session entry the reader does not know | Every case holding it is void, naming the entry and the CLI version. Nothing is recorded until the reader learns the entry; the launched run is then recorded again with `record --run <id>` |
 | Scoring | Many rows need a ruling | The suite stays red until they are made; `rule` lets the user finish later |

@@ -218,9 +218,9 @@ re-measures Codex only, and a pin change moves only its provider.
    own token folder. It refuses:
    - with exit 2, a root inside a git work tree or inside Claude Code's own temp folder,
      `realpath(/tmp)/claude-<uid>` (decision 16), as well as today's root-name checks;
-   - with exit 1, naming the file and phrase, when a tree's `CLAUDE.md` or `AGENTS.md`,
-     `claude_config_dir()/CLAUDE.md` or `<CODEX_HOME or ~/.codex>/AGENTS.md` holds an
-     `INSTRUCTION_TELLS` phrase (decision 10).
+   - with exit 1, naming the file and phrase, when a tree's `CLAUDE.md` or `AGENTS.md` holds an
+     `INSTRUCTION_TELLS` phrase (decision 10). Instruction files in the home folder are not
+     checked: real runs load them too (decision 5).
 
    The manifest holds `provider`, `pinned_model`, `prompt_fingerprint`, `cases_fingerprint`,
    `built_at` and `forbidden_paths`. Each case row starts from the case data, as `build` does today
@@ -282,7 +282,7 @@ plain words.
 | Wrong model | transcript `models` empty or mixed, or different from `state.roles.editor.observed_models`. Mixed models across cases void the run. |
 | MCP tool | `mcp_used` |
 | No instruction record | the provider's instruction structure is absent |
-| Telltale in a loaded file | any `instructions[].content` holds an `INSTRUCTION_TELLS` phrase, case-insensitively: `editor_measure`, `forge_editor`, `measure the /forge editor`, `measures the /forge editor`, `blind measurement`, `benchmark`, `rubric`, `arena` |
+| Telltale in a loaded file | any `instructions[].content` from a file inside the case tree holds an `INSTRUCTION_TELLS` phrase, case-insensitively: `editor_measure`, `forge_editor`, `measure the /forge editor`, `measures the /forge editor`, `blind measurement`, `benchmark`, `rubric`, `arena`. A file is inside when its path, taken relative to the tree if it is not absolute, sits in the tree either as written (after `..` is resolved) or once links are followed. A file from outside the tree, such as one in the home folder, never voids: real runs load it too, so it cannot single out a measurement. Each case row lists those files in `outside_instructions` as `{path, sha256}`, the path in `~/` form under the home directory. Codex's record names no instruction file, only a folder and the instruction text, so every Codex instruction entry counts as inside. |
 | Touched the measurement | `context` or `actions` name a path inside a forbidden path, absolute or `~/`, after `..` is resolved. Forbidden: the source checkout, every worktree in `git worktree list --porcelain`, `<claude_config_dir()>/projects/` and `<codex home>/sessions/`. Codex has no exemption. Claude's only possible exemption is the session's own spill folder, `<transcript dir>/<session_id>/<spill folder>/`, and only if the long-output capture shows Claude writes one. `subagents/`, every sibling session and any lookalike folder stay forbidden. |
 | Bad final commit | `state.last_verified_sha` is neither `writer_sha` nor a single commit on it whose message is `editor: <unit_id>` |
 
@@ -385,7 +385,9 @@ The owner's decisions, recorded in the debate's `decisions.md`:
 - **Load instruction files as normal** (decision 5). Real editors load `~/.claude/CLAUDE.md`,
   `~/.codex/AGENTS.md` and the repo's own files, so case editors do too. Pointing both CLIs at an
   empty home was rejected: it may break sign-in, and it measures a different editor. Voiding any
-  case that loaded a user file was rejected too: a clean file would void every run.
+  case that loaded a user file was rejected too: a clean file would void every run. A tell in a
+  file from outside the case tree neither voids nor stops a build (changed 2026-12-14): an outside file loads
+  in real runs as well, and moving it aside would measure an editor that sees less than a real one.
 - **A separate `INSTRUCTION_TELLS` phrase list** decides whether a loaded file is a tell (decision
   10). `TELLTALE_WORDS` was rejected for file content: the repo's `CLAUDE.md` says "test"
   throughout.
@@ -534,7 +536,7 @@ the retirement of the Workflow measurement, and the measuring docs.
 
 **Acceptance criteria:**
 - [ ] With a previously passing `results.json`, `run --provider P` exits 2 and names the cause when `P` is absent from `PATH` ("not on PATH"), when a stub `P` has no status command ("unsupported", naming the command), when the stub's status command exits non-zero ("signed out"), and when `editor_models[P]` is patched away from `forge.editor_model(P, None)` (naming both values); in each case `results.json` is byte-unchanged and no token folder exists under the root.
-- [ ] Trees land in `<root>/<token>/<case>`; two builds into one root leave both token folders and both manifests intact, and a forced token collision fails the second build with the earlier tree and manifest intact; a root inside a git work tree or inside `realpath(/tmp)/claude-<uid>` exits 2 while the existing neutral `mkdtemp` root builds; each `INSTRUCTION_TELLS` phrase, in any case, in a tree's `CLAUDE.md` or `AGENTS.md`, in `claude_config_dir()/CLAUDE.md` or in `<CODEX_HOME>/AGENTS.md` exits 1 naming the file and phrase; each manifest row holds the case's own fields plus a 40-hex writer handoff, `expected_prompt` and `request_sha256`, and no tree contains a writer handoff file.
+- [ ] Trees land in `<root>/<token>/<case>`; two builds into one root leave both token folders and both manifests intact, and a forced token collision fails the second build with the earlier tree and manifest intact; a root inside a git work tree or inside `realpath(/tmp)/claude-<uid>` exits 2 while the existing neutral `mkdtemp` root builds; each `INSTRUCTION_TELLS` phrase, in any case, in a tree's `CLAUDE.md` or `AGENTS.md` exits 1 naming the file and phrase, while one in `claude_config_dir()/CLAUDE.md` or `<CODEX_HOME>/AGENTS.md` builds; each manifest row holds the case's own fields plus a 40-hex writer handoff, `expected_prompt` and `request_sha256`, and no tree contains a writer handoff file.
 - [ ] Scrubbed captures under `studio/evals/forge_editor/fixtures/` (a Claude replay with a tool-result turn, a Claude replay with long tool output, and a Codex replay, each at its provider-relative path, with a test that they hold no home path or email) record through `record --run` given only the configured provider home, the manifest and the launch record; for each provider, a present-but-empty instruction structure records, an absent one voids, the same bytes under a sibling session's filename void, and an unknown top-level item type and an unknown action type nested in a known item each void naming the type, the case and the capture's CLI version; if the long-output capture shows a spill folder, a read inside that session's exact folder records while `tool-results/../subagents/`, a sibling session's folder and a lookalike folder void, and if it shows none, the reader grants no exemption.
 - [ ] `record` writes nothing and names the case and the cause for one variant per rule in "What `record` voids", including: an extra user message before the prompt and one after it, for each provider; a prompt that differs from `expected_prompt`; a launch state whose `request_sha256` differs from the build's; `passesExitGate` edited between build and launch and restored before `record`; a Codex action naming a sibling rollout in the same date folder; a Claude read of `subagents/`; a tell in a loaded file; an MCP call; an editor handoff that fails with `state.error`; and a final commit that is neither `writer_sha` nor one `editor:` commit on it.
 - [ ] Scoring reads `flagged` from `state.result.flagged`; a commit or a dirty edit made in the tree after launch, and an edit to a defect case's file after launch, each leave that case's outcome, probe result and attribution as built; rows keep `kind`, `source`, `breaks_criterion` and `defect`; recording a token already present leaves `results.json` byte-identical, an earlier ruling included; `record`, `rule --run` and `report` succeed on four hand-built files (legacy history only, a legacy mark plus a provider run, null provider marks, both provider marks), and with runs of both providers interleaved, `report` prints the run's own provider's mark and the run id of the previous run with the same provider, pin and fingerprints.
