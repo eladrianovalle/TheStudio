@@ -346,6 +346,9 @@ LONGER_SESSION_ROWS = {
         "type": "attachment", "attachment": {"type": "edited_text_file", "filename": "studio/run_phase.py", "snippet": ""}}))),
     "a claude api request route": ("claude", appended(lambda places: claude_row(places, {
         "type": "api-request-route", "provider": "anthropic", "credential": "login"}))),
+    "a claude record that a tool call started": ("claude", appended(lambda places: claude_row(places, {
+        "type": "call-started", "toolUseId": "toolu_0", "name": "Bash", "input": {"command": "git status"},
+        "promptUuid": "p0", "lastRowUuid": "p0"}))),
     "a codex reasoning response": ("codex", appended(lambda places: {
         "timestamp": "2026-12-01T13:42:00Z", "type": "response_item", "payload": {
             "type": "reasoning", "id": "rs_0", "summary": [], "encrypted_content": "gAAAA"}})),
@@ -483,6 +486,11 @@ TRANSCRIPT_VOIDS = {
         "/CLAUDE.md holds 'blind measurement'"),
     "a claude MCP call": (
         "claude", appended(claude_tool_use(lambda p: {"query": "greeting"}, name="mcp__index__search")),
+        "the editor called an MCP tool"),
+    "a claude MCP call recorded only as a started call": (
+        "claude", appended(lambda places: claude_row(places, {
+            "type": "call-started", "toolUseId": "toolu_0", "name": "mcp__index__search",
+            "input": {"query": "greeting"}, "promptUuid": "p0", "lastRowUuid": "p0"})),
         "the editor called an MCP tool"),
     "a codex MCP function call": (
         "codex", codex_function_call("mcp__miro__board_list", "{}"), "the editor called an MCP tool"),
@@ -788,7 +796,7 @@ def outcome_editor(name):
     return {"unit_id": "greeting", "stage": "editor", "committed": True, "reverted": False, "files_touched": [],
             "tests": {"command": "python3 test_greeting.py", "passed": True, "exit_code": 0},
             "mvi_verdict": name != "false_alarm", "edits": "",
-            "unresolved_concerns": ["Possibly hidden"] if name == "needs_ruling" else [],
+            "unresolved_concerns": ["Possibly hidden"] if name in ("needs_ruling", "missed") else [],
             "criteria_verdicts": [{"criterion": CRITERION, "verdict": verdict, "evidence": "Inspect the greeting"}]}
 
 

@@ -26,8 +26,8 @@ index 4664e31..a698133 100644
 +            if parse_frontmatter(spec.read_text(encoding="utf-8")).get("status") != "shipped"
 +        ]
          docs = sorted(
--            [*SPECS_DIR.glob("*.md"), *(REPO_ROOT / ".claude" / "commands").glob("*.md"),
-+            [*unshipped_specs, *(REPO_ROOT / ".claude" / "commands").glob("*.md"),
+-            [*SPECS_DIR.glob("*.md"), *(REPO_ROOT / "studio" / "commands").glob("*.md"),
++            [*unshipped_specs, *(REPO_ROOT / "studio" / "commands").glob("*.md"),
               *(REPO_ROOT / "studio" / "docs").glob("*.md"),
               REPO_ROOT / "README.md", REPO_ROOT / "CLAUDE.md"]
          )

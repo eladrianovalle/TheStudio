@@ -1,5 +1,5 @@
---- a/.claude/commands/spec.md
-+++ b/.claude/commands/spec.md
+--- a/studio/commands/spec.md
++++ b/studio/commands/spec.md
 @@ -264,7 +264,7 @@
    saying what actually changed for someone using this. Write it from what the feature does, not from
    the fact that it landed: "it shipped" satisfies the test and tells a reader nothing.

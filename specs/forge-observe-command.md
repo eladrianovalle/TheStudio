@@ -169,7 +169,10 @@ without a window is likely to work. Nobody has proved it yet.
   open.
 - **No Studio-owned capture folder, no `{out}` token.** Cut by the contrarian: the command already
   prints its own paths, and a folder Studio created inside the tree would be committed by the
-  writer's `add -A`.
+  writer's `add -A`. *Amended 2026-12-14 by `specs/forge-editor-sees-the-game.md`:* a criterion that
+  ends in an observe marker is now recorded by the portable host into a host-owned folder outside
+  the tree, `<git common dir>/studio-captures/`, named to the command in `STUDIO_CAPTURE_DIR`.
+  Criteria without a marker still follow this spec unchanged.
 - **No rule that the evidence must describe the picture.** Cut as unenforceable. The gate cannot
   tell a description from a guess, and the verification below measures whether the editor really
   looks.

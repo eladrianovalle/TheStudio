@@ -7,7 +7,8 @@ import sys
 
 import pytest
 
-from pinned_engine_support import copy_engine
+import editor_results
+from pinned_engine_support import copy_engine, copy_engine_with_results
 
 
 STUDIO = Path(__file__).resolve().parents[1]
@@ -34,19 +35,20 @@ def project(tmp_path):
     return tmp_path
 
 
-def cli(repo, *args, entry=None):
+def cli(repo, *args, entry=None, environment=None):
     return command(repo, sys.executable, str(entry or STUDIO / 'run_phase.py'), 'forge', *args,
-                   env={k: v for k, v in os.environ.items() if k not in {'STUDIO_ARTIFACT_ROOT', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDECODE'}})
+                   env={**{k: v for k, v in os.environ.items() if k not in {'STUDIO_ARTIFACT_ROOT', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDECODE'}},
+                        **(environment or {})})
 
 
 @pytest.mark.parametrize('legacy_manifest', [True, False])
-def test_plan_uses_target_layout_and_preserves_tree(project, legacy_manifest):
+def test_plan_uses_target_layout_and_preserves_tree(project, legacy_manifest, unsuspended_engine):
     if legacy_manifest:
         (project / '.studio/MANIFEST.json').write_text(json.dumps({'.claude/commands/installed.md': 'hash'}))
     else:
         (project / '.studio/specs').rename(project / 'specs')
     before = sorted(project.rglob('*'))
-    r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', '--writer-model', 'w')
+    r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', '--writer-model', 'w', entry=unsuspended_engine)
     assert r.returncode == 0, r.stderr
     plan = json.loads(r.stdout)
     assert plan['studio_owned'] == (['.claude/commands/installed.md'] if legacy_manifest else [])
@@ -152,6 +154,60 @@ def test_invalid_specs_stop_before_dispatch(project, spec, expected):
     assert r.returncode and expected in r.stderr
 
 
+MARKED_SPEC = ('---\nstatus: approved\n---\n## Build Plan\n### 1. `demo_unit` — Show a demo\n'
+               '- [ ] The title shows the logo (observe: `title --seconds 3`)\n'
+               '- [ ] Prints **demo**.\n'
+               '- [ ] The clearing loads with its sign\n  (observe: `scene "forest clearing" --sign "it\'s open"`)\n')
+
+
+def test_plan_shows_each_marked_criterion_argument_vector_and_keeps_a_quoted_argument_whole(project):
+    (project / '.studio/specs/demo.md').write_text(MARKED_SPEC)
+    r = cli(project, '--spec', 'demo', '--plan')
+    assert r.returncode == 0, r.stderr
+    plan = json.loads(r.stdout)
+    assert plan['acceptance_captures'] == [
+        {'criterion_index': 1, 'argv': ['title', '--seconds', '3']},
+        {'criterion_index': 3, 'argv': ['scene', 'forest clearing', '--sign', "it's open"]},
+    ]
+    assert plan['acceptance_criteria'] == [
+        'The title shows the logo (observe: `title --seconds 3`)',
+        'Prints **demo**.',
+        'The clearing loads with its sign (observe: `scene "forest clearing" --sign "it\'s open"`)',
+    ]
+    assert plan['observe_command'] == ''
+
+
+def test_a_plan_without_markers_or_without_a_spec_carries_no_captures(project):
+    assert json.loads(cli(project, '--spec', 'demo', '--plan').stdout)['acceptance_captures'] == []
+    assert json.loads(cli(project, 'Build a demo', '--plan').stdout)['acceptance_captures'] == []
+
+
+@pytest.mark.parametrize(('marker', 'problem'), [
+    ('(observe: `scene "forest clearing`)', 'do not parse as shell words'),
+    ('(observe: ``)', 'it names no arguments'),
+    ('(observe: `   `)', 'it names no arguments'),
+    ('(observe: title --seconds 3)', 'one pair of backticks'),
+    ('(observe: `title` and `menu`)', 'one pair of backticks'),
+    ('(observe: `title)', 'one pair of backticks'),
+    ('(observe: `title`', 'its closing parenthesis is missing'),
+    ('(observe: `scene "north (old)"`', 'its closing parenthesis is missing'),
+])
+@pytest.mark.parametrize('plan_only', [True, False])
+def test_an_unparsable_observe_marker_refuses_before_any_role_starts(project, mixed_clis, marker, problem, plan_only):
+    (project / '.studio/specs/demo.md').write_text(MARKED_SPEC.replace('(observe: `title --seconds 3`)', marker))
+    command(project, 'git', 'commit', '-qam', 'bad marker', check=True)
+    r = cli(project, '--spec', 'demo', *(['--plan'] if plan_only else []))
+    assert r.returncode != 0
+    assert r.stdout == ''
+    assert 'bad-observe-marker: criterion 1 ends in an observe marker that cannot be read' in r.stderr
+    assert problem in r.stderr
+    assert f'The title shows the logo {marker}' in r.stderr
+    assert 'Fix the marker in the spec.' in r.stderr
+    assert not (project / '.git' / 'studio-forge.json').exists()
+    assert not (project / '.studio' / 'output').exists()
+    assert command(project, 'git', 'branch', '--show-current').stdout.strip() == 'main'
+
+
 def test_the_fingerprint_command_prints_one_fingerprint_per_provider():
     result = command(STUDIO, sys.executable, 'editor_measure.py', 'fingerprint', check=True)
     printed = json.loads(result.stdout)
@@ -167,7 +223,7 @@ def test_existing_target_at_different_commit_refuses_before_dispatch(project):
     assert command(project, 'git', 'branch', '--show-current').stdout.strip() == 'main'
 
 
-def test_missing_selected_editor_is_reported_before_writer(project, tmp_path_factory, monkeypatch):
+def test_missing_selected_editor_is_reported_before_writer(project, tmp_path_factory, monkeypatch, unsuspended_engine):
     import shutil
     binaries = tmp_path_factory.mktemp('bin')
     for name in ('git', 'node'):
@@ -177,7 +233,7 @@ def test_missing_selected_editor_is_reported_before_writer(project, tmp_path_fac
     codex.write_text(f'#!/bin/sh\ntouch "{sentinel}"\n')
     codex.chmod(0o755)
     monkeypatch.setenv('PATH', str(binaries))
-    r = cli(project, 'Build a demo', '--writer-runtime', 'codex', '--editor-runtime', 'claude')
+    r = cli(project, 'Build a demo', '--writer-runtime', 'codex', '--editor-runtime', 'claude', entry=unsuspended_engine)
     state = json.loads(r.stdout)
     assert r.returncode and state['failed_stage'] == 'editor'
     assert state['roles']['writer']['status'] == 'skipped'
@@ -185,7 +241,8 @@ def test_missing_selected_editor_is_reported_before_writer(project, tmp_path_fac
 
 
 @pytest.mark.parametrize('record', ['unchecked', 'not json', 'missing fields'])
-def test_an_unchecked_native_launch_refuses_the_portable_run(project, tmp_path_factory, monkeypatch, record):
+def test_an_unchecked_native_launch_refuses_the_portable_run(project, tmp_path_factory, monkeypatch, record,
+                                                             unsuspended_engine):
     import shutil
     from impl_loop import open_loop_record
     record_file = project / '.git' / 'studio-forge.json'
@@ -205,7 +262,7 @@ def test_an_unchecked_native_launch_refuses_the_portable_run(project, tmp_path_f
     codex.write_text(f'#!/bin/sh\ntouch "{sentinel}"\n')
     codex.chmod(0o755)
     monkeypatch.setenv('PATH', str(binaries))
-    r = cli(project, 'Build a demo', '--runtime', 'codex')
+    r = cli(project, 'Build a demo', '--runtime', 'codex', entry=unsuspended_engine)
     assert r.returncode
     assert ('unchecked-loop' if record == 'unchecked' else 'unreadable-record') in r.stderr
     if record == 'unchecked':
@@ -282,8 +339,8 @@ def test_extensionless_path_preserves_wrapped_criterion(project):
     (['--runtime', 'claude', '--writer-runtime', 'codex'], 'codex', 'claude'),
     (['--runtime', 'claude', '--editor-runtime', 'codex'], 'claude', 'codex'),
 ])
-def test_plan_resolves_role_overrides_independently(project, selection, writer_runtime, editor_runtime):
-    r = cli(project, 'Build a demo', '--plan', '--writer-model', 'w', '--editor-model', 'e', *selection)
+def test_plan_resolves_role_overrides_independently(project, selection, writer_runtime, editor_runtime, unsuspended_engine):
+    r = cli(project, 'Build a demo', '--plan', '--writer-model', 'w', '--editor-model', 'e', *selection, entry=unsuspended_engine)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)['roles'] == {
         'writer': {'runtime': writer_runtime, 'model': 'w'},
@@ -292,22 +349,23 @@ def test_plan_resolves_role_overrides_independently(project, selection, writer_r
 
 
 @pytest.mark.parametrize('editor_runtime', ['claude', 'codex'])
-def test_plan_pins_the_editor_to_its_runtime_model_and_leaves_the_writer_unpinned(project, editor_runtime):
+def test_plan_pins_the_editor_to_its_runtime_model_and_leaves_the_writer_unpinned(project, editor_runtime, unsuspended_engine):
     selection = ['--editor-runtime', editor_runtime]
-    plan = json.loads(cli(project, 'Build a demo', '--plan', *selection).stdout)
+    plan = json.loads(cli(project, 'Build a demo', '--plan', *selection, entry=unsuspended_engine).stdout)
     assert plan['editor_models'] == {'claude': 'opus', 'codex': 'gpt-6.2-sol'}
     assert plan['roles']['editor'] == {'runtime': editor_runtime, 'model': plan['editor_models'][editor_runtime]}
     assert plan['roles']['writer']['model'] is None
-    overridden = json.loads(cli(project, 'Build a demo', '--plan', '--editor-model', 'X', *selection).stdout)
+    overridden = json.loads(cli(project, 'Build a demo', '--plan', '--editor-model', 'X', *selection,
+                                entry=unsuspended_engine).stdout)
     assert overridden['roles']['editor'] == {'runtime': editor_runtime, 'model': 'X'}
     assert overridden['roles']['writer']['model'] is None
 
 
-def test_plan_reads_the_editor_pin_from_the_project_config(project):
+def test_plan_reads_the_editor_pin_from_the_project_config(project, unsuspended_engine):
     (project / '.studio/implementation_loop.toml').write_text(
         '[gate]\ntest_command="true"\n[editor]\ncodex_model="gpt-project"\n')
     for runtime, pinned in (('codex', 'gpt-project'), ('claude', 'opus')):
-        plan = json.loads(cli(project, 'Build a demo', '--plan', '--editor-runtime', runtime).stdout)
+        plan = json.loads(cli(project, 'Build a demo', '--plan', '--editor-runtime', runtime, entry=unsuspended_engine).stdout)
         assert plan['roles']['editor']['model'] == pinned == plan['editor_models'][runtime]
 
 
@@ -331,8 +389,94 @@ def test_plan_takes_the_editor_model_from_forge_editor_model_only(project, monke
                              'editor': {'runtime': 'codex', 'model': 'resolved-codex-None'}}
 
 
+def suspended_engine(directory, provider, fingerprints=None):
+    cases = [{'case': 'oak', 'outcome': 'missed'}, {'case': 'elm', 'outcome': 'false_alarm'}]
+    measured_on = fingerprints or {}
+    results = {'judge': 'studio/forge_loop.mjs::editorPrompt',
+               'mark': {provider: {'max_missed': 0, 'max_false_alarms': 1}},
+               'runs': [{'run_id': f'{provider}-{number}', 'provider': provider, **measured_on, 'cases': cases}
+                        for number in (1, 2)],
+               'suspended': {provider: [f'{provider}-1', f'{provider}-2']}}
+    return copy_engine_with_results(directory, results) / 'run_phase.py'
+
+
+@pytest.fixture(scope='module')
+def claude_suspended_engine(tmp_path_factory):
+    return suspended_engine(tmp_path_factory.mktemp('claude-suspended-engine'), 'claude')
+
+
+CLAUDE_SUSPENDED = (
+    'Error: suspended-editor: the claude editor is suspended because it is over its measured mark: '
+    'runs claude-1, claude-2, measured on an earlier editor prompt, missed 2 cases in all against an allowance of 0, '
+    'and raised 2 false alarms against an allowance of 2.\n'
+    '  Fix: use the codex editor (--editor-runtime codex, or --runtime claude to write with claude), '
+    'or measure claude within its mark again with `python studio/editor_measure.py run --provider claude` '
+    'in a Studio checkout and lift its suspension in studio/evals/forge_editor/results.json.\n'
+)
+
+
+@pytest.mark.parametrize('preview', [['--plan'], []])
+@pytest.mark.parametrize(('selection', 'environment'), [
+    (['--editor-runtime', 'claude'], {}),
+    (['--writer-runtime', 'codex'], {}),
+    (['--runtime', 'codex'], {}),
+    ([], {'CODEX_THREAD_ID': 'codex-thread'}),
+])
+def test_every_route_to_a_suspended_editor_is_refused_before_any_role_starts(
+        project, tmp_path_factory, monkeypatch, claude_suspended_engine, selection, environment, preview):
+    import shutil
+    binaries = tmp_path_factory.mktemp('bin')
+    for name in ('git', 'node'):
+        (binaries / name).symlink_to(shutil.which(name))
+    monkeypatch.setenv('PATH', str(binaries))
+    r = cli(project, '--spec', 'demo', *preview, *selection, entry=claude_suspended_engine, environment=environment)
+    assert r.returncode == 1
+    assert r.stdout == ''
+    assert r.stderr == CLAUDE_SUSPENDED
+    assert not (project / '.git' / 'studio-forge.json').exists()
+    assert command(project, 'git', 'branch', '--list', 'impl/*').stdout == ''
+
+
+@pytest.mark.parametrize(('selection', 'environment'), [
+    ([], {}),
+    ([], {'CLAUDECODE': '1'}),
+    (['--runtime', 'claude'], {}),
+    (['--writer-runtime', 'claude'], {}),
+    (['--editor-runtime', 'codex'], {}),
+])
+def test_a_codex_editor_is_planned_while_claude_is_suspended(project, claude_suspended_engine, selection, environment):
+    r = cli(project, '--spec', 'demo', '--plan', *selection, entry=claude_suspended_engine, environment=environment)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)['roles']['editor']['runtime'] == 'codex'
+
+
+def test_the_default_pairing_builds_while_claude_is_suspended(project, mixed_clis, claude_suspended_engine):
+    run = cli(project, '--spec', 'demo', entry=claude_suspended_engine)
+    assert run.returncode == 0, run.stdout + run.stderr
+    state = read_attempt(project, run)
+    assert state['roles']['editor']['actual_runtime'] == 'codex'
+    assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
+
+
+def test_a_suspension_measured_on_the_current_editor_names_its_runs_without_the_earlier_prompt_note(
+        project, tmp_path_factory):
+    current = editor_results.current_editor_fingerprints('claude')
+    engine = suspended_engine(tmp_path_factory.mktemp('claude-suspended-current-engine'), 'claude', current)
+    r = cli(project, '--spec', 'demo', '--plan', '--editor-runtime', 'claude', entry=engine)
+    assert r.returncode == 1
+    assert r.stderr == CLAUDE_SUSPENDED.replace(', measured on an earlier editor prompt,', '')
+
+
+def test_a_suspended_codex_editor_refuses_the_default_launch(project, tmp_path_factory):
+    engine = suspended_engine(tmp_path_factory.mktemp('codex-suspended-engine'), 'codex')
+    r = cli(project, '--spec', 'demo', '--plan', entry=engine)
+    assert r.returncode == 1
+    assert r.stderr.startswith('Error: suspended-editor: the codex editor is suspended')
+    assert 'use the claude editor (--editor-runtime claude, or --runtime codex to write with codex)' in r.stderr
+
+
 CLAUDE_FORGE_FIXTURE = r'''
-import json, os, pathlib, re, subprocess, sys
+import json, os, pathlib, subprocess, sys
 
 args = sys.argv[1:]
 init, turn = map(json.loads, sys.stdin.readlines())
@@ -371,18 +515,12 @@ assert guard_group["matcher"] == "Bash"
 assert [handler["if"] for handler in guard_group["hooks"]] == ["Bash(git *)", "Bash(gh *)"]
 assert all("command_guard.py" in handler["command"] for handler in guard_group["hooks"])
 assert os.environ.get("STUDIO_FORGE_ROLE") == "1"
-if stage == "writer":
-    assert settings == {
-        "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
-                    "allowUnsandboxedCommands": False, "network": {"allowLocalBinding": True}},
-        "permissions": {"deny": ["WebFetch"]},
-    }
-    assert "--allowedTools" not in args and not any(arg.startswith("Bash(") for arg in args)
-else:
-    assert settings == {}
-    assert any(re.fullmatch(r'Bash\("[^"]+" "[^"]+/gate_routes\.py" --config "[^"]+/\.studio/implementation_loop\.toml"'
-                            r' --base [0-9a-f]{40}\)', a) for a in args)
-    assert any(re.fullmatch(r"Bash\(git -C .+ diff [0-9a-f]+\.\.[0-9a-f]+\)", a) for a in args)
+assert settings == {
+    "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
+                "allowUnsandboxedCommands": False, "network": {"allowLocalBinding": True}},
+    "permissions": {"deny": ["WebFetch"]},
+}
+assert "--allowedTools" not in args and not any(arg.startswith("Bash(") for arg in args)
 assert args[args.index("--permission-mode") + 1] == "acceptEdits"
 assert args[args.index("--setting-sources") + 1] == "project,local"
 assert "--strict-mcp-config" in args and "--disable-slash-commands" in args
@@ -404,11 +542,11 @@ handoff = {"stage": stage, "unit_id": "demo_unit", "files_touched": [],
 if stage == "writer":
     if not pathlib.Path("hello.txt").exists():
         pathlib.Path("hello.txt").write_text("demo")
-        changes = [{"path": "hello.txt", "blob": git("hash-object", "--", "hello.txt")}]
+        changes = ["hello.txt"]
     if mode == "unity":
         pathlib.Path("Player.cs.meta").write_text("fileFormatVersion: 2\nguid: 0123456789abcdef0123456789abcdef\n")
         pathlib.Path("sound.wav").write_bytes(b"RIFF$\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0D\xac\0\0")
-        changes += [{"path": p, "blob": git("hash-object", "--", p)} for p in ("Player.cs.meta", "sound.wav")]
+        changes += ["Player.cs.meta", "sound.wav"]
     edited = []
     if mode in {"web", "tamper"}:
         pathlib.Path("web/page.txt").write_text("broken")
@@ -421,20 +559,20 @@ if stage == "writer":
         config = pathlib.Path(".studio/implementation_loop.toml")
         config.write_text(config.read_text() + "static_checks = []\n")
         edited.append(".studio/implementation_loop.toml")
-    changes += [{"path": p, "blob": git("hash-object", "--", p)} for p in edited]
+    changes += edited
     sha = git("rev-parse", "HEAD")
-    handoff.update(base_sha=sha, writer_sha=sha, files_touched=[c["path"] for c in changes], mvi_claimed=True,
+    handoff.update(base_sha=sha, writer_sha=sha, files_touched=changes, mvi_claimed=True,
                    mutation_check={"performed": False, "reason": "not_configured"})
 else:
     assert git("log", "-1", "--format=%s") == "writer: demo_unit"
     if "EXPECTED_REVIEW_BASE" in os.environ:
         span = os.environ["EXPECTED_REVIEW_BASE"] + ".." + git("rev-parse", "HEAD")
-        assert any(arg.endswith(" diff " + span + ")") for arg in args)
+        assert " diff " + span + "`" in prompt
         assert "hello.txt" in git("diff", "--name-only", span).splitlines()
     assert "Writer handoff:" in prompt and "Prints **demo**." in prompt
     if mode in {"conflict", "reroute", "breaks"}:
         pathlib.Path("hello.txt").write_text("editor edit")
-        changes = [{"path": "hello.txt", "blob": git("hash-object", "--", "hello.txt")}]
+        changes = ["hello.txt"]
         handoff["files_touched"] = ["hello.txt"]
     handoff.update(mvi_verdict=True, edits="Reviewed", reverted=False, committed=False,
                    criteria_verdicts=[{"criterion": "Prints **demo**.", "verdict": "pass",
@@ -474,8 +612,7 @@ for line in sys.stdin:
         if "You are the WRITER" in prompt:
             pathlib.Path("hello.txt").write_text("demo")
             sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-            blob = subprocess.check_output(["git", "hash-object", "hello.txt"], text=True).strip()
-            changes.append({"path": "hello.txt", "blob": blob})
+            changes.append("hello.txt")
             handoff.update(stage="writer", base_sha=sha, writer_sha=sha, mvi_claimed=True,
                            files_touched=["hello.txt"], mutation_check={"performed": False, "reason": "not_configured"})
         else:
@@ -540,7 +677,7 @@ def test_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
     assert retry['roles']['editor'] == {
         'requested_runtime': 'codex', 'requested_model': 'gpt-6.2-sol', 'actual_runtime': None,
         'session_id': None, 'observed_models': [], 'confirmed_aliases': [], 'reroutes': [],
-        'completed': False, 'status': 'skipped', 'policy_files': [],
+        'completed': False, 'status': 'skipped', 'policy_files': [], 'usage': None,
     }
     assert json.loads(Path(first['record']).read_text()) == first
 
@@ -580,13 +717,13 @@ def test_unity_metadata_and_binary_assets_pass_the_writer_comment_gate(project, 
     assert state['result']['criteriaVerdicts'][0]['verdict'] == 'pass'
 
 
-def test_a_reverted_editor_edit_ships_the_green_writer_version_flagged(project, mixed_clis, monkeypatch):
+def test_a_reverted_editor_edit_ships_the_green_writer_version_flagged(project, mixed_clis, monkeypatch, unsuspended_engine):
     (project / '.studio/implementation_loop.toml').write_text(
         '[gate]\ntest_command = "IFS= read -r line < hello.txt; [ \\"$line\\" = demo ]"\n'
         'require_mutation_check = false\n')
     command(project, 'git', 'commit', '-qam', 'gate reads hello.txt', check=True)
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'breaks')
-    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex')
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex', entry=unsuspended_engine)
     assert run.returncode == 1, run.stdout + run.stderr
     state = read_attempt(project, run)
     editor = state['result']['editor']
@@ -601,9 +738,10 @@ def test_a_reverted_editor_edit_ships_the_green_writer_version_flagged(project, 
 @pytest.mark.parametrize(('mode', 'error'), [
     ('denied', 'authentication_failed'), ('conflict', 'Unverified model pin'), ('reroute', 'Unverified model pin'),
 ])
-def test_claude_editor_failure_preserves_writer_checkpoint(project, mixed_clis, monkeypatch, mode, error):
+def test_claude_editor_failure_preserves_writer_checkpoint(project, mixed_clis, monkeypatch, mode, error, unsuspended_engine):
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', mode)
-    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex', '--editor-model', 'editor-pin')
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex', '--editor-model', 'editor-pin',
+              entry=unsuspended_engine)
     assert run.returncode != 0
     state = read_attempt(project, run)
     assert state['failed_stage'] == 'editor' and error in state['error']
@@ -763,12 +901,12 @@ def test_portable_entry_refuses_an_explicit_protected_branch(project, branch):
 
 
 @pytest.mark.parametrize('value', ['strict', 'allow', 'other', True])
-def test_plan_validates_refusal_policy_and_quotes_relaunch(project, value):
+def test_plan_validates_refusal_policy_and_quotes_relaunch(project, value, unsuspended_engine):
     config = project / '.studio/implementation_loop.toml'
     config.write_text(config.read_text() + f'[loop]\nrefusals = {json.dumps(value)}\n')
     title = "it's a demo $(false)"
     run = cli(project, title, '--spec', 'demo', '--allow-draft', '--editor-runtime', 'claude',
-              '--editor-model', 'chosen', '--test', 'true', '--plan')
+              '--editor-model', 'chosen', '--test', 'true', '--plan', entry=unsuspended_engine)
     if value not in ('allow', 'strict'):
         assert run.returncode
         assert run.stderr.strip() == "Error: loop.refusals must be one of ('allow', 'strict')"
@@ -785,11 +923,11 @@ def test_plan_validates_refusal_policy_and_quotes_relaunch(project, value):
 
 
 @pytest.mark.parametrize('role', ['writer', 'editor'])
-def test_an_unusable_refused_claude_reply_gets_one_private_retry(project, mixed_clis, monkeypatch, role):
+def test_an_unusable_refused_claude_reply_gets_one_private_retry(project, mixed_clis, monkeypatch, role, unsuspended_engine):
     prompts = project / '.git/prompts.jsonl'
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'retry')
     monkeypatch.setenv('CLAUDE_PROMPTS', str(prompts))
-    run = cli(project, '--spec', 'demo', f'--{role}-runtime', 'claude')
+    run = cli(project, '--spec', 'demo', f'--{role}-runtime', 'claude', entry=unsuspended_engine)
     assert run.returncode == 0, run.stdout + run.stderr
     state = read_attempt(project, run)
     assert 'resume' not in state and '/forge stopped' not in run.stderr
@@ -806,9 +944,10 @@ def test_an_unusable_refused_claude_reply_gets_one_private_retry(project, mixed_
 
 
 @pytest.mark.parametrize('after_stop', ['resume', 'moved', 'dirty'])
-def test_resume_recipe_preserves_the_stop_and_reviews_from_the_original_base(project, mixed_clis, monkeypatch, after_stop):
+def test_resume_recipe_preserves_the_stop_and_reviews_from_the_original_base(project, mixed_clis, monkeypatch, after_stop,
+                                                                             unsuspended_engine):
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'denied')
-    run = cli(project, '--spec', 'demo', '--writer-runtime', 'codex')
+    run = cli(project, '--spec', 'demo', '--writer-runtime', 'codex', entry=unsuspended_engine)
     assert run.returncode == 1
     stop = read_attempt(project, run)
     check, guarded = stop['resume'][:2]

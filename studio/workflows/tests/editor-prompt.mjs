@@ -5,7 +5,7 @@ import { loadConst, loadFunction, declarationSource } from './load-from-source.m
 const source = process.argv[3] ? pathToFileURL(process.argv[3]) : new URL('../../forge_loop.mjs', import.meta.url)
 const input = JSON.parse(readFileSync(0, 'utf8'))
 const gateNames = ['unconfirmedCriteria', 'passesExitGate']
-const dependencies = ['editorMandate', 'unitCriteria', 'runDir', 'concernsDir', 'concernsPath', 'gitIn', 'workDirPreamble', 'observeCommand', 'editorObserveLines', 'unitBase']
+const dependencies = ['editorMandate', 'unitCriteria', 'runDir', 'concernsDir', 'concernsPath', 'gitIn', 'workDirPreamble', 'observeCommand', 'editorObserveLines', 'unitBase', 'evidenceListing', 'evidenceGradingLines', 'hostEvidenceLines', 'criterionNumbers']
 if (process.argv[2] !== 'render') {
   throw new Error('Expected render')
 }

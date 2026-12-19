@@ -58,7 +58,7 @@ function writerCommit({cwd, git, base}) {
     mutation_check: {performed: false, reason: 'not_configured'}, load_bearing: [], stage: 'writer'}
 }
 
-function spy(calls, {cwd, git, base}, editor = editorReply) {
+function spy(calls, {cwd, base}, editor = editorReply) {
   return runtime => async call => {
     calls.push({runtime, ...call})
     const {execution} = call
@@ -66,7 +66,7 @@ function spy(calls, {cwd, git, base}, editor = editorReply) {
       observed_models: call.model ? [call.model] : []})
     if (call.prompt.includes('You are the WRITER')) {
       writeFileSync(join(cwd, 'hello.txt'), 'pass')
-      return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+      return {changes: ['hello.txt'],
         handoff: {unit_id: 'demo', base_sha: base, writer_sha: base, files_touched: ['hello.txt'],
           tests: {command: caseCommand, passed: true, exit_code: 0}, mvi_claimed: true,
           mutation_check: {performed: false, reason: 'not_configured'}, stage: 'writer'}}
@@ -87,7 +87,9 @@ process.stdin.resume()
 process.stdin.on('end', () => {
   const send = event => console.log(JSON.stringify({session_id: session, parent_tool_use_id: null, ...event}))
   send({type: 'assistant', message: {role: 'assistant', model, content: []}})
-  send({type: 'result', subtype: 'success', is_error: false, permission_denials: [],
+  const usage = process.env.STUB_USAGE
+    ? {input_tokens: 17, cache_creation_input_tokens: 2, cache_read_input_tokens: 5, output_tokens: 3} : undefined
+  send({type: 'result', subtype: 'success', is_error: false, permission_denials: [], usage,
     structured_output: JSON.parse(process.env.STUB_CLAUDE_REPLY)})
 })
 `, {mode: 0o755})
@@ -105,6 +107,10 @@ lines.on('line', line => {
     send({id: 3, result: {turn: {id: 'turn'}}})
     send({method: 'item/completed', params: {threadId: 'thread', turnId: 'turn',
       item: {type: 'agentMessage', text: process.env.STUB_CODEX_REPLY}}})
+    for (const [inputTokens, cachedInputTokens, outputTokens] of process.env.STUB_USAGE ? [[9, 6, 2], [21, 8, 13]] : []) {
+      send({method: 'thread/tokenUsage/updated', params: {threadId: 'thread', turnId: 'turn',
+        tokenUsage: {total: {inputTokens, cachedInputTokens, outputTokens}}}})
+    }
     send({method: 'turn/completed', params: {threadId: 'thread', turn: {id: 'turn', status: 'completed'}}})
   }
 })
@@ -160,7 +166,7 @@ for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'c
     const [realEditor, replayEditor] = [realCalls[1], replayCalls[0]]
     assert.equal(replayEditor.runtime, editorRuntime)
     assert.deepEqual(Object.keys(replayEditor).sort(), [...Object.keys(realEditor), 'persistSession'].sort())
-    for (const field of ['prompt', 'schema', 'commands', 'model', 'cwd']) {
+    for (const field of ['prompt', 'schema', 'guardCommand', 'model', 'cwd']) {
       assert.deepEqual(replayEditor[field], realEditor[field], field)
     }
     assert.equal(replayEditor.persistSession, true)
@@ -180,31 +186,36 @@ function editingEditor(fixture, path) {
       observed_models: call.model ? [call.model] : []})
     mkdirSync(join(fixture.cwd, path, '..'), {recursive: true})
     writeFileSync(join(fixture.cwd, path), 'edited\n')
-    return {changes: [{path, blob: fixture.git('hash-object', path)}],
+    return {changes: [path],
       handoff: {...structuredClone(editorReply), files_touched: [path]}}
   }
 }
 
-for (const path of ['.claude/commands/demo.md', '.claude/workflows/demo.js']) {
-  test('a replayed editor may edit ' + path + ', which stops a real run', async () => {
-    const replayFixture = tree()
-    const writer = writerCommit(replayFixture)
-    const replayed = await forge(replayFixture.unit, {claude: editingEditor(replayFixture, path)}, {writer})
-    assert.equal(replayed.error, undefined)
-    assert.equal(replayed.roles.editor.status, 'completed')
-
-    const realFixture = tree()
-    const real = await forge(realFixture.unit, {codex: spy([], realFixture)('codex'), claude: editingEditor(realFixture, path)})
-    assert.match(real.error, /^protected-path: the editor changed /)
-  })
+function refusedEditor(fixture, path) {
+  return async call => {
+    Object.assign(call.execution, {actual_runtime: 'claude', completed: true, session_id: randomUUID(),
+      observed_models: call.model ? [call.model] : [], refused_commands: [{tool: 'Edit', path}]})
+    return {changes: [], handoff: structuredClone(editorReply)}
+  }
 }
 
-test('a replayed editor that edits .claude/settings.json is still stopped', async () => {
-  const fixture = tree()
-  const writer = writerCommit(fixture)
-  const replayed = await forge(fixture.unit, {claude: editingEditor(fixture, '.claude/settings.json')}, {writer})
-  assert.match(replayed.error, /^protected-path: the editor changed \.claude\/settings\.json/)
-})
+for (const path of ['.claude/commands/demo.md', '.claude/workflows/demo.js', '.claude/settings.json']) {
+  test('a replayed editor that edits ' + path + ' is stopped', async () => {
+    const fixture = tree()
+    const writer = writerCommit(fixture)
+    const replayed = await forge(fixture.unit, {claude: editingEditor(fixture, path)}, {writer})
+    assert.match(replayed.error, /^protected-path: the editor changed /)
+    assert.ok(replayed.error.includes(path), replayed.error)
+  })
+
+  test('a replayed editor refused an edit to ' + path + ' is stopped', async () => {
+    const fixture = tree()
+    const writer = writerCommit(fixture)
+    const replayed = await forge(fixture.unit, {claude: refusedEditor(fixture, path)}, {writer})
+    assert.match(replayed.error, /^protected-path: the editor was refused an edit to /)
+    assert.ok(replayed.error.includes(path), replayed.error)
+  })
+}
 
 test('replay-editor runs a flagged editor with no writer executable on PATH and exits 0', () => {
   const fixture = tree()
@@ -273,39 +284,91 @@ test('a replay gates on the case command, not the tree\'s configured test comman
   assert.equal(state.gate_config_changed, false)
   assert.equal(calls.length, 1)
   assert.ok(calls[0].prompt.includes(caseCommand))
-  assert.ok(calls[0].commands.includes(caseCommand))
   assert.equal(state.roles.editor.host_test.runs[0].command, caseCommand)
   assert.equal(state.roles.editor.host_test.passed, true)
   assert.equal(state.result.flagged, false)
 })
 
-test('main with no subcommand never asks either CLI to save its session', () => {
+test('a replay runs the gate on the replayed revision and lists its runs for the editor', async () => {
   const fixture = tree()
-  const {cwd, git, unit} = fixture
-  const bin = stubBin()
-  const folder = mkdtempSync(join(tmpdir(), 'host-replay-record-'))
-  writeFileSync(join(cwd, 'hello.txt'), 'pass')
-  git('add', 'hello.txt')
-  git('commit', '-qm', 'ready')
-  unit.base_sha = git('rev-parse', 'HEAD')
-  const writerHandoff = {unit_id: 'demo', base_sha: unit.base_sha, writer_sha: unit.base_sha, files_touched: [],
-    tests: {command: caseCommand, passed: true, exit_code: 0}, mvi_claimed: true,
-    mutation_check: {performed: false, reason: 'not_configured'}, stage: 'writer'}
-  const env = {...process.env, PATH: bin + delimiter + process.env.PATH,
-    STUB_CLAUDE_RECORD: join(folder, 'claude.jsonl'), STUB_CODEX_RECORD: join(folder, 'codex.jsonl'),
-    STUB_CLAUDE_REPLY: JSON.stringify({handoff: editorReply, changes: []}),
-    STUB_CODEX_REPLY: JSON.stringify({handoff: writerHandoff, changes: []})}
-  const result = runHost([], unit, {cwd, env})
-  const state = JSON.parse(result.stdout)
+  const writer = writerCommit(fixture)
+  const suiteCommand = 'test -f hello.txt'
+  fixture.unit.gate = {...fixture.unit.gate, suites: {hello: {command: suiteCommand, paths: ['hello.txt']}}}
+  const calls = []
+  const state = await forge(fixture.unit, {claude: spy(calls, fixture)('claude')}, {writer})
   assert.equal(state.error, undefined)
-  assert.equal(state.roles.editor.status, 'completed')
-  const claudeCalls = records(join(folder, 'claude.jsonl'))
-  assert.equal(claudeCalls.length, 1)
-  assert.ok(claudeCalls[0].includes('--no-session-persistence'))
-  const threads = records(join(folder, 'codex.jsonl')).filter(message => message.method === 'thread/start')
-  assert.equal(threads.length, 1)
-  assert.equal(threads[0].params.ephemeral, true)
+  const runs = [{suite: 'hello', command: suiteCommand, exit_code: 0}]
+  assert.deepEqual(state.roles.writer.host_test.runs, runs)
+  assert.equal(state.roles.writer.status, 'skipped')
+  assert.ok(calls[0].prompt.includes('Host gate runs at writer_sha ' + writer.writer_sha), calls[0].prompt)
+  assert.ok(calls[0].prompt.includes('- suite hello: `' + suiteCommand + '` exited 0'))
+  assert.match(calls[0].prompt, /A test runner that fails or cannot start in your sandbox is not a reason to request recovery/)
 })
+
+test('replay-editor lists a red gate run at the replayed revision with its exit code', () => {
+  const fixture = tree()
+  const writer = writerCommit(fixture)
+  fixture.unit.gate = {...fixture.unit.gate, test_command: 'exit 7'}
+  const {env} = replayEnvironment()
+  const result = runHost(['replay-editor'], {unit: fixture.unit, writer}, {cwd: fixture.cwd, env})
+  const state = JSON.parse(result.stdout)
+  assert.deepEqual(state.roles.writer.host_test.runs, [{suite: null, command: 'exit 7', exit_code: 7}])
+  const [rendered] = JSON.parse(spawnSync(process.execPath, [host, 'render-editor'], {encoding: 'utf8',
+    input: JSON.stringify([{unit: fixture.unit, writer, checkpoint: writer.writer_sha, runtime: 'claude', model: 'opus',
+      gate_runs: state.roles.writer.host_test.runs}])}).stdout)
+  assert.ok(rendered.request.prompt.includes('- default suite: `exit 7` exited 7'))
+  assert.equal(state.roles.editor.request_sha256, rendered.request_sha256)
+})
+
+const stubUsage = {
+  claude: {input_tokens: 24, cached_input_tokens: 5, output_tokens: 3},
+  codex: {input_tokens: 21, cached_input_tokens: 8, output_tokens: 13},
+}
+
+for (const [writerRuntime, editorRuntime] of [['codex', 'claude'], ['claude', 'codex']]) {
+  for (const reported of [true, false]) {
+    test('a ' + writerRuntime + ' writer and a ' + editorRuntime + ' editor record token usage ' +
+        (reported ? 'the CLI reports' : 'as unknown when the CLI reports none'), () => {
+      const fixture = tree()
+      const {cwd, git, unit} = fixture
+      const bin = stubBin()
+      const folder = mkdtempSync(join(tmpdir(), 'host-replay-record-'))
+      writeFileSync(join(cwd, 'hello.txt'), 'pass')
+      git('add', 'hello.txt')
+      git('commit', '-qm', 'ready')
+      unit.base_sha = git('rev-parse', 'HEAD')
+      unit.roles = {writer: {runtime: writerRuntime, model: null}, editor: {runtime: editorRuntime, model: null}}
+      const writerHandoff = {unit_id: 'demo', base_sha: unit.base_sha, writer_sha: unit.base_sha, files_touched: [],
+        tests: {command: caseCommand, passed: true, exit_code: 0}, mvi_claimed: true,
+        mutation_check: {performed: false, reason: 'not_configured'}, stage: 'writer'}
+      const replies = {writer: JSON.stringify({handoff: writerHandoff, changes: []}),
+        editor: JSON.stringify({handoff: editorReply, changes: []})}
+      const env = {...process.env, PATH: bin + delimiter + process.env.PATH,
+        STUB_CLAUDE_RECORD: join(folder, 'claude.jsonl'), STUB_CODEX_RECORD: join(folder, 'codex.jsonl'),
+        STUB_CLAUDE_REPLY: writerRuntime === 'claude' ? replies.writer : replies.editor,
+        STUB_CODEX_REPLY: writerRuntime === 'codex' ? replies.writer : replies.editor,
+        STUB_USAGE: reported ? '1' : ''}
+      delete env.STUDIO_FORGE_PERSIST_WRITER
+      const result = runHost([], unit, {cwd, env})
+      const state = JSON.parse(result.stdout)
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(state.error, undefined, result.stderr)
+      assert.equal(state.roles.writer.status, 'completed')
+      assert.equal(state.roles.editor.status, 'completed')
+      assert.deepEqual(state.roles.writer.usage, reported ? stubUsage[writerRuntime] : null)
+      assert.deepEqual(state.roles.editor.usage, reported ? stubUsage[editorRuntime] : null)
+      const journal = JSON.parse(readFileSync(state.record, 'utf8'))
+      assert.deepEqual(journal.roles.writer.usage, state.roles.writer.usage)
+      assert.deepEqual(journal.roles.editor.usage, state.roles.editor.usage)
+      const claudeCalls = records(env.STUB_CLAUDE_RECORD)
+      assert.equal(claudeCalls.length, 1)
+      assert.ok(claudeCalls[0].includes('--no-session-persistence'))
+      const threads = records(env.STUB_CODEX_RECORD).filter(message => message.method === 'thread/start')
+      assert.equal(threads.length, 1)
+      assert.equal(threads[0].params.ephemeral, true)
+    })
+  }
+}
 
 function claudeWriterLaunch(extraEnv) {
   const fixture = tree()
@@ -351,10 +414,38 @@ test('read-only Claude roles retain their launch arguments', () => {
   ])
 })
 
-test('a Claude write role with an empty command list still runs in the sandbox', () => {
-  const args = claudeLaunch({schema: {type: 'object'}, commands: []})
-  assert.ok(args.includes('--settings'))
-  assert.ok(!args.includes('--allowedTools'))
+test('a Claude editor given a capture folder may read that folder and gains no other permission', () => {
+  const schema = {type: 'object'}
+  const settings = args => JSON.parse(args[args.indexOf('--settings') + 1])
+  const plain = settings(claudeLaunch({schema}))
+  const withEvidence = settings(claudeLaunch({schema, evidenceDir: '/repo/.git/studio-captures/run'}))
+  assert.deepEqual(withEvidence.permissions, {deny: ['WebFetch'], allow: ['Read(//repo/.git/studio-captures/run/**)']})
+  assert.deepEqual({...withEvidence, permissions: plain.permissions}, plain)
+  assert.deepEqual(claudeLaunch({schema, readOnly: true, evidenceDir: '/repo/.git/studio-captures/run'}),
+    claudeLaunch({schema, readOnly: true}))
+})
+
+test('a Claude editor launches in the writer\'s sandbox with the same guard hook and no allow-list', () => {
+  const fixture = tree()
+  const writer = writerCommit(fixture)
+  const {env, record} = replayEnvironment()
+  const result = runHost(['replay-editor'], {unit: fixture.unit, writer}, {cwd: fixture.cwd, env})
+  assert.equal(result.status, 0, result.stderr)
+  const [editorArgs] = records(record)
+  const writerArgs = claudeWriterLaunch({})
+  const settings = args => JSON.parse(args[args.indexOf('--settings') + 1])
+  const {hooks: editorHooks, ...editorSandbox} = settings(editorArgs)
+  const {hooks: writerHooks, ...writerSandbox} = settings(writerArgs)
+  assert.deepEqual(editorSandbox, writerSandbox)
+  assert.equal(editorSandbox.sandbox.enabled, true)
+  assert.equal(editorSandbox.sandbox.allowUnsandboxedCommands, false)
+  const guardedPatterns = hooks => hooks.PreToolUse.flatMap(group => group.hooks.map(hook => hook.if))
+  assert.deepEqual(guardedPatterns(editorHooks), guardedPatterns(writerHooks))
+  for (const args of [editorArgs, writerArgs]) {
+    assert.ok(!args.includes('--allowedTools'))
+    assert.ok(!args.some(arg => arg.startsWith('Bash(')))
+    assert.equal(args[args.indexOf('--permission-mode') + 1], 'acceptEdits')
+  }
 })
 
 test('persistSession changes only the session-saving switch each CLI receives', async () => {
@@ -421,11 +512,14 @@ function renderDigest(hostPath, request) {
 const sharedChanges = [
   ['forge_loop.mjs', 'if (!graded.length) return true', 'if (graded.length === 0) return true'],
   ['forge_loop.mjs', 'editor.mvi_verdict && !unconfirmed.length', 'editor.mvi_verdict && unconfirmed.length === 0'],
+  ['forge_loop.mjs', "if (graded.length !== 1 || capture.outcome !== 'complete') return true",
+    "if (graded.length !== 1 || capture.outcome === 'failed') return true"],
+  ['forge_loop.mjs', 'if (!citesFrame) return true', 'if (citesFrame === false) return true'],
 ]
 const runtimeChanges = {
   claude: [
     ['forge_claude.mjs', "'Read,Edit,Write,Grep,Glob,Bash,StructuredOutput'", "'Read,Edit,Write,Grep,Bash,StructuredOutput'"],
-    ['forge_claude.mjs', "['git hash-object -- *', ...commands]", "['git log *', ...commands]"],
+    ['forge_claude.mjs', 'allowUnsandboxedCommands: false', 'allowUnsandboxedCommands: true'],
     ['forge_claude.mjs', "'acceptEdits'", "'default'"],
     ['forge_claude.mjs', "'--setting-sources', 'project,local'", "'--setting-sources', 'user,project,local'"],
   ],
@@ -457,9 +551,11 @@ for (const runtime of ['claude', 'codex']) {
     }
     assert.notEqual(sessions[0], sessions[1])
     assert.equal(digests[0], digests[1])
-    const request = {unit, writer, checkpoint: writer.writer_sha, runtime, model: 'pin'}
+    const request = {unit, writer, checkpoint: writer.writer_sha, runtime, model: 'pin',
+      gate_runs: [{suite: null, command: caseCommand, exit_code: 0}]}
     const rendered = renderDigest(host, request)
     assert.equal(rendered, digests[0])
+    assert.notEqual(renderDigest(host, {...request, gate_runs: [{suite: null, command: caseCommand, exit_code: 1}]}), rendered)
     assert.notEqual(renderDigest(host, {...request, model: 'other-pin'}), rendered)
     const copy = hostCopy()
     const unchanged = renderDigest(join(copy, 'forge_host.mjs'), request)
@@ -470,11 +566,11 @@ for (const runtime of ['claude', 'codex']) {
   })
 }
 
-test('the loop exports the editor request parts after runLoop, and nothing else new', () => {
+test('the loop exports the editor and assessment request parts after runLoop, and nothing else new', () => {
   assert.deepEqual(Object.keys(loop).sort(),
-    ['EDITOR_HANDOFF', 'editorPrompt', 'passesExitGate', 'runLoop', 'unconfirmedCriteria'])
+    ['ASSESSMENT', 'EDITOR_HANDOFF', 'assessmentPrompt', 'editorPrompt', 'passesExitGate', 'runLoop', 'unconfirmedCriteria'])
   const source = readFileSync(join(studio, 'forge_loop.mjs'), 'utf8')
-  const exportLine = 'export { editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate }'
+  const exportLine = 'export { editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate, assessmentPrompt, ASSESSMENT }'
   assert.ok(source.indexOf(exportLine) > source.indexOf('export async function runLoop('))
   assert.equal(source.trimEnd().split('\n').at(-1), exportLine)
 })

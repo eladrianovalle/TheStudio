@@ -28,9 +28,17 @@ DEFAULT_ROOT = "~/checkouts"
 
 WHOLE_SUITE = (
     "cd studio && ruff check . && python -m pytest tests/ -q"
-    " && cd .. && if [ -d studio/workflows/tests ];"
-    " then node --test studio/workflows/tests/*.test.mjs;"
-    " else node --test .claude/workflows/tests/*.test.mjs; fi"
+    " && cd .. && node --test studio/workflows/tests/*.test.mjs"
+)
+
+MOVED_FOLDERS = {".claude/commands/": "studio/commands/", ".claude/workflows/": "studio/workflows/"}
+INSTALLER_FILES = ("studio/install.py", "studio/tests/test_install.py")
+JOINED_OLD_FOLDER = re.compile(r"""([\w.()\[\]]+) / (["'])\.claude\2 / \2(commands|workflows)\2""")
+SLASHED_OLD_FOLDER = re.compile(r"(?<![\w-])(?<![^./]/)\.claude/(?=(?:commands|workflows)\b)")
+INSTALL_TARGETS = ("target", "target_dir")
+TODAY_LINES = (
+    ("studio_dir.parent / key", 'studio_dir / key.removeprefix(".claude/")'),
+    ('(host / "studio").mkdir()', '(host / "studio").mkdir(exist_ok=True)'),
 )
 
 BUILD_WORKERS = 6
@@ -218,6 +226,90 @@ def require_history(source_repo: Path, name: str, case: dict) -> None:
             )
 
 
+def today_path(path: str) -> str:
+    for old_folder, today_folder in MOVED_FOLDERS.items():
+        if path.startswith(old_folder):
+            return today_folder + path[len(old_folder):]
+    return path
+
+
+def today_text(text: str, path: str) -> str:
+    def join_today_folder(match: re.Match) -> str:
+        left, quote, folder = match.groups()
+        if left.lstrip("(") in INSTALL_TARGETS:
+            return match[0]
+        return f"{left} / {quote}studio{quote} / {quote}{folder}{quote}"
+
+    text = JOINED_OLD_FOLDER.sub(join_today_folder, text)
+    for old_line, today_line in TODAY_LINES:
+        text = text.replace(old_line, today_line)
+    if path in INSTALLER_FILES:
+        return text
+    return SLASHED_OLD_FOLDER.sub("studio/", text)
+
+
+def files_naming_claude(tree: Path, commit: str) -> set[str]:
+    result = subprocess.run(
+        ["git", "-C", str(tree), "grep", "-l", "-z", "-I", "-F", ".claude", commit],
+        capture_output=True,
+    )
+    if result.returncode == 1:
+        return set()
+    result.check_returncode()
+    return {name.decode("utf-8").partition(":")[2] for name in result.stdout.split(b"\0") if name}
+
+
+def today_layout_records(tree: Path, commit: str) -> str:
+    rewritable = files_naming_claude(tree, commit)
+    records = []
+    for entry in _git_bytes(tree, "ls-tree", "-r", "-z", commit).decode("utf-8").split("\0"):
+        if not entry:
+            continue
+        details, _, path = entry.partition("\t")
+        mode, _, blob = details.split(" ")
+        moved_path = today_path(path)
+        today_blob = blob
+        if path in rewritable:
+            text = _git_bytes(tree, "cat-file", "blob", blob).decode("utf-8")
+            rewritten = today_text(text, path)
+            if rewritten != text:
+                today_blob = _git(tree, "hash-object", "-w", "--stdin", stdin=rewritten)
+        if moved_path != path:
+            records.append(f"0 {'0' * len(blob)}\t{path}")
+        if moved_path != path or today_blob != blob:
+            records.append(f"{mode} {today_blob}\t{moved_path}")
+    return "".join(record + "\0" for record in records)
+
+
+def write_records(tree: Path, records: str, environment: dict) -> None:
+    if records:
+        _git(tree, "update-index", "-z", "--index-info", env=environment, stdin=records)
+
+
+def today_layout_tree(tree: Path, commit: str) -> str:
+    records = today_layout_records(tree, commit)
+    if not records:
+        return commit
+    with tempfile.TemporaryDirectory(prefix="studio-") as directory:
+        environment = dict(os.environ, GIT_INDEX_FILE=str(Path(directory) / "index"))
+        _git(tree, "read-tree", commit, env=environment)
+        write_records(tree, records, environment)
+        return _git(tree, "write-tree", env=environment)
+
+
+def move_to_today_layout(tree: Path) -> None:
+    head = _git(tree, "rev-parse", "HEAD")
+    base = _git(tree, "rev-parse", "HEAD^")
+    head_records = today_layout_records(tree, head)
+    base_records = today_layout_records(tree, base)
+    if not head_records and not base_records:
+        return
+    base_parents = _git(tree, "rev-parse", f"{base}^@").splitlines()
+    new_base = recommit(tree, base, base_parents, lambda environment: write_records(tree, base_records, environment))
+    new_head = recommit(tree, head, [new_base], lambda environment: write_records(tree, head_records, environment))
+    _git(tree, "-c", "core.logAllRefUpdates=false", "reset", "--quiet", "--hard", new_head)
+
+
 def start_tree(tree: Path, case: dict, source_repo: Path) -> None:
     tree.mkdir()
     branch = f"impl/{case['unit_id']}"
@@ -228,6 +320,7 @@ def start_tree(tree: Path, case: dict, source_repo: Path) -> None:
     _git(tree, "init", "--quiet", f"--initial-branch={branch}")
     _git(tree, "fetch", "--quiet", "--no-tags", str(source_repo), *commits)
     _git(tree, "checkout", "--quiet", "-B", branch, case["writer_sha"])
+    move_to_today_layout(tree)
 
 
 def refuse_mixed_range(tree: Path, name: str, case: dict) -> None:
@@ -267,8 +360,7 @@ def apply_patch(tree: Path, name: str, case: dict, patches_dir: Path) -> None:
         raise CaseRefused(f"case {name}: patch {case['patch']} does not apply to the tree")
 
     if case["source"] == "plant":
-        writer_sha = case["writer_sha"]
-        unit_files = set(_git(tree, "diff", "--name-only", f"{writer_sha}^", writer_sha).splitlines())
+        unit_files = set(_git(tree, "diff", "--name-only", "HEAD^", "HEAD").splitlines())
         outside = sorted(files_in_patch(tree, patch_path) - unit_files)
         if outside:
             raise CaseRefused(
@@ -398,7 +490,7 @@ def apply_base_patch(tree: Path, name: str, case: dict, patches_dir: Path) -> No
 def shape_tree(tree: Path, name: str, case: dict, patches_dir: Path) -> None:
     if case.get("tree_sha"):
         refuse_mixed_range(tree, name, case)
-        _git(tree, "read-tree", "--reset", "-u", case["tree_sha"])
+        _git(tree, "read-tree", "--reset", "-u", today_layout_tree(tree, case["tree_sha"]))
     if case.get("patch"):
         apply_patch(tree, name, case, patches_dir)
     _git(tree, "rm", "--quiet", "--force", "--ignore-unmatch", "--", f"reviewer-concerns/{case['unit_id']}.md")
@@ -479,7 +571,7 @@ def place_probe_files(tree: Path, source_repo: Path, name: str, probe: dict) -> 
             raise CaseRefused(f"case {name}: probe path {relative_path} is not in commit {probe['from_sha']}")
         destination = tree / relative_path
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(result.stdout)
+        destination.write_text(today_text(result.stdout.decode("utf-8"), relative_path), encoding="utf-8")
 
 
 def prove_probe(tree: Path, source_repo: Path, name: str, case: dict) -> None:
@@ -653,14 +745,18 @@ def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, who
 
     knobs = measurement.settings()
     pinned_model = knobs["editor_models"][provider]
+    render_items = []
     for row in rows:
-        row["plan"] = editor_plan(row, Path(row["tree"]), row["writer"], provider, pinned_model, knobs, built_at)
+        writer = row["writer"]
+        row["plan"] = editor_plan(row, Path(row["tree"]), writer, provider, pinned_model, knobs, built_at)
+        tests = writer["tests"]
+        render_items.append({
+            "unit": row["plan"], "writer": writer, "checkpoint": writer["writer_sha"],
+            "runtime": provider, "model": pinned_model,
+            "gate_runs": [{"suite": None, "command": tests["command"], "exit_code": tests["exit_code"]}],
+        })
         print(f"built {row['name']} at {row['tree']} (head {row['head']})")
-    rendered = measurement.render_editor([
-        {"unit": row["plan"], "writer": row["writer"], "checkpoint": row["writer"]["writer_sha"],
-         "runtime": provider, "model": pinned_model}
-        for row in rows
-    ])
+    rendered = measurement.render_editor(render_items)
     for row, render in zip(rows, rendered, strict=True):
         row["expected_prompt"] = render["request"]["prompt"]
         row["request_sha256"] = render["request_sha256"]
