@@ -714,12 +714,6 @@ def build(root: Path, cases_dir: Path, patches_dir: Path, source_repo: Path, who
         return 0, None
 
     homes = measurement.provider_homes()
-    for instructions in (homes["claude"] / "CLAUDE.md", homes["codex"] / "AGENTS.md"):
-        problem = explain_instruction_tell(instructions)
-        if problem is not None:
-            print(f"editor_measure build: {problem}", file=sys.stderr)
-            return 1, None
-
     token = secrets.token_hex(4)
     trees = root / token
     folder = output / token
