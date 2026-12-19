@@ -1,7 +1,7 @@
-diff --git a/.claude/commands/spec.md b/.claude/commands/spec.md
+diff --git a/studio/commands/spec.md b/studio/commands/spec.md
 index 8c9a1a2..85d8dfd 100644
---- a/.claude/commands/spec.md
-+++ b/.claude/commands/spec.md
+--- a/studio/commands/spec.md
++++ b/studio/commands/spec.md
 @@ -56,7 +56,8 @@ an inlined source excerpt is not evidence, however sufficient the tool says it i
  scoped the feature against, and never copy board content the spec could cite instead — the board is
  the only place that says what the game is, so a copy becomes a second source that goes stale the

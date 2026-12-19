@@ -1099,7 +1099,7 @@ def _json_lines(path: Path) -> list[dict]:
 @pytest.mark.skipif(NODE is None, reason="the /forge host requires Node")
 @pytest.mark.parametrize("claude_role, codex_role", [("writer", "editor"), ("editor", "writer")])
 def test_only_roles_carry_the_role_flag_and_each_claude_role_keeps_the_guard(
-        tmp_path, tmp_path_factory, monkeypatch, claude_role, codex_role):
+        tmp_path, tmp_path_factory, monkeypatch, claude_role, codex_role, unsuspended_engine):
     project = _repository_with_an_approved_unit(tmp_path / "game")
     binaries = tmp_path_factory.mktemp("recording-clis")
     records = SimpleNamespace(claude=binaries / "claude.jsonl", codex=binaries / "codex.jsonl",
@@ -1123,7 +1123,8 @@ def test_only_roles_carry_the_role_flag_and_each_claude_role_keeps_the_guard(
     command(project, "git", "add", ".", check=True)
     command(project, "git", "commit", "-qm", "gate and policy", check=True)
 
-    run = cli(project, "--spec", "demo", f"--{claude_role}-runtime", "claude", f"--{codex_role}-runtime", "codex")
+    run = cli(project, "--spec", "demo", f"--{claude_role}-runtime", "claude", f"--{codex_role}-runtime", "codex",
+              entry=unsuspended_engine)
 
     assert run.returncode == 0, run.stdout + run.stderr
     assert [record["role_flag"] for record in _json_lines(records.host)] == [None]

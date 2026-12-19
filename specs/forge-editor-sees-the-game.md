@@ -3,11 +3,11 @@ feature: The /forge editor sees the running game
 slug: forge-editor-sees-the-game
 ticket: https://github.com/eladrianovalle/TheStudio/issues/386
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: draft
+status: approved
 studio_run: studio/output/tech/run_tech_20261213_184517
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
-verification_due:
+verification_due: 2027-01-13
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
 # `shipped_changed` has no vocabulary check to catch it — so a spec could otherwise
@@ -146,9 +146,8 @@ removed worktree with the attempt record inside it.
   capture failed, decide fail or unverifiable as the approved observe spec says. If the editor
   keeps edits it leaves the marked criteria out of its verdicts and records any usability objection;
   the assessment grades them on the delivered code.
-- **Older specs keep working.** Unmarked criteria keep today's observe lines, and `editorCommands`
-  (`studio/forge_host.mjs:121-131`) keeps the observe entries, so a Claude editor can still run the
-  command itself where its runtime can. A unit can mix both kinds.
+- **Older specs keep working.** Unmarked criteria keep today's observe lines, so a Claude editor
+  can still run the command itself in its sandbox where its runtime can. A unit can mix both kinds.
 - **The citation rule lives inside the fingerprinted gate.** `unconfirmedCriteria` and
   `passesExitGate` take the validated frames for this attempt, criterion and delivered commit. A
   pass on a marked criterion counts only when its evidence contains one of those frame paths as a
@@ -374,5 +373,6 @@ rule, the docs, and a probe of both runtimes reading frames by path from a linke
 - [ ] A failed, timed-out, manifest-less or invalid capture (fewer than two frames, a non-increasing time, a missing console log, a path leaving the directory) records its outcome and reason, leaves no child process, and its criterion cannot pass; a complete capture whose command exits 0 leaving a server child behind leaves no child process and the next criterion's capture can bind the same port; a capture that leaves a visible file in the checkout stops the run naming it.
 - [ ] Two linked worktrees running the same unit keep separate evidence, `record.json` holds the usage of every writer, editor and assessment call including retries, and an uncited pass, a pass citing a writer frame after kept edits, or a duplicate verdict on a marked criterion leaves the unit flagged, with the exit gate's digest different from today's.
 - [ ] On each editor runtime, from a linked worktree with the editor's real permissions, a role given two frames by absolute path reports what changed between them in order and a value present only in the console log.
+- [ ] The editor measurement's reference request carries a marked criterion with a complete capture, so rewording the host-evidence prompt moves both providers' prompt fingerprints.
 
 **Out of scope:** the adopter's manifest-writing command, which lands in its own repository.

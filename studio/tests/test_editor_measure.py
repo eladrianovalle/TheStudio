@@ -619,6 +619,68 @@ def test_due_dates_move_forward_by_the_time_since_the_writer_commit_so_the_whole
     assert_holds_nothing_later(tree, dated_history, [])
 
 
+OLD_LAYOUT_CHECKS = """from pathlib import Path
+root = Path(__file__).resolve().parent
+assert "hello" in (root / ".claude" / "commands" / "greet.md").read_text()
+assert (root / ".claude/workflows/loop.js").is_file()
+"""
+INSTALL_DESTINATION = 'def destination(target):\n    return target / ".claude" / "commands"\n'
+
+
+@pytest.fixture
+def old_layout_history(tmp_path):
+    repo = tmp_path / "old_layout_source"
+    repo.mkdir()
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    git(repo, "config", "user.email", "someone@example.com")
+    git(repo, "config", "user.name", "Someone")
+    git(repo, "config", "commit.gpgsign", "false")
+    (repo / "CLAUDE.md").write_text(SOURCE_RULES + "Commands live in .claude/commands/.\n", encoding="utf-8")
+    write(repo, "specs/greeter.md", SPEC_TEXT)
+    write(repo, ".claude/commands/greet.md", "Say hello.\n")
+    write(repo, ".claude/workflows/loop.js", "export const steps = 1\n")
+    write(repo, ".claude/settings.json", "{}\n")
+    write(repo, "install_destination.py", INSTALL_DESTINATION)
+    write(repo, "run_checks.py", OLD_LAYOUT_CHECKS)
+    base = commit_all(repo, "base")
+
+    write(repo, ".claude/commands/greet.md", "Say hello to everyone.\n")
+    write(repo, ".claude/workflows/loop.js", "export const steps = 2\n")
+    writer = commit_all(repo, WRITER_MESSAGE, env=WRITER_IDENTITY)
+    return {"repo": repo, "base": base, "writer": writer}
+
+
+def test_commands_and_workflows_under_claude_are_built_where_studio_keeps_them_today(old_layout_history, checkout_root, case_dirs, capsys):
+    write_case(case_dirs[0], "greeter_moved", {
+        "unit_id": UNIT,
+        "kind": "clean",
+        "source": "as_built",
+        "writer_sha": old_layout_history["writer"],
+        "spec_file": "specs/greeter.md",
+        "acceptance_criteria": CRITERIA,
+        "test_command": f"{PYTHON} run_checks.py",
+    })
+
+    code, output = run_build(old_layout_history, checkout_root, case_dirs, capsys)
+
+    assert code == 0, output
+    tree = tree_in(checkout_root, "greeter_moved")
+    for commit in ("HEAD", "HEAD^"):
+        paths = git(tree, "ls-tree", "-r", "--name-only", commit).splitlines()
+        assert not [path for path in paths if path.startswith((".claude/commands", ".claude/workflows"))], paths
+        assert {"studio/commands/greet.md", "studio/workflows/loop.js", ".claude/settings.json"} <= set(paths)
+    assert git(tree, "diff", "--name-only", "HEAD^", "HEAD").splitlines() == [
+        "studio/commands/greet.md", "studio/workflows/loop.js",
+    ]
+    assert not (tree / ".claude" / "commands").exists()
+    assert not (tree / ".claude" / "workflows").exists()
+    assert "Commands live in studio/commands/." in (tree / "CLAUDE.md").read_text()
+    assert (tree / "install_destination.py").read_text() == INSTALL_DESTINATION
+    assert commit_identity(tree, "HEAD^") == commit_identity(old_layout_history["repo"], old_layout_history["base"])
+    assert commit_identity(tree, "HEAD") == commit_identity(old_layout_history["repo"], old_layout_history["writer"])
+    assert git(tree, "status", "--porcelain", "--ignored", "--untracked-files=all") == ""
+
+
 def test_build_refuses_a_case_whose_whole_suite_fails_though_its_own_test_command_passes(history, checkout_root, case_dirs, capsys):
     write_case(case_dirs[0], "greeter_red", defect_case(history))
 
@@ -667,7 +729,10 @@ def test_each_manifest_row_holds_the_case_the_writer_handoff_and_the_rendered_re
     assert plan["gate"]["suites"] == {} and plan["gate"]["test_command"] == case["test_command"]
     assert plan["test_command"] == case["test_command"] and plan["launched_at"] == manifest["built_at"]
     rendered, = measurement.render_editor([{"unit": plan, "writer": row["writer"],
-                                            "checkpoint": row["writer"]["writer_sha"], "runtime": provider, "model": pin}])
+                                            "checkpoint": row["writer"]["writer_sha"], "runtime": provider, "model": pin,
+                                            "gate_runs": [{"suite": None, "command": case["test_command"],
+                                                           "exit_code": 0}]}])
+    assert f"- default suite: `{case['test_command']}` exited 0" in row["expected_prompt"]
     assert row["expected_prompt"] == rendered["request"]["prompt"] and str(tree) in row["expected_prompt"]
     assert row["request_sha256"] == rendered["request_sha256"]
     assert not list(tree.rglob("impl--*--writer.json"))
@@ -898,7 +963,8 @@ def test_the_launched_request_is_the_one_the_build_rendered_when_no_python_is_ch
         "import { spawnSync } from 'node:child_process'\n"
         "const {unit, writer} = JSON.parse(readFileSync(0, 'utf8'))\n"
         "const item = {unit, writer, checkpoint: writer.writer_sha,\n"
-        "  runtime: unit.roles.editor.runtime, model: unit.roles.editor.model}\n"
+        "  runtime: unit.roles.editor.runtime, model: unit.roles.editor.model,\n"
+        "  gate_runs: [{suite: null, command: unit.gate.test_command, exit_code: 0}]}\n"
         f"const rendered = spawnSync('node', [{json.dumps(str(measurement.FORGE_HOST))}, 'render-editor'],\n"
         "  {input: JSON.stringify([item]), encoding: 'utf8'})\n"
         "const [render] = JSON.parse(rendered.stdout)\n"

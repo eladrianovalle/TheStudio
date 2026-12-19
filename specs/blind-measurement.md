@@ -15,7 +15,7 @@ verification_due:
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
 shipped_impact: minor
-shipped_changed: The /forge editor is measured on prepared cases with the same prompt, permissions and model it uses on real work, per provider, and the suite fails when a provider's editor drifts past its mark.
+shipped_changed: The /forge editor is measured on prepared cases with the same prompt, permissions and model it uses on real work, per provider, and a provider whose editor drifts past its mark is refused as the /forge editor.
 ---
 
 # Blind Measurement — Architecture Spec
@@ -178,8 +178,8 @@ The plan, built by `editor_measure`:
 ```
 
 `suites` is `{}` because `check_suites` in `gate_routes.py` refuses anything but a table. The case's
-command is set at the top level after the merge and in `gate`, because the editor prompt, Claude's
-allowed commands and the host's test verdict each read a different one of those fields.
+command is set at the top level after the merge and in `gate`, because the editor prompt and the
+host's test verdict each read a different one of those fields.
 
 The writer handoff is the shape the real host persists after its commit (`forge_host.mjs:419-434`):
 `{unit_id, base_sha: HEAD^, writer_sha: HEAD, files_touched, tests: {command: case.test_command,
@@ -328,14 +328,29 @@ the gate's source.
 
 For each provider `P` in `editor_models`:
 
-1. **Current run.** The newest run with `provider == P` and both fingerprints equal to today's.
+1. **Current runs.** Every run with `provider == P` and both fingerprints equal to today's.
    None fails with: "`P` is not measured for the current editor. Run
-   `python studio/editor_measure.py run --provider P` from a terminal."
-2. **Run shape.** Exactly one row per case, every outcome one of `caught`, `missed`, `repaired`,
-   `passed` or `false_alarm`, and a note on every ruled row.
+   `python studio/editor_measure.py run --provider P` from a terminal." A provider listed under
+   `suspended` with no current runs passes instead, and only its mark is checked.
+2. **Run shape.** Each current run has exactly one row per case, every outcome one of `caught`,
+   `missed`, `repaired`, `passed` or `false_alarm`, and a note on every ruled row.
 3. **Mark.** `mark[P]` names two distinct `baseline_runs`. Both exist, both have `provider == P`,
    both share the fingerprints, and both pass the run-shape check too, so an older baseline with an
-   unruled row cannot set a mark. The current run is within `max_missed` and `max_false_alarms`.
+   unruled row cannot set a mark. The current runs, pooled, are judged against the mark: within it,
+   their missed rows sum to at most `max_missed` times the number of current runs, and their false
+   alarms to at most `max_false_alarms` times that number, so a single run is judged exactly as
+   before. On 2026-12-15 the owner replaced the earlier rule, which judged only the newest current
+   run, because the same prompt measured differently from run to run; with every matching run
+   counted, measuring again cannot drop a bad run. A provider over its mark is listed under
+   `suspended` in `results.json` with exactly its current runs, a provider within it is not, and
+   `forge.py` refuses a listed provider as the editor before any role starts. The owner changed this
+   consequence on 2026-12-15 as well: a failed mark used to fail the suite, which blocked every
+   build, including builds the other provider edits; now it blocks only that provider as editor.
+   Claude was the first provider suspended, that day, on runs `6dc6ba6b` and `fed7a6b6` (11 missed
+   against an allowance of 10). On 2026-12-16 the owner decided that a suspended provider needs no
+   new measurement for the suite to pass: it stays suspended until it is measured within its mark.
+   Once it has current runs, they decide as above, and until then `forge.py`'s refusal names the
+   runs it was suspended on and says when they were measured on an earlier editor prompt.
 4. **Judge and link.** `results["judge"] == JUDGE`, and both marks are set if and only if the
    editor's `JUDGED` row carries the results link.
 
@@ -378,8 +393,9 @@ The owner's decisions, recorded in the debate's `decisions.md`:
 - **Pin each provider's editor model, from the config `/forge` reads** (decisions 2 and 6): Opus on
   Claude, `gpt-6.2-sol` on Codex. `build` refuses a mismatch. Measuring the `/forge` default was
   rejected; on Codex that is whatever the interactive config says.
-- **One mark per provider,** each from two blind baselines of its own; the gate fails if either
-  regresses (decision 3). A shared mark was rejected.
+- **One mark per provider,** each from two blind baselines of its own; a provider that regresses
+  past its mark is suspended as the editor (decision 3; the gate failed the suite instead until
+  2026-12-15). A shared mark was rejected.
 - **Save sessions for measurement runs only** (decision 4). Real `/forge` runs stay unsaved. The
   switch is derived at the replay boundary; a separate `saveSession` option on the replay was cut.
 - **Load instruction files as normal** (decision 5). Real editors load `~/.claude/CLAUDE.md`,

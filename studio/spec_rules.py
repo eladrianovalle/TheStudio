@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
@@ -47,11 +48,18 @@ CRITERION_BULLET = re.compile(r"^(\s*)[-*]\s+\[[ xX]\]\s+(\S.*)$")
 
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 
+OBSERVE_MARKER_TOKEN = re.compile(r"`[^`]*`|(\(observe:)")
+
+OBSERVE_ARGUMENTS = re.compile(r"\s*`([^`]*)`\s*")
+
+BACKTICK_SPAN = re.compile(r"`[^`]*`")
+
 MISSING_FILE = "missing-file"
 NO_BUILD_PLAN = "no-build-plan"
 UNKNOWN_UNIT = "unknown-unit"
 AMBIGUOUS_UNIT = "ambiguous-unit"
 NO_CRITERIA = "no-criteria"
+BAD_OBSERVE_MARKER = "bad-observe-marker"
 UNRUNNABLE_UNIT_ID = "unrunnable-unit-id"
 
 RUNNABLE_UNIT_ID = re.compile(r"[a-z0-9][a-z0-9_]*")
@@ -68,6 +76,7 @@ class ResolvedUnit(NamedTuple):
     unit_id: str
     title: str
     acceptance_criteria: list[str]
+    acceptance_captures: list[dict]
 
 
 class UnitRefusal(ValueError):
@@ -148,6 +157,45 @@ def criteria_in(entry_body: str) -> list[str]:
     return criteria
 
 
+def observe_arguments(criterion: str) -> list[str] | None:
+    openings = [match.end() for match in OBSERVE_MARKER_TOKEN.finditer(criterion) if match.group(1)]
+    if not openings:
+        return None
+    marker = criterion[openings[-1]:].strip().removesuffix(".").rstrip()
+    _, closing, tail = BACKTICK_SPAN.sub("``", marker).partition(")")
+    if not closing:
+        raise ValueError("its closing parenthesis is missing")
+    if tail.strip(")"):
+        return None
+    quoted = OBSERVE_ARGUMENTS.fullmatch(marker.removesuffix(")"))
+    if quoted is None:
+        raise ValueError("its arguments have to sit in one pair of backticks, as in (observe: `title --seconds 3`)")
+    try:
+        arguments = shlex.split(quoted.group(1))
+    except ValueError as error:
+        raise ValueError(f"its arguments do not parse as shell words ({error})") from error
+    if not arguments:
+        raise ValueError("it names no arguments")
+    return arguments
+
+
+def acceptance_captures(criteria: list[str], unit_ids: list[str]) -> list[dict]:
+    captures = []
+    for criterion_index, criterion in enumerate(criteria, start=1):
+        try:
+            arguments = observe_arguments(criterion)
+        except ValueError as problem:
+            raise UnitRefusal(
+                BAD_OBSERVE_MARKER,
+                f"criterion {criterion_index} ends in an observe marker that cannot be read: {problem}. "
+                f"The criterion: {criterion}",
+                unit_ids,
+            ) from problem
+        if arguments is not None:
+            captures.append({"criterion_index": criterion_index, "argv": arguments})
+    return captures
+
+
 def unit_criteria(spec_text: str, unit_id: str | None) -> ResolvedUnit:
     build_plan = build_plan_section(spec_text)
     if build_plan is None:
@@ -177,7 +225,7 @@ def unit_criteria(spec_text: str, unit_id: str | None) -> ResolvedUnit:
         raise UnitRefusal(
             NO_CRITERIA, f"the `{entry.unit_id}` entry has no `- [ ]` acceptance criteria.", unit_ids,
         )
-    return ResolvedUnit(entry.unit_id, entry_title(entry.tail), criteria)
+    return ResolvedUnit(entry.unit_id, entry_title(entry.tail), criteria, acceptance_captures(criteria, unit_ids))
 
 
 def _unreadable_unit_headings(build_plan: str) -> list[str]:
