@@ -378,6 +378,8 @@ This is complete when the results file holds the probe output (steps 1–7) and 
 
 ### 1. `move_claude_sources` — Studio's commands and workflows live outside `.claude/` and every old path still works
 
+- **Built by hand:** a9c4f01 — the spec built this unit by hand because it creates links under `.claude/`.
+
 Built by hand, not by `/forge`, because it creates links under `.claude/`. A throwaway script does the moves, links and import rewrite; its commands go in the PR body. The same PR switches install, `run_phase.py init` and `generate_forge.py` to the new sources. Maintainer check in the PR body: in a new Claude Code session on the branch, `/forge` and `/spec` appear in the command list.
 
 **Acceptance criteria:**
