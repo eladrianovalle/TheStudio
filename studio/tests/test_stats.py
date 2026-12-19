@@ -119,13 +119,21 @@ def test_a_hand_built_unit_needs_a_commit_and_a_reason():
         "- **Built by hand:** 733efd5 — built before /motora:forge read this plan.\n\n"
         "### 2. `no_commit` — a marker with no commit\n"
         "- **Built by hand:** built before the loop.\n\n"
-        "### 3. `no_reason` — a marker with no reason\n"
+        "### 3. `reason_on_the_next_paragraph` — a marker whose line ends at the dash\n"
+        "- **Built by hand:** 733efd5 —\n\n"
+        "What gets built: the case set.\n\n"
+        "### 4. `no_separator` — a marker with no dash before the next bullet\n"
+        "- **Built by hand:** 733efd5\n"
+        "- Acceptance: the case set exists.\n\n"
+        "### 5. `no_reason` — a marker with no reason\n"
         "- **Built by hand:** 733efd5 —\n"
     )
     units = {unit.unit_id: unit for unit in _plan(spec)}
 
     assert units["marked_properly"].built_by_hand == "733efd5"
     assert units["no_commit"].built_by_hand == ""
+    assert units["reason_on_the_next_paragraph"].built_by_hand == ""
+    assert units["no_separator"].built_by_hand == ""
     assert units["no_reason"].built_by_hand == ""
 
 

@@ -179,7 +179,7 @@ DROPPED_LINE = re.compile(
 )
 
 BUILT_BY_HAND_LINE = re.compile(
-    r"^\s*-\s+\*\*Built by hand:\*\*\s+([0-9a-f]{7,40})\s+(?:—|--|-)\s+(\S.+)$", re.M
+    r"^[ \t]*-[ \t]+\*\*Built by hand:\*\*[ \t]+([0-9a-f]{7,40})[ \t]+(?:—|--|-)[ \t]+(\S.+)$", re.M
 )
 
 _LOOP_COMMIT = re.compile(
