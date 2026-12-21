@@ -3,7 +3,7 @@ feature: Repeated review findings become proposed checks
 slug: repeats-become-checks
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20261201_203834
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -14,8 +14,8 @@ verification_due: 2026-12-31
 # satisfy the gate having edited nothing.
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
-shipped_impact:
-shipped_changed:
+shipped_impact: minor
+shipped_changed: the owner gets a ranked report of unenforced rules that reviews keep catching; nothing proposes checks on its own
 ---
 
 # Repeated Review Findings Become Proposed Checks — Architecture Spec
@@ -309,6 +309,8 @@ their tests. Rule assignment only; no example matching yet.
 
 **Out of scope:** issues and builds.
 
+- **Dropped:** 2026-12-21 — the owner ended this spec at unit 1 rather than label the rule pairs; the pair labels already committed on `impl/repeat_judge_measured` stay there as history.
+
 ### 3. `repeat_proposal_issues` — a new repeat opens one issue for the owner, and a check that let one through opens a hole issue
 
 **Acceptance criteria:**
@@ -321,6 +323,8 @@ their tests. Rule assignment only; no example matching yet.
 
 **Out of scope:** builds.
 
+- **Dropped:** 2026-12-21 — the owner ended this spec at unit 1 rather than label the rule pairs; this unit needs the measured judge from unit 2.
+
 ### 4. `approved_guardrail_build` — the owner's label ends in one pull request with a proved check
 
 **Acceptance criteria:**
@@ -332,3 +336,5 @@ their tests. Rule assignment only; no example matching yet.
 - [ ] `studio/docs/CLAUDE_CODE_USAGE.md` documents the daily job, its settings file and how to turn builds on.
 
 **Out of scope:** builds in installed repositories whose rule table the host cannot verify (they stay off).
+
+- **Dropped:** 2026-12-21 — the owner ended this spec at unit 1 rather than label the rule pairs; this unit builds from proposals that units 2 and 3 would have opened.
