@@ -92,6 +92,11 @@ function centre(attrs, origin) {
   return { x: Math.round(bounds[0] + bounds[2] / 2), y: Math.round(bounds[1] + bounds[3] / 2) }
 }
 
+function connectorsEndingOutsideRead(message) {
+  const leftOut = /(\d+) connectors? left out because an end is not in this read/.exec(message ?? '')
+  return leftOut ? Number(leftOut[1]) : 0
+}
+
 function canvas(value, mirrorRegion) {
   const regions = new Map()
   const items = new Map()
@@ -119,6 +124,7 @@ function canvas(value, mirrorRegion) {
       return
     }
     if (attrs['data-type'] === 'frame' && tag === 'rect') return
+    if (tag === 'comment') return
     requireShape(id, 'missing item id on ' + tag)
     requireShape(!items.has(id), 'duplicate canvas item ' + id)
     const type = attrs['data-type']
@@ -143,7 +149,8 @@ function canvas(value, mirrorRegion) {
   }
   const root = svgTree(value.svg)
   requireShape(!root.text.trim(), 'unexpected text in canvas SVG')
-  requireShape(!value.truncated && !(value.skipped_count > 0 && root.children.length), 'incomplete canvas read')
+  const skippedContent = (value.skipped_count ?? 0) - connectorsEndingOutsideRead(value.message)
+  requireShape(!value.truncated && !(skippedContent > 0 && root.children.length), 'incomplete canvas read')
   for (const node of root.children) visit(node, null, { x: 0, y: 0 })
   for (const item of items.values()) {
     item.start = localIds.get(item.start) ?? item.start
