@@ -75,7 +75,7 @@ function adapters(calls, {cwd, git, base}, editorReply) {
       observed_models: call.model ? [call.model] : []})
     if (call.prompt.includes('You are the WRITER')) {
       writeFileSync(join(cwd, 'hello.txt'), 'pass')
-      return {changes: [{path: 'hello.txt', blob: git('hash-object', 'hello.txt')}],
+      return {changes: ['hello.txt'],
         handoff: {unit_id: 'demo', base_sha: base, writer_sha: base, files_touched: ['hello.txt'],
           tests: {command: gateCommand, passed: true, exit_code: 0}, mvi_claimed: true,
           mutation_check: {performed: false, reason: 'not_configured'}, stage: 'writer'}}
@@ -125,7 +125,8 @@ for (const editorRuntime of ['claude', 'codex']) {
     assert.deepEqual(vouches.anyOf[0].items.required, [...identityFields, 'verdict', 'behavior', 'wrong_result_rejected'])
 
     const writer = JSON.parse(readFileSync(savedHandoff(fixture).replace('--editor.json', '--writer.json'), 'utf8'))
-    const request = {unit: fixture.unit, writer, checkpoint: writer.writer_sha, runtime: editorRuntime, model: 'pin'}
+    const request = {unit: fixture.unit, writer, checkpoint: writer.writer_sha, runtime: editorRuntime, model: 'pin',
+      gate_runs: state.roles.writer.host_test?.runs ?? []}
     const digest = state.roles.editor.request_sha256
     assert.equal(renderDigest({...request, candidates: offered}), digest)
     assert.notEqual(renderDigest({...request, candidates: [offered[0]]}), digest)
@@ -150,7 +151,8 @@ for (const editorRuntime of ['claude', 'codex']) {
 
     assert.equal(state.error, undefined)
     assert.ok(calls[0].prompt.includes(pinnedText))
-    const request = {unit: fixture.unit, writer, checkpoint: writer.writer_sha, runtime: editorRuntime, model: 'pin'}
+    const request = {unit: fixture.unit, writer, checkpoint: writer.writer_sha, runtime: editorRuntime, model: 'pin',
+      gate_runs: state.roles.writer.host_test?.runs ?? []}
     assert.equal(renderDigest({...request, candidates: [candidate()]}), state.roles.editor.request_sha256)
   })
 }
@@ -177,7 +179,7 @@ test('an editor edit the host commits is attested as committed at the new HEAD',
   preview(fixture, JSON.stringify({candidates: [candidate()]}))
   const reply = () => {
     writeFileSync(join(fixture.cwd, 'hello.txt'), 'pass, edited')
-    return {changes: [{path: 'hello.txt', blob: fixture.git('hash-object', 'hello.txt')}],
+    return {changes: ['hello.txt'],
       handoff: editorHandoff({files_touched: ['hello.txt'], load_failure_vouches: [vouch(candidate())]})}
   }
   const state = await forge(fixture.unit, adapters([], fixture, reply))

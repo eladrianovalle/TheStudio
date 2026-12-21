@@ -43,7 +43,7 @@ def respond(prompt):
         sha = git("rev-parse", "HEAD")
         handoff.update(stage="writer", base_sha=sha, writer_sha=sha, mvi_claimed=True, files_touched=paths,
                        mutation_check={"performed": False, "reason": "not_configured"})
-        return {"handoff": handoff, "changes": [{"path": path, "blob": git("hash-object", "--", path)} for path in paths]}
+        return {"handoff": handoff, "changes": list(paths)}
     with open(os.environ["EDITOR_PROMPT_LOG"], "w") as log:
         log.write(prompt)
     handoff.update(stage="editor", edits="Reviewed", mvi_verdict=True, reverted=False, committed=False,
@@ -151,10 +151,10 @@ def stub_clis(tmp_path, monkeypatch):
     return prompt_log
 
 
-def forge(repo, writer_runtime):
+def forge(repo, writer_runtime, entry=STUDIO / "run_phase.py"):
     dropped = {"STUDIO_ARTIFACT_ROOT", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CLAUDECODE"}
     environment = {name: value for name, value in os.environ.items() if name not in dropped}
-    return run(repo, sys.executable, str(STUDIO / "run_phase.py"), "forge", "--spec", "demo",
+    return run(repo, sys.executable, str(entry), "forge", "--spec", "demo",
                "--runtime", writer_runtime, env=environment)
 
 
@@ -169,10 +169,10 @@ def editor_handoff(repo):
 
 @pytest.mark.parametrize("writer_runtime", ["claude", "codex"])
 def test_a_forge_run_shows_the_editor_the_replayed_text_and_its_vouch_clears_the_unit(
-        project, stub_clis, monkeypatch, writer_runtime):
+        project, stub_clis, monkeypatch, writer_runtime, unsuspended_engine):
     monkeypatch.setenv("EDITOR_VOUCH_MODE", "vouched")
 
-    finished = forge(project, writer_runtime)
+    finished = forge(project, writer_runtime, unsuspended_engine)
 
     assert finished.returncode == 0, finished.stdout + finished.stderr
     prompt = stub_clis.read_text()
