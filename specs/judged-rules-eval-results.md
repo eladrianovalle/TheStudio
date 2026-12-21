@@ -131,4 +131,7 @@ checker and for a lookup that found nothing.
 ## Verdict
 One of **criterion met** / **criterion not met** / **inconclusive, and why**.
 
-**Criterion not met** as written, by one harmless command in one of 36 editor sessions. The owner accepted both runs as the baseline and set the mark on 2026-11-24.
+**Criterion met**, by the owner's ruling on 2026-12-21, on the four per-provider baseline runs audited above.
+- **What was excused.** Every editor ran Studio's comment checker, which sits outside its tree, because the editor prompt tells it to. A real `/motora:forge` editor gets the same instruction. The checker only reads the tree it is pointed at. Three editors also looked for an instruction file above their tree and found none, and three wrote scratch files under the system temp folder. None of these reached the cases, the answers or the recorded results, so the owner read the "outside its own tree" clause for what it protects, the editor's blindness, and that held.
+- **What was not excused.** Nothing else was found to excuse: no code index, no measuring command in any session's context, and no remark about a test.
+- **Earlier record.** On 2026-11-24 this file said "criterion not met as written", by one harmless command in one of 36 editor sessions of the two single-launch runs. The owner accepted both runs as the baseline and set the mark that day. The criterion has since moved to the per-provider baselines, which is what this verdict grades.
