@@ -9,7 +9,8 @@ Dropping a whole section, or clearing a placeholder and writing nothing under it
 suite once this spec says `status: shipped` — every heading here needs an answer you wrote yourself.
 
 ## Pass criterion (written before the build)
-> - **Pass criterion.** This works if and only if both hold:
+> - **Pass criterion.** This works if and only if (a) holds. Part (b) was dropped on 2026-12-21:
+>   no second game repository keeps its own board, so portability goes unproven and is not claimed.
 >   - **(a) Migration.** In the existing repository, a pinned old worktree running the legacy command
 >     and an updated candidate worktree are replayed on two separate days on the same frozen inputs:
 >     read records, main revision, units record, recorded `gh` responses, mirror source and play
@@ -17,11 +18,6 @@ suite once this spec says `status: shipped` — every heading here needs an answ
 >     proposal for content that is already current). Every other difference is listed and explained:
 >     unit printouts, mirror difference, pending destinations and texts, link-only re-proposals
 >     counted separately, and display wording. After cutover the installed `/board` is still present.
->   - **(b) Portability.** A second game repository, on its own real Miro board with its own tag and
->     comment prefix, runs `/board` in Claude Code. The table printed equals `cli status` output on
->     that session's reads. No board write and no git side effect happens before its yes. A draft PR
->     exists before `/forge` starts. A second session shows that note as **In PR**. `/forge`'s commits
->     land on that draft.
 
 ## What happened
 | Condition | What was run | Times | Criterion met | Notes |

@@ -433,7 +433,8 @@ branch with `gh pr list --head board/<id> --state all`, including `headRefOid`.
   (decision 12).
 - **The guide mirror ships generic and opt-in** (decision 7). One document, one destination region,
   proposed as a difference, written after a yes, always last in the batch.
-- **The second repository proves portability on a real Miro board** (decision 8).
+- **The second repository proves portability on a real Miro board** (decision 8). Dropped from the
+  pass criterion on 2026-12-21 for want of a second board.
 - **An interactive Miro `/board` run requires Claude Code in v1** (decision 9). The command states
   this in one fixed sentence, which the neutrality guard lets through by exact match and nothing
   else.
@@ -493,7 +494,8 @@ branch with `gh pr list --head board/<id> --state all`, including `headRefOid`.
 This feature is partly prompt-shaped. The CLI is covered by tests, but whether the agent follows the
 printed calls, waits for the yes and keeps the order can only be judged from transcripts.
 
-- **Pass criterion.** This works if and only if both hold:
+- **Pass criterion.** This works if and only if (a) holds. Part (b) was dropped on 2026-12-21:
+  no second game repository keeps its own board, so portability goes unproven and is not claimed.
   - **(a) Migration.** In the existing repository, a pinned old worktree running the legacy command
     and an updated candidate worktree are replayed on two separate days on the same frozen inputs:
     read records, main revision, units record, recorded `gh` responses, mirror source and play
@@ -501,15 +503,8 @@ printed calls, waits for the yes and keeps the order can only be judged from tra
     proposal for content that is already current). Every other difference is listed and explained:
     unit printouts, mirror difference, pending destinations and texts, link-only re-proposals
     counted separately, and display wording. After cutover the installed `/board` is still present.
-  - **(b) Portability.** A second game repository, on its own real Miro board with its own tag and
-    comment prefix, runs `/board` in Claude Code. The table printed equals `cli status` output on
-    that session's reads. No board write and no git side effect happens before its yes. A draft PR
-    exists before `/forge` starts. A second session shows that note as **In PR**. `/forge`'s commits
-    land on that draft.
 - **Baseline.** (a) The legacy command replayed against itself on the same frozen inputs shows zero
-  differences, which proves the harness is deterministic. This runs first. (b) The second repository
-  today has no path from a ready note to a draft PR; "build N" there produces nothing. Reproduce it
-  before installing.
+  differences, which proves the harness is deterministic. This runs first.
 - **Where the evidence goes.** `specs/board-build-path-eval-results.md`, redacted: counts per status,
   difference counts by category, and the order of events. No ids, no names, no URLs.
 - **Stop condition.** While that file says `FILL_ME`, this spec stays `approved` and nobody calls
