@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from pinned_engine_support import copy_engine_with_results
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.pop("STUDIO_PROJECT_ROOT", None)
 
@@ -42,6 +44,12 @@ def pinned_project(tmp_path, monkeypatch):
     monkeypatch.delenv("STUDIO_ROOT", raising=False)
     monkeypatch.delenv("STUDIO_ARTIFACT_ROOT", raising=False)
     return tmp_path
+
+
+@pytest.fixture(scope="session")
+def unsuspended_engine(tmp_path_factory):
+    nothing_suspended = {"judge": "studio/forge_loop.mjs::editorPrompt", "mark": None, "runs": []}
+    return copy_engine_with_results(tmp_path_factory.mktemp("unsuspended-engine"), nothing_suspended) / "run_phase.py"
 
 
 @pytest.fixture

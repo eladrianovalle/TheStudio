@@ -1,10 +1,10 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { accessSync, constants, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, isAbsolute, normalize, relative, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { runLoop, editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate } from './forge_loop.mjs'
+import { runLoop, editorPrompt, EDITOR_HANDOFF, unconfirmedCriteria, passesExitGate, assessmentPrompt, ASSESSMENT } from './forge_loop.mjs'
 import { codexThread, runCodex } from './forge_codex.mjs'
 import { claudeLaunch, runClaude } from './forge_claude.mjs'
 
@@ -31,7 +31,8 @@ function saveJson(path, value) {
 
 function execution({runtime, model}) {
   return {requested_runtime: runtime, requested_model: model, actual_runtime: null, session_id: null,
-    observed_models: [], confirmed_aliases: [], reroutes: [], completed: false, status: 'skipped', policy_files: []}
+    observed_models: [], confirmed_aliases: [], reroutes: [], completed: false, status: 'skipped', policy_files: [],
+    usage: null}
 }
 
 function transportSchema(schema) {
@@ -66,8 +67,7 @@ function handoffValue(value, schema) {
   return value
 }
 
-const changesSchema = {type: 'array', items: {type: 'object', additionalProperties: false,
-  required: ['path', 'blob'], properties: {path: {type: 'string'}, blob: {anyOf: [{type: 'string'}, {type: 'null'}]}}}}
+const changesSchema = {type: 'array', items: {type: 'string'}}
 
 const VOUCH_IDENTITY = ['file', 'pinned_blob', 'runner', 'classname', 'name']
 const CANDIDATE_FIELDS = [...VOUCH_IDENTITY, 'phase', 'diagnostic', 'pinned_text']
@@ -148,7 +148,16 @@ function studioEntryPoint(unit) {
   return `"${forgePython()}" "${unit.studio_entry_point}"`
 }
 
-function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, studioCommand, candidates) {
+function gateRunLines(writer, gateRuns) {
+  if (!gateRuns.length) return ''
+  const lines = gateRuns.map(run => '- ' + (run.suite === null ? 'default suite' : 'suite ' + run.suite) +
+    ': `' + run.command + '` exited ' + run.exit_code)
+  return '\nHost gate runs at writer_sha ' + writer.writer_sha + ', run by the host outside your sandbox:\n' +
+    lines.join('\n') +
+    '\nThe host runs this gate again on your exact edits, and that result decides whether they are kept.'
+}
+
+function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, studioCommand, gateRuns, candidates) {
   if (stage === 'writer') {
     prompt = prompt.slice(0, prompt.indexOf('- When (and only when) tests pass, COMMIT'))
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
@@ -158,10 +167,13 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, stu
   } else {
     prompt = prompt.slice(0, prompt.indexOf('Deliver: if you KEPT'))
       .replace(/- If an edit breaks tests[\s\S]*?Never deliver red code from an edit\./,
-        '- If an edit breaks tests or needs a load_bearing change, request recovery by setting reverted=true.')
+        '- If an edit needs a load_bearing change, or leaves a product concern you cannot resolve, request recovery ' +
+        'by setting reverted=true. A test runner that fails or cannot start in your sandbox is not a reason to ' +
+        'request recovery: report its real command, exit code and result in tests and leave reverted=false.')
       .replace(/If it is non-empty, also write it as a[\s\S]*?survives a worktree being removed\./,
         'The host persists concerns from your structured response.')
-    prompt += '\nWriter handoff: ' + JSON.stringify(writer) + '\nReturn committed=false; the host commits after testing.'
+    prompt += '\nWriter handoff: ' + JSON.stringify(writer) + gateRunLines(writer, gateRuns) +
+      '\nReturn committed=false; the host commits after testing.'
     prompt += loadFailureLines(candidates).map(line => '\n' + line).join('')
   }
   prompt += '\nIn the handoff, return unit_id ' + JSON.stringify(unitId) + ' and stage ' + JSON.stringify(stage) + ' exactly.'
@@ -170,67 +182,24 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, stu
     'Do not reword an existing comment either: when your change makes one wrong, delete it. ' +
     'Before you return, run ' + commentCheck + ' and fix what it names until it prints nothing. ' +
     'The host owns staging, commits, recovery and all run records. Return the structured envelope. ' +
-    'For changes list ONLY files you personally changed with their final repository-relative path and ' +
-    'exact blob from git hash-object -- <path> (null for a deletion). Recheck your changes before hashing. ' +
+    'For changes list ONLY files you personally changed, created or deleted, each by its final repository-relative path. ' +
     'Include all of these paths in handoff.files_touched. Use [] for no changes. ' +
     'Do not write handoff files or reviewer concern records yourself.'
 }
 
-export function editorCommands(unit, writer) {
-  const git = `git -C "${unit.work_dir}"`
-  const observe = unit.observe_command ? [unit.observe_command, unit.observe_command + ' *'] : []
-  const diff = `${git} diff ${writer.base_sha}..${writer.writer_sha}`
-  const range = `${writer.base_sha}..${writer.writer_sha}`
-  const commands = [unit.test_command, ...observe, commentCheckCommand(unit), git + ' hash-object -- *', git + ' status *',
-    diff, diff + ' *', `${git} diff * ${range}`, `${git} diff * ${range} *`]
-  const whole = commands.filter(command => command && !command.includes('{paths}'))
-  const allowed = [...new Set([...whole, ...whole.flatMap(commandParts)])]
-  return [...allowed, ...allowed.map(unquotedSpelling).filter(Boolean)]
-}
-
-function commandParts(command) {
-  if (/\\\n|\$[({']|`/.test(command)) return []
-  const parts = []
-  let start = 0
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]
-    if (c === '\\') {
-      i++
-    } else if (c === "'") {
-      const end = command.indexOf("'", i + 1)
-      if (end < 0) return []
-      i = end
-    } else if (c === '"') {
-      i++
-      while (i < command.length && command[i] !== '"') i += command[i] === '\\' ? 2 : 1
-      if (i >= command.length) return []
-    } else if (c === '#' || c === ')' || (c === '<' && command[i + 1] === '<')) {
-      return []
-    } else if (c === ';' || c === '|' || (c === '&' && command[i + 1] === '&')) {
-      parts.push(command.slice(start, i))
-      if (command[i + 1] === c) i++
-      start = i + 1
-    }
-  }
-  parts.push(command.slice(start))
-  return parts.map(part => part.trim()).filter(Boolean)
-}
-
-function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkpoint, writer, candidates = []) {
+function roleRequest(unit, stage, runtime, model, loopPrompt, loopSchema, checkpoint, writer, gateRuns = [], candidates = []) {
   const schema = {type: 'object', additionalProperties: false, required: ['handoff', 'changes'],
     properties: {handoff: transportSchema(loopSchema), changes: changesSchema}}
   const claude = runtime === 'claude'
   let prompt = rolePrompt(loopPrompt, stage, unit.unit_id, checkpoint, writer, commentCheckCommand(unit),
-    studioEntryPoint(unit), candidates)
+    studioEntryPoint(unit), gateRuns, candidates)
   if (claude && stage === 'writer' && unit.static_checks.some(command => command.includes('{paths}'))) {
     prompt += '\nThe host expands and runs static checks containing {paths}. ' +
       'Run any other configured static checks yourself.'
   }
-  if (claude && stage === 'editor') {
-    const commands = editorCommands(unit, writer)
-    return {prompt, schema, commands, launch: claudeLaunch({schema, model, commands})}
-  }
-  const launch = claude ? claudeLaunch({schema, model}) : codexThread({cwd: unit.work_dir, model})
+  const readsCaptures = stage === 'editor' && (unit.acceptance_captures ?? []).length > 0
+  const captureFolderStandIn = readsCaptures ? {evidenceDir: '/studio-captures/attempt'} : {}
+  const launch = claude ? claudeLaunch({schema, model, ...captureFolderStandIn}) : codexThread({cwd: unit.work_dir, model})
   return {prompt, schema, launch}
 }
 
@@ -245,39 +214,11 @@ function requestDigest(request) {
   return createHash('sha256').update(text).digest('hex')
 }
 
-function renderEditor({unit, writer, checkpoint, runtime, model, candidates}) {
+function renderEditor({unit, writer, checkpoint, runtime, model, gate_runs: gateRuns = [], captures = [], candidates}) {
   const offered = usableCandidates(candidates)
-  const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer), editorSchema(offered),
-    checkpoint, writer, offered)
+  const request = roleRequest(unit, 'editor', runtime, model, editorPrompt(unit, writer, captures), editorSchema(offered),
+    checkpoint, writer, gateRuns, offered)
   return {request, request_sha256: requestDigest(request)}
-}
-
-function unquotedSpelling(command) {
-  if (command.includes("$'") || command.includes('$"') || command.includes('<<')) return null
-  let spelling = '', changed = false
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]
-    if (c === '\\') {
-      spelling += command.slice(i, i + 2)
-      i++
-    } else if (c === "'") {
-      const end = command.indexOf("'", i + 1)
-      if (end < 0) return null
-      spelling += command.slice(i, end + 1)
-      i = end
-    } else if (c === '"') {
-      let end = i + 1
-      while (end < command.length && command[end] !== '"') end += command[end] === '\\' ? 2 : 1
-      const part = command.slice(i + 1, end)
-      if (end >= command.length || !/^[\w@%+:,./-]+$/.test(part) || !part.includes('/')) return null
-      spelling += part
-      changed = true
-      i = end
-    } else {
-      spelling += c
-    }
-  }
-  return changed ? spelling : null
 }
 
 function checkIdentity(record) {
@@ -331,9 +272,7 @@ function protectedPath(unit, path, listed) {
   return '/motora:forge roles cannot edit files under .claude/; make this change yourself'
 }
 
-const REPLAY_EDITABLE = ['.claude/commands/', '.claude/workflows/']
-
-function refusalStop(unit, stage, record, changes, replay = null) {
+function refusalStop(unit, stage, record, changes) {
   const clauses = new Map()
   let policyCount = 0
   for (const entry of record.refused_commands ?? []) {
@@ -353,10 +292,9 @@ function refusalStop(unit, stage, record, changes, replay = null) {
   }
   if (Array.isArray(changes)) {
     for (const change of changes) {
-      if (typeof change?.path !== 'string') continue
-      const path = normalize(change.path).split(sep).join('/')
+      if (typeof change !== 'string') continue
+      const path = normalize(change).split(sep).join('/')
       if (!path.startsWith('.claude/')) continue
-      if (replay && REPLAY_EDITABLE.some(folder => path.startsWith(folder))) continue
       clauses.set(path, 'the ' + stage + ' changed ' + path + '. ' + protectedPath(unit, path, true))
     }
   }
@@ -395,6 +333,129 @@ function shellQuote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
 }
 
+const CAPTURE_TIMEOUT_MS = 15 * 60 * 1000
+const FRAME_IMAGE = /\.(png|jpg|webp)$/
+const HOST_INTERRUPTIONS = ['SIGINT', 'SIGTERM', 'SIGHUP']
+
+function fileInside(folder, name, label) {
+  if (typeof name !== 'string' || !name || isAbsolute(name)) throw Error(label + ' must be a path relative to the manifest')
+  let resolved
+  try { resolved = realpathSync(join(folder, name)) }
+  catch { throw Error(label + ' ' + name + ' does not exist') }
+  const inside = relative(folder, resolved)
+  if (inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside)) {
+    throw Error(label + ' ' + name + ' leaves the capture directory')
+  }
+  if (!statSync(resolved).isFile()) throw Error(label + ' ' + name + ' is not a regular file')
+  return resolved
+}
+
+function readManifest(folder) {
+  if (!existsSync(join(folder, 'capture.json'))) return null
+  const path = fileInside(folder, 'capture.json', 'manifest')
+  let manifest
+  try { manifest = JSON.parse(readFileSync(path, 'utf8')) }
+  catch { throw Error('capture.json is not JSON') }
+  const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+  if (!isObject(manifest)) throw Error('capture.json is not an object')
+  if (manifest.version !== 1) throw Error('version must be 1')
+  if (!Array.isArray(manifest.frames) || manifest.frames.length < 2) throw Error('frames needs at least two entries')
+  const frames = []
+  for (const frame of manifest.frames) {
+    if (!isObject(frame) || !Number.isInteger(frame.elapsed_ms) || frame.elapsed_ms < 0) {
+      throw Error('each frame needs a non-negative integer elapsed_ms')
+    }
+    if (frames.length && frame.elapsed_ms <= frames.at(-1).elapsed_ms) {
+      throw Error('elapsed_ms must increase from one frame to the next')
+    }
+    if (typeof frame.image !== 'string' || !FRAME_IMAGE.test(frame.image)) {
+      throw Error('each frame image must be a .png, .jpg or .webp file')
+    }
+    frames.push({elapsed_ms: frame.elapsed_ms, path: fileInside(folder, frame.image, 'frame image')})
+  }
+  const consoleLog = fileInside(folder, manifest.console_log, 'console_log')
+  try { accessSync(consoleLog, constants.R_OK) }
+  catch { throw Error('console_log ' + manifest.console_log + ' cannot be read') }
+  if (!isObject(manifest.end_state)) throw Error('end_state must be an object')
+  return {frames, console_log: consoleLog, end_state: manifest.end_state}
+}
+
+async function endProcessGroup(groupId) {
+  for (let waited = 0; waited < 5000; waited += 20) {
+    try { process.kill(-groupId, 'SIGKILL') }
+    catch { return }
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+}
+
+function runCaptureCommand(command, cwd, captureDir, timeoutMs) {
+  return new Promise(resolve => {
+    const started = Date.now()
+    const child = spawn(command, {cwd, shell: true, detached: true, stdio: ['ignore', 'ignore', 'pipe'],
+      env: {...process.env, STUDIO_CAPTURE_DIR: captureDir}})
+    let stderr = ''
+    let timedOut = false
+    let finished = false
+    function endWithHost(signal) {
+      try { process.kill(-child.pid, 'SIGKILL') } catch {}
+      stopWatchingHost()
+      process.kill(process.pid, signal)
+    }
+    function stopWatchingHost() {
+      for (const signal of HOST_INTERRUPTIONS) process.off(signal, endWithHost)
+    }
+    if (child.pid) {
+      for (const signal of HOST_INTERRUPTIONS) process.on(signal, endWithHost)
+    }
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2000) })
+    async function finish(exitCode, exitSignal = null) {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      if (child.pid) await endProcessGroup(child.pid)
+      stopWatchingHost()
+      child.stderr.destroy()
+      resolve({exit_code: exitCode, exit_signal: exitSignal, timed_out: timedOut, stderr: stderr.trim(), duration_ms: Date.now() - started})
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      finish(null)
+    }, timeoutMs)
+    child.on('error', error => {
+      stderr = error.message
+      finish(null)
+    })
+    child.on('exit', finish)
+  })
+}
+
+function captureOutcome(run, folder) {
+  if (run.timed_out) return {outcome: 'failed', reason: 'timed out after ' + run.duration_ms + ' ms'}
+  let manifest = null
+  let invalid = null
+  try { manifest = readManifest(folder) }
+  catch (err) { invalid = err.message }
+  if (run.exit_code !== 0) {
+    const ending = run.exit_signal ? 'killed by ' + run.exit_signal : 'exit ' + run.exit_code
+    const reason = 'process failure: ' + ending + (run.stderr ? ': ' + run.stderr : '')
+    return manifest ? {outcome: 'partial', reason, manifest} : {outcome: 'failed', reason}
+  }
+  if (invalid) return {outcome: 'failed', reason: 'invalid manifest: ' + invalid}
+  if (!manifest) return {outcome: 'failed', reason: 'no manifest: the command wrote no capture.json'}
+  return {outcome: 'complete', reason: null, manifest}
+}
+
+function roleCalls(roles) {
+  const calls = []
+  for (const role of ['writer', 'editor']) {
+    const record = roles[role]
+    if (record.first_try) calls.push({role, call: 'first_try', usage: record.first_try.usage ?? null})
+    if (record.status !== 'skipped') calls.push({role, call: 'final', usage: record.usage ?? null})
+    if (record.assessment) calls.push({role: 'assessment', call: 'final', usage: record.assessment.usage ?? null})
+  }
+  return calls
+}
+
 function resumeRecipe(unit, state, tip, commits, leftover) {
   const lines = []
   if (leftover.length) lines.push('Commit or stash the files the role left before resuming: ' + leftover.map(shellQuote).join(', '))
@@ -418,7 +479,7 @@ function resumeRecipe(unit, state, tip, commits, leftover) {
   return lines
 }
 
-export async function forge(unit, runtimes = adapters, replay = null) {
+export async function forge(unit, runtimes = adapters, replay = null, captureTimeoutMs = CAPTURE_TIMEOUT_MS) {
   if (unit.roles.writer.runtime === unit.roles.editor.runtime || unit.editor_enabled === false) {
     throw Error('Forge requires an editor on the opposite runtime')
   }
@@ -430,11 +491,13 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   const head = () => git('rev-parse', 'HEAD').trim()
   const branch = () => git('branch', '--show-current').trim()
   const state = {attempt: randomUUID(), branch: unit.branch, base_sha: null, last_verified_sha: null,
-    gate_config_changed: false,
+    gate_config_changed: false, criteria: unit.acceptance_criteria ?? [], captures: [],
     roles: {writer: execution(unit.roles.writer), editor: execution(unit.roles.editor)}}
   const gitDir = git('rev-parse', '--absolute-git-dir').trim()
   const lock = join(gitDir, 'studio-forge.lock')
   const loopRecord = join(gitDir, 'studio-forge.json')
+  const marked = unit.acceptance_captures ?? []
+  const captureRoot = join(git('rev-parse', '--path-format=absolute', '--git-common-dir').trim(), 'studio-captures', state.attempt)
   let fd
   try { fd = openSync(lock, 'wx') }
   catch (err) {
@@ -450,30 +513,33 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   function ensureLocation(expected = unit.branch) {
     if (branch() !== expected || head() !== checkpoint) throw Error('Branch or HEAD moved; preserving checkout')
   }
-  function status() {
-    return git('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all')
-      .split('\0').filter(line => line && !(line.startsWith('?? ' + output) &&
-        /^(attempt-[0-9a-f-]{36}|impl--[a-z0-9_]+--(writer|editor))\.json$/.test(line.slice(3 + output.length))))
+  function status(includeRunRecords = false) {
+    const entries = git('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all')
+      .split('\0').filter(Boolean)
+    if (includeRunRecords) return entries
+    return entries.filter(line => !(line.startsWith('?? ' + output) &&
+      /^(attempt-[0-9a-f-]{36}|impl--[a-z0-9_]+--(writer|editor))\.json$/.test(line.slice(3 + output.length))))
   }
-  function validateChanges(changes) {
+  function validateChanges(changes, handoffBlobs = null) {
     ensureLocation()
     if (!Array.isArray(changes)) throw Error('Missing change manifest; preserving checkout')
     const entries = status()
     if (entries.length !== changes.length) throw Error('Ambiguous edits; preserving checkout')
-    const manifest = new Map(changes.map(c => [c.path, c.blob]))
+    const blobs = new Map()
     for (const line of entries) {
       const code = line.slice(0, 2), path = line.slice(3)
-      if (![' M', ' D', '??'].includes(code) || !manifest.has(path) || isAbsolute(path) ||
+      if (![' M', ' D', '??'].includes(code) || !changes.includes(path) || isAbsolute(path) ||
           normalize(path) !== path || path.startsWith('../')) throw Error('Ambiguous or staged edits; preserving checkout')
       const info = code === ' D' ? null : lstatSync(join(cwd, path))
       if (info && !info.isFile()) throw Error('Unsupported file type; preserving checkout')
       const blob = info ? git('hash-object', '--', path).trim() : null
-      if (blob !== manifest.get(path)) throw Error('Change content differs from role handoff; preserving checkout')
+      if (handoffBlobs && blob !== handoffBlobs.get(path)) throw Error('Change content differs from role handoff; preserving checkout')
+      blobs.set(path, blob)
       if (code === ' M' && git('diff', '--summary', '--', path).includes('mode change')) {
         throw Error('Unverified file mode change; preserving checkout')
       }
     }
-    return entries
+    return {entries, blobs}
   }
   function test(command) {
     const r = spawnSync(command, {cwd, shell: true, stdio: ['ignore', 2, 2]})
@@ -520,8 +586,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
   function summary({command, passed, exit_code}) {
     return {command, passed, exit_code}
   }
-  function recover(changes) {
-    const entries = validateChanges(changes)
+  function recover(changes, handoffBlobs = null) {
+    const {entries} = validateChanges(changes, handoffBlobs)
     for (const entry of entries) {
       const path = entry.slice(3)
       if (entry.startsWith('??')) unlinkSync(join(cwd, path))
@@ -534,7 +600,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     return summary(restored)
   }
   function setAside(changes) {
-    const entries = validateChanges(changes)
+    const {entries} = validateChanges(changes)
     if (!entries.length) return null
     const message = 'forge rejected writer ' + state.attempt
     git('stash', 'push', '--include-untracked', '-m', message, '--', ...entries.map(entry => entry.slice(3)))
@@ -542,8 +608,7 @@ export async function forge(unit, runtimes = adapters, replay = null) {
     state.roles.writer.stashed_as = message
     return message
   }
-  function checkComments(changes) {
-    const paths = changes.map(change => change.path)
+  function checkComments(paths, handoffBlobs) {
     if (!paths.length) return git('rev-parse', checkpoint + '^{tree}').trim()
     const temp = mkdtempSync(join(tmpdir(), 'studio-index-'))
     try {
@@ -554,10 +619,10 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       const tree = snapshot('write-tree').trim()
       const staged = git('diff', '--name-only', '--no-renames', '-z', checkpoint, tree).split('\0').filter(Boolean)
       if (staged.length !== paths.length || staged.some(p => !paths.includes(p))) throw Error('Unexpected staged paths')
-      for (const {path, blob} of changes) {
+      for (const path of paths) {
         const entry = git('ls-tree', '-z', tree, '--', path)
         const stagedBlob = entry ? entry.split('\t', 1)[0].split(' ')[2] : null
-        if (stagedBlob !== blob) throw Error('Staged content changed; preserving index')
+        if (stagedBlob !== handoffBlobs.get(path)) throw Error('Staged content changed; preserving index')
       }
       const checker = join(temp, 'code_comments.py')
       writeFileSync(checker, commentChecker)
@@ -568,9 +633,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       rmSync(temp, {recursive: true, force: true})
     }
   }
-  function commit(changes, label, checkedTree) {
-    validateChanges(changes)
-    const paths = changes.map(c => c.path)
+  function commit(paths, label, checkedTree, handoffBlobs) {
+    validateChanges(paths, handoffBlobs)
     if (paths.length) git('add', '--', ...paths)
     ensureLocation()
     const tree = git('write-tree').trim()
@@ -656,7 +720,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       const {runtime, model} = unit.roles[stage]
       const adapter = runtimes[runtime]
       if (!adapter) throw Error('Unsupported runtime ' + runtime)
-      const request = roleRequest(unit, stage, runtime, model, prompt, schema, checkpoint, writer, candidates)
+      const request = roleRequest(unit, stage, runtime, model, prompt, schema, checkpoint, writer,
+        state.roles.writer.host_test?.runs, candidates)
       if (record.first_try) request.prompt += '\n\n' + retryNote(stage, record.first_try, checkpoint)
       record.request_sha256 = requestDigest(request)
       record.status = 'running'
@@ -675,7 +740,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         const persistSession = (replay && stage === 'editor') ||
           (stage === 'writer' && process.env.STUDIO_FORGE_PERSIST_WRITER === '1')
         reply = await adapter({cwd, model, schema: request.schema, execution: record,
-          prompt: request.prompt, commands: request.commands, guardCommand: roleGuardCommand(unit),
+          prompt: request.prompt, guardCommand: roleGuardCommand(unit),
+          ...(stage === 'editor' && marked.length ? {evidenceDir: captureRoot} : {}),
           ...(persistSession ? {persistSession: true} : {})})
       } catch (err) {
         const stop = refusalStop(unit, stage, record)
@@ -684,8 +750,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         if (leftover.length) throw Error(err.message + '; the role left files the host cannot verify; nothing was retried', {cause: err})
         return rejected(err, false)
       }
-      const stop = refusalStop(unit, stage, record, reply?.changes, replay)
-      let handoff
+      const stop = refusalStop(unit, stage, record, reply?.changes)
+      let handoff, handoffBlobs
       try {
         if (stop) throw Error(stop)
         handoff = handoffValue(reply?.handoff, schema)
@@ -693,8 +759,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
             (stage === 'writer' && (handoff.base_sha !== checkpoint || handoff.writer_sha !== checkpoint))) {
           throw Error('Wrong handoff identity')
         }
-        validateChanges(reply.changes)
-        if (reply.changes.some(c => !handoff.files_touched?.includes(c.path))) {
+        handoffBlobs = validateChanges(reply.changes).blobs
+        if (reply.changes.some(path => !handoff.files_touched?.includes(path))) {
           throw Error('Changes absent from handoff.files_touched')
         }
         checkIdentity(record)
@@ -713,13 +779,107 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         }
         return rejected(err, stop)
       }
+      record.role_test = summary(handoff.tests)
       if (canRetry && stage === 'writer' && handoff.stuck) {
         setAside(reply.changes)
         record.status = 'completed'
         record.handoff = handoff
         return null
       }
-      return {handoff, changes: reply.changes}
+      return {handoff, changes: reply.changes, handoffBlobs}
+    }
+    async function capture(entry, tree) {
+      const resumed = stage
+      stage = 'capture'
+      validateChanges([])
+      const beforeCapture = new Set(status(true))
+      const record = {criterion_index: entry.criterion_index, commit: checkpoint, outcome: 'failed',
+        reason: 'not configured: this repository sets no [gate] observe_command', exit_code: null, duration_ms: 0,
+        frame_count: 0, span_ms: 0, evidence_dir: null, frames: [], console_log: null, end_state: null,
+        verdict: null, citation: null}
+      const prefix = typeof unit.observe_command === 'string' ? unit.observe_command.trim() : ''
+      if (prefix) {
+        mkdirSync(captureRoot, {recursive: true})
+        const folder = join(captureRoot, tree + '-' + entry.criterion_index)
+        mkdirSync(folder)
+        record.evidence_dir = realpathSync(folder)
+        const command = [prefix, ...entry.argv.map(shellQuote)].join(' ')
+        const run = await runCaptureCommand(command, cwd, record.evidence_dir, captureTimeoutMs)
+        const {outcome, reason, manifest} = captureOutcome(run, record.evidence_dir)
+        Object.assign(record, {outcome, reason, exit_code: run.exit_code, duration_ms: run.duration_ms})
+        if (manifest) {
+          Object.assign(record, manifest, {frame_count: manifest.frames.length,
+            span_ms: manifest.frames.at(-1).elapsed_ms - manifest.frames[0].elapsed_ms})
+        }
+      }
+      state.captures.push(record)
+      save()
+      ensureLocation()
+      const left = status(true).filter(line => !beforeCapture.has(line)).map(line => line.slice(3))
+      if (left.length) {
+        leftover = left
+        throw Error('capture-left-files: the capture for criterion ' + entry.criterion_index +
+          ' left files in the checkout: ' + left.join(', '))
+      }
+      stage = resumed
+      return record
+    }
+    async function captureAll(tree) {
+      const records = []
+      for (const entry of marked) records.push(await capture(entry, tree))
+      return records
+    }
+    async function evidence(tree) {
+      if (tree === 'writer') return captureAll(tree)
+      return state.captures.filter(record => record.commit === checkpoint)
+    }
+    async function assess(handoff, record, fresh) {
+      const {runtime, model} = unit.roles.editor
+      const criteria = new Set(fresh.map(entry => unit.acceptance_criteria[entry.criterion_index - 1].trim()))
+      const isMarked = entry => criteria.has(entry.criterion.trim())
+      const retained = (handoff.criteria_verdicts ?? []).filter(entry => !isMarked(entry))
+      const assessment = record.assessment = {...execution(unit.roles.editor), status: 'running',
+        editor_mvi_verdict: handoff.mvi_verdict}
+      save()
+      let graded = []
+      let verdict = false
+      try {
+        const reply = await runtimes[runtime]({cwd, model, schema: transportSchema(ASSESSMENT), execution: assessment,
+          prompt: assessmentPrompt(unit, handoff, retained, checkpoint, fresh), readOnly: true})
+        const value = handoffValue(reply, ASSESSMENT)
+        checkIdentity(assessment)
+        graded = value.criteria_verdicts.filter(isMarked)
+        verdict = value.mvi_verdict
+        assessment.mvi_verdict = verdict
+        assessment.status = 'completed'
+      } catch (err) {
+        assessment.status = 'failed'
+        assessment.error = err.message
+      }
+      validateChanges([])
+      handoff.criteria_verdicts = [...retained, ...graded]
+      handoff.mvi_verdict = handoff.mvi_verdict && verdict
+    }
+    function citedFrame(record, criterion, cited) {
+      const pass = [{criterion, verdict: 'pass', evidence: cited}]
+      return record.frames.find(frame => !unconfirmedCriteria([criterion],
+        pass, [{criterion_index: 1, outcome: 'complete', frames: [frame]}]).length)
+    }
+    function gradeCaptures() {
+      const editor = state.result.editor
+      const verdicts = editor && !editor.reverted ? state.result.criteriaVerdicts : []
+      for (const record of state.captures.filter(entry => entry.commit === checkpoint)) {
+        const criterion = unit.acceptance_criteria[record.criterion_index - 1]
+        const graded = verdicts.filter(entry => typeof entry?.criterion === 'string' && entry.criterion.trim() === criterion.trim())
+        if (graded.length !== 1) {
+          record.citation = graded.length ? 'duplicate verdicts' : 'no verdict on the delivered commit'
+          continue
+        }
+        record.verdict = graded[0].verdict
+        const frame = citedFrame(record, criterion, graded[0].evidence)
+        if (record.outcome !== 'complete') record.citation = 'the capture is ' + record.outcome + ', so no frame can support a pass'
+        else record.citation = frame ? frame.path : 'the evidence names no frame of this capture'
+      }
     }
     async function agent(prompt, options) {
       stage = options.label.split(':')[0]
@@ -733,6 +893,11 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         }
         writer = handoff
         saveJson(handoffPath('writer'), handoff)
+        validateChanges([])
+        const replayed = verdict()
+        validateChanges([])
+        state.roles.writer.host_test = replayed
+        save()
         return handoff
       }
       let record = state.roles[stage]
@@ -745,36 +910,38 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         record = state.roles[stage] = {...execution(unit.roles[stage]), first_try: record}
         accepted = await dispatch(prompt, schema, record)
       }
-      const {handoff, changes} = accepted
-      const paths = changes.map(c => c.path)
+      const {handoff, changes: paths, handoffBlobs} = accepted
       const verified = verdict()
-      validateChanges(changes)
-      const reportedPass = handoff.tests.passed && handoff.tests.exit_code === 0
-      handoff.tests = {...summary(verified), passed: verified.passed && reportedPass}
+      validateChanges(paths, handoffBlobs)
+      handoff.tests = summary(verified)
       record.host_test = verified
       if (stage === 'writer') {
         if (handoff.stuck) handoff.mvi_claimed = false
-        const quoted = paths.map(p => "'" + p.replaceAll("'", "'\\''") + "'").join(' ')
+        const quoted = paths.map(shellQuote).join(' ')
         const checks = unit.static_checks.filter(cmd => quoted || !cmd.includes('{paths}'))
         for (const cmd of checks) {
           if (!test(cmd.replaceAll('{paths}', quoted)).passed) handoff.static_ok = false
         }
-        const checkedTree = checkComments(changes)
+        const checkedTree = checkComments(paths, handoffBlobs)
         if (handoff.stuck || (handoff.tests.passed && handoff.mvi_claimed && (!checks.length || handoff.static_ok !== false))) {
-          commit(changes, handoff.stuck ? 'writer(stuck)' : 'writer', checkedTree)
+          commit(paths, handoff.stuck ? 'writer(stuck)' : 'writer', checkedTree, handoffBlobs)
           if (!handoff.stuck) state.last_verified_sha = checkpoint
         }
         handoff.writer_sha = checkpoint
         writer = handoff
       } else if (!handoff.tests.passed || handoff.reverted) {
         handoff.reverted_edit_tests = handoff.tests
-        handoff.tests = recover(changes)
+        handoff.tests = recover(paths, handoffBlobs)
         handoff.reverted = true
         handoff.committed = false
       } else {
-        if (paths.length) commit(changes, 'editor', checkComments(changes))
+        if (paths.length) commit(paths, 'editor', checkComments(paths, handoffBlobs), handoffBlobs)
         handoff.committed = true
         state.last_verified_sha = checkpoint
+        if (checkpoint !== writer.writer_sha && marked.length) {
+          record.status = 'completed'
+          await assess(handoff, record, await captureAll('delivered'))
+        }
       }
       if (stage === 'editor' && handoff.load_failure_vouches) {
         handoff.load_failure_vouches = handoff.load_failure_vouches.filter(vouch =>
@@ -789,7 +956,8 @@ export async function forge(unit, runtimes = adapters, replay = null) {
       save()
       return handoff
     }
-    state.result = await runLoop(unit, {agent, log: () => {}, phase: () => {}})
+    state.result = await runLoop(unit, {agent, evidence, log: () => {}, phase: () => {}})
+    gradeCaptures()
     if (state.result.pendingCommentCheck) {
       state.result.pendingCommentCheck = false
       state.result.delivered = true
@@ -814,6 +982,13 @@ export async function forge(unit, runtimes = adapters, replay = null) {
         state.resume = resumeRecipe(unit, state, tip, commits, leftover)
       }
       if (recordPath) saveJson(recordPath, state)
+      if (marked.length && (dispatched || state.captures.length)) {
+        mkdirSync(captureRoot, {recursive: true})
+        saveJson(join(captureRoot, 'record.json'), {attempt: state.attempt, unit_id: unit.unit_id, criteria: state.criteria,
+          captures: state.captures, grades: state.result?.criteriaVerdicts ?? [],
+          mvi_verdict: state.result?.editor?.mvi_verdict ?? null, flagged: state.result?.flagged ?? null,
+          calls: roleCalls(state.roles)})
+      }
       if (state.resume) console.error('/motora:forge stopped. Fix the cause above, then start the unit again:\n' + state.resume.join('\n'))
     } finally {
       try {

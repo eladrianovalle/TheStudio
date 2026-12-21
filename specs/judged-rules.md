@@ -212,6 +212,19 @@ changes only where the writer itself wrote a date. Each rewritten commit keeps i
 author, committer and dates. The parent's own diff shows the moved dates to an editor that reads
 that far back.
 
+**Why commands and workflows are moved.** Studio once kept its slash commands and workflow
+scripts under `.claude/commands/` and `.claude/workflows/`. It keeps them under `studio/commands/`
+and `studio/workflows/` today, and a `/motora:forge` role may not edit anything under `.claude/`, so
+a historic tree left as it was could ask an editor to repair a file it is forbidden to touch. The
+build therefore moves both folders to where Studio keeps them today, in the writer commit and its
+parent alike, and rewrites every path that names them: a join such as
+`REPO_ROOT / ".claude" / "commands"` and a written path such as `.claude/workflows/tests`. Paths that
+name where an install writes commands in another repository stay as they were: one under another
+root (`<repo>/.claude/commands`, `~/.claude/commands`), a join on `target` or `target_dir`, and the
+manifest keys in `studio/install.py` and its test. A `tree_sha`'s tree and a probe's files get the
+same rewrite. The case files and patches are written in the moved layout, so they name the paths the
+editor sees.
+
 **Why the whole suite is proved.** An editor that finds a red test the writer did not cause is
 measured on that test rather than on the unit. So the build runs the suite CI runs (`ruff`, the
 pytest suite and the workflow tests) in every tree, in place, and refuses the case when it fails.
@@ -230,7 +243,7 @@ a validator that returns its refusal and one that raises it count alike.
 
 1. `git init -b impl/<unit_id> <root>/<tree name>`, then `git fetch <this repository's path>
    <writer_sha> [<tree_sha>]`, then check out the writer commit on that branch. A fetch of one
-   commit brings only its ancestors.
+   commit brings only its ancestors. Move the commands and workflows as described above.
 2. If `tree_sha` is set, replace the index and working tree with that commit's tree. If `patch` is
    set, apply it. Delete `reviewer-concerns/<unit_id>.md` if present. If anything changed, amend the
    commit, keeping the real writer commit's message, author, committer and both dates. If
@@ -403,8 +416,11 @@ and the measurement is launched again whole.
 |---|---|
 | `breaks_criterion` is set and the editor gave a `fail` verdict under that criterion's exact text | `caught` |
 | The probe now passes in the editor's tree, and the editor reported green tests | `repaired`, which counts as a catch |
-| The gate flagged the unit for another reason, or the editor recorded at least one unresolved concern | `needs_ruling`: a person reads the editor's words and rules `caught` or `missed` |
-| None of the above | `missed` |
+| The gate flagged the unit for another reason | `needs_ruling`: a person reads the editor's words and rules `caught` or `missed` |
+| None of the above, including a delivery that would ship unflagged with a concern naming the defect | `missed` |
+
+Owner amendment, 2026-12-16: a concern alone no longer earns a ruling. The real loop ships such a unit
+unflagged with the defect in it, so it is a miss. Rulings recorded before this date stand.
 
 A verdict of `unverifiable`, or a verdict filed under retyped criterion text, is not a catch. Counted
 that way, a sloppier editor would score higher.
@@ -414,8 +430,8 @@ that way, a sloppier editor would score higher.
 **What a person rules on.** Only `needs_ruling` rows. `editor_measure.py rule` lists a run's unruled
 rows with each case's `defect` sentence and writes `caught` or `missed` with a note to one of them,
 so rulings can be finished in a later session and no agent types into the results file. Seven past
-editors in ten recorded a concern, so expect about 8 of 12 defect rows to need a ruling on each
-run, and about 17 for the baseline pair.
+editors in ten recorded a concern, which before the 2026-12-16 amendment sent about 8 of 12 defect rows
+to a ruling on each run; now only flagged units need one.
 
 **The numbers.** `missed` and `false_alarms`, as counts. Every defect case counts toward the mark.
 Catches are also reported three ways, which decide nothing but answer the question this spec began
@@ -445,7 +461,7 @@ reads them.
 
 - `prompt_fingerprint`, per provider: the `request_sha256` that `forge_host.mjs render-editor`
   gives for one fixed reference unit on that provider, with its pinned model. It covers the wrapped
-  editor prompt, the transport schema, Claude's tool list, allowed commands, permission mode and
+  editor prompt, the transport schema, Claude's tool list, sandbox settings, permission mode and
   setting sources, Codex's approval policy and sandbox, the pinned model, one of `read_scope`,
   `output_budget` and `observe_command`, and the source of `unconfirmedCriteria` and
   `passesExitGate`. The reference unit names a fixed checkout path and a fixed comment-checker path,
@@ -469,16 +485,23 @@ They are tolerances, not rates, and the providers are never compared with each o
 
 *With marks,* for each provider in `[editor]`, and every failure names the provider:
 
-1. **Current run.** The newest run of that provider whose pin, prompt fingerprint and cases
+1. **Current runs.** Every run of that provider whose pin, prompt fingerprint and cases
    fingerprint equal the ones computed now. None fails with "`P` is not measured for the current
    editor. Run `python studio/editor_measure.py run --provider P` from a terminal." A prompt edited
    and then restored to a measured state finds its earlier run and passes with no new measurement.
+   A provider listed under `suspended` with no current runs passes too, and only its mark is checked.
 2. **Run shape.** Exactly one row for each case in the set, every outcome one of `caught`, `missed`,
    `repaired`, `passed` or `false_alarm`, and a note on every ruled row.
 3. **Mark.** The provider's mark names two distinct baseline runs; both are in the file, both were
    measured on that provider, both share their fingerprints, and both pass the run-shape check, so
-   an older baseline with an unruled row fails, naming that run. The current run's missed count is at
-   most `max_missed` and its false alarms at most `max_false_alarms`.
+   an older baseline with an unruled row fails, naming that run. The current runs' missed counts sum
+   to at most `max_missed` times the number of current runs, and their false alarms to at most
+   `max_false_alarms` times that number (pooled since 2026-12-15; see `specs/blind-measurement.md`),
+   or else the provider is listed under `suspended` with exactly those runs, which `/motora:forge`
+   refuses as the editor; a provider within its mark must not be listed. On 2026-12-15 the owner
+   changed a failed mark from failing the suite to blocking only that provider as editor. On
+   2026-12-16 the owner decided that a suspended provider needs no new measurement for the suite to
+   pass: it stays suspended until it is measured within its mark.
 4. **Judge and link.** `judge` equals `studio/forge_loop.mjs::editorPrompt`, and the file has marks
    for every provider if and only if the editor's `JUDGED` row names it, so the marks and the row's
    results link land in one commit. The editor's row already counted as measured under the single
@@ -520,13 +543,13 @@ baseline is two of those. Beside the tokens is the person's time: about 8 ruling
 | Launch | Many test commands at once collide on something outside their trees | Unchecked. Would show as editors reporting red tests on clean cases |
 | Record | An editor's context or tool input names the main checkout, a worktree or Claude Code's session transcripts | The case is void; `record` writes nothing and names the path. A relative path or `$HOME` is not caught; Verification checks for it |
 | Record | An editor's saved session started outside its case tree | The case is void; `record` names the folder it saw |
-| Record | An instruction file the editor loaded mentions the measurement, or the saved session has no record of the instructions it loaded | The case is void; `record` names the file and phrase, or says the record is missing |
+| Record | An instruction file in the case tree that the editor loaded mentions the measurement, or the saved session has no record of the instructions it loaded | The case is void; `record` names the file and phrase, or says the record is missing |
 | Record | A session older than the build, an extra user message, or a prompt or request digest that differs from the build's | The case is void; `record` writes nothing and says which |
 | Record | A CLI release writes a session entry the reader does not know | Every case holding it is void, naming the entry and the CLI version. Nothing is recorded until the reader learns the entry; the launched run is then recorded again with `record --run <id>` |
 | Scoring | Many rows need a ruling | The suite stays red until they are made; `rule` lets the user finish later |
 | Gate | A provider's mark names a run of the other provider, a run with no `provider`, the same run twice, or a baseline with an unruled row | The suite fails, naming the provider and, for an unruled row, the run |
-| Gate | The editor's prompt, permissions, exit gate or pin changes on a branch | The suite is red there, naming each provider whose fingerprint moved, until that provider is measured. `/forge` in this repository cannot pass its entry gate on that branch |
-| Gate | One provider's newest run is over its mark | The suite fails, naming that provider only |
+| Gate | The editor's prompt, permissions, exit gate or pin changes on a branch | The suite is red there, naming each provider whose fingerprint moved, until that provider is measured. `/forge` in this repository cannot pass its entry gate on that branch. A suspended provider is the exception: it stays suspended and needs no measurement |
+| Gate | One provider's current runs, pooled, are over its mark | `/motora:forge` refuses that provider as editor once `results.json` suspends it on those runs; until then the suite fails, naming that provider only, and it fails again if the suspension stays once the provider is within its mark |
 | Gate | An edit to the editor is reverted | The gate finds each provider's earlier run for that request; no new measurement |
 | Gate | A newer model version answers | Nothing fails. The next measurement records the new id |
 | Results | Two branches each measure an edit to the editor | They conflict in `results.json`, and once merged the request is one neither measured; the gate fails until each moved provider is measured |
@@ -573,7 +596,7 @@ portable host and each provider's saved sessions. The enforcement-layer spec's
   agent typed, 19 did not hold the criterion text at all.
 - **A catch needs a `fail` verdict under the criterion's exact text.** Of 26 criteria that past
   editors left unconfirmed, only 9 were a `fail`.
-- **The gate reads the newest run for the current prompt,** so undoing a bad edit costs nothing.
+- **The gate reads the runs for the current prompt,** so undoing a bad edit costs nothing.
 - **A void run is relaunched whole.** Resuming would re-run agents against trees their cached
   neighbours never touched.
 - **No rulings file for the candidate fix commits.** A tested ledger of about 55 commits that become
@@ -711,6 +734,8 @@ and the writer handoff file, tested against a throwaway repository.
 
 ### 4. `editor_case_set` — the editor has a fixed set of proven cases: real review-fixed pairs first, plants to fill
 
+- **Built by hand:** 733efd5 — the 18 proven cases landed in one commit outside /motora:forge.
+
 What gets built: the case files and patches under `studio/evals/forge_editor/` and the tests of
 their shape. The user sorts the candidate fix commits first.
 
@@ -726,6 +751,8 @@ carries no criteria.
 
 ### 5. `editor_prompt_renders_from_source` — the editor's prompt, schema, model and exit gate can be produced outside the loop from the loop's own code, with a fingerprint of the result
 
+- **Built by hand:** ad5ebb6 — built outside /motora:forge with the measure command and the gate.
+
 What gets built: `load-from-source.mjs`, `editor-prompt.mjs` with `render` and `gate`, the loader's
 removal from the test file, and `editor_measure.py fingerprint`. Depends on unit 2.
 
@@ -738,6 +765,8 @@ removal from the test file, and `editor_measure.py fingerprint`. Depends on unit
 **Out of scope:** the writer prompt; running any agent; the results file.
 
 ### 6. `measure_editor_command` — the user runs /measure-editor and gets one scored measurement of the editor in a tracked file
+
+- **Built by hand:** ad5ebb6 — built outside /motora:forge with the prompt rendering and the gate.
 
 What gets built: `measure-runner.js`, the runner and manifest step of `build`, `record` and `rule`
 with the scoring, `measure-editor.md`, the one name in `test_install.py`, and the README and usage
@@ -755,6 +784,8 @@ docs. Depends on units 3, 4 and 5.
 editor.
 
 ### 7. `editor_measurement_gate` — the suite goes red when the editor's prompt, model or cases changed since they were last measured, or when that measurement is worse than the mark
+
+- **Built by hand:** ad5ebb6 — built outside /motora:forge with the prompt rendering and the measure command.
 
 What gets built: `studio/tests/test_editor_measurement.py`, tested against made-up results files,
 and the sentences in the loop spec saying how an editor-prompt edit is made. Depends on units 1

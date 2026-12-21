@@ -614,6 +614,8 @@ invented fixtures, `node:test` suites, and the CI step that runs them.
 
 ### 8. `board_command` — a person types `/board`, sees the table, approves writes, and can take a ready note to a draft PR built by /forge
 
+- **Built by hand:** c5b1699 — the spec built this unit by hand as one change, outside /motora:forge.
+
 **Built by hand, not through `/forge`, as one change** that adds `.claude/commands/board.md`, its
 `SLASH_COMMANDS` entry and its checks, so the registration tests pass at every commit.
 

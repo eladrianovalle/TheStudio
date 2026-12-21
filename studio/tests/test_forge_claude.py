@@ -11,7 +11,7 @@ import pytest
 ADAPTER = Path(__file__).resolve().parents[1] / "forge_claude.mjs"
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="portable Forge requires Node")
-ENVELOPE = {"handoff": {"stage": "writer"}, "changes": [{"path": "sample", "blob": "a" * 40}]}
+ENVELOPE = {"handoff": {"stage": "writer"}, "changes": ["sample"]}
 SECRET = "CREDENTIAL-TRANSCRIPT-SENTINEL"
 
 FAKE_CLI = r'''
@@ -236,27 +236,23 @@ def test_unavailable_executable_retains_unknown_actual_runtime(tmp_path):
 
 @pytest.mark.skipif(os.environ.get("STUDIO_LIVE_CLAUDE") != "1",
                     reason="set STUDIO_LIVE_CLAUDE=1 to use a signed-in Claude CLI")
-def test_live_claude_edits_and_reports_git_blob(tmp_path):
+def test_live_claude_edits_and_reports_the_changed_path(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     schema = {
         "type": "object", "required": ["handoff", "changes"],
         "properties": {
             "handoff": {"type": "object", "required": ["stage"],
                         "properties": {"stage": {"enum": ["writer"]}}},
-            "changes": {"type": "array", "items": {"type": "object", "required": ["path", "blob"],
-                        "properties": {"path": {"type": "string"}, "blob": {"type": "string"}}}},
+            "changes": {"type": "array", "items": {"type": "string"}},
         },
     }
     env = {**os.environ, "ADAPTER": ADAPTER.as_uri(), "ROLE_SCHEMA": json.dumps(schema), "PIN": "",
-           "ROLE_PROMPT": "Create hello.txt containing hello and a newline. Use git hash-object -- "
-                          "hello.txt for its blob ID. Report the file under changes and set "
-                          "handoff.stage to writer. Leave git commits to the host."}
+           "ROLE_PROMPT": "Create hello.txt containing hello and a newline. Report its path under "
+                          "changes and set handoff.stage to writer. Leave git commits to the host."}
     proc = subprocess.run([NODE, "--input-type=module", "-e", DRIVER], cwd=tmp_path, env=env,
                           capture_output=True, text=True, check=True, timeout=300)
     reply = json.loads(proc.stdout)
     assert "error" not in reply, reply.get("error")
     assert reply["execution"]["completed"] and reply["execution"]["session_id"]
     assert (tmp_path / "hello.txt").read_text() == "hello\n"
-    blob = subprocess.check_output(["git", "hash-object", "--", "hello.txt"], cwd=tmp_path, text=True)
-    assert reply["result"] == {"handoff": {"stage": "writer"},
-                               "changes": [{"path": "hello.txt", "blob": blob.strip()}]}
+    assert reply["result"] == {"handoff": {"stage": "writer"}, "changes": ["hello.txt"]}

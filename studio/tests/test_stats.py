@@ -112,6 +112,31 @@ def test_a_drop_needs_both_a_date_and_a_reason():
     assert units["no_reason"].dropped_on == "" and units["no_reason"].dropped_reason == ""
 
 
+def test_a_hand_built_unit_needs_a_commit_and_a_reason():
+    spec = _spec(
+        "## Build Plan\n\n"
+        "### 1. `marked_properly` — built outside the loop\n"
+        "- **Built by hand:** 733efd5 — built before /motora:forge read this plan.\n\n"
+        "### 2. `no_commit` — a marker with no commit\n"
+        "- **Built by hand:** built before the loop.\n\n"
+        "### 3. `reason_on_the_next_paragraph` — a marker whose line ends at the dash\n"
+        "- **Built by hand:** 733efd5 —\n\n"
+        "What gets built: the case set.\n\n"
+        "### 4. `no_separator` — a marker with no dash before the next bullet\n"
+        "- **Built by hand:** 733efd5\n"
+        "- Acceptance: the case set exists.\n\n"
+        "### 5. `no_reason` — a marker with no reason\n"
+        "- **Built by hand:** 733efd5 —\n"
+    )
+    units = {unit.unit_id: unit for unit in _plan(spec)}
+
+    assert units["marked_properly"].built_by_hand == "733efd5"
+    assert units["no_commit"].built_by_hand == ""
+    assert units["reason_on_the_next_paragraph"].built_by_hand == ""
+    assert units["no_separator"].built_by_hand == ""
+    assert units["no_reason"].built_by_hand == ""
+
+
 def test_a_drop_belongs_to_the_unit_it_sits_under():
     spec = _spec(
         "## Build Plan\n\n"
@@ -951,6 +976,47 @@ def test_the_feed_names_the_unit_whose_only_writer_commit_never_merged(tmp_path)
     assert owed["units_off_default_branch"] == ["unmerged_unit"]
 
 
+def test_a_hand_built_unit_counts_as_built_and_merged_only_where_its_commit_is(tmp_path):
+    repo, _ = _make_source(tmp_path)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "Build the merged unit by hand")
+    merged_commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                            check=True, capture_output=True, text=True).stdout.strip()
+    _git(repo, "push", "-q", "origin", "main")
+    _git(repo, "switch", "-q", "-c", "side")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "Build the unmerged unit by hand")
+    unmerged_commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                            check=True, capture_output=True, text=True).stdout.strip()
+    _git(repo, "push", "-q", "origin", "side")
+    _git(repo, "switch", "-q", "main")
+    _installed_spec(repo, (
+        "## Build Plan\n\n"
+        "### 1. `hand_merged` — built by hand on main\n"
+        f"- **Built by hand:** {merged_commit[:10]} — built before the loop read plans.\n\n"
+        "### 2. `hand_unmerged` — built by hand on a branch nobody merged\n"
+        f"- **Built by hand:** {unmerged_commit} — built before the loop read plans.\n"
+    ))
+
+    owed = _stats_json(repo)["obligations"]
+
+    assert [(item["kind"], item["units_off_default_branch"]) for item in owed] == [
+        (STALE_STATUS, ["hand_unmerged"]),
+    ]
+
+
+def test_a_hand_built_marker_naming_no_commit_in_the_repository_leaves_the_unit_unbuilt(tmp_path):
+    repo, _ = _make_source(tmp_path)
+    _installed_spec(repo, (
+        "## Build Plan\n\n"
+        "### 1. `claimed_unit` — the marker names a commit this repository lacks\n"
+        "- **Built by hand:** 0123456789abcdef0123456789abcdef01234567 — a typo.\n"
+    ))
+
+    owed = _stats_json(repo)["obligations"]
+
+    assert [(item["kind"], item["subject"]) for item in owed] == [(UNBUILT_UNIT, "claimed_unit")]
+    assert "**Built by hand:** <commit> — <reason>" in owed[0]["silence"]
+
+
 def test_the_feed_has_nothing_off_the_default_branch_once_every_unit_merged(tmp_path):
     repo, _ = _make_source(tmp_path)
     _git(repo, "commit", "-q", "--allow-empty", "-m", "Ship it (#3)\n\n* writer: squashed_unit\n")
@@ -981,7 +1047,8 @@ def test_the_feed_carries_every_obligation_kind_with_its_command(tmp_path):
         "command": "/motora:forge --spec .studio/specs/a-feature.md --unit owed_unit",
         "silence": (
             "open a PR adding `- **Dropped:** YYYY-MM-DD — <reason>` under that unit's "
-            "heading in .studio/specs/a-feature.md"
+            "heading in .studio/specs/a-feature.md, or `- **Built by hand:** <commit> — <reason>` "
+            "if it was built without /motora:forge"
         ),
         "units_off_default_branch": None,
     }]

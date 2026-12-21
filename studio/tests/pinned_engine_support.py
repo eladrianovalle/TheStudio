@@ -163,6 +163,12 @@ def copy_engine(checkout: Path) -> Path:
     return checkout / "studio"
 
 
+def copy_engine_with_results(checkout: Path, results: dict) -> Path:
+    studio = copy_engine(checkout)
+    (studio / "evals" / "forge_editor" / "results.json").write_text(json.dumps(results), encoding="utf-8")
+    return studio
+
+
 def write_marker(checkout: Path, tag: str, commit: str = "0" * 40) -> None:
     marker = checkout / MARKER
     marker.parent.mkdir(parents=True, exist_ok=True)

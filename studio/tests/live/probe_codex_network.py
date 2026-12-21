@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-ADAPTER = Path(__file__).resolve().parents[1] / "forge_codex.mjs"
+ADAPTER = Path(__file__).resolve().parents[2] / "forge_codex.mjs"
 NODE = shutil.which("node")
 
 SERVE = """

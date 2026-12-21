@@ -1,7 +1,7 @@
-diff --git a/.claude/workflows/implementation-loop.js b/.claude/workflows/implementation-loop.js
+diff --git a/studio/workflows/implementation-loop.js b/studio/workflows/implementation-loop.js
 index 154ffe2..103b9cc 100644
---- a/.claude/workflows/implementation-loop.js
-+++ b/.claude/workflows/implementation-loop.js
+--- a/studio/workflows/implementation-loop.js
++++ b/studio/workflows/implementation-loop.js
 @@ -225,8 +225,7 @@ function editorPrompt(u, writer) {
        `This can overturn the writer's claim.`,
      ] : [
@@ -12,10 +12,10 @@ index 154ffe2..103b9cc 100644
      ]),
      ``,
      `Keep your edits rationale under ${u.output_budget || 400} words.`,
-diff --git a/.claude/workflows/tests/workflow-shells.test.mjs b/.claude/workflows/tests/workflow-shells.test.mjs
+diff --git a/studio/workflows/tests/workflow-shells.test.mjs b/studio/workflows/tests/workflow-shells.test.mjs
 index 9a7736f..acdc13e 100644
---- a/.claude/workflows/tests/workflow-shells.test.mjs
-+++ b/.claude/workflows/tests/workflow-shells.test.mjs
+--- a/studio/workflows/tests/workflow-shells.test.mjs
++++ b/studio/workflows/tests/workflow-shells.test.mjs
 @@ -145,7 +145,7 @@ test('editorPrompt asks for a graded verdict on each criterion it was handed', (
    // The MVI question survives alongside the criteria; it is not replaced by them.
    assert.match(prompt, /only if the unit is usable as a complete interaction AND every criterion passes/)

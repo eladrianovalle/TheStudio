@@ -1285,6 +1285,8 @@ _SPEC_REFUSAL_FIXES = {
                                    "underscores before its first build.",
     spec_rules.NO_CRITERIA: "add `- [ ]` acceptance criteria to the unit's Build Plan entry, or run /motora:forge "
                             "without --spec to build it ungraded against its title.",
+    spec_rules.BAD_OBSERVE_MARKER: "rewrite the marker as (observe: `<arguments>`) with balanced quotes and at least "
+                                   "one argument, or remove it.",
 }
 
 

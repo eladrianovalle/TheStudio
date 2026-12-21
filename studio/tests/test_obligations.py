@@ -74,7 +74,8 @@ def test_an_unbuilt_unit_carries_its_spec_its_id_and_its_outcome():
     assert owed.command == "/motora:forge --spec specs/a-feature.md --unit owed_one"
     assert owed.silence == (
         "open a PR adding `- **Dropped:** YYYY-MM-DD — <reason>` under that unit's heading "
-        "in specs/a-feature.md"
+        "in specs/a-feature.md, or `- **Built by hand:** <commit> — <reason>` "
+        "if it was built without /motora:forge"
     )
 
 

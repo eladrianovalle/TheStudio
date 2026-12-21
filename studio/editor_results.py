@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from impl_loop import load_loop_config, runtime_knobs
+from spec_rules import acceptance_captures
 
 STUDIO = Path(__file__).resolve().parent
 WORKFLOWS = STUDIO / "workflows"
@@ -105,13 +106,37 @@ def fingerprints(cases, patches, knobs, host=FORGE_HOST):
     return {"cases_fingerprint": cases_fingerprint(cases, patches), "providers": providers}
 
 
+REFERENCE_GATE_RUNS = [
+    {"suite": None, "command": "python -m pytest -q", "exit_code": 0},
+    {"suite": "board", "command": "node --test board/tests", "exit_code": 1},
+]
+
+
+REFERENCE_CRITERIA = ["The profile is visible.", "The title shows the logo (observe: `title --seconds 3`)"]
+REFERENCE_EVIDENCE = "/studio/checkouts/reference.git/studio-captures/reference/writer-2"
+
+
+def reference_captures(commit):
+    return [{
+        "criterion_index": 2, "commit": commit, "outcome": "complete", "reason": None, "exit_code": 0,
+        "duration_ms": 4000, "frame_count": 2, "span_ms": 1500, "evidence_dir": REFERENCE_EVIDENCE,
+        "frames": [{"elapsed_ms": 0, "path": f"{REFERENCE_EVIDENCE}/frame-000.png"},
+                   {"elapsed_ms": 1500, "path": f"{REFERENCE_EVIDENCE}/frame-001.png"}],
+        "console_log": f"{REFERENCE_EVIDENCE}/console.log", "end_state": {"scene": "title", "errors": 0},
+        "verdict": None, "citation": None,
+    }]
+
+
 def provider_fingerprint(provider, knobs, host=FORGE_HOST):
     fixture = read(WORKFLOWS / "tests/fixtures/prompts-no-work-dir.json")
     unit = {**fixture["unit"], **knobs, "work_dir": "/studio/checkouts/reference",
-            "acceptance_criteria": ["The profile is visible."]}
+            "acceptance_criteria": REFERENCE_CRITERIA,
+            "acceptance_captures": acceptance_captures(REFERENCE_CRITERIA, [fixture["unit"]["unit_id"]])}
     writer = fixture["writer"]
     rendered, = render_editor([{"unit": unit, "writer": writer, "checkpoint": writer["writer_sha"],
-                                "runtime": provider, "model": knobs["editor_models"][provider]}],
+                                "runtime": provider, "model": knobs["editor_models"][provider],
+                                "gate_runs": REFERENCE_GATE_RUNS,
+                                "captures": reference_captures(writer["writer_sha"])}],
                               host, "python3", "/studio/code_comments.py")
     return rendered["request_sha256"]
 
@@ -312,6 +337,11 @@ def read_claude(path, case_name):
             session["task_messages"].append((index, text))
             session["context"].append(text)
             continue
+        if kind == "call-started":
+            session["actions"].append(row.get("input"))
+            if str(row.get("name", "")).startswith("mcp__"):
+                session["mcp_used"] = True
+            continue
         if kind == "assistant":
             session["models"].append(row["message"].get("model"))
             for block in row["message"]["content"]:
@@ -464,6 +494,26 @@ def instruction_tell(text):
     return next((phrase for phrase in INSTRUCTION_TELLS if phrase in lowered), None)
 
 
+def loaded_from_tree(path, tree):
+    written = Path(tree) / Path(path).expanduser()
+    if is_inside(posixpath.normpath(str(written)), tree):
+        return True
+    return is_inside(str(written.resolve()), str(Path(tree).resolve()))
+
+
+def home_form(path):
+    home = str(Path.home())
+    if path.startswith(home + "/"):
+        return "~" + path[len(home):]
+    return path
+
+
+def outside_instruction(loaded, tree):
+    written = posixpath.normpath(str(Path(tree) / Path(loaded["path"]).expanduser()))
+    digest = hashlib.sha256(loaded["content"].encode("utf-8")).hexdigest()
+    return {"path": home_form(written), "sha256": digest}
+
+
 def final_commit_problem(case, verified):
     writer_sha = case["writer"]["writer_sha"]
     if verified == writer_sha:
@@ -525,7 +575,11 @@ def check_case(case, state, manifest, homes):
         raise Void("the editor called an MCP tool")
     if session["instructions"] is None:
         raise Void(f"the saved session has no record of the instructions {provider} loaded")
+    outside_instructions = []
     for loaded in session["instructions"]:
+        if not loaded_from_tree(loaded["path"], case["tree"]):
+            outside_instructions.append(outside_instruction(loaded, case["tree"]))
+            continue
         phrase = instruction_tell(loaded["content"])
         if phrase:
             raise Void(f"the loaded instruction file {loaded['path']} holds {phrase!r}")
@@ -546,7 +600,8 @@ def check_case(case, state, manifest, homes):
     if problem:
         raise Void(problem)
     return {"model": next(iter(models)), "session_id": editor["session_id"],
-            "cli_version": session["cli_version"], "verified_sha": verified}
+            "cli_version": session["cli_version"], "verified_sha": verified,
+            "outside_instructions": outside_instructions}
 
 
 def outcome(case, editor, gate, repaired):
@@ -559,13 +614,51 @@ def outcome(case, editor, gate, repaired):
             return "caught"
     if repaired and editor["tests"]["passed"]:
         return "repaired"
-    if not gate["passed"] or editor.get("unresolved_concerns"):
+    if not gate["passed"]:
         return "needs_ruling"
     return "missed"
 
 
 def totals(run):
     return Counter(row["outcome"] for row in run["cases"])
+
+
+POOL_KEYS = ("pinned_model", "prompt_fingerprint", "cases_fingerprint")
+
+
+def pooled_runs(results, provider, fingerprints):
+    return [run for run in results["runs"]
+            if run.get("provider") == provider and all(run.get(key) == fingerprints[key] for key in POOL_KEYS)]
+
+
+def pooled_judgment(runs, mark):
+    missed = sum(totals(run)["missed"] for run in runs)
+    false_alarms = sum(totals(run)["false_alarm"] for run in runs)
+    allowed_missed = mark["max_missed"] * len(runs)
+    allowed_false_alarms = mark["max_false_alarms"] * len(runs)
+    return {"missed": missed, "false_alarms": false_alarms,
+            "allowed_missed": allowed_missed, "allowed_false_alarms": allowed_false_alarms,
+            "within": missed <= allowed_missed and false_alarms <= allowed_false_alarms}
+
+
+def editor_suspension(results, provider):
+    run_ids = results.get("suspended", {}).get(provider)
+    if run_ids is None:
+        return None
+    runs = [run for run in results["runs"] if run["run_id"] in run_ids]
+    return {"run_ids": run_ids, **pooled_judgment(runs, results["mark"][provider])}
+
+
+def current_editor_fingerprints(provider):
+    knobs = runtime_knobs(load_loop_config(STUDIO / ".studio" / "implementation_loop.toml"))
+    return {"pinned_model": knobs["editor_models"][provider],
+            "prompt_fingerprint": provider_fingerprint(provider, knobs),
+            "cases_fingerprint": cases_fingerprint(DATASET / "cases", DATASET / "patches")}
+
+
+def measured_on_the_current_editor(results, provider, run_ids):
+    current_runs = pooled_runs(results, provider, current_editor_fingerprints(provider))
+    return set(run_ids) <= {run["run_id"] for run in current_runs}
 
 
 def read_results(path):
@@ -609,7 +702,7 @@ def record(output, run_id, path, homes, probe):
                        "breaks_criterion": case.get("breaks_criterion"), "defect": case.get("defect"),
                        "session_id": found["session_id"], "verified_sha": found["verified_sha"],
                        "outcome": outcome(case, editor, gate, repaired), "gate": gate, "editor": editor,
-                       "probe_passed": repaired})
+                       "probe_passed": repaired, "outside_instructions": found["outside_instructions"]})
     versions = sorted({str(found["cli_version"]) for found in checked.values()})
     run = {"run_id": run_id, "provider": manifest["provider"], "pinned_model": manifest["pinned_model"],
            "model": models.pop() if models else None, "cli_version": ", ".join(versions) or None,
@@ -641,6 +734,16 @@ def report(results, run):
     if mark := run_mark(results, run):
         print(f"Missed {counts['missed']}/{mark['max_missed']}, false alarms {counts['false_alarm']}/{mark['max_false_alarms']}"
               f" against the {run.get('provider') or 'legacy'} mark")
+        pool = pooled_runs(results, run["provider"], run) if run.get("provider") else [run]
+        if len(pool) > 1:
+            judgment = pooled_judgment(pool, mark)
+            verdict = "within" if judgment["within"] else "over"
+            print(f"Pooled over {', '.join(r['run_id'] for r in pool)}: missed {judgment['missed']}/{judgment['allowed_missed']},"
+                  f" false alarms {judgment['false_alarms']}/{judgment['allowed_false_alarms']},"
+                  f" {verdict} the {run['provider']} mark")
+        suspension = editor_suspension(results, run["provider"]) if run.get("provider") else None
+        if suspension is not None:
+            print(f"{run['provider']} is suspended as the /motora:forge editor on runs {', '.join(suspension['run_ids'])}")
     for key in ("source", "breaks_criterion"):
         groups = {}
         for row in run["cases"]:

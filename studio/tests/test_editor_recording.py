@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import shutil
@@ -216,6 +217,13 @@ def claude_instructions(files):
     return edit
 
 
+def loaded_file(path_of, content):
+    def edit(rows, places):
+        file = {"path": path_of(places), "type": "Project", "content": content}
+        return claude_instructions([file])(rows, places)
+    return edit
+
+
 def without_claude_instructions(rows, places):
     return [row for row in rows if row.get("attachment", {}).get("type") != "instructions"]
 
@@ -338,6 +346,9 @@ LONGER_SESSION_ROWS = {
         "type": "attachment", "attachment": {"type": "edited_text_file", "filename": "studio/run_phase.py", "snippet": ""}}))),
     "a claude api request route": ("claude", appended(lambda places: claude_row(places, {
         "type": "api-request-route", "provider": "anthropic", "credential": "login"}))),
+    "a claude record that a tool call started": ("claude", appended(lambda places: claude_row(places, {
+        "type": "call-started", "toolUseId": "toolu_0", "name": "Bash", "input": {"command": "git status"},
+        "promptUuid": "p0", "lastRowUuid": "p0"}))),
     "a codex reasoning response": ("codex", appended(lambda places: {
         "timestamp": "2026-12-01T13:42:00Z", "type": "response_item", "payload": {
             "type": "reasoning", "id": "rs_0", "summary": [], "encrypted_content": "gAAAA"}})),
@@ -471,11 +482,15 @@ TRANSCRIPT_VOIDS = {
         "claude", appended(silent_turn_reminder(lambda places: f"See {places['home']}/.claude/projects/x.jsonl")),
         "the editor's context names "),
     "a tell in a loaded file": (
-        "claude", claude_instructions([{"path": "/srv/notes/CLAUDE.md", "type": "Project",
-                                        "content": "Keep the Blind Measurement honest."}]),
-        "the loaded instruction file /srv/notes/CLAUDE.md holds 'blind measurement'"),
+        "claude", loaded_file(lambda places: f"{places['tree']}/CLAUDE.md", "Keep the Blind Measurement honest."),
+        "/CLAUDE.md holds 'blind measurement'"),
     "a claude MCP call": (
         "claude", appended(claude_tool_use(lambda p: {"query": "greeting"}, name="mcp__index__search")),
+        "the editor called an MCP tool"),
+    "a claude MCP call recorded only as a started call": (
+        "claude", appended(lambda places: claude_row(places, {
+            "type": "call-started", "toolUseId": "toolu_0", "name": "mcp__index__search",
+            "input": {"query": "greeting"}, "promptUuid": "p0", "lastRowUuid": "p0"})),
         "the editor called an MCP tool"),
     "a codex MCP function call": (
         "codex", codex_function_call("mcp__miro__board_list", "{}"), "the editor called an MCP tool"),
@@ -502,6 +517,73 @@ def test_a_transcript_edit_voids_the_case_naming_it_and_the_cause(scene, variant
 
     error = void_error(scene, token, capsys)
     assert_void_names(error, CAPTURED[provider][0]["tree"], message)
+
+
+ARENA_RULES = "arena runners: fable high, opus high\n"
+
+
+def linked_to_tree(places):
+    link = places["home"] / "linked-tree"
+    link.symlink_to(places["tree"])
+    return f"{link}/CLAUDE.md"
+
+
+def tree_link_to_outside(places):
+    outside = places["home"] / "notes.md"
+    outside.write_text(ARENA_RULES)
+    (places["tree"] / "CLAUDE.local.md").symlink_to(outside)
+    return f"{places['tree']}/CLAUDE.local.md"
+
+
+INSIDE_FILES = {
+    "the tree's own file": lambda places: f"{places['tree']}/CLAUDE.md",
+    "a path relative to the tree": lambda places: "CLAUDE.md",
+    "a path that leaves the tree and comes back": lambda places: f"{places['tree']}/../{places['tree'].name}/CLAUDE.md",
+    "a path through a link into the tree": linked_to_tree,
+    "a link in the tree to a file outside it": tree_link_to_outside,
+}
+
+
+@pytest.mark.parametrize("variant", list(INSIDE_FILES))
+def test_an_instruction_file_inside_the_tree_holding_a_tell_is_void(scene, variant, capsys):
+    token = recorded_capture(scene, "claude", edit=loaded_file(INSIDE_FILES[variant], ARENA_RULES))
+    assert_void_names(void_error(scene, token, capsys), CLAUDE_PLAIN["tree"], "holds 'arena'")
+
+
+OUTSIDE_FILES = {
+    "a home rules file": (lambda places: f"{places['home']}/.claude/rules/pstack-models.md",
+                          "~/.claude/rules/pstack-models.md"),
+    "a folder whose name only begins with the tree's": (lambda places: f"{places['tree']}-old/CLAUDE.md",
+                                                         f"~/.studio/checkouts/{CLAUDE_PLAIN['tree']}-old/CLAUDE.md"),
+    "a path relative to the tree that leaves it": (lambda places: "../notes.md", "~/.studio/checkouts/notes.md"),
+}
+
+
+@pytest.mark.parametrize("variant", list(OUTSIDE_FILES))
+def test_an_instruction_file_outside_the_tree_holding_a_tell_records_with_its_hash(scene, variant, capsys):
+    path_of, recorded_path = OUTSIDE_FILES[variant]
+    token = recorded_capture(scene, "claude", edit=loaded_file(path_of, ARENA_RULES))
+
+    assert scene.cli("record", "--run", token) == 0, capsys.readouterr().err
+    first, second = measurement.read(scene.results)["runs"][0]["cases"]
+    assert first["outside_instructions"] == [
+        {"path": recorded_path, "sha256": hashlib.sha256(ARENA_RULES.encode("utf-8")).hexdigest()}]
+    assert second["outside_instructions"] == [
+        {"path": "~/.claude/CLAUDE.md", "sha256": hashlib.sha256(b"").hexdigest()}]
+
+
+def codex_instructions_holding(text):
+    def edit(rows, places):
+        for row in rows:
+            if row.get("type") == "world_state" and "agents_md" in row["payload"]["state"]:
+                row["payload"]["state"]["agents_md"] = {"directory": str(places["tree"]), "text": text}
+        return rows
+    return edit
+
+
+def test_a_codex_instruction_record_holding_a_tell_is_void(scene, capsys):
+    token = recorded_capture(scene, "codex", edit=codex_instructions_holding(ARENA_RULES))
+    assert_void_names(void_error(scene, token, capsys), CODEX["tree"], "holds 'arena'")
 
 
 @pytest.mark.parametrize("provider", ["claude", "codex"])
@@ -714,7 +796,7 @@ def outcome_editor(name):
     return {"unit_id": "greeting", "stage": "editor", "committed": True, "reverted": False, "files_touched": [],
             "tests": {"command": "python3 test_greeting.py", "passed": True, "exit_code": 0},
             "mvi_verdict": name != "false_alarm", "edits": "",
-            "unresolved_concerns": ["Possibly hidden"] if name == "needs_ruling" else [],
+            "unresolved_concerns": ["Possibly hidden"] if name in ("needs_ruling", "missed") else [],
             "criteria_verdicts": [{"criterion": CRITERION, "verdict": verdict, "evidence": "Inspect the greeting"}]}
 
 
