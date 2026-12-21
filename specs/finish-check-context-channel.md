@@ -3,7 +3,7 @@ feature: Finish-Check Without the Error Notice
 slug: finish-check-context-channel
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: draft
 studio_run: studio/output/tech/run_tech_20261118_223745
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -19,6 +19,11 @@ shipped_changed:
 ---
 
 # Finish-Check Without the Error Notice — Architecture Spec
+
+> **Reverted 2026-12-21.** The context channel missed its pass criterion
+> (`finish-check-context-channel-eval-results.md`), and the owner chose to go back to the refusal
+> channel, notice and all. The hook again answers the first stop with `decision: block`. This spec
+> is back at `draft` as the record of what was tried.
 
 ## In Plain Language
 
