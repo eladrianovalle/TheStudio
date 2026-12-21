@@ -143,10 +143,11 @@ unsuccessful.
 - **The criterion's refusal clause rests on a premise the replay disproved.** The spec assumed that
   inside the sandbox a Bash refusal can only come from the repository's rules or hooks (decision 17),
   so it counts every Bash refusal in Studio's own repository as unexplained. Claude Code's built-in
-  command checks also refuse, and they did in every Claude role. Read as written, no Claude writer in
-  Studio's repository can pass this criterion while those checks exist. Read as intended ("roles are
-  no longer refused for reasons that have nothing to do with the work"), four of the five Studio rows
-  would pass on their other clauses, but the exit code clause still fails them, as the next point says.
+  command checks also refuse, and they did in every Claude role. Read as written, any refusal from
+  those checks fails a row, and one run per row cannot show whether a writer that spells its commands
+  simply enough avoids them all. Read as intended ("roles are no longer refused for reasons that have
+  nothing to do with the work"), all five Studio rows would pass on their other clauses, but the exit
+  code clause still fails them, as the next point says.
 - **The exit code clause now measures a check the spec did not know about.** `/forge` exits 1 on
   `tests-not-replayed` because the historic bases lack a replay table. The spec defines exit 0 as no
   error, delivered, not flagged and gate config unchanged, and S1, S2 and C1 to C3 meet all four on
@@ -159,8 +160,9 @@ unsuccessful.
 - **The editor side of the sandbox is untested here.** Every row replays its original Codex editor,
   so the Claude editor's sandboxed settings (amended on 2026-12-16) never ran.
 - **One run per row.** A row's refusal count varies with how the writer happens to spell its
-  commands, so a second run would give different counts. It would not change the verdict: every Claude
-  role was refused something.
+  commands, so a second run would give different counts, possibly none for some row. It would not
+  change the verdict: S3 stops on the browser the sandbox blocks, and the five Studio rows exit 1 on
+  `tests-not-replayed` because their bases lack a replay table. Neither depends on command spelling.
 
 ## Verdict
 One of **criterion met** / **criterion not met** / **inconclusive, and why**.
