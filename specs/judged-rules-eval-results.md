@@ -125,9 +125,6 @@ What this rerun doesn't prove:
   is encrypted. Only visible text and handoffs were searched, so a suspicion stated only in hidden
   reasoning, or in words the search did not cover, would have been missed.
 
-The verdict below stands until the owner decides how the tree clause reads for the prompt's own
-checker and for a lookup that found nothing.
-
 ## Verdict
 One of **criterion met** / **criterion not met** / **inconclusive, and why**.
 
