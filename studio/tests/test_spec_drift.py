@@ -127,6 +127,7 @@ def test_a_draft_spec_resolves_its_names_at_the_requested_revision_and_lists_eac
     first = repo.commit("spec: demo")
     change_the_named_files(repo)
     second = repo.commit("later work")
+    repo.write("demo.md", spec_text("draft", "A local file names `README.md`.\n"))
 
     at_first = repo.drift("demo", "--rev", first)
     at_head = repo.drift(SPEC)
@@ -163,10 +164,10 @@ def test_a_draft_spec_resolves_its_names_at_the_requested_revision_and_lists_eac
 def test_only_backticked_tokens_holding_a_slash_or_a_file_extension_are_named_without_their_suffixes():
     text = spec_text("draft", (
         "`a/b.py::test_one` `c.py:40` `dir/` `plain` `/motora:forge` `v2026.12.13` `spec.unnamed_drift`\n"
-        "`cd pkg && python -m pytest tests/unit` and \"`quoted/x.md`,\" then `a/b.py` again.\n"
+        "`cd pkg && python -m pytest tests/unit` and \"`quoted/x.md`,\" then `a/b.py` and `manifest.webmanifest`.\n"
         "```\n`fenced/x.py`\n```\n"
     ))
-    assert spec_drift.named_tokens(text) == ["a/b.py", "c.py", "dir/", "tests/unit", "quoted/x.md"]
+    assert spec_drift.named_tokens(text) == ["a/b.py", "c.py", "dir/", "tests/unit", "quoted/x.md", "manifest.webmanifest"]
 
 
 def test_a_name_in_the_frontmatter_is_not_a_named_path():
@@ -234,10 +235,13 @@ def test_a_mainline_revision_the_requested_revision_does_not_descend_from_is_not
 
 
 def test_a_directory_is_compared_by_its_tree_and_changes_when_any_descendant_does(approved):
+    approved.write(SPEC, spec_text("approved", SPEC_BODY + "\nSee `docs/guide.md`.\n"))
+    approved.commit("name both the folder and its guide")
     result = spec_drift.report(approved.root, SPEC)
     statuses = {entry["path"]: entry["status"] for entry in result["paths"]}
     assert statuses["assets"] == spec_drift.CHANGED
     assert statuses["docs"] == spec_drift.UNCHANGED
+    assert statuses["docs/guide.md"] == spec_drift.UNCHANGED
     approved.write("docs/deep/inner/page.md", "new page\n")
     approved.commit("a nested page")
     result = spec_drift.report(approved.root, SPEC)
@@ -260,6 +264,7 @@ def test_a_short_name_resolves_to_the_one_tracked_path_ending_with_it_and_an_exa
 
 def test_a_repository_with_no_mainline_gives_approval_unknown_and_says_so(approved):
     git(approved.root, "branch", "-m", "main", "trunk")
+    git(approved.root, "tag", "main", approved.approval)
     listed = approved.drift("demo")
     assert listed.returncode == 0
     assert listed.stdout.splitlines() == [
@@ -707,8 +712,13 @@ def test_a_status_flip_that_also_changes_line_endings_does_not_move_the_approval
 
 
 def test_pr_body_keeps_the_bytes_outside_its_section_and_another_specs_section(draft_pr, tmp_path):
-    other_section = "<!-- studio:spec-paths specs/window.md 0123abc -->\r\nspecs/window.md draft at 0123abc\r\n<!-- /studio:spec-paths -->\r\n"
-    before = "## Why\r\n\r\nMerging is the approval.\r\n\r\n" + other_section + "\r\n"
+    other_spec = f"{SPEC} extra.md"
+    other_section = (
+        f"<!-- studio:spec-paths {other_spec} 0123abc -->\r\n"
+        f"{other_spec} draft at 0123abc\r\n<!-- /studio:spec-paths -->\r\n"
+    )
+    incomplete = f"<!-- studio:spec-paths {SPEC} 0123abc -->\r\n"
+    before = "## Why\r\n\r\nMerging is the approval.\r\n\r\n" + incomplete + other_section + "\r\n"
     after = "\r\n## Cut\r\n\r\nNothing.\r\n\r\n\r\n"
     body_file = tmp_path / "body.md"
     body_file.write_bytes(before.encode())

@@ -38,12 +38,12 @@ REVERTED_EDIT = "reverted-edit"
 HOST_TEST_FAILED = "host-test-failed"
 WORK_AFTER_GRADE = "work-after-grade"
 
-MAINLINE_REFERENCES = (("refs/remotes/origin/HEAD", "origin/HEAD"), ("main", "main"))
+MAINLINE_REFERENCES = (("refs/remotes/origin/HEAD", "origin/HEAD"), ("refs/heads/main", "main"))
 SPEC_DIRECTORIES = ("specs", ".studio/specs")
 
 FRONTMATTER = re.compile(r"\A---\n.*?\n---[^\n]*\n?", re.DOTALL)
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
-FILE_EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,9}$")
+FILE_EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]*$")
 SLASH_COMMAND = re.compile(r"/[\w:-]+")
 LINE_SUFFIX = re.compile(r":\d+$")
 SURROUNDING_PUNCTUATION = "\"'(),;"
@@ -87,7 +87,7 @@ def _short(root: Path, rev: str) -> str:
 
 
 def _text_at(root: Path, rev: str, path: str) -> str | None:
-    completed = _run_git(root, "show", f"{rev}:{path}")
+    completed = _run_git(root, "cat-file", "blob", f"{rev}:{path}")
     if completed.returncode != 0:
         return None
     return completed.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
@@ -113,14 +113,13 @@ def named_tokens(spec_text: str) -> list[str]:
     return names
 
 
-def tracked_paths(root: Path, rev: str) -> set[str]:
-    files = _null_separated(_git(root, "ls-tree", "-r", "-z", "--name-only", rev))
-    paths = set(files)
-    for file in files:
-        for parent in PurePosixPath(file).parents:
-            if str(parent) != ".":
-                paths.add(str(parent))
-    return paths
+def _tree_objects(root: Path, rev: str) -> dict[str, str]:
+    listing = _git(root, "ls-tree", "-r", "-t", "-z", rev)
+    objects = {}
+    for entry in _null_separated(listing):
+        meta, _, path = entry.partition("\t")
+        objects[path] = meta
+    return objects
 
 
 def resolve(name: str, tracked: set[str]) -> dict:
@@ -149,17 +148,6 @@ def _resolve_all(spec_text: str, tracked: set[str]) -> tuple[list[str], list[dic
         elif resolution["path"] not in paths:
             paths.append(resolution["path"])
     return paths, unresolved
-
-
-def objects_at(root: Path, rev: str, paths: list[str]) -> dict:
-    if not paths:
-        return {}
-    listing = _git(root, "--literal-pathspecs", "ls-tree", "-z", rev, "--", *paths)
-    objects = {}
-    for entry in _null_separated(listing):
-        meta, _, path = entry.partition("\t")
-        objects[path] = meta
-    return objects
 
 
 def _status(before: str | None, after: str | None) -> str:
@@ -213,7 +201,7 @@ def report(root: Path, spec_path: str, rev: str = "HEAD", as_draft: bool = False
         result["reason"] = f"no tracked spec: {spec_path} is not tracked at {rev}"
         return result
     if as_draft or parse_frontmatter(spec_text).get("status") not in APPROVED_STATUSES:
-        paths, unresolved = _resolve_all(spec_text, tracked_paths(root, rev))
+        paths, unresolved = _resolve_all(spec_text, set(_tree_objects(root, rev)))
         return {
             **result, "status": DRAFT, "unresolved": unresolved,
             "paths": [{"status": NAMED, "path": path} for path in paths],
@@ -222,9 +210,9 @@ def report(root: Path, spec_path: str, rev: str = "HEAD", as_draft: bool = False
     if approval is None:
         result["reason"] = reason
         return result
-    paths, unresolved = _resolve_all(spec_text, tracked_paths(root, approval) | tracked_paths(root, rev))
-    before = objects_at(root, approval, paths)
-    after = objects_at(root, rev, paths)
+    before = _tree_objects(root, approval)
+    after = _tree_objects(root, rev)
+    paths, unresolved = _resolve_all(spec_text, before.keys() | after.keys())
     return {
         **result, "status": APPROVED, "approval": _short(root, approval), "unresolved": unresolved,
         "paths": [{"status": _status(before.get(path), after.get(path)), "path": path} for path in paths],
@@ -262,28 +250,24 @@ def pr_body_section(root: Path, spec_path: str, rev: str = "HEAD") -> str:
 
 
 def _earlier_section(spec_path: str) -> re.Pattern:
-    opening = rf"<!-- {re.escape(SECTION_NAME)} {re.escape(spec_path)} [^\n]*?-->"
-    return re.compile(rf"{opening}\r?\n.*?{re.escape(SECTION_CLOSING)}(?:\r?\n)?", re.DOTALL)
+    marker = re.escape(f"<!-- {SECTION_NAME} ")
+    opening = rf"{marker}{re.escape(spec_path)} [0-9a-f]+ -->"
+    content = rf"(?:(?!{marker})[^\n]*\n)*?"
+    return re.compile(rf"^{opening}\r?\n{content}{re.escape(SECTION_CLOSING)}(?:\r?\n|$)", re.MULTILINE)
 
 
 def write_pr_body(body_file: Path, spec_path: str, section: str) -> None:
-    existing = ""
-    if body_file.exists():
-        with open(body_file, encoding="utf-8", newline="") as handle:
-            existing = handle.read()
-    earlier = _earlier_section(spec_path)
-    if earlier.search(existing) is not None:
-        updated = earlier.sub(lambda _match: section, existing, count=1)
-    elif not existing:
-        updated = section
-    elif BLANK_LINE_AT_THE_END.search(existing) is not None:
-        updated = existing + section
-    elif existing.endswith("\n"):
-        updated = existing + "\n" + section
-    else:
-        updated = existing + "\n\n" + section
-    with open(body_file, "w", encoding="utf-8", newline="") as handle:
-        handle.write(updated)
+    try:
+        existing = body_file.read_bytes().decode("utf-8", errors="surrogateescape")
+    except FileNotFoundError:
+        existing = ""
+    updated, replacements = _earlier_section(spec_path).subn(lambda _match: section, existing, count=1)
+    if not replacements:
+        separator = ""
+        if existing and BLANK_LINE_AT_THE_END.search(existing) is None:
+            separator = "\n" if existing.endswith("\n") else "\n\n"
+        updated = existing + separator + section
+    body_file.write_bytes(updated.encode("utf-8", errors="surrogateescape"))
 
 
 def drift_command(spec_path: str) -> str:
@@ -486,14 +470,20 @@ def check_block(root: Path, record: dict) -> dict:
 def _find_spec(root: Path, spec: str, rev: str) -> str:
     file_name = spec if spec.endswith(".md") else f"{spec}.md"
     candidates = list(dict.fromkeys([spec, file_name, f"specs/{file_name}", f".studio/specs/{file_name}"]))
+    untracked = None
     for candidate in candidates:
         if Path(candidate).is_absolute():
             try:
                 candidate = Path(candidate).resolve().relative_to(root.resolve()).as_posix()
             except ValueError:
                 continue
-        if _text_at(root, rev, candidate) is not None or (root / candidate).is_file():
-            return PurePosixPath(candidate).as_posix()
+        candidate = PurePosixPath(candidate).as_posix()
+        if _text_at(root, rev, candidate) is not None:
+            return candidate
+        if untracked is None and (root / candidate).is_file():
+            untracked = candidate
+    if untracked is not None:
+        return untracked
     raise SpecDriftError(f"no spec at any of: {', '.join(candidates)}")
 
 
