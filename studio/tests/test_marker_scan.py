@@ -191,14 +191,69 @@ def test_two_markers_of_the_same_kind_on_one_line_are_both_reported(suffix, text
         "const custom = test.extend({ only: true });\n",
         'test.use({ skip: "later" });\ntest.describe.configure({\n  only: true,\n});\n',
         'const custom = base.test.extend({ todo: "later" }, extra);\n',
-        "type Flags = { only: boolean };\nconst custom = test.extend<Flags>({ only: true });\n",
-        "const custom = test.extend<{ only: boolean; names: Array<string> }>({ only: true });\n",
-        "const custom = test.extend!({ only: true });\n",
-        'const custom = test.extend?.({ only: true });\ntest?.use\n  <Options>({ skip: "later" });\n',
+        'const custom = test.extend?.({ only: true });\ntest?.use\n  ({ skip: "later" });\n',
     ],
 )
 def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_condition_give_nothing(text):
     assert markers_in(".mjs", text) == []
+
+
+@pytest.mark.parametrize("suffix", [".mjs", ".js", ".jsx", ".ts", ".tsx", ".mts", ".cts"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "const lower = test < limit; const higher = value > ({ skip: true });\n",
+        "const lower = test < limit\nconst higher = value > ({ skip: true })\n",
+        "const both = test < limit && value > ({ skip: true });\n",
+        "const either = test < limit || value > ({ only: true });\n",
+        "const sum = test < limit + value > ({ todo: true });\n",
+        "const gap = test < limit - value > ({ todo: true });\n",
+        "if (test < limit) {}\nvalue > ({ skip: true });\n",
+    ],
+)
+def test_a_comparison_before_a_parenthesised_object_is_not_a_test_call(suffix, text):
+    assert markers_in(suffix, text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "check(test < limit, value > ({ skip: true }));\n",
+        'const custom = test < Flags > ("door", { only: true });\n',
+    ],
+)
+def test_javascript_has_no_type_arguments_so_angle_brackets_there_are_comparisons(text):
+    assert markers_in(".mjs", text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "type Flags = { only: boolean };\nconst custom = test.extend<Flags>({ only: true });\n",
+        "const custom = test.extend<{ only: boolean; names: Array<string> }>({ only: true });\n",
+        "const custom = test.extend!({ only: true });\n",
+        'test?.use\n  <Options>({ skip: "later" });\n',
+    ],
+)
+def test_a_typescript_runner_setup_call_gives_nothing(text):
+    assert markers_in(".ts", text) == []
+
+
+@pytest.mark.parametrize("suffix", [".ts", ".tsx", ".mts", ".cts"])
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ('test<Fixture>("door", { todo: "later" }, () => {});\n', [(1, "todo option")]),
+        ('test.extend<Flags>({ fixture: true })("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test<{ door: Door; keys: Map<string, Key> }>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('it!("door", { only: true }, () => {});\n', [(1, "only option")]),
+        ('test<() => void>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test<Door | Gate, Key & Lock>("door", { todo: "later" }, () => {});\n', [(1, "todo option")]),
+        ('const count = 1;\ntest<{ door: Door; key: Key }>("door", { only: true }, () => {});\n', [(2, "only option")]),
+    ],
+)
+def test_a_typescript_test_call_with_type_arguments_has_its_options_read(suffix, text, found):
+    assert markers_in(suffix, text) == found
 
 
 @pytest.mark.parametrize(
@@ -213,15 +268,11 @@ def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_conditio
         ('test.concurrent("door", { skip: true }, () => {});\n', [(1, "skip option")]),
         ('test.each([1, 2])("door %i", { skip: true }, () => {});\n', [(1, "skip option")]),
         ('describe.each`\n  kind\n  ${"oak"}\n`("door $kind", { only: true }, () => {});\n', [(4, "only option")]),
-        ('test<Fixture>("door", { todo: "later" }, () => {});\n', [(1, "todo option")]),
         ('test?.("door",\n  { skip: "later" });\n', [(2, "skip option")]),
         ("test({ skip: true }, () => {});\n", [(1, "skip option")]),
         ('test.extend({ fixture: true })("door", { skip: true }, () => {});\n', [(1, "skip option")]),
-        ('test.extend<Flags>({ fixture: true })("door", { skip: true }, () => {});\n', [(1, "skip option")]),
         ('test.extend?.({ fixture: true })?.("door", { only: true }, () => {});\n', [(1, "only option")]),
         ('test?.each(doors)("door %s", { todo: "later" }, () => {});\n', [(1, "todo option")]),
-        ('test<{ door: Door; keys: Map<string, Key> }>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
-        ('it!("door", { only: true }, () => {});\n', [(1, "only option")]),
         ('base.extend({\n  only: true,\n})("door", { todo: "later" }, () => {});\n', [(3, "todo option")]),
         ('test({ skip: true });\ntest({ todo: "later" });\ndescribe({\n  only: true,\n});\n',
          [(1, "skip option"), (2, "todo option"), (4, "only option")]),

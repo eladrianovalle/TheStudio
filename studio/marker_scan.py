@@ -53,6 +53,7 @@ OPENING_BRACKETS = "([{"
 CLOSING_BRACKETS = ")]}"
 TEST_CALL_NAMES = frozenset({"describe", "it", "suite", "test"})
 RUNNER_SETUP_NAMES = frozenset({"configure", "extend", "use"})
+NEVER_IN_TYPE_ARGUMENTS = ";=+-*/%!^~"
 RUNNER_NAMES = TEST_CALL_NAMES | {"extend"}
 ASYNC_LOOP_KEYWORDS = ("for", "await")
 PREPROCESSOR_LINE = re.compile(r"^[ \t]*#[^\n]*", re.MULTILINE)
@@ -79,6 +80,7 @@ class Language:
     attribute_markers: tuple[str, ...] = ()
     skip_argument_attributes: tuple[str, ...] = ()
     regex_literals: bool = False
+    type_arguments: bool = False
     nested_block_comments: bool = False
 
 
@@ -107,6 +109,8 @@ JAVASCRIPT = Language(
     test_call_options=tuple(_option_marker(name) for name in ("only", "skip", "todo")),
     regex_literals=True,
 )
+
+TYPESCRIPT = replace(JAVASCRIPT, type_arguments=True)
 
 CSHARP = Language(
     strings=(
@@ -141,10 +145,10 @@ LANGUAGE_FOR_SUFFIX = {
     ".mjs": JAVASCRIPT,
     ".cjs": JAVASCRIPT,
     ".jsx": JAVASCRIPT,
-    ".ts": JAVASCRIPT,
-    ".tsx": JAVASCRIPT,
-    ".mts": JAVASCRIPT,
-    ".cts": JAVASCRIPT,
+    ".ts": TYPESCRIPT,
+    ".tsx": TYPESCRIPT,
+    ".mts": TYPESCRIPT,
+    ".cts": TYPESCRIPT,
     ".cs": CSHARP,
     ".go": GO,
     ".java": JAVA,
@@ -339,6 +343,10 @@ def _opening_angle_bracket(code: str, closing: int) -> int | None:
             index = opening
         elif character in OPENING_BRACKETS:
             return None
+        elif code[index - 1:index + 1] == "=>":
+            index -= 1
+        elif character in NEVER_IN_TYPE_ARGUMENTS or code[index - 1:index + 1] in ("&&", "||"):
+            return None
         elif character == ">":
             unmatched_closings += 1
         elif character == "<":
@@ -355,7 +363,9 @@ def _end_of_code_before(code: str, position: int) -> int:
     return position
 
 
-def _names_in_the_called_expression(code: str, opening_parenthesis: int) -> tuple[list[str], str | None]:
+def _names_in_the_called_expression(
+    code: str, opening_parenthesis: int, language: Language,
+) -> tuple[list[str], str | None]:
     names = []
     called_name = None
     passed_an_earlier_call = False
@@ -365,7 +375,7 @@ def _names_in_the_called_expression(code: str, opening_parenthesis: int) -> tupl
         if last in CLOSING_BRACKETS:
             start = _enclosing_opening_bracket(code, position - 1)
             passed_an_earlier_call = True
-        elif last == ">" and code[position - 2:position] != "=>":
+        elif last == ">" and language.type_arguments and code[position - 2:position] != "=>":
             start = _opening_angle_bracket(code, position - 1)
         elif last == "`":
             start = code.rfind("`", 0, position - 1)
@@ -396,14 +406,14 @@ def _names_in_the_called_expression(code: str, opening_parenthesis: int) -> tupl
     return names, called_name
 
 
-def _is_an_option_of_a_test_call(code: str, position: int) -> bool:
+def _is_an_option_of_a_test_call(code: str, position: int, language: Language) -> bool:
     options_object = _enclosing_opening_bracket(code, position)
     if options_object is None or code[options_object] != "{":
         return False
     call = _enclosing_opening_bracket(code, options_object)
     if call is None or code[call] != "(":
         return False
-    names, called_name = _names_in_the_called_expression(code, call)
+    names, called_name = _names_in_the_called_expression(code, call, language)
     if called_name in RUNNER_SETUP_NAMES:
         return False
     return not RUNNER_NAMES.isdisjoint(names)
@@ -473,7 +483,7 @@ def lexed_markers(text: str, suffix: str) -> list[tuple[int, str]]:
     for kind, pattern in language.test_call_options:
         positions.extend(
             (match.start(), kind) for match in pattern.finditer(code)
-            if _is_an_option_of_a_test_call(code, match.start())
+            if _is_an_option_of_a_test_call(code, match.start(), language)
         )
     if language.attribute_markers or language.skip_argument_attributes:
         positions.extend(_attribute_list_markers(code, language))
