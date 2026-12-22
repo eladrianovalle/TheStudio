@@ -482,6 +482,30 @@ def test_a_dependency_manifest_changed_between_unit_base_and_pin_is_dependencies
     assert entry["reason"] == "dependencies-changed: requirements.txt changed between the unit base and the pin"
 
 
+@pytest.mark.parametrize("fixture_directory", ["fixtures", "__fixtures__", "testdata"])
+def test_a_manifest_inside_a_test_fixture_directory_is_not_a_dependency_change(unit, fixture_directory):
+    unit.write(f"tests/{fixture_directory}/fake_package/package.json", '{"name": "fake"}\n')
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write("tests/test_double.py", DOUBLE_TEST)
+    unit.commit("writer: demo")
+
+    replay = unit.replay()
+
+    assert replay["verdict"] == "red"
+    assert only_file(replay)["reason"] is None
+
+
+def test_a_manifest_beside_a_fixture_directory_is_still_a_dependency_change(unit):
+    unit.write("tests/fixtures/fake_package/package.json", '{"name": "fake"}\n')
+    unit.write("fixtures_tool/package.json", '{"name": "tool"}\n')
+    unit.write("tests/test_value.py", VALUE_TEST)
+    unit.commit("writer: demo")
+
+    entry = only_file(unit.replay())
+
+    assert entry["reason"] == "dependencies-changed: fixtures_tool/package.json changed between the unit base and the pin"
+
+
 def test_a_case_failing_at_the_pin_is_control_not_green(unit):
     unit.write("tests/test_broken.py", "def test_broken():\n    assert False\n")
     unit.commit("writer: demo")
