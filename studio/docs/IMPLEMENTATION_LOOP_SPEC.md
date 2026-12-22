@@ -626,21 +626,26 @@ base. When a git check failed it does not run. `scan` is `{"markers": [{"path", 
   matched after their comments, strings and JavaScript regex literals are blanked; the code inside a
   template literal's `${...}` is still read. JavaScript and TypeScript: `.only(`, `.skip(`, `.todo(`,
   `fdescribe(`, `fit(`, `xdescribe(`, `xit(`, `xtest(`, and an `only`, `skip` or `todo` option set to
-  `true` or to a string in the options object of a `describe`, `it`, `suite` or `test` call. C#:
-  `Ignore` or `Explicit` anywhere in an attribute list (reported as `[Ignore` and `[Explicit`),
-  `Skip =` inside a `Fact(` or `Theory(` attribute, `Assert.Ignore(`, `Assert.Inconclusive(`. Go:
+  `true` or to a string in the options object of a `describe`, `it`, `suite` or `test` call, chained
+  forms such as `test.each(...)(...)` included. C#: `Ignore` or `Explicit` anywhere in an attribute
+  list (reported as `[Ignore` and `[Explicit`), `Skip =` inside a `Fact(` or `Theory(` attribute,
+  `Assert.Ignore(`, `Assert.Inconclusive(`. A bracket opens an attribute list only where a
+  declaration can start: at the top of the file, or after `{`, `}`, `;`, a preprocessor line or
+  another attribute list. Go:
   `t.Skip(`, `t.Skipf(`,
   `t.SkipNow(`. Java and Kotlin: `@Disabled`, `@Ignore`. A test file in any other language is not read
   for markers. There is no waiver: a skip that is right, such as one for a platform, still holds the
   unit until a person says to push.
 - **Assertions are reported, never held.** For each Python test function that is new, or whose code
   differs from the unit base, the scan looks for assertions in its body and follows calls by name to
-  visible nested helpers and same-file functions and methods. A call on `self` or `cls` is followed
-  only into the test's own class and the base classes the file defines. `no-assertion` means it found
+  visible nested helpers and same-file functions and methods. A bare call is followed to a function,
+  never to a method. A call on `self`, `cls` or a class the file defines is followed only into that
+  class and the base classes the file defines. `no-assertion` means it found
   none. `mock-only` means it found only mock-call checks: an `assert_called*`, `assert_awaited*`,
   `assert_any_call` or `assert_has_calls` method, or an assertion that checks `called`, `call_count`,
   `call_args` or their kin and calls nothing beside them but built-ins and `call(...)`. An assertion
-  that also calls other code is real. An `assert`, a call whose name starts with `assert`, `fail`, and `pytest.raises`, `warns` and
+  that also calls other code is real, and so is a comparison of tuples or lists in which one pair of
+  elements has no mock in it. An `assert`, a call whose name starts with `assert`, `fail`, and `pytest.raises`, `warns` and
   `deprecated_call` count as real, and one real assertion keeps a test off the list. A helper defined
   in the file and never called does not count. An assertion in an imported helper is not seen, and
   `assert True` is. `--check` prints each listed test on stderr for a person to read. Every other test

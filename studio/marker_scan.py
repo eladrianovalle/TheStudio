@@ -13,6 +13,7 @@ MOCK_ONLY = "mock-only"
 NOT_ASSESSED = "not-assessed"
 
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+DISPLAYS = (ast.Tuple, ast.List)
 REAL_ASSERTION = "real"
 MOCK_ASSERTION = "mock"
 
@@ -51,10 +52,12 @@ WORD_CHARACTER = re.compile(r"[\w$]")
 OPENING_BRACKETS = "([{"
 CLOSING_BRACKETS = ")]}"
 TEST_CALL_NAMES = frozenset({"describe", "it", "suite", "test"})
-CALLED_NAME = re.compile(r"([\w$]+)\s*$")
+ASYNC_LOOP_KEYWORDS = ("for", "await")
+ANGLE_BRACKET_STOPS = ";{}"
+PREPROCESSOR_LINE = re.compile(r"^[ \t]*#[^\n]*", re.MULTILINE)
+ATTRIBUTE_LIST_MAY_FOLLOW = "{};"
 ATTRIBUTE_NAME = re.compile(r"\s*(?:\w+\s*:\s*)?(?:\w+\s*\.\s*)*(?P<name>\w+)\b")
 ATTRIBUTE_SUFFIX = "Attribute"
-INDEXER_MAY_FOLLOW = ")?"
 SKIP_ARGUMENT = re.compile(r"\b(?P<marker>Skip)\s*=")
 
 
@@ -224,6 +227,7 @@ def _blank_code(text: str, start: int, language: Language, ends_at_closing_brace
     pieces = []
     last_code_character = None
     last_word = ""
+    word_before_last = ""
     inside_a_word = False
     open_parentheses_are_conditions = []
     closed_a_condition = False
@@ -287,12 +291,17 @@ def _blank_code(text: str, start: int, language: Language, ends_at_closing_brace
             inside_a_word = False
             continue
         if character == "(":
-            open_parentheses_are_conditions.append(last_word in CONDITION_KEYWORDS)
+            opens_a_condition = last_word in CONDITION_KEYWORDS or (word_before_last, last_word) == ASYNC_LOOP_KEYWORDS
+            open_parentheses_are_conditions.append(opens_a_condition)
         closed_a_condition = (
             character == ")" and bool(open_parentheses_are_conditions) and open_parentheses_are_conditions.pop()
         )
         if WORD_CHARACTER.match(character):
-            last_word = last_word + character if inside_a_word else character
+            if inside_a_word:
+                last_word += character
+            else:
+                word_before_last = last_word
+                last_word = character
             inside_a_word = True
         else:
             last_word = ""
@@ -317,6 +326,58 @@ def _enclosing_opening_bracket(code: str, position: int) -> int | None:
     return None
 
 
+def _opening_angle_bracket(code: str, closing: int) -> int | None:
+    unmatched_closings = 0
+    for index in range(closing - 1, -1, -1):
+        character = code[index]
+        if character in ANGLE_BRACKET_STOPS:
+            return None
+        if character == ">":
+            unmatched_closings += 1
+        elif character == "<":
+            if unmatched_closings == 0:
+                return index
+            unmatched_closings -= 1
+    return None
+
+
+def _end_of_code_before(code: str, position: int) -> int:
+    while position > 0 and code[position - 1].isspace():
+        position -= 1
+    return position
+
+
+def _names_in_the_called_expression(code: str, opening_parenthesis: int) -> list[str]:
+    names = []
+    position = _end_of_code_before(code, opening_parenthesis)
+    while position > 0:
+        last = code[position - 1]
+        if last in CLOSING_BRACKETS:
+            start = _enclosing_opening_bracket(code, position - 1)
+        elif last == ">" and code[position - 2:position] != "=>":
+            start = _opening_angle_bracket(code, position - 1)
+        elif last == "`":
+            start = code.rfind("`", 0, position - 1)
+            start = None if start == -1 else start
+        elif WORD_CHARACTER.match(last):
+            start = position - 1
+            while start > 0 and WORD_CHARACTER.match(code[start - 1]):
+                start -= 1
+            names.append(code[start:position])
+            before_name = _end_of_code_before(code, start)
+            if code[before_name - 1:before_name] != ".":
+                return names
+            start = before_name - 1
+        elif code[position - 2:position] == "?.":
+            start = position - 2
+        else:
+            return names
+        if start is None:
+            return names
+        position = _end_of_code_before(code, start)
+    return names
+
+
 def _is_an_option_of_a_test_call(code: str, position: int) -> bool:
     options_object = _enclosing_opening_bracket(code, position)
     if options_object is None or code[options_object] != "{":
@@ -324,8 +385,7 @@ def _is_an_option_of_a_test_call(code: str, position: int) -> bool:
     call = _enclosing_opening_bracket(code, options_object)
     if call is None or code[call] != "(":
         return False
-    called = CALLED_NAME.search(code, 0, call)
-    return called is not None and called[1] in TEST_CALL_NAMES
+    return not TEST_CALL_NAMES.isdisjoint(_names_in_the_called_expression(code, call))
 
 
 def _attribute_list_items(code: str, opening: int) -> list[tuple[int, int]]:
@@ -354,13 +414,20 @@ def _attribute_list_items(code: str, opening: int) -> list[tuple[int, int]]:
     return []
 
 
-def _attribute_list_markers(code: str, language: Language) -> list[tuple[int, str]]:
+def _attribute_list_markers(text: str, language: Language) -> list[tuple[int, str]]:
+    code = PREPROCESSOR_LINE.sub(lambda line: " " * len(line[0]), text)
     found = []
+    attribute_list_closings = set()
     for opening in (match.start() for match in re.finditer(r"\[", code)):
-        before = code[opening - 1] if opening > 0 else ""
-        if before and (WORD_CHARACTER.match(before) or before in INDEXER_MAY_FOLLOW):
+        before = _end_of_code_before(code, opening) - 1
+        starts_a_declaration = before < 0 or code[before] in ATTRIBUTE_LIST_MAY_FOLLOW
+        if not starts_a_declaration and before not in attribute_list_closings:
             continue
-        for item_start, item_end in _attribute_list_items(code, opening):
+        items = _attribute_list_items(code, opening)
+        if not items:
+            continue
+        attribute_list_closings.add(items[-1][1])
+        for item_start, item_end in items:
             attribute = ATTRIBUTE_NAME.match(code, item_start, item_end)
             if attribute is None:
                 continue
@@ -479,6 +546,8 @@ def _assertion_kind(node: ast.AST, aliases: dict) -> str | None:
         return MOCK_ASSERTION
     if name.startswith("assert"):
         compared = ast.Tuple(elts=node.args, ctx=ast.Load())
+        if len(node.args) >= 2 and _compares_something_else(node.args[0], node.args[1]):
+            return REAL_ASSERTION
         return MOCK_ASSERTION if _reads_only_mock_calls(compared) else REAL_ASSERTION
     if name == "fail":
         return REAL_ASSERTION
@@ -492,7 +561,29 @@ def _reads_only_mock_calls(expression: ast.AST) -> bool:
         return all(_reads_only_mock_calls(value) for value in expression.values)
     if isinstance(expression, ast.UnaryOp):
         return _reads_only_mock_calls(expression.operand)
+    if isinstance(expression, ast.Compare) and len(expression.comparators) == 1:
+        if _compares_something_else(expression.left, expression.comparators[0]):
+            return False
     return _reads_mock_calls(expression) and not any(_calls_other_code(part) for part in ast.walk(expression))
+
+
+def _reads_a_name(expression: ast.AST) -> bool:
+    return any(isinstance(part, (ast.Name, ast.Attribute, ast.Call)) for part in ast.walk(expression))
+
+
+def _compares_something_else(left: ast.AST, right: ast.AST) -> bool:
+    left_parts = left.elts if isinstance(left, DISPLAYS) else None
+    right_parts = right.elts if isinstance(right, DISPLAYS) else None
+    if left_parts is not None and right_parts is not None and len(left_parts) == len(right_parts):
+        return any(_compares_something_else(*pair) for pair in zip(left_parts, right_parts))
+    if _reads_mock_calls(left) and _reads_mock_calls(right):
+        return False
+    for parts, other_side in ((left_parts, right), (right_parts, left)):
+        if parts is not None and not _reads_mock_calls(other_side):
+            return any(_reads_a_name(part) and not _reads_mock_calls(part) for part in parts)
+    if _reads_mock_calls(left) or _reads_mock_calls(right):
+        return False
+    return _reads_a_name(left) or _reads_a_name(right)
 
 
 def _reads_mock_calls(expression: ast.AST) -> bool:
@@ -524,12 +615,14 @@ def _method_of(owner: ast.ClassDef, name: str, classes: dict) -> ast.AST | None:
     return None
 
 
-def _is_a_call_on_its_own_instance(call: ast.Call) -> bool:
+def _receiver_name(call: ast.Call) -> str | None:
     receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
-    return isinstance(receiver, ast.Name) and receiver.id in OWN_INSTANCE_NAMES
+    return receiver.id if isinstance(receiver, ast.Name) else None
 
 
-def _finding(test: ast.AST, owner: ast.ClassDef | None, helpers: dict, classes: dict, aliases: dict) -> str | None:
+def _finding(
+    test: ast.AST, owner: ast.ClassDef | None, functions: dict, methods: dict, classes: dict, aliases: dict,
+) -> str | None:
     saw_mock_assertion = False
     seen = set()
     pending = [(test, (), owner)]
@@ -553,14 +646,18 @@ def _finding(test: ast.AST, owner: ast.ClassDef | None, helpers: dict, classes: 
             visible = ()
             if isinstance(node.func, ast.Name):
                 visible = next((scopes[index:] for index, scope in enumerate(scopes) if name in scope), ())
+            receiver = _receiver_name(node)
+            receiver_class = function_owner if receiver in OWN_INSTANCE_NAMES else classes.get(receiver)
             if visible:
                 pending.append((visible[0][name], visible, function_owner))
-            elif function_owner is not None and _is_a_call_on_its_own_instance(node):
-                method = _method_of(function_owner, name, classes)
+            elif isinstance(node.func, ast.Name):
+                pending.extend((helper, (), None) for helper in functions.get(name, ()))
+            elif receiver_class is not None:
+                method = _method_of(receiver_class, name, classes)
                 if method is not None:
-                    pending.append((method, (), function_owner))
+                    pending.append((method, (), receiver_class))
             else:
-                pending.extend((helper, (), None) for helper in helpers.get(name, ()))
+                pending.extend((helper, (), None) for helper in (*functions.get(name, ()), *methods.get(name, ())))
     return MOCK_ONLY if saw_mock_assertion else NO_ASSERTION
 
 
@@ -577,14 +674,16 @@ def hollow_tests(tree: ast.Module, base_tree: ast.Module | None) -> list[tuple[s
     if base_tree is not None:
         on_base = {name: ast.dump(test) for name, test, _ in _tests(base_tree.body)}
     aliases = _import_aliases(tree)
-    helpers = {}
+    functions = {}
+    methods = {}
     classes = {}
     pending = [tree]
     while pending:
         scope = pending.pop()
+        named_here = methods if isinstance(scope, ast.ClassDef) else functions
         for node in _own_nodes(scope):
             if isinstance(node, FUNCTIONS):
-                helpers.setdefault(node.name, []).append(node)
+                named_here.setdefault(node.name, []).append(node)
             elif isinstance(node, ast.ClassDef):
                 classes[node.name] = node
                 pending.append(node)
@@ -592,7 +691,7 @@ def hollow_tests(tree: ast.Module, base_tree: ast.Module | None) -> list[tuple[s
     for name, test, owner in _tests(tree.body):
         if on_base.get(name) == ast.dump(test):
             continue
-        finding = _finding(test, owner, helpers, classes, aliases)
+        finding = _finding(test, owner, functions, methods, classes, aliases)
         if finding is not None:
             found.append((name, finding))
     return found

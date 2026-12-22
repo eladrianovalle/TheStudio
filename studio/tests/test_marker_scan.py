@@ -185,6 +185,9 @@ def test_two_markers_of_the_same_kind_on_one_line_are_both_reported(suffix, text
         "function pattern() {\n  return /test.only(foo)/;\n}\n",
         "if (ready) /it.skip(later)/.test(line);\n",
         "while (more) /describe.only(x)/.exec(next());\n",
+        "async function patterns(lines) {\n  for await (const line of lines) /test.only(foo)/.test(line);\n}\n",
+        'expect(test).toHaveBeenCalledWith("door", { skip: true });\n',
+        'const build = () => ({ only: true });\nrun(test, [{ todo: "later" }]);\n',
     ],
 )
 def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_condition_give_nothing(text):
@@ -200,6 +203,12 @@ def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_conditio
          [(1, "only option"), (2, "skip option")]),
         ("const total = count / 2;\ntest.skip('later', () => {});\nconst half = total / 2;\n", [(2, ".skip(")]),
         ("const ratio = (width) / 2; it.only('first', check); const other = 4 / 2;\n", [(1, ".only(")]),
+        ('test.concurrent("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test.each([1, 2])("door %i", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('describe.each`\n  kind\n  ${"oak"}\n`("door $kind", { only: true }, () => {});\n', [(4, "only option")]),
+        ('test<Fixture>("door", { todo: "later" }, () => {});\n', [(1, "todo option")]),
+        ('test?.("door",\n  { skip: "later" });\n', [(2, "skip option")]),
+        ("for (const door of doors) count(door) / 2; xit('later', check); total / 2;\n", [(1, "xit(")]),
     ],
 )
 def test_an_option_of_a_test_call_and_code_after_a_division_are_still_read(text, found):
@@ -274,6 +283,10 @@ def test_a_skip_added_to_a_decorator_that_already_spans_lines_holds_the_unit(uni
         ('#if (DEBUG)\n[method: NUnit.Framework.Ignore("later")]\n#endif\npublic void Opens() {}\n', [(2, "[Ignore")]),
         ('[Test, IgnoreAttribute("later")]\npublic void Opens() {}\n', [(1, "[Ignore")]),
         ('[FactAttribute(Skip = "later")]\npublic void Opens() {}\n', [(1, "Skip =")]),
+        ('using NUnit.Framework;\n\n[TestFixture] [Explicit]\npublic class Doors {\n    int count;\n    [Test] // slow\n'
+         '    [Ignore("later")]\n    public void Opens() {}\n    #region more\n    [Test, Ignore("later")]\n'
+         "    public void Closes() {}\n}\n",
+         [(3, "[Explicit"), (7, "[Ignore"), (10, "[Ignore")]),
     ],
 )
 def test_a_csharp_skip_attribute_later_in_an_attribute_list_is_found(text, found):
@@ -288,6 +301,8 @@ def test_a_csharp_skip_attribute_later_in_an_attribute_list_is_found(text, found
         '[Category("slow"), Fact(DisplayName = "Skip")]\npublic void Opens() {}\n',
         "[Test]\npublic void Opens() { var door = doors[index, Ignore]; var kinds = new[] { Explicit }; }\n",
         "[Test]\npublic void Opens() { var door = Doors()[Ignore] ?? doors?[Explicit]; }\n",
+        "[Test]\npublic void Opens() { const int Ignore = 0; var value = matrix [row, Ignore]; }\n",
+        "[Test]\npublic void Opens() { var value = rows [0] [Explicit]\n    [Ignore]; Check(first, [Ignore, Explicit]); }\n",
     ],
 )
 def test_a_csharp_argument_named_like_a_skip_attribute_gives_nothing(text):
@@ -405,6 +420,9 @@ def test_a_test_with_no_assertion_is_no_assertion():
         "    assert listener.call_count == len(expected)\n",
         "    assert listener.call_args == mock.call(str(path), 2)\n",
         "    assert len(listener.call_args_list) == 2\n",
+        "    assert listener.call_args == (path, mode)\n",
+        "    assert (listener.call_count, listener.call_args) == (1, expected)\n",
+        "    self.assertEqual(listener.call_args_list, [first, second])\n",
     ],
 )
 def test_a_test_with_only_mock_call_assertions_is_mock_only(body):
@@ -437,6 +455,9 @@ def test_a_test_with_a_real_assertion_is_not_listed_even_beside_a_mock_one(body)
         "    assert listener.call_count == app.expected_calls()\n",
         "    self.assertEqual((listener.call_count, app.open()), (1, True))\n",
         "    assert listener.call_count == len(app.doors())\n",
+        '    assert (listener.call_count, app.state) == (1, "open")\n',
+        '    self.assertEqual((listener.call_count, app.state), (1, "open"))\n',
+        "    assert [listener.called, door.is_open] == expected\n",
     ],
 )
 def test_an_assertion_that_reads_a_mock_and_the_code_under_test_is_a_real_assertion(body):
@@ -454,6 +475,28 @@ def test_a_helper_method_of_another_class_does_not_count():
     )
 
     assert hollow(text) == [("TestSecond::test_door", "no-assertion")]
+
+
+def test_a_bare_helper_call_is_not_followed_into_a_method_of_the_same_name():
+    text = (
+        "def check():\n    app.open()\n"
+        "class Other:\n    def check(self):\n        assert app.open() is True\n"
+        "def test_door():\n    check()\n"
+        "class TestDoor:\n    def test_door(self):\n        check()\n"
+    )
+
+    assert hollow(text) == [("test_door", "no-assertion"), ("TestDoor::test_door", "no-assertion")]
+
+
+def test_a_helper_called_on_a_class_of_the_file_is_followed_into_that_class():
+    text = (
+        "class Checks:\n    @staticmethod\n    def check():\n        assert app.open() is True\n"
+        "class Other:\n    @staticmethod\n    def check():\n        app.open()\n"
+        "def test_first():\n    Checks.check()\n"
+        "def test_second():\n    Other.check()\n"
+    )
+
+    assert hollow(text) == [("test_second", "no-assertion")]
 
 
 def test_a_helper_method_inherited_from_a_base_class_in_the_file_counts():
