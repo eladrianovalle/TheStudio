@@ -627,7 +627,8 @@ base. When a git check failed it does not run. `scan` is `{"markers": [{"path", 
   template literal's `${...}` is still read. JavaScript and TypeScript: `.only(`, `.skip(`, `.todo(`,
   `fdescribe(`, `fit(`, `xdescribe(`, `xit(`, `xtest(`, and an `only`, `skip` or `todo` option set to
   `true` or to a string in the options object of a `describe`, `it`, `suite` or `test` call, chained
-  forms such as `test.each(...)(...)` included. C#: `Ignore` or `Explicit` anywhere in an attribute
+  forms such as `test.each(...)(...)` included. An object that is the call's only argument, as in
+  `test.extend({...})`, sets the runner up and is not read as options. C#: `Ignore` or `Explicit` anywhere in an attribute
   list (reported as `[Ignore` and `[Explicit`), `Skip =` inside a `Fact(` or `Theory(` attribute,
   `Assert.Ignore(`, `Assert.Inconclusive(`. A bracket opens an attribute list only where a
   declaration can start: at the top of the file, or after `{`, `}`, `;`, a preprocessor line or
@@ -644,8 +645,8 @@ base. When a git check failed it does not run. `scan` is `{"markers": [{"path", 
   none. `mock-only` means it found only mock-call checks: an `assert_called*`, `assert_awaited*`,
   `assert_any_call` or `assert_has_calls` method, or an assertion that checks `called`, `call_count`,
   `call_args` or their kin and calls nothing beside them but built-ins and `call(...)`. An assertion
-  that also calls other code is real, and so is a comparison of tuples or lists in which one pair of
-  elements has no mock in it. An `assert`, a call whose name starts with `assert`, `fail`, and `pytest.raises`, `warns` and
+  that also calls other code is real, and so is a comparison, chained or not, of tuples or lists in
+  which one pair of elements has no mock in it. An `assert`, a call whose name starts with `assert`, `fail`, and `pytest.raises`, `warns` and
   `deprecated_call` count as real, and one real assertion keeps a test off the list. A helper defined
   in the file and never called does not count. An assertion in an imported helper is not seen, and
   `assert True` is. `--check` prints each listed test on stderr for a person to read. Every other test
