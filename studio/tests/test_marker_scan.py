@@ -224,6 +224,7 @@ def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_conditio
         "const kind = test < limit ?? other > ({ skip: true });\n",
         "const kind = test << 2 > ({ skip: true });\n",
         "const kind = test >> 2 > ({ skip: true });\n",
+        "let higher; const pick = (test < limit, higher = value > ({ skip: true }));\n",
         "if (test < limit) {}\nvalue > ({ skip: true });\n",
     ],
 )
@@ -273,6 +274,9 @@ def test_a_typescript_runner_setup_call_gives_nothing(text):
         ('test<abstract new () => Door, unique symbol>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
         ('test<(door: unknown) => asserts door is Door>("door", { only: true }, () => {});\n', [(1, "only option")]),
         ('test<<Kind>(door: Kind) => Kind>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test<<const Kind>(door: Kind) => Kind>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test<<const Kind extends Door = Gate, Key = string>(door: Kind) => Key>("door", { only: true }, () => {});\n',
+         [(1, "only option")]),
         ('test<Door extends Gate ? Key : Lock extends Bolt ? Pin : never>("door", { skip: true }, () => {});\n',
          [(1, "skip option")]),
         ('test<Door extends Gate ? Key : Lock>("door", { only: true }, () => {});\n', [(1, "only option")]),

@@ -53,12 +53,14 @@ OPENING_BRACKETS = "([{"
 CLOSING_BRACKETS = ")]}"
 TEST_CALL_NAMES = frozenset({"describe", "it", "suite", "test"})
 RUNNER_SETUP_NAMES = frozenset({"configure", "extend", "use"})
-TYPE_ARGUMENT_TEXT = re.compile(r"""[\w$\s.,|&<>?:()"'`-]*""")
+TYPE_ARGUMENT_TEXT = re.compile(r"""[\w$\s.,|&<>?:=()"'`-]*""")
 STARTS_A_NUMBER = re.compile(r"\s*\.?\d")
 EXPONENT_START = re.compile(r"\d[eE]$")
 EXTENDS_KEYWORD = re.compile(r"\bextends\b")
 ADJACENT_WORDS = re.compile(r"(?P<first>[\w$]+)\s+(?=(?P<second>[\w$]+))")
-TYPE_OPERATOR_WORDS = frozenset({"abstract", "asserts", "extends", "infer", "is", "keyof", "readonly", "typeof", "unique"})
+TYPE_OPERATOR_WORDS = frozenset({
+    "abstract", "asserts", "const", "extends", "infer", "is", "keyof", "readonly", "typeof", "unique",
+})
 WORDS_BETWEEN_TYPES = frozenset({"extends", "is"})
 BRACKETED_TYPE = "()"
 RUNNER_NAMES = TEST_CALL_NAMES | {"extend"}
@@ -381,6 +383,8 @@ def _could_be_type_arguments(text: str) -> bool:
         if character == "?" and EXTENDS_KEYWORD.search(types, 0, index) is None:
             return False
         if character == ":" and "?" not in types[:index]:
+            return False
+        if character == "=" and types.count("<", 0, index) <= types.count(">", 0, index):
             return False
     return True
 
