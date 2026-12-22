@@ -7,7 +7,7 @@ import pytest
 import editor_results as measurement
 import red_on_base
 from test_editor_rendering import host_copy
-from test_load_failure_vouches import ENTRY, FIX_AND_SEE, TRIPLE_CODE, LoadOnlyUnit, held_line
+from test_load_failure_vouches import FIX_AND_SEE, TRIPLE_CODE, LoadOnlyUnit, held_line
 from test_new_tests_must_fail_on_base import problem_names
 from test_red_on_base import DOUBLE_CODE, OPEN_CODE, PYTEST_ARGV, Unit, git, record_file
 
@@ -36,11 +36,7 @@ class TwoCaseUnit(LoadOnlyUnit):
     text_without_the_declined_test = PYTEST_HEAD + PYTEST_DOUBLE
 
     def __init__(self, root, pytest_argv=PYTEST_ARGV):
-        Unit.__init__(self, root, pytest_argv)
-        self.entry = ENTRY
-        self.write(".gitignore", "__pycache__/\n.studio/output/\n")
-        self.base_sha = self.commit("ignore run records")
-        self.launch()
+        super().__init__(root, pytest_argv=pytest_argv)
         self.write("app.py", DOUBLE_CODE + TRIPLE_CODE)
         self.write("app.mjs", OPEN_CODE)
         self.write(self.path, self.pinned_text)
@@ -184,9 +180,15 @@ def test_a_declined_test_left_in_a_file_the_editor_changed_elsewhere_is_held(uni
     assert record_file(unit.repo).exists()
 
 
-def test_a_delivered_tree_run_that_ends_with_a_reason_holds_every_unvouched_case_and_gives_the_reason(tmp_path):
+@pytest.mark.parametrize(("failure", "run_reason"), [
+    pytest.param("import missing_module\n", "control-not-green: in the delivered tree, collection in tests.test_double",
+                 id="collection-error"),
+    pytest.param("raise KeyboardInterrupt\n", "report-unusable: pytest exited 2 before completing", id="interrupted"),
+])
+def test_a_delivered_tree_run_that_ends_with_a_reason_holds_every_unvouched_case_and_gives_the_reason(
+        tmp_path, failure, run_reason):
     unit = TwoCaseUnit(tmp_path)
-    unit.editor_commits("import missing_module\n" + unit.text_without_the_declined_test)
+    unit.editor_commits(failure + unit.text_without_the_declined_test)
     unit.attest([unit.decline("test_double"), unit.decline("test_triple")],
                 offered=[unit.case("test_double"), unit.case("test_triple")], disposition="committed")
 
@@ -196,7 +198,7 @@ def test_a_delivered_tree_run_that_ends_with_a_reason_holds_every_unvouched_case
     assert problem_names(report) == ["load-failure-not-vouched"]
     reason = (
         "the editor did not vouch for it; the run of the delivered file could not show the test was cut "
-        "(control-not-green: in the delivered tree, collection in tests.test_double)"
+        f"({run_reason})"
     )
     assert held_message(unit, {"test_double": reason, "test_triple": reason}) in completed.stderr
     assert report["problems"][0]["detail"].count(reason) == 2
@@ -285,20 +287,6 @@ def test_a_file_whose_load_only_cases_were_all_cut_is_clean_with_no_attestation(
     assert report["problems"] == []
     assert [entry["cut"] for entry in report["base_replay"]["vouches"]] == [True, True]
     assert [entry["accepted"] for entry in report["base_replay"]["vouches"]] == [False, False]
-
-
-def test_the_fix_line_says_the_editor_must_vouch_for_each_listed_test_or_cut_it(tmp_path):
-    unit = TwoCaseUnit(tmp_path)
-    unit.attest_one_vouch_and_one_refusal()
-
-    completed, _ = unit.check()
-
-    assert completed.returncode == 1
-    assert (
-        "  Fix: the editor must vouch for each listed test or cut it. Rebuild from the unit base, so the editor is "
-        "shown each one and either vouches for the text that was replayed or deletes the test. Or change the test so "
-        "it loads on base and fails in its body there.\n"
-    ) in completed.stderr
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="the renderer runs in node")

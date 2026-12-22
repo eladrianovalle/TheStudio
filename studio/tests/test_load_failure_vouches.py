@@ -8,7 +8,7 @@ import red_on_base
 from impl_loop import STUDIO_ROOT
 from pinned_engine_support import copy_engine
 from test_new_tests_must_fail_on_base import DECLARATION, declare, problem_names, spec_with
-from test_red_on_base import DOUBLE_CODE, GATE_CONFIG, VALUE_TEST, Unit, git, record_file, run_impl_loop
+from test_red_on_base import DOUBLE_CODE, GATE_CONFIG, PYTEST_ARGV, VALUE_TEST, Unit, git, record_file, run_impl_loop
 
 ENTRY = STUDIO_ROOT / "impl_loop.py"
 DOUBLE_LOADING_TEST = "from app import double\n\n\ndef test_double():\n    assert double(2) == 4\n"
@@ -24,8 +24,8 @@ FIX_AND_SEE = (
 
 
 class LoadOnlyUnit(Unit):
-    def __init__(self, root: Path, entry: Path = ENTRY):
-        super().__init__(root)
+    def __init__(self, root: Path, entry: Path = ENTRY, *, pytest_argv: list[str] = PYTEST_ARGV):
+        super().__init__(root, pytest_argv)
         self.entry = entry
         self.write(".gitignore", "__pycache__/\n.studio/output/\n")
         self.base_sha = self.commit("ignore run records")

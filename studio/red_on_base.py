@@ -106,6 +106,7 @@ NODE_LOADING_ERROR = re.compile(
     re.MULTILINE,
 )
 PYTEST_LOAD_PHASE = "collection"
+PYTEST_NO_TESTS_EXIT_CODE = 5
 NODE_LOAD_PHASE = "load"
 LOAD_PHASES = (PYTEST_LOAD_PHASE, NODE_LOAD_PHASE)
 NODE_TAP_FAILURE = re.compile(r"^(\s*)not ok \d+ - (.*)$")
@@ -133,6 +134,7 @@ class Report:
 class RunResult:
     report: Report | None = None
     reason: str | None = None
+    exit_code: int | None = None
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -519,7 +521,9 @@ def _execute(tree: Path, scratch: Path, runner_name: str, runner: dict, path: st
             return RunResult(reason=f"{REPORT_UNUSABLE}: timed out after {RUN_TIMEOUT_SECONDS} seconds")
     if returncode < 0:
         return RunResult(reason=f"{REPORT_UNUSABLE}: killed by signal {-returncode}")
-    return read_report(report_path, runner_name)
+    result = read_report(report_path, runner_name)
+    result.exit_code = returncode
+    return result
 
 
 def _snapshot_name(unit_id: str) -> str:
@@ -789,6 +793,8 @@ def delivered_cases(
     errors = _base_errors(report, set())
     if errors:
         return set(), f"{CONTROL_NOT_GREEN}: in the delivered tree, {'; '.join(sorted(errors))}"
+    if runner_name == "pytest" and delivered.exit_code not in (0, 1, PYTEST_NO_TESTS_EXIT_CODE):
+        return set(), f"{REPORT_UNUSABLE}: pytest exited {delivered.exit_code} before completing"
     return set(report.outcomes), None
 
 

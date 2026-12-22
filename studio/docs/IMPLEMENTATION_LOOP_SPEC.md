@@ -751,15 +751,15 @@ vouched for the test text that was replayed (`specs/replay-runners.md`).
   the attestation, so checking again after a fix that leaves `HEAD` alone still reads it.
 - **The cut.** The replay runs the pinned text, which still holds a test the editor deleted, so
   `--check` looks at the delivered tree for each file with a `red_on_load` case that has no accepted
-  vouch. When the file's blob at `HEAD` equals the pinned blob, nothing was cut, no run starts and the
-  case is held. Otherwise the check runs the file's runner once more, in a snapshot of `HEAD`. A case
+  vouch. The check runs a file's runner in a snapshot of `HEAD` only if `HEAD` has the file and its
+  blob differs from the pin. Otherwise the case is held without starting another run. A case
   that run does not report is cut: `base_replay.vouches` lists it with `cut: true` beside the reason
   its vouch was refused, and it raises no problem. A case the run reports, with any outcome, is held.
-  A run that ends with a reason, or in which the file cannot load or a hook fails, holds every such
-  case of the file, and the problem gives that reason. A cut needs no attestation, because the test is
-  gone whoever removed it, so it clears on a relaunch and after `HEAD` moved while a vouched case
-  beside it is held. A renamed test counts as cut, and its new name was never replayed; the check
-  already lists every test file that differs from the pin for a person to read.
+  A run that ends with a reason, cannot load the file, fails a hook or stops pytest before it
+  completes holds every such case of the file, and the problem gives that reason. A cut needs no
+  attestation, so it clears on a relaunch and after `HEAD` moved while a vouched case beside it is
+  held. A renamed test counts as cut, and its new name was never replayed; the check already lists
+  every test file that differs from the pin for a person to read.
 
 This guards against stale and misdirected evidence, not against a role that can write the git
 directory. Whether the editor declines a hollow test is a judgment the suite cannot show; the eight
