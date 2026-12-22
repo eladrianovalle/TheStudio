@@ -68,6 +68,8 @@ DEPENDENCY_FILES = (
     "yarn.lock", "pnpm-lock.yaml",
 )
 
+FIXTURE_DIRECTORIES = ("fixtures", "__fixtures__", "testdata")
+
 SUPPORTED_RUNNERS = ("pytest", "node")
 
 RUNNER_FOR_SUFFIX = {
@@ -309,12 +311,17 @@ def pinned_changes(root: Path, pin: str, config: dict) -> list[dict]:
     return sorted(changes, key=lambda entry: entry["change"])
 
 
+def _is_dependency_manifest(path: str) -> bool:
+    manifest = PurePosixPath(path)
+    inside_fixture_directory = any(directory in FIXTURE_DIRECTORIES for directory in manifest.parts[:-1])
+    if inside_fixture_directory:
+        return False
+    return any(fnmatch.fnmatchcase(manifest.name, pattern) for pattern in DEPENDENCY_FILES)
+
+
 def dependency_changes(root: Path, unit_base: str, pin: str) -> list[str]:
     changed = _null_separated(_git(root, "diff", "--name-only", "--no-renames", "-z", unit_base, pin, "--"))
-    return [
-        path for path in changed
-        if any(fnmatch.fnmatchcase(PurePosixPath(path).name, pattern) for pattern in DEPENDENCY_FILES)
-    ]
+    return [path for path in changed if _is_dependency_manifest(path)]
 
 
 def _process_alive(pid: int) -> bool:

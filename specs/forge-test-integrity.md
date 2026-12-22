@@ -123,7 +123,8 @@ Exit status never makes a case red. Anything else leaves the file not assessed, 
 `history-ambiguous` (a foreign commit or merge in the chain), `config-changed`, `no-runner` (naming
 the file, its pattern, the missing runner and whether a supported one exists), `added-after-pin` (an
 added test file the pin lacks, so an editor-only test cannot escape), `dependencies-changed` (a
-manifest or lockfile differs between unit base and pin), `control-not-green`, `base-error` (a
+manifest or lockfile differs between unit base and pin; one inside a `fixtures`, `__fixtures__` or
+`testdata` directory is test data and does not count), `control-not-green`, `base-error` (a
 collection, setup, teardown, load or hook error, naming the phase), `absent-on-base`,
 `snapshot-failed`, `duplicate-identity`, `all-skipped`, `report-unusable` (missing, unparsable, timed
 out or killed). Node reports a file that fails to load as one case named after the file, which is
