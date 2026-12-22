@@ -115,7 +115,7 @@ def declared_departments(data: dict, config_path: Path) -> list[Department]:
             for kind in required_kinds:
                 if not isinstance(kind, str) or kind not in contract["kinds"]:
                     raise refusal(
-                        f"{section}: required_kinds names {json.dumps(kind)}, which is not a kind the "
+                        f"{section}: required_kinds names {json.dumps(kind, default=str)}, which is not a kind the "
                         f"{pack_name} pack knows ({', '.join(sorted(contract['kinds']))})."
                     )
             departments.append(

@@ -599,6 +599,10 @@ def test_a_missing_explicit_config_cannot_be_checked(repo, tmp_path):
             '[packs.game.art]: required_kinds names ["mesh"], which is not a kind the game pack knows',
         ),
         (
+            '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = [2026-12-21]\n',
+            '[packs.game.art]: required_kinds names "2026-12-21", which is not a kind the game pack knows',
+        ),
+        (
             '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = "gltf_nodes"\n',
             "[packs.game.art]: required_kinds must be a list of kinds.",
         ),

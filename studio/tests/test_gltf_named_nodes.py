@@ -182,6 +182,19 @@ def test_a_model_absent_under_root_is_not_assessed(game):
     assert_not_assessed(run_tool(game), "the model does not exist under --root", OPTIMIZED_HERO)
 
 
+def test_a_source_model_outside_root_cannot_substitute_for_its_optimized_copy(game):
+    write_model(game / "models" / "hero.glb", hero_gltf(HERO_NODES))
+    model = "../../models/hero.glb"
+    write_required(game, {model: ["Muzzle"]})
+    assert_not_assessed(run_tool(game), "the model path must be relative to --root", model)
+
+
+def test_a_directory_at_the_model_path_is_not_assessed(game):
+    (game / OPTIMIZED_HERO).mkdir(parents=True)
+    write_required(game, {"models/hero.glb": ["Muzzle"]})
+    assert_not_assessed(run_tool(game), "the model could not be read", OPTIMIZED_HERO)
+
+
 @pytest.mark.parametrize(
     "model, content",
     [
@@ -202,6 +215,17 @@ def test_a_file_that_is_not_gltf_is_not_assessed(game, model, content):
     assert_not_assessed(run_tool(game), "not a glTF file", f"build/optimized/{model}")
 
 
+@pytest.mark.parametrize("header_offset", [4, 8], ids=["version", "length"])
+def test_a_glb_with_an_invalid_header_cannot_report_a_clean_measurement(game, header_offset):
+    path = game / OPTIMIZED_HERO
+    write_model(path, hero_gltf(HERO_NODES))
+    content = bytearray(path.read_bytes())
+    struct.pack_into("<I", content, header_offset, 99)
+    path.write_bytes(content)
+    write_required(game, {"models/hero.glb": ["Muzzle"]})
+    assert_not_assessed(run_tool(game), "not a glTF file", OPTIMIZED_HERO)
+
+
 @pytest.mark.parametrize("extension", [".gltf", ".glb"])
 def test_several_scenes_with_no_scene_is_not_assessed(game, extension):
     model = "models/hero" + extension
@@ -217,7 +241,12 @@ def test_several_scenes_with_no_scene_is_not_assessed(game, extension):
     [
         ({"scenes": []}, "the model has no scene to walk"),
         ({"scene": 4}, 'the model\'s "scene" names a scene it does not have'),
+        ({"scenes": [None]}, "the model's selected scene is not an object"),
+        ({"scenes": [{"nodes": 0}]}, "the selected scene's nodes are not a list"),
+        ({"scenes": [{"nodes": [{}]}]}, "the scene refers to a node by a non-integer index"),
         ({"scenes": [{"nodes": [9]}]}, "the scene refers to node 9, which the model does not have"),
+        ({"nodes": [None]}, "the model's node 0 is not an object"),
+        ({"nodes": [{"children": 1}]}, "node 0's children are not a list"),
     ],
 )
 def test_a_model_whose_scene_cannot_be_walked_is_not_assessed(game, change, cause):
@@ -249,8 +278,6 @@ def test_nodes_that_point_at_each_other_are_walked_once(game):
     ],
 )
 def test_a_call_without_all_of_its_options_is_not_assessed(game, arguments, named):
-    write_model(game / OPTIMIZED_HERO, hero_gltf(HERO_NODES))
-    write_required(game, {"models/hero.glb": ["Muzzle"]})
     result = subprocess.run(["node", str(TOOL), *arguments], cwd=game, capture_output=True, text=True)
     assert_not_assessed(result, "", named)
 
@@ -274,7 +301,6 @@ def consuming_repo(
     optimized_nodes: list[str],
     tool: Path = TOOL,
     tool_route: str = "hand-authored",
-    routes: tuple[str, ...] = ("hand-authored",),
 ) -> Path:
     root.mkdir()
     write_model(root / "models" / "hero.glb", hero_gltf(HERO_NODES))
@@ -287,7 +313,7 @@ def consuming_repo(
     (root / ".studio" / "implementation_loop.toml").write_text(
         "[packs.game.art]\n"
         'asset_command = "node tools/measure-assets.mjs"\n'
-        f"routes = {json.dumps(list(routes))}\n"
+        'routes = ["hand-authored"]\n'
         'required_kinds = ["gltf_nodes"]\n',
         encoding="utf-8",
     )

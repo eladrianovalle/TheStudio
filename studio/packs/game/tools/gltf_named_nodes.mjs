@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const NOT_ASSESSED_EXIT = 3;
@@ -33,13 +33,13 @@ function isNonEmptyString(value) {
 }
 
 function readRequiredList(listPath) {
-  if (!existsSync(listPath)) {
-    throw new NotAssessed(`the required-nodes list does not exist: ${listPath}`);
-  }
   let list;
   try {
     list = JSON.parse(readFileSync(listPath, 'utf8'));
   } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+      throw new NotAssessed(`the required-nodes list does not exist: ${listPath}`);
+    }
     throw new NotAssessed(`the required-nodes list is not valid JSON (${error.message}): ${listPath}`);
   }
   if (list === null || typeof list !== 'object' || Array.isArray(list)) {
@@ -61,6 +61,11 @@ function glbJsonText(bytes, modelPath) {
   if (bytes.length < GLB_HEADER_BYTES + GLB_CHUNK_HEADER_BYTES) {
     throw new NotAssessed(`not a glTF file, its binary header is cut short: ${modelPath}`);
   }
+  const version = bytes.readUInt32LE(4);
+  const length = bytes.readUInt32LE(8);
+  if (version !== 2 || length !== bytes.length) {
+    throw new NotAssessed(`not a glTF file, its binary version or length is invalid: ${modelPath}`);
+  }
   const chunkLength = bytes.readUInt32LE(GLB_HEADER_BYTES);
   const chunkType = bytes.readUInt32LE(GLB_HEADER_BYTES + 4);
   const chunkStart = GLB_HEADER_BYTES + GLB_CHUNK_HEADER_BYTES;
@@ -71,7 +76,15 @@ function glbJsonText(bytes, modelPath) {
 }
 
 function readGltf(modelPath) {
-  const bytes = readFileSync(modelPath);
+  let bytes;
+  try {
+    bytes = readFileSync(modelPath);
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+      throw new NotAssessed(`the model does not exist under --root: ${modelPath}`);
+    }
+    throw new NotAssessed(`the model could not be read (${error.message}): ${modelPath}`);
+  }
   const isBinary = bytes.toString('latin1', 0, GLB_MAGIC.length) === GLB_MAGIC;
   const text = isBinary ? glbJsonText(bytes, modelPath) : bytes.toString('utf8');
   let gltf;
@@ -92,15 +105,16 @@ function targetScene(gltf, modelPath) {
   if (scenes.length === 0) {
     throw new NotAssessed(`the model has no scene to walk: ${modelPath}`);
   }
-  if (gltf.scene === undefined) {
-    if (scenes.length > 1) {
-      throw new NotAssessed(`the model has several scenes and no "scene" to pick one: ${modelPath}`);
-    }
-    return scenes[0];
+  if (gltf.scene === undefined && scenes.length > 1) {
+    throw new NotAssessed(`the model has several scenes and no "scene" to pick one: ${modelPath}`);
   }
-  const scene = scenes[gltf.scene];
-  if (scene === undefined) {
+  const sceneIndex = gltf.scene === undefined ? 0 : gltf.scene;
+  if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex >= scenes.length) {
     throw new NotAssessed(`the model's "scene" names a scene it does not have: ${modelPath}`);
+  }
+  const scene = scenes[sceneIndex];
+  if (scene === null || typeof scene !== 'object' || Array.isArray(scene)) {
+    throw new NotAssessed(`the model's selected scene is not an object: ${modelPath}`);
   }
   return scene;
 }
@@ -110,9 +124,16 @@ function namesInScene(gltf, modelPath) {
   const scene = targetScene(gltf, modelPath);
   const names = new Set();
   const visited = new Set();
-  const waiting = [...(scene.nodes ?? [])];
+  const roots = scene.nodes ?? [];
+  if (!Array.isArray(roots)) {
+    throw new NotAssessed(`the selected scene's nodes are not a list: ${modelPath}`);
+  }
+  const waiting = [...roots];
   while (waiting.length > 0) {
     const nodeIndex = waiting.pop();
+    if (!Number.isInteger(nodeIndex)) {
+      throw new NotAssessed(`the scene refers to a node by a non-integer index: ${modelPath}`);
+    }
     if (visited.has(nodeIndex)) {
       continue;
     }
@@ -121,10 +142,19 @@ function namesInScene(gltf, modelPath) {
     if (node === undefined) {
       throw new NotAssessed(`the scene refers to node ${nodeIndex}, which the model does not have: ${modelPath}`);
     }
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) {
+      throw new NotAssessed(`the model's node ${nodeIndex} is not an object: ${modelPath}`);
+    }
     if (typeof node.name === 'string') {
       names.add(node.name);
     }
-    waiting.push(...(node.children ?? []));
+    const children = node.children ?? [];
+    if (!Array.isArray(children)) {
+      throw new NotAssessed(`node ${nodeIndex}'s children are not a list: ${modelPath}`);
+    }
+    for (const child of children) {
+      waiting.push(child);
+    }
   }
   return names;
 }
@@ -133,10 +163,11 @@ function measure(options) {
   const assets = [];
   const missingLines = [];
   for (const [model, requiredNames] of readRequiredList(options['--required'])) {
-    const modelPath = path.join(options['--root'], model).split(path.sep).join('/');
-    if (!existsSync(modelPath)) {
-      throw new NotAssessed(`the model does not exist under --root: ${modelPath}`);
+    const relativeModel = path.normalize(model);
+    if (path.isAbsolute(relativeModel) || relativeModel === '..' || relativeModel.startsWith(`..${path.sep}`)) {
+      throw new NotAssessed(`the model path must be relative to --root: ${model}`);
     }
+    const modelPath = path.join(options['--root'], relativeModel).split(path.sep).join('/');
     const present = namesInScene(readGltf(modelPath), modelPath);
     const missing = [...new Set(requiredNames)].filter((name) => !present.has(name));
     for (const name of missing) {
