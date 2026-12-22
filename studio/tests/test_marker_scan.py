@@ -191,6 +191,10 @@ def test_two_markers_of_the_same_kind_on_one_line_are_both_reported(suffix, text
         "const custom = test.extend({ only: true });\n",
         'test.use({ skip: "later" });\ntest.describe.configure({\n  only: true,\n});\n',
         'const custom = base.test.extend({ todo: "later" }, extra);\n',
+        "type Flags = { only: boolean };\nconst custom = test.extend<Flags>({ only: true });\n",
+        "const custom = test.extend<{ only: boolean; names: Array<string> }>({ only: true });\n",
+        "const custom = test.extend!({ only: true });\n",
+        'const custom = test.extend?.({ only: true });\ntest?.use\n  <Options>({ skip: "later" });\n',
     ],
 )
 def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_condition_give_nothing(text):
@@ -213,6 +217,11 @@ def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_conditio
         ('test?.("door",\n  { skip: "later" });\n', [(2, "skip option")]),
         ("test({ skip: true }, () => {});\n", [(1, "skip option")]),
         ('test.extend({ fixture: true })("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test.extend<Flags>({ fixture: true })("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test.extend?.({ fixture: true })?.("door", { only: true }, () => {});\n', [(1, "only option")]),
+        ('test?.each(doors)("door %s", { todo: "later" }, () => {});\n', [(1, "todo option")]),
+        ('test<{ door: Door; keys: Map<string, Key> }>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('it!("door", { only: true }, () => {});\n', [(1, "only option")]),
         ('base.extend({\n  only: true,\n})("door", { todo: "later" }, () => {});\n', [(3, "todo option")]),
         ('test({ skip: true });\ntest({ todo: "later" });\ndescribe({\n  only: true,\n});\n',
          [(1, "skip option"), (2, "todo option"), (4, "only option")]),

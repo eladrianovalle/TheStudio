@@ -55,7 +55,6 @@ TEST_CALL_NAMES = frozenset({"describe", "it", "suite", "test"})
 RUNNER_SETUP_NAMES = frozenset({"configure", "extend", "use"})
 RUNNER_NAMES = TEST_CALL_NAMES | {"extend"}
 ASYNC_LOOP_KEYWORDS = ("for", "await")
-ANGLE_BRACKET_STOPS = ";{}"
 PREPROCESSOR_LINE = re.compile(r"^[ \t]*#[^\n]*", re.MULTILINE)
 ATTRIBUTE_LIST_MAY_FOLLOW = "{};"
 ATTRIBUTE_NAME = re.compile(r"\s*(?:\w+\s*:\s*)?(?:\w+\s*\.\s*)*(?P<name>\w+)\b")
@@ -330,16 +329,23 @@ def _enclosing_opening_bracket(code: str, position: int) -> int | None:
 
 def _opening_angle_bracket(code: str, closing: int) -> int | None:
     unmatched_closings = 0
-    for index in range(closing - 1, -1, -1):
+    index = closing - 1
+    while index >= 0:
         character = code[index]
-        if character in ANGLE_BRACKET_STOPS:
+        if character in CLOSING_BRACKETS:
+            opening = _enclosing_opening_bracket(code, index)
+            if opening is None:
+                return None
+            index = opening
+        elif character in OPENING_BRACKETS:
             return None
-        if character == ">":
+        elif character == ">":
             unmatched_closings += 1
         elif character == "<":
             if unmatched_closings == 0:
                 return index
             unmatched_closings -= 1
+        index -= 1
     return None
 
 
@@ -349,35 +355,45 @@ def _end_of_code_before(code: str, position: int) -> int:
     return position
 
 
-def _names_in_the_called_expression(code: str, opening_parenthesis: int) -> list[str]:
+def _names_in_the_called_expression(code: str, opening_parenthesis: int) -> tuple[list[str], str | None]:
     names = []
+    called_name = None
+    passed_an_earlier_call = False
     position = _end_of_code_before(code, opening_parenthesis)
     while position > 0:
         last = code[position - 1]
         if last in CLOSING_BRACKETS:
             start = _enclosing_opening_bracket(code, position - 1)
+            passed_an_earlier_call = True
         elif last == ">" and code[position - 2:position] != "=>":
             start = _opening_angle_bracket(code, position - 1)
         elif last == "`":
             start = code.rfind("`", 0, position - 1)
             start = None if start == -1 else start
+            passed_an_earlier_call = True
         elif WORD_CHARACTER.match(last):
             start = position - 1
             while start > 0 and WORD_CHARACTER.match(code[start - 1]):
                 start -= 1
+            if not names and not passed_an_earlier_call:
+                called_name = code[start:position]
             names.append(code[start:position])
             before_name = _end_of_code_before(code, start)
             if code[before_name - 1:before_name] != ".":
-                return names
+                return names, called_name
             start = before_name - 1
+            if code[start - 1:start] == "?":
+                start -= 1
         elif code[position - 2:position] == "?.":
             start = position - 2
+        elif last == "!":
+            start = position - 1
         else:
-            return names
+            return names, called_name
         if start is None:
-            return names
+            return names, called_name
         position = _end_of_code_before(code, start)
-    return names
+    return names, called_name
 
 
 def _is_an_option_of_a_test_call(code: str, position: int) -> bool:
@@ -387,9 +403,8 @@ def _is_an_option_of_a_test_call(code: str, position: int) -> bool:
     call = _enclosing_opening_bracket(code, options_object)
     if call is None or code[call] != "(":
         return False
-    names = _names_in_the_called_expression(code, call)
-    called_by_name = WORD_CHARACTER.match(code[_end_of_code_before(code, call) - 1]) is not None
-    if called_by_name and names[0] in RUNNER_SETUP_NAMES:
+    names, called_name = _names_in_the_called_expression(code, call)
+    if called_name in RUNNER_SETUP_NAMES:
         return False
     return not RUNNER_NAMES.isdisjoint(names)
 
