@@ -6,6 +6,7 @@ import gate_routes
 import marker_scan
 import pin
 import red_on_base
+import spec_drift
 import spec_rules
 from stats import parse_frontmatter
 import argparse
@@ -1119,6 +1120,7 @@ def _check_record(tree: Path, path: Path) -> int:
         packs = {"command": record["pack_check"], "exit_code": None}
     base_replay = red_on_base.not_run("a git check failed, so no test ran")
     scan = marker_scan.not_scanned("a git check failed, so no test file was scanned")
+    spec = spec_drift.not_assessed("a git check failed, so the spec was not read")
 
     if not problems:
         try:
@@ -1151,6 +1153,7 @@ def _check_record(tree: Path, path: Path) -> int:
         problems.extend(_replay_problems(base_replay, declared_reason))
         scan = marker_scan.scan(root, record)
         problems.extend(_marker_problem(marker) for marker in scan["markers"])
+        spec = spec_drift.check_block(root, record)
 
     clean = not problems
     if clean:
@@ -1171,6 +1174,7 @@ def _check_record(tree: Path, path: Path) -> int:
         "problems": problems,
         "base_replay": base_replay,
         "scan": scan,
+        "spec": spec,
     }))
     pinned_changed = base_replay.get("pinned_changed", [])
     if pinned_changed:
@@ -1414,6 +1418,11 @@ def _launch(args: argparse.Namespace) -> str:
 
     if args.work_dir:
         knobs["work_dir"] = str(validate_work_dir(args.work_dir))
+
+    if unit is not None:
+        sentence = spec_drift.launch_sentence(Path(knobs["work_dir"]) if args.work_dir else Path.cwd(), unit["spec_file"])
+        if sentence is not None:
+            print(sentence, file=sys.stderr)
 
     if args.branch:
         tree_being_built = Path(knobs["work_dir"]) if args.work_dir else Path.cwd()

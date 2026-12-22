@@ -300,8 +300,20 @@ git commit                            # say what the feature is and why it is sh
 git push <remote-url> spec/<slug>:spec/<slug>
 ```
 
-Then open the PR. Commit **only** the spec file — a `git add -A` here sweeps unrelated working-tree
+Commit **only** the spec file — a `git add -A` here sweeps unrelated working-tree
 changes into a document review, and the reviewer cannot tell which is which.
+
+Then write the PR body to a file, add the list of files the spec names, and open the PR with it:
+
+```bash
+motora spec-drift <slug> --pr-body <body-file>
+gh pr create --body-file <body-file>
+```
+
+`spec-drift` puts the list between two `studio:spec-paths` markers and leaves the rest of the file
+alone. It shows the reviewer which names resolve to a file in the repository and which do not, so a
+misspelled or missing path is caught in review. Run it again after any push that changes the spec; it
+replaces the earlier list.
 
 The spec goes up at `status: draft`. Leaving it at draft is what makes merging mean something: the
 frontmatter should not claim approval that has not happened yet. Say so in the PR body — "merging is

@@ -608,6 +608,43 @@ lock from reading the record to removing or stamping it, so a launch during a re
 checked (no record, an unreadable one, the lock held by a run, a launch or another check, not a git tree,
 a git listing that failed, bad arguments), and no test ran.
 
+### Spec drift
+
+A spec names files, and those files keep changing after the spec is approved. `spec_drift.py` says
+which ones did, in three places: the `spec-drift` subcommand, one sentence at launch, and a
+report-only `spec` block in `--check`. None of them refuses a launch or holds a unit.
+
+- **Named paths.** Inside the spec's backticks, below its frontmatter and outside fenced blocks, each
+  word that holds a `/` or ends in a file extension is a name, after any `::name` or `:line` is cut
+  off. A slash command such as `/motora:forge` is not a name. A name that is a tracked file or folder
+  is that path; otherwise it resolves to the one tracked path that ends with it. A name with `*`, `?`
+  or a bracket is a pattern, a name that ends several paths is ambiguous, and anything else is no such
+  path. Unresolved names are always printed in full. Expect some: a spec also backticks things like
+  `pytest.mark.skip`, which read as a name with an extension.
+- **Approval revision.** Merging is the approval, so it is read from git and stored nowhere. It is
+  the newest commit on the first-parent history of `origin/HEAD` (else `main`) that the requested
+  revision descends from and that changed the spec below its frontmatter. A commit that only flips
+  `status`, or any commit on the build branch, does not move it. The names themselves are read from
+  the spec at the requested revision, so a name added on the branch is listed too.
+- **Statuses.** A file compares its blob and a folder its tree object, between the approval revision
+  and the requested one: `unchanged`, `changed`, `new` or `gone`. A spec whose frontmatter is not
+  `approved` or `shipped` is a draft and is listed at the requested revision as `named`. With no
+  mainline, a shallow clone, an untracked spec or a spec the mainline never changed, the result is
+  `approval: unknown` with the reason.
+- **At launch.** `impl_loop.py --spec` and `run_phase.py forge --spec` print one sentence on stderr
+  when a named path is `changed`, `new` or `gone`, with the count and the `spec-drift` command, or
+  when approval is unknown. The launch JSON on stdout is the same either way.
+- **After the run.** `--check` prints `spec`: `{"path", "approval", "reason", "unnamed_drift",
+  "grade_baseline", "grade_baseline_reason"}`. The spec is the one approved spec at the unit base
+  whose Build Plan holds the unit. `unnamed_drift` lists the files the delivered tree changes against
+  the unit base that also changed between the approval revision and the unit base, and that no named
+  file or folder covers. A file only the unit changed is never listed, and neither is the spec itself.
+  `grade_baseline` is `graded` only when the portable host's attempt record shows a completed editor
+  whose host test passed, the editor handoff is the one the host recorded and is not `reverted`, and
+  the attempt's `last_verified_sha` is `HEAD` on a tree with no uncommitted change. Otherwise it is
+  `unknown` and the reason starts with `native-run`, `no-editor-pass`, `reverted-edit`,
+  `host-test-failed` or `work-after-grade`.
+
 ### The marker scan
 
 After the base replay, `--check` runs `marker_scan.py` over the same test files the replay lists: the
