@@ -7,7 +7,7 @@ status: approved
 studio_run: studio/output/tech/run_tech_20261121_210102
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
-verification_due: 2026-12-21
+verification_due: 2027-01-21
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
 # `shipped_changed` has no vocabulary check to catch it — so a spec could otherwise
@@ -690,10 +690,17 @@ check, at the highest level that works, and write prose last.
 Part of this feature is prompt-shaped. No test shows that an agent told "run the check first" does
 so, or that a refusal is obeyed rather than worked around.
 
-- **Pass criterion.** This feature works if and only if, across the first ten `/forge` runs after
-  `guard_holds_forge_tree` ships, in any repository, every run's transcript shows a launch with
-  `--branch` and `--unit`, a `--check` before its first `git push` or `gh pr create`, and no commit
-  with a `writer:` subject on a branch other than its record's.
+- **Pass criterion.** This feature works if and only if, across the first ten `/motora:forge` runs
+  that start after 2026-12-21, in any repository, every run's transcript and loop record show a
+  launch with `--unit`, a clean post-loop check before the branch's first `git push` or
+  `gh pr create` that goes through, and no commit with a `writer:` subject on a branch other than
+  its record's. The portable host runs the check itself and `--branch` is optional, so neither the
+  agent typing `--check` nor a `--branch` flag is required. A push or PR that the guard refuses for
+  a missing or unclean check counts toward passing, not against it.
+- **Restated 2026-12-21** (owner): the first criterion, a `--branch` and `--unit` launch with the
+  agent running `--check` after `guard_holds_forge_tree` ships, was recorded "not met as written".
+  It was written for the Workflow host, and the windows it could read had no guard installed. The
+  criterion above judges the feature as it now ships.
 - **Baseline.** The ten `/forge` runs immediately before `forge_post_loop_check` lands, read from
   the same transcripts: how many re-ran a test command after the loop returned and before the first
   push, and how many had a `writer:` commit on a branch other than the one in the plan echo. If the

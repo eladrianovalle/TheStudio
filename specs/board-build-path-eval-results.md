@@ -23,6 +23,11 @@ suite once this spec says `status: shipped` — every heading here needs an answ
 >     exists before `/forge` starts. A second session shows that note as **In PR**. `/forge`'s commits
 >     land on that draft.
 
+**Revised 2026-12-21, before anything was measured.** The spec's criterion now reads: "This works
+if and only if (a) holds. Part (b) was dropped on 2026-12-21: no second game repository keeps its own
+board, so portability goes unproven and is not claimed." Score against (a) alone. (b) stays above as
+the criterion first written.
+
 ## What happened
 | Condition | What was run | Times | Criterion met | Notes |
 |---|---|---|---|---|
