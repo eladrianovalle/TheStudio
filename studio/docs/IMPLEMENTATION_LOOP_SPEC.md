@@ -630,8 +630,8 @@ base. When a git check failed it does not run. `scan` is `{"markers": [{"path", 
   forms such as `test.each(...)(...)` included. A call that sets the runner up, `extend`, `use` or
   `configure`, is not read as options; a call on what `extend(...)` returns is. A runner kept under
   another name is not recognised. Type arguments, as in `test<Fixture>(...)`, are read in TypeScript
-  files only, and only when the text between the angle brackets can be a list of types; in a
-  JavaScript file the angle brackets are comparisons. C#: `Ignore` or `Explicit` anywhere in an attribute
+  files only, and only when the text between the angle brackets parses as a list of types
+  (`typescript_types.py`); in a JavaScript file the angle brackets are comparisons. C#: `Ignore` or `Explicit` anywhere in an attribute
   list (reported as `[Ignore` and `[Explicit`), `Skip =` inside a `Fact(` or `Theory(` attribute,
   `Assert.Ignore(`, `Assert.Inconclusive(`. A bracket opens an attribute list only where a
   declaration can start: at the top of the file, or after `{`, `}`, `;`, a preprocessor line or

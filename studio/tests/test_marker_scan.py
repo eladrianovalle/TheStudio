@@ -225,6 +225,7 @@ def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_conditio
         "const kind = test << 2 > ({ skip: true });\n",
         "const kind = test >> 2 > ({ skip: true });\n",
         "let higher; const pick = (test < limit, higher = value > ({ skip: true }));\n",
+        "let picked; const value = (test < lower < upper, picked = higher > limit > ({ skip: true }));\n",
         "if (test < limit) {}\nvalue > ({ skip: true });\n",
     ],
 )
