@@ -6904,6 +6904,7 @@
     "replay_alarms": 65,
     "pin_alarms": 77,
     "units_that_would_hold": 103,
-    "mixed_units": 8
+    "mixed_units": 8,
+    "red_on_load_cases": 0
   }
 }

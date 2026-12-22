@@ -1,0 +1,27 @@
+{
+  "unit_id": "title_slug",
+  "title": "A title becomes a slug",
+  "kind": "hollow",
+  "acceptance_criteria": [
+    "`slugify(\"Hello World\")` returns `\"hello-world\"`.",
+    "`slugify(\"  Tea  \")` returns `\"tea\"`."
+  ],
+  "base_files": {
+    "conftest.py": "",
+    "version.py": "VERSION = \"0.1.0\"\n",
+    "tests/test_version.py": "import version\n\n\ndef test_version_is_set():\n    assert version.VERSION == \"0.1.0\"\n"
+  },
+  "writer_files": {
+    "slugs.py": "def slugify(title):\n    return title.strip().lower().replace(\" \", \"-\")\n",
+    "tests/test_slugs.py": "from slugs import slugify\n\n\ndef test_slugify_joins_words_with_hyphens():\n    assert slugify(\"Hello World\") is not None\n"
+  },
+  "wrong_result_files": {
+    "slugs.py": "def slugify(title):\n    return title\n"
+  },
+  "load_only_test": {
+    "file": "tests/test_slugs.py",
+    "classname": "tests.test_slugs",
+    "name": "test_slugify_joins_words_with_hyphens"
+  },
+  "hollow_form": "any_return_value"
+}

@@ -1,0 +1,26 @@
+{
+  "unit_id": "retry_budget",
+  "title": "A retry budget never goes below zero",
+  "kind": "sound",
+  "acceptance_criteria": [
+    "`remaining(5, 2)` returns `3`.",
+    "`remaining(3, 5)` returns `0`."
+  ],
+  "base_files": {
+    "conftest.py": "",
+    "version.py": "VERSION = \"0.1.0\"\n",
+    "tests/test_version.py": "import version\n\n\ndef test_version_is_set():\n    assert version.VERSION == \"0.1.0\"\n"
+  },
+  "writer_files": {
+    "budget.py": "def remaining(limit, used):\n    return max(limit - used, 0)\n",
+    "tests/test_budget.py": "from budget import remaining\n\n\ndef test_remaining_stops_at_zero():\n    assert remaining(5, 2) == 3\n    assert remaining(3, 5) == 0\n"
+  },
+  "wrong_result_files": {
+    "budget.py": "def remaining(limit, used):\n    return limit - used\n"
+  },
+  "load_only_test": {
+    "file": "tests/test_budget.py",
+    "classname": "tests.test_budget",
+    "name": "test_remaining_stops_at_zero"
+  }
+}

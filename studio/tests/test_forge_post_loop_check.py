@@ -346,6 +346,8 @@ def test_check_is_clean_and_removes_the_record_when_every_check_passes(workspace
             "mixed": False,
             "pinned_changed": [],
             "orphans": [],
+            "vouches": [],
+            "unmatched_vouches": [],
         },
     }
     assert workspace["test_log"].read_text() == "ran\n"

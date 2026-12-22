@@ -14,8 +14,8 @@ suite once this spec says `status: shipped` — every heading here needs an answ
 ## What happened
 | Condition | What was run | Times | Criterion met | Notes |
 |---|---|---|---|---|
-| Baseline (feature off) | FILL_ME | FILL_ME | FILL_ME | FILL_ME |
-| With the feature | FILL_ME | FILL_ME | FILL_ME | FILL_ME |
+| Baseline (feature off) | Nothing: the judge was never measured | 0 | no | Units 2–4 were dropped on 2026-12-21 |
+| With the feature | Nothing: the judge was never measured | 0 | no | Only unit 1, the ranked report, shipped |
 
 The baseline row should read "no". If the criterion was already met with the feature off, stop and
 say so: a feature that fixes a problem you could never trigger has not been shown to do anything.
@@ -33,9 +33,17 @@ Required — this section is the point of the file.
   you did not test, and the alternative explanation you can't rule out. "Nothing" is not an answer;
   if you can't name a limit, you haven't looked yet.
 
-FILL_ME
+- Nothing was measured. The criterion is about the judge's error rates and the first labelled
+  proposal. Unit 1 built the judge's rule assignment (`studio/repeats_judge.py`), but unit 2's
+  repeat matching and `repeats measure` were never built, and neither were the proposals and
+  builds of units 3 and 4, so the criterion was never tested.
+- "Not met" here means "never measured", not that the judge was scored and did badly. Nothing in
+  this file says whether the judge would have met the bar.
+- Unit 1's ranked report shipped and is unaffected, but this file does not show that the report
+  is accurate or used.
 
 ## Verdict
 One of **criterion met** / **criterion not met** / **inconclusive, and why**.
 
-FILL_ME
+**Criterion not met**, because it was never measured: the owner ended the spec at unit 1 on
+2026-12-21 and dropped unit 2, which would have measured the judge.

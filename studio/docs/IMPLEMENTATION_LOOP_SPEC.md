@@ -579,7 +579,7 @@ the `--check` command) while a native run there was never checked, or with `unre
 the refusal names it to remove.
 
 **After the loop, `impl_loop.py --check [--work-dir <tree>]` says whether the unit is clean.**
-The original slash command ran this check in its report step. It reads git and the record, never the agents' handoffs. `run_phase.py forge` runs it itself once the host exits 0, which is after the host has released its lock; it prints the check's JSON on stderr, so stdout stays the attempt record, and exits with the check's code. A run that stops keeps its record unchecked, because its resume recipe starts with this check.
+The original slash command ran this check in its report step. It reads git and the record, and one field of the editor's handoff, `load_failure_vouches`, only through the digest the host put in the record. `run_phase.py forge` runs it itself once the host exits 0, which is after the host has released its lock; it prints the check's JSON on stderr, so stdout stays the attempt record, and exits with the check's code. A run that stops keeps its record unchecked, because its resume recipe starts with this check.
 Two git checks run first: `wrong-branch` (the tree is not on the record's branch) and
 `no-writer-commit` (no commit between `base_sha` and `HEAD` has a subject starting
 `writer: <unit_id>`; a `writer(stuck):` commit does not count). Only when both pass does it run the
@@ -611,7 +611,7 @@ a git listing that failed, bad arguments), and no test ran.
 
 After the routed gate and the pack check, `--check` runs `red_on_base.py`, which asks whether the
 unit's new tests fail on the code the unit started from. When a git check failed it does not run, and
-`base_replay` is `{"verdict": "not-run", "reason": ...}`. Otherwise it can add three problems:
+`base_replay` is `{"verdict": "not-run", "reason": ...}`. Otherwise it can add four problems:
 
 - `tests-pass-on-base`: the verdict is `pass-on-base`, so every new case passed without the unit's
   change. A red case anywhere in the unit clears it, even beside a passing one (the spec's per-unit
@@ -619,8 +619,12 @@ unit's new tests fail on the code the unit started from. When a git check failed
 - `tests-not-replayed`: some added or edited test file has a `reason`, or the replay could not list
   the files at all. It names each file and its reason. A repository with no `[gate.replay]` table gets
   this for every unit that adds or edits a recognized test file (`no-runner`).
+- `load-failure-not-vouched`: a new case is `red_on_load`, meaning its file could not load on the unit
+  base, and no accepted editor vouch covers it. It names each case and why its vouch was refused; see
+  "Load failures and the vouch" below.
 - `declared-no-behavior-tests-red`: the unit declared `- **No new behavior:** <reason>` and a new case
-  is red. A declared unit whose new cases all pass on base is clean. The declaration is read from the
+  is red or red on load. Such a unit is asked for no vouch. A declared unit whose new cases all pass
+  on base is clean. The declaration is read from the
   one approved spec under `specs/` or `.studio/specs/` whose Build Plan has exactly one entry for the
   unit, as that spec stood at the unit base, and the entry must hold exactly one such line with a
   reason; anything else grants nothing.
@@ -673,14 +677,82 @@ the unit.
   base passes it. Exit codes are never evidence. Anything else leaves the file with one `reason`:
   `history-ambiguous`, `config-changed`, `no-runner`, `added-after-pin` (an added test file the pin
   lacks), `dependencies-changed` (a manifest or lockfile changed between unit base and pin),
-  `control-not-green`, `base-error` (naming collection, setup, teardown, load or hook), `absent-on-base`,
+  `control-not-green`, `base-error` (naming setup, teardown, hook or process-exit, or a collection or
+  load error that did not come alone), `absent-on-base`,
   `snapshot-failed`, `duplicate-identity`, `all-skipped` or `report-unusable` (no report, unreadable,
   timed out or killed).
 - **Verdict** over added and edited test files: `not-assessed` while any has a reason, else `red` when
-  a new case is red, else `pass-on-base` when a new case passed on base; `no-test-changes` when there
-  is no new case. `mixed` is true when both red and passing new cases exist.
+  a new case is red or red on load, else `pass-on-base` when a new case passed on base;
+  `no-test-changes` when there is no new case. `mixed` is true when a failing new case sits beside a
+  passing one.
 - **`pinned_changed`** names each test file whose delivered content differs from the pin. It marks a
   test file present at the pin as `gone` when the delivered tree lacks it.
+
+**Load failures and the vouch.** A new test that imports code the unit adds usually cannot load on the
+unit base at all. That counts as failing there, under its own label, once the `/motora:forge` editor has
+vouched for the test text that was replayed (`specs/replay-runners.md`).
+
+- **The load rule.** With one file per run, a file failed to load on base when the base report holds
+  exactly one entry, that entry is a load-phase error, there is no suite error, and none of the proof
+  cases appears. Every proof case is then `red_on_load`, and the file's entry carries
+  `load_failure: {"phase", "diagnostic"}`. Any other shape is a `base-error` as before. For pytest the
+  signal is an `<error>` whose message starts `collection failure` (phase `collection`). For Node it is
+  the file-process entry with exit code 1 and no signal, **and** one of Node's own module-loading errors
+  in the TAP report: `Error [ERR_MODULE_NOT_FOUND]`, `SyntaxError: The requested module ... does not
+  provide an export named ...`, or `Error: Cannot find module '...'` (phase `load`). The exit code alone
+  is not enough, because Node writes the same entry for a missing import and for `process.exit(1)`.
+  Measured on Node v26.13.1 on 2026-12-13: importing a module or a name the unit adds is `red_on_load`;
+  a top-level `process.exit(1)`, a case registered before an exit, `process.exit(3)`, a `SIGKILL` and a
+  real case beside a worker error are each `base-error: process-exit`. A Node version that words these
+  errors differently gets no load credit: its files stay `base-error`. A file that prints the same text
+  itself and exits 1 cannot be told apart, which is one reason the editor reads the text.
+- **Cases.** Each entry in `files` and `edited` carries `pinned_blob` (the full id of the file at the
+  pin) and `cases`, one `{"classname", "name", "outcome"}` per new case, with the outcome `red`,
+  `red_on_load` or `passed_on_base`. `red` and `passed_on_base` list the same cases as display strings
+  and `red_on_load` as `{"classname", "name"}`. The two name fields are never joined and split back,
+  because `::` is legal inside either. `red_on_base.assessed_cases(base_replay)` yields every case once
+  with its file, and the verdict, `mixed`, the problems and the backfill all read case outcomes from
+  it. A report recorded before `cases` existed, such as the tracked backfill, is read from its display
+  strings, each carried whole in `name`.
+- **The preview.** After the writer's commit passes the entry gate, and inside its lock, the host runs
+  the plan's `replay_command`: `impl_loop.py --replay --work-dir <tree>`. It refuses with exit 2 when no
+  run holds the lock, when there is no readable loop record, or when one of `--check`'s git checks
+  fails. Otherwise it runs the replay, prints `{"unit_id", "candidates"}` and writes nothing. There is
+  one candidate per `red_on_load` case: `file`, `pinned_blob`, `runner`, `classname`, `name`, `phase`,
+  `diagnostic` and `pinned_text`, the content of that blob. A unit that declares no new behavior gets
+  none. A preview that fails, or prints something the host cannot read, gives the editor no candidates,
+  and the final check holds what it finds.
+- **The editor's request.** The host lists each candidate with its pinned text and asks for one
+  `load_failure_vouches` entry per candidate: the five identity fields copied exactly, `verdict`
+  (`vouched` or `not_vouched`), `behavior` and `wrong_result_rejected`. The editor judges the pinned
+  text, not the file in the tree, so repairing a test in the same pass earns nothing. The field and the
+  instructions are added only when there is a candidate, so a unit with none sends the request it sent
+  before. `render-editor` and `replay-editor` take the same `candidates` and render them the same way,
+  so the measured fingerprint is the one a real run sends.
+- **The attestation.** The host drops vouches for cases it did not offer, saves the editor's handoff,
+  and adds `editor_attestation` to this launch's loop record:
+  `{"attempt", "unit_id", "disposition", "delivered_sha", "handoff_sha256", "offered"}`. `disposition`
+  is the host's own outcome (`committed`, `unchanged` or `reverted`), `handoff_sha256` is the digest of
+  the saved handoff file, and `offered` lists the candidates the editor was shown.
+- **The check.** `--check` runs its own replay and is the only judge. It reads vouches only when the
+  attestation is there, names this unit, has `delivered_sha` equal to `HEAD`, has disposition
+  `committed` or `unchanged`, and the handoff file's bytes hash to `handoff_sha256`; it parses those
+  same bytes. A `red_on_load` case clears when it is in `offered` and exactly one vouch equals it on
+  `file`, `pinned_blob`, `runner`, `classname` and `name`, says `vouched`, and has both texts filled
+  in. So a replaced handoff, a relaunch (the new record has no attestation), a recovered editor edit, a
+  `HEAD` that moved, a vouch for another blob, two entries for one case, a native `--branch` launch and
+  a case only the final replay finds each hold the case. `base_replay.vouches` lists every
+  `red_on_load` case with `accepted`, the two texts, and the `reason` when refused;
+  `base_replay.unmatched_vouches` echoes vouches that matched no offered case. A failed check keeps
+  the attestation, so checking again after a fix that leaves `HEAD` alone still reads it.
+
+This guards against stale and misdirected evidence, not against a role that can write the git
+directory. Whether the editor declines a hollow test is a judgment the suite cannot show; the eight
+planted units in `studio/evals/forge_editor/cases/load_failure/` are for measuring it. They sit in a
+subfolder because the files directly under `cases/` are the measured criteria-grading set, whose
+fingerprint and marks they must not move. `studio/tests/test_load_failure_cases.py` proves each one's
+new test is `red_on_load`, and that a wrong result passes the four hollow tests and fails the four
+sound ones.
 
 **The backfill** measures the replay on Studio's own past units before it gates anything.
 `python studio/red_on_base.py backfill --rev <sha>` reads the history up to that fixed commit, groups
@@ -693,7 +765,8 @@ writes the tracked `studio/evals/red_on_base/backfill.json`. Each new case that 
 replay alarm and each changed pinned file a pin alarm; a person classifies each in that file as
 `vacuous-test`, `characterization`, `legitimate-test-fix`, `weakened-test` or `tool-fault`, with a
 `note`. A re-run keeps a classification only while the unit's base, pin, tip and replay outcome are
-unchanged.
+unchanged. The totals count `red_on_load_cases`; history has no vouches, so the backfill counts those
+cases and does not treat a missing vouch as a hold.
 
 `python studio/red_on_base.py summary [file]` exits 1 when the file is empty, an alarm is unclassified,
 or its totals or alarms do not match a recount, and Studio's suite runs it on the tracked file.

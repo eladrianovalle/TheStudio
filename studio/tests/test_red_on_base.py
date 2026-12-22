@@ -50,6 +50,7 @@ OPEN_TEST = (
     'import test from "node:test";\nimport assert from "node:assert";\nimport * as app from "../app.mjs";\n'
     'test("opens", () => {\n  assert.equal(app.open?.(), true);\n});\n'
 )
+RED_AND_PASSING_TEXT = DOUBLE_TEST + "\n\ndef test_value():\n    assert app.VALUE == 1\n"
 SUITE_CLEANUP_TEST = (
     'import { describe, it, after } from "node:test";\nimport assert from "node:assert";\n'
     'import * as app from "../app.mjs";\n'
@@ -170,8 +171,12 @@ def test_a_new_pytest_case_passing_at_the_pin_and_failing_in_its_body_on_base_is
         "pattern": "tests/test_*.py",
         "matched_by": "gate.replay.pytest",
         "runner": "pytest",
+        "pinned_blob": git(unit.repo, "rev-parse", f"{pin}:tests/test_double.py"),
         "red": ["tests.test_double::test_double"],
+        "red_on_load": [],
         "passed_on_base": [],
+        "load_failure": None,
+        "cases": [{"classname": "tests.test_double", "name": "test_double", "outcome": "red"}],
         "reason": None,
     }
     assert result["mixed"] is False
@@ -248,7 +253,7 @@ def test_a_unit_with_no_test_file_is_no_test_changes(unit):
 
 def test_new_cases_in_an_edited_test_file_are_listed_apart_from_added_files_and_replayed(unit):
     unit.write("tests/test_old.py", "def test_old():\n    assert True\n\n\ndef test_more():\n    assert True\n")
-    unit.commit("writer: demo")
+    pin = unit.commit("writer: demo")
 
     result = unit.replay()
 
@@ -260,9 +265,13 @@ def test_new_cases_in_an_edited_test_file_are_listed_apart_from_added_files_and_
         "pattern": "tests/test_*.py",
         "matched_by": "gate.replay.pytest",
         "runner": "pytest",
+        "pinned_blob": git(unit.repo, "rev-parse", f"{pin}:tests/test_old.py"),
         "new_cases": ["tests.test_old::test_more"],
         "red": [],
+        "red_on_load": [],
         "passed_on_base": ["tests.test_old::test_more"],
+        "load_failure": None,
+        "cases": [{"classname": "tests.test_old", "name": "test_more", "outcome": "passed_on_base"}],
         "reason": None,
     }]
     assert red_on_base.alarms_for(result) == [
@@ -480,43 +489,288 @@ def test_a_case_failing_at_the_pin_is_control_not_green(unit):
     assert reason_name(only_file(unit.replay())) == "control-not-green"
 
 
-@pytest.mark.parametrize(
-    ("test_text", "phase"),
-    [
-        ("from app import double\n\n\ndef test_double():\n    assert double(2) == 4\n", "collection"),
-        (
-            "import pytest\n\nimport app\n\n\n@pytest.fixture\ndef doubled():\n    return app.double(2)\n\n\n"
-            "def test_doubled(doubled):\n    assert doubled == 4\n",
-            "setup",
-        ),
-    ],
-    ids=["collection", "setup"],
+IMPORTING_DOUBLE_TEST = "from app import double\n\n\ndef test_double():\n    assert double(2) == 4\n"
+NODE_TEST_HEAD = 'import test from "node:test";\nimport assert from "node:assert";\n'
+NODE_IMPORTED_NAME_TEST = (
+    NODE_TEST_HEAD + 'import { open } from "../app.mjs";\n'
+    'test("opens", () => {\n  assert.equal(open(), true);\n});\n'
 )
-def test_a_pytest_error_outside_the_test_body_on_base_is_base_error_naming_the_phase(unit, test_text, phase):
+NODE_FILE_ENTRY = "test::tests/door.test.mjs"
+
+
+def test_a_pytest_collection_failure_on_base_lists_its_proof_cases_as_red_on_load_with_the_phase(unit):
     unit.write("app.py", DOUBLE_CODE)
-    unit.write("tests/test_double.py", test_text)
-    unit.commit("writer: demo")
-
-    entry = only_file(unit.replay())
-
-    assert reason_name(entry) == "base-error"
-    assert entry["reason"].startswith(f"base-error: {phase} in ")
-    assert entry["red"] == []
-
-
-def test_a_node_file_that_fails_to_load_on_base_is_base_error_not_red(unit):
-    unit.write("app.mjs", OPEN_CODE)
     unit.write(
-        "tests/door.test.mjs",
-        'import test from "node:test";\nimport assert from "node:assert";\nimport { open } from "../app.mjs";\n'
-        'test("opens", () => {\n  assert.equal(open(), true);\n});\n',
+        "tests/test_double.py",
+        IMPORTING_DOUBLE_TEST + "\n\ndef test_double_again():\n    assert double(3) == 6\n",
+    )
+    pin = unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert result["verdict"] == "red"
+    assert result["mixed"] is False
+    assert entry["reason"] is None
+    assert entry["red"] == []
+    assert entry["passed_on_base"] == []
+    assert entry["pinned_blob"] == git(unit.repo, "rev-parse", f"{pin}:tests/test_double.py")
+    assert entry["red_on_load"] == [
+        {"classname": "tests.test_double", "name": "test_double"},
+        {"classname": "tests.test_double", "name": "test_double_again"},
+    ]
+    assert entry["load_failure"]["phase"] == "collection"
+    assert "cannot import name 'double' from 'app'" in entry["load_failure"]["diagnostic"]
+
+
+def test_a_pytest_setup_error_on_base_stays_base_error_naming_the_phase(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write(
+        "tests/test_double.py",
+        "import pytest\n\nimport app\n\n\n@pytest.fixture\ndef doubled():\n    return app.double(2)\n\n\n"
+        "def test_doubled(doubled):\n    assert doubled == 4\n",
     )
     unit.commit("writer: demo")
 
-    entry = only_file(unit.replay())
+    result = unit.replay()
 
-    assert entry["reason"] == "base-error: load in test::tests/door.test.mjs"
+    entry = only_file(result)
+    assert result["verdict"] == "not-assessed"
+    assert entry["reason"].startswith("base-error: setup in ")
     assert entry["red"] == []
+    assert entry["red_on_load"] == []
+    assert entry["load_failure"] is None
+
+
+def test_new_cases_in_an_edited_file_that_cannot_load_on_base_are_red_on_load(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write(
+        "tests/test_old.py",
+        "from app import double\n\n\ndef test_old():\n    assert True\n\n\ndef test_double():\n    assert double(2) == 4\n",
+    )
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    assert result["verdict"] == "red"
+    edited = result["edited"][0]
+    assert edited["new_cases"] == ["tests.test_old::test_double"]
+    assert edited["red_on_load"] == [{"classname": "tests.test_old", "name": "test_double"}]
+    assert edited["load_failure"]["phase"] == "collection"
+
+
+def test_an_edited_file_that_could_not_load_before_the_unit_stays_base_error(unit):
+    unit.write("tests/test_old.py", "import missing_module\n\n\ndef test_old():\n    assert True\n")
+    unit.base_sha = unit.commit("a file that never loaded")
+    unit.write("missing_module.py", "")
+    unit.write(
+        "tests/test_old.py",
+        "import missing_module\n\n\ndef test_old():\n    assert True\n\n\ndef test_more():\n    assert True\n",
+    )
+    unit.commit("writer: demo")
+
+    edited = unit.replay()["edited"][0]
+
+    assert edited["reason"].startswith("base-error: before the unit, collection in ")
+    assert edited["red_on_load"] == []
+
+
+@pytest.mark.parametrize(
+    ("test_text", "diagnostic"),
+    [
+        (
+            NODE_TEST_HEAD + 'import { open } from "../door.mjs";\n'
+            'test("opens", () => {\n  assert.equal(open(), true);\n});\n',
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find module",
+        ),
+        (
+            NODE_IMPORTED_NAME_TEST,
+            "SyntaxError: The requested module '../app.mjs' does not provide an export named 'open'",
+        ),
+    ],
+    ids=["a-module-the-unit-adds", "a-name-the-unit-adds"],
+)
+def test_a_node_file_that_cannot_import_what_the_unit_adds_is_red_on_load(unit, test_text, diagnostic):
+    unit.write("app.mjs", OPEN_CODE)
+    unit.write("door.mjs", OPEN_CODE)
+    unit.write("tests/door.test.mjs", test_text)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert result["verdict"] == "red"
+    assert entry["reason"] is None
+    assert entry["red"] == []
+    assert entry["red_on_load"] == [{"classname": "test", "name": "opens"}]
+    assert entry["load_failure"]["phase"] == "load"
+    assert entry["load_failure"]["diagnostic"].startswith(diagnostic)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'if (!app.open) process.exit(1);\ntest("opens", () => {});\n',
+        'test("opens", () => {});\nif (!app.open) process.exit(1);\n',
+        'if (!app.open) process.exit(3);\ntest("opens", () => {});\n',
+        'if (!app.open) process.kill(process.pid, "SIGKILL");\ntest("opens", () => {});\n',
+        'test("opens", () => {});\nif (!app.open) await import("../missing.mjs");\n',
+        'if (!app.open) {\n  console.error("Error [ERR_MODULE_NOT_FOUND]: Cannot find module");\n'
+        '  process.kill(process.pid, "SIGKILL");\n}\ntest("opens", () => {});\n',
+    ],
+    ids=[
+        "exit-1-before-any-case", "a-case-then-exit-1", "exit-3", "sigkill", "a-real-case-beside-a-worker-error",
+        "no-loading-error-from-node",
+    ],
+)
+def test_a_node_file_whose_process_fails_on_base_without_a_loading_error_stays_base_error(unit, body):
+    unit.write("app.mjs", OPEN_CODE)
+    unit.write("tests/door.test.mjs", 'import test from "node:test";\nimport * as app from "../app.mjs";\n' + body)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert result["verdict"] == "not-assessed"
+    assert entry["reason"] == f"base-error: process-exit in {NODE_FILE_ENTRY}"
+    assert entry["red"] == []
+    assert entry["red_on_load"] == []
+    assert entry["load_failure"] is None
+
+
+def test_a_red_on_load_case_beside_a_case_passing_on_base_is_red_and_mixed(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write("tests/test_double.py", IMPORTING_DOUBLE_TEST)
+    unit.write("tests/test_value.py", VALUE_TEST)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    assert result["verdict"] == "red"
+    assert result["mixed"] is True
+    assert sorted((case["path"], case["name"], case["outcome"]) for case in red_on_base.assessed_cases(result)) == [
+        ("tests/test_double.py", "test_double", "red_on_load"),
+        ("tests/test_value.py", "test_value", "passed_on_base"),
+    ]
+
+
+def test_a_red_on_load_file_beside_a_refused_file_stays_not_assessed(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write("tests/test_double.py", IMPORTING_DOUBLE_TEST)
+    unit.write("Assets/Tests/DoorTests.cs", "class DoorTests {}\n")
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    assert result["verdict"] == "not-assessed"
+    by_path = {entry["path"]: entry for entry in result["files"]}
+    assert by_path["tests/test_double.py"]["red_on_load"] == [{"classname": "tests.test_double", "name": "test_double"}]
+
+
+def test_a_unit_whose_only_test_file_is_refused_lists_no_case(unit):
+    unit.write("Assets/Tests/DoorTests.cs", "class DoorTests {}\n")
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    assert result["verdict"] == "not-assessed"
+    assert list(red_on_base.assessed_cases(result)) == []
+
+
+def test_assessed_cases_yields_every_case_once_with_its_file_and_separate_name_fields(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write("tests/test_double.py", RED_AND_PASSING_TEXT)
+    unit.write("tests/test_loading.py", IMPORTING_DOUBLE_TEST)
+    unit.write("tests/test_old.py", "def test_old():\n    assert True\n\n\ndef test_more():\n    assert True\n")
+    pin = unit.commit("writer: demo")
+
+    cases = list(red_on_base.assessed_cases(unit.replay()))
+
+    def blob(path):
+        return git(unit.repo, "rev-parse", f"{pin}:{path}")
+
+    assert cases == [
+        {"path": "tests/test_double.py", "kind": "added", "runner": "pytest", "pinned_blob": blob("tests/test_double.py"),
+         "classname": "tests.test_double", "name": "test_double", "outcome": "red"},
+        {"path": "tests/test_double.py", "kind": "added", "runner": "pytest", "pinned_blob": blob("tests/test_double.py"),
+         "classname": "tests.test_double", "name": "test_value", "outcome": "passed_on_base"},
+        {"path": "tests/test_loading.py", "kind": "added", "runner": "pytest", "pinned_blob": blob("tests/test_loading.py"),
+         "classname": "tests.test_loading", "name": "test_double", "outcome": "red_on_load"},
+        {"path": "tests/test_old.py", "kind": "edited", "runner": "pytest", "pinned_blob": blob("tests/test_old.py"),
+         "classname": "tests.test_old", "name": "test_more", "outcome": "passed_on_base"},
+    ]
+
+
+def test_a_case_whose_name_holds_the_display_separator_keeps_its_two_fields(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write(
+        "tests/test_double.py",
+        "import pytest\n\nfrom app import double\n\n\n@pytest.mark.parametrize('label', ['a::b'])\n"
+        "def test_double(label):\n    assert double(2) == 4\n",
+    )
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    assert only_file(result)["red_on_load"] == [{"classname": "tests.test_double", "name": "test_double[a::b]"}]
+    assert red_on_base.load_only_cases(result)[0]["name"] == "test_double[a::b]"
+
+
+def test_a_replay_recorded_before_cases_were_listed_yields_its_display_names_whole():
+    recorded = {
+        "files": [{
+            "path": "tests/test_door.py", "kind": "added", "runner": "pytest",
+            "red": ["tests.test_door::test_opens"], "passed_on_base": ["tests.test_door::test_value"], "reason": None,
+        }],
+        "edited": [{"path": "tests/test_old.py", "kind": "edited", "runner": None, "reason": "no-runner: none"}],
+    }
+
+    assert list(red_on_base.assessed_cases(recorded)) == [
+        {"path": "tests/test_door.py", "kind": "added", "runner": "pytest", "pinned_blob": None,
+         "classname": "", "name": "tests.test_door::test_opens", "outcome": "red"},
+        {"path": "tests/test_door.py", "kind": "added", "runner": "pytest", "pinned_blob": None,
+         "classname": "", "name": "tests.test_door::test_value", "outcome": "passed_on_base"},
+    ]
+    assert red_on_base.alarms_for(recorded) == [
+        {"kind": red_on_base.REPLAY_ALARM, "path": "tests/test_door.py", "case": "tests.test_door::test_value"},
+    ]
+
+
+def test_the_candidates_carry_the_text_the_replay_ran_not_the_file_in_the_tree(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write("tests/test_double.py", IMPORTING_DOUBLE_TEST)
+    pin = unit.commit("writer: demo")
+    unit.write("tests/test_double.py", IMPORTING_DOUBLE_TEST + "\n\ndef test_later():\n    assert double(0) == 0\n")
+    unit.commit("editor: demo")
+
+    result = unit.replay()
+    candidates = red_on_base.load_only_candidates(unit.repo, result)
+
+    assert candidates == [{
+        "file": "tests/test_double.py",
+        "pinned_blob": git(unit.repo, "rev-parse", f"{pin}:tests/test_double.py"),
+        "runner": "pytest",
+        "classname": "tests.test_double",
+        "name": "test_double",
+        "phase": "collection",
+        "diagnostic": only_file(result)["load_failure"]["diagnostic"],
+        "pinned_text": IMPORTING_DOUBLE_TEST,
+    }]
+    assert [{name: candidate[name] for name in red_on_base.VOUCH_IDENTITY} for candidate in candidates] == (
+        red_on_base.load_only_cases(result)
+    )
+
+
+def test_a_pytest_candidate_preserves_its_declared_source_encoding(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    source = "# coding: latin-1\n" + IMPORTING_DOUBLE_TEST.replace("== 4", '== 4, "résultat"')
+    (unit.repo / "tests/test_double.py").write_bytes(source.encode("latin-1"))
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+    candidate, = red_on_base.load_only_candidates(unit.repo, result)
+
+    assert candidate["pinned_text"] == source
 
 
 def test_a_node_load_failure_on_base_is_not_red_when_a_case_shares_the_files_name(unit):
