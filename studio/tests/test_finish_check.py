@@ -39,7 +39,7 @@ SENTINEL_BYTES = b"planted by test_finish_check; the hook must never touch this\
 
 
 def _held_open_with(paragraph: str) -> dict:
-    return {"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": paragraph}}
+    return {"decision": "block", "reason": paragraph}
 
 
 HELD_OPEN = _held_open_with(finish_check.DEFAULT_REASON)
@@ -447,7 +447,7 @@ def _reason_printed_by(script, hook_tmp, session_id, cwd) -> str:
     assert result.returncode == 0, result.stderr
     assert result.stderr == b""
     printed = json.loads(result.stdout.decode("utf-8"))
-    paragraph = printed["hookSpecificOutput"]["additionalContext"]
+    paragraph = printed["reason"]
     assert printed == _held_open_with(paragraph)
     return paragraph
 

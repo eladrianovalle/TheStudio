@@ -127,16 +127,7 @@ def block_stop(path):
             marker.write(str(time.time()))
     except OSError:
         sys.exit(0)
-    print(
-        json.dumps(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "Stop",
-                    "additionalContext": reason_text(),
-                }
-            }
-        )
-    )
+    print(json.dumps({"decision": "block", "reason": reason_text()}))
     sys.exit(0)
 
 
