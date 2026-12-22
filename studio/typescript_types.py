@@ -90,6 +90,7 @@ class _TypeParser:
         self.tokens = tokens
         self.position = 0
         self.inside_an_extends_clause = False
+        self.end_of_the_type_at = {}
 
     def kind(self, ahead: int = 0) -> str | None:
         index = self.position + ahead
@@ -146,8 +147,16 @@ class _TypeParser:
             self.type()
 
     def type(self) -> None:
+        start = self.position
+        if start in self.end_of_the_type_at:
+            end = self.end_of_the_type_at[start]
+            if end is None:
+                raise NotAType
+            self.position = end
+            return
         was_inside_an_extends_clause = self.inside_an_extends_clause
         self.inside_an_extends_clause = False
+        self.end_of_the_type_at[start] = None
         try:
             self.union()
             if self.take("extends"):
@@ -158,6 +167,7 @@ class _TypeParser:
                 self.type()
                 self.expect(":")
                 self.type()
+            self.end_of_the_type_at[start] = self.position
         finally:
             self.inside_an_extends_clause = was_inside_an_extends_clause
 
@@ -174,22 +184,22 @@ class _TypeParser:
             self.operand()
 
     def starts_a_function_type(self) -> bool:
-        if self.value() in ("<", "new") or (self.value() == "abstract" and self.value(1) == "new"):
-            return True
-        if self.value() != "(":
-            return False
+        return self.value() in ("<", "new") or (self.value() == "abstract" and self.value(1) == "new")
+
+    def function_type_in_parentheses(self) -> bool:
         start = self.position
         try:
-            self.parameters()
-            return self.value() == "=>"
+            self.function_type()
+            return True
         except NotAType:
-            return False
-        finally:
             self.position = start
+            return False
 
     def operand(self) -> None:
         if self.starts_a_function_type():
             self.function_type()
+        elif self.value() == "(" and self.function_type_in_parentheses():
+            return
         elif self.value() in TYPE_OPERATORS:
             self.position += 1
             self.operand()
@@ -266,6 +276,8 @@ class _TypeParser:
         self.expect("<")
         self.type()
         while self.take(","):
+            if self.value() == ">":
+                break
             self.type()
         self.expect(">")
 
@@ -402,7 +414,7 @@ def _parses(text: str, rule) -> bool:
     parser = _TypeParser(tokens)
     try:
         rule(parser)
-    except NotAType:
+    except (NotAType, RecursionError):
         return False
     return parser.at_end()
 

@@ -9,6 +9,8 @@ import typescript_types
     "text",
     [
         "Fixture",
+        "Array<number,>",
+        "Map<string, Array<Door,>,>, Key,",
         "{ door: Door; keys: Map<string, Key> }",
         "() => void",
         "Door | Gate, Key & Lock",
@@ -113,3 +115,29 @@ def test_a_list_of_types_is_recognised(text):
 )
 def test_an_expression_is_not_a_list_of_types(text):
     assert not typescript_types.is_a_type_argument_list(text)
+
+
+def nested_callbacks(depth: int) -> str:
+    text = "void"
+    for _ in range(depth):
+        text = f"(callback: {text}) => void"
+    return text
+
+
+def test_callbacks_nested_forty_deep_are_parsed_once_each():
+    assert typescript_types.is_a_type_argument_list(nested_callbacks(40))
+
+
+def test_parenthesised_types_nested_forty_deep_are_parsed_once_each():
+    assert typescript_types.is_a_type_argument_list("(" * 40 + "(door: Door) => void" + ")" * 40)
+
+
+def test_inferred_constraints_nested_forty_deep_are_parsed_once_each():
+    text = "never"
+    for _ in range(40):
+        text = f"infer Kind extends ({text}) ? 1 : 2"
+    assert typescript_types.is_a_type_argument_list(text)
+
+
+def test_a_type_nested_too_deep_to_parse_is_refused_without_an_error():
+    assert not typescript_types.is_a_type_argument_list(nested_callbacks(2000))

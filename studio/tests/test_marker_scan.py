@@ -267,6 +267,7 @@ def test_a_typescript_runner_setup_call_gives_nothing(text):
         ('it!("door", { only: true }, () => {});\n', [(1, "only option")]),
         ('test<() => void>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
         ('test<Record<-1, boolean>>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test<Array<number,>>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
         ('test<Record<-.5, boolean>>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
         ('test<1e-3 | 2E-4>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
         ('test<"door" | \'gate\'>("door", { only: true }, () => {});\n', [(1, "only option")]),
