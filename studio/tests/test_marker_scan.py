@@ -177,6 +177,123 @@ def test_two_markers_of_the_same_kind_on_one_line_are_both_reported(suffix, text
     assert markers_in(suffix, text) == [(2, kind), (2, kind)]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        'test("serializes", () => {\n  const expected = { skip: true };\n  assert.deepEqual(read(), expected);\n});\n',
+        'test("serializes", () => {\n  assert.deepEqual(read(), { only: true, todo: "later" });\n});\n',
+        "function pattern() {\n  return /test.only(foo)/;\n}\n",
+        "if (ready) /it.skip(later)/.test(line);\n",
+        "while (more) /describe.only(x)/.exec(next());\n",
+    ],
+)
+def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_condition_give_nothing(text):
+    assert markers_in(".mjs", text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ('test("door",\n  { skip: true },\n  () => {});\n', [(2, "skip option")]),
+        ('t.test("door", { todo: "later" }, () => {});\n', [(1, "todo option")]),
+        ('describe("doors", { only: true }, () => {\n  it("opens", { skip: "later" }, () => {});\n});\n',
+         [(1, "only option"), (2, "skip option")]),
+        ("const total = count / 2;\ntest.skip('later', () => {});\nconst half = total / 2;\n", [(2, ".skip(")]),
+        ("const ratio = (width) / 2; it.only('first', check); const other = 4 / 2;\n", [(1, ".only(")]),
+    ],
+)
+def test_an_option_of_a_test_call_and_code_after_a_division_are_still_read(text, found):
+    assert markers_in(".mjs", text) == found
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ('const label = `${test.skip("later", () => {})}`;\n', [(1, ".skip(")]),
+        ('const label = `first\n${ready ? `${it.only("inner", check)}` : "no"}\nlast`;\n', [(2, ".only(")]),
+        ('const label = `${"}"}${xit("later", check)}`;\n', [(1, "xit(")]),
+        ("const label = `it.only(${name}) and test.skip(later)`;\nxtest('later', check);\n", [(2, "xtest(")]),
+    ],
+)
+def test_code_inside_a_template_literals_interpolation_is_read_and_its_text_is_not(text, found):
+    assert markers_in(".mjs", text) == found
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("import pytest\n@(\n    pytest.mark\n    .skip(reason='later')\n)\ndef test_door():\n    assert True\n",
+         [(4, "pytest.mark.skip")]),
+        ("import pytest\n\ndef test_door():\n    (pytest\n        .skip('later'))\n", [(5, "pytest.skip(")]),
+        ("import unittest\n\ndef test_door():\n    raise (\n        unittest.SkipTest('later'))\n", [(5, "raise SkipTest")]),
+    ],
+)
+def test_a_python_marker_spread_over_lines_is_reported_on_the_line_that_names_it(text, found):
+    assert markers_in(".py", text) == found
+
+
+def test_a_marker_made_by_changing_the_line_above_its_last_name_holds_the_unit(unit):
+    decorated = (
+        "import pytest\n\nimport app\n\n\n@(\n    {owner}.mark\n    .skip(reason='later')\n)\n"
+        "def test_double():\n    assert app.double(2) == 4\n"
+    )
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write("tests/test_double.py", decorated.format(owner="app"))
+    base_sha = unit.commit("more base")
+    unit.write("tests/test_double.py", decorated.format(owner="pytest"))
+
+    found = marker_scan.scan(unit.repo, unit.record(base_sha=base_sha))
+
+    assert found["markers"] == [{"path": "tests/test_double.py", "line": 8, "kind": "pytest.mark.skip"}]
+
+
+def test_a_skip_added_to_a_decorator_that_already_spans_lines_holds_the_unit(unit):
+    decorated = (
+        "import pytest\n\nimport app\n\n\n@(\n    pytest.mark\n    {call}\n)\n"
+        "def test_double(number=2):\n    assert app.double(number) == 4\n"
+    )
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write("tests/test_double.py", decorated.format(call=".parametrize('number', [2])"))
+    base_sha = unit.commit("more base")
+    unit.write("tests/test_double.py", decorated.format(call=".skip(reason='later')"))
+
+    found = marker_scan.scan(unit.repo, unit.record(base_sha=base_sha))
+
+    assert found["markers"] == [{"path": "tests/test_double.py", "line": 8, "kind": "pytest.mark.skip"}]
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ('[Test, Ignore("later")]\npublic void Opens() {}\n', [(1, "[Ignore")]),
+        ("[Test, Explicit]\npublic void Opens() {}\n", [(1, "[Explicit")]),
+        ('[Test,\n Category("slow"),\n Ignore("later")]\npublic void Opens() {}\n', [(3, "[Ignore")]),
+        ('[TestCase(1, 2), Explicit("by hand")]\npublic void Opens(int a, int b) {}\n', [(1, "[Explicit")]),
+        ('[Trait("kind", "door"), Fact(Skip = "later")]\npublic void Opens() {}\n', [(1, "Skip =")]),
+        ('[Test][Ignore("later")]\npublic void Opens() {}\n', [(1, "[Ignore")]),
+        ('#if (DEBUG)\n[method: NUnit.Framework.Ignore("later")]\n#endif\npublic void Opens() {}\n', [(2, "[Ignore")]),
+        ('[Test, IgnoreAttribute("later")]\npublic void Opens() {}\n', [(1, "[Ignore")]),
+        ('[FactAttribute(Skip = "later")]\npublic void Opens() {}\n', [(1, "Skip =")]),
+    ],
+)
+def test_a_csharp_skip_attribute_later_in_an_attribute_list_is_found(text, found):
+    assert markers_in(".cs", text) == found
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[TestCase("Ignore", "Explicit")]\npublic void Opens(string a, string b) {}\n',
+        "[Test]\npublic void Opens() { Check(first, Ignore); Check(Explicit, second); }\n",
+        '[Category("slow"), Fact(DisplayName = "Skip")]\npublic void Opens() {}\n',
+        "[Test]\npublic void Opens() { var door = doors[index, Ignore]; var kinds = new[] { Explicit }; }\n",
+        "[Test]\npublic void Opens() { var door = Doors()[Ignore] ?? doors?[Explicit]; }\n",
+    ],
+)
+def test_a_csharp_argument_named_like_a_skip_attribute_gives_nothing(text):
+    assert markers_in(".cs", text) == []
+
+
 def test_studios_own_scanner_tests_pass_the_scan():
     own_tests = ast.parse(Path(__file__).read_bytes())
 
@@ -285,6 +402,9 @@ def test_a_test_with_no_assertion_is_no_assertion():
         "    assert listener.called\n",
         "    assert listener.call_count == 1\n",
         "    self.assertEqual(listener.call_count, 1)\n",
+        "    assert listener.call_count == len(expected)\n",
+        "    assert listener.call_args == mock.call(str(path), 2)\n",
+        "    assert len(listener.call_args_list) == 2\n",
     ],
 )
 def test_a_test_with_only_mock_call_assertions_is_mock_only(body):
@@ -308,6 +428,42 @@ def test_a_test_with_a_real_assertion_is_not_listed_even_beside_a_mock_one(body)
     text = "import pytest\n\nimport app\n\n\ndef test_door(self, listener):\n" + body
 
     assert hollow(text) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    assert (listener.call_count, app.open()) == (1, True)\n",
+        "    assert listener.call_count == app.expected_calls()\n",
+        "    self.assertEqual((listener.call_count, app.open()), (1, True))\n",
+        "    assert listener.call_count == len(app.doors())\n",
+    ],
+)
+def test_an_assertion_that_reads_a_mock_and_the_code_under_test_is_a_real_assertion(body):
+    text = "def test_door(self, listener):\n    listener(2)\n" + body
+
+    assert hollow(text) == []
+
+
+def test_a_helper_method_of_another_class_does_not_count():
+    text = (
+        "class TestFirst:\n    def check(self):\n        assert app.open() is True\n"
+        "    def test_door(self):\n        self.check()\n"
+        "class TestSecond:\n    def check(self):\n        app.open()\n"
+        "    def test_door(self):\n        self.check()\n"
+    )
+
+    assert hollow(text) == [("TestSecond::test_door", "no-assertion")]
+
+
+def test_a_helper_method_inherited_from_a_base_class_in_the_file_counts():
+    text = (
+        "class Checks:\n    def check(self):\n        assert app.open() is True\n"
+        "class TestDoor(Checks):\n    def test_door(self):\n        self.check()\n"
+        "class TestWindow:\n    def test_window(self):\n        self.check()\n"
+    )
+
+    assert hollow(text) == [("TestWindow::test_window", "no-assertion")]
 
 
 def test_an_assertion_in_a_nested_helper_counts_only_when_the_test_calls_it():
