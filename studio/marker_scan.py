@@ -331,6 +331,13 @@ def _enclosing_opening_bracket(code: str, position: int) -> int | None:
     return None
 
 
+def _is_the_sign_of_a_number(code: str, minus: int) -> bool:
+    after = code[minus + 1:].lstrip()
+    before = code[:minus].rstrip()
+    follows_a_value = bool(before) and (WORD_CHARACTER.match(before[-1]) is not None or before[-1] in CLOSING_BRACKETS)
+    return after[:1].isdigit() and not follows_a_value
+
+
 def _opening_angle_bracket(code: str, closing: int) -> int | None:
     unmatched_closings = 0
     index = closing - 1
@@ -345,6 +352,8 @@ def _opening_angle_bracket(code: str, closing: int) -> int | None:
             return None
         elif code[index - 1:index + 1] == "=>":
             index -= 1
+        elif character == "-" and _is_the_sign_of_a_number(code, index):
+            pass
         elif character in NEVER_IN_TYPE_ARGUMENTS or code[index - 1:index + 1] in ("&&", "||"):
             return None
         elif character == ">":

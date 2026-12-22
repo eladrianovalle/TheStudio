@@ -208,6 +208,8 @@ def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_conditio
         "const either = test < limit || value > ({ only: true });\n",
         "const sum = test < limit + value > ({ todo: true });\n",
         "const gap = test < limit - value > ({ todo: true });\n",
+        "const gap = test < limit - 1 > ({ todo: true });\n",
+        "const gap = test < (limit) - 1 > ({ only: true });\n",
         "if (test < limit) {}\nvalue > ({ skip: true });\n",
     ],
 )
@@ -248,6 +250,8 @@ def test_a_typescript_runner_setup_call_gives_nothing(text):
         ('test<{ door: Door; keys: Map<string, Key> }>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
         ('it!("door", { only: true }, () => {});\n', [(1, "only option")]),
         ('test<() => void>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test<Record<-1, boolean>>("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('test<1 | - 1, [-2, Key]>("door", { only: true }, () => {});\n', [(1, "only option")]),
         ('test<Door | Gate, Key & Lock>("door", { todo: "later" }, () => {});\n', [(1, "todo option")]),
         ('const count = 1;\ntest<{ door: Door; key: Key }>("door", { only: true }, () => {});\n', [(2, "only option")]),
     ],
