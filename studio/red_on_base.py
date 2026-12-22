@@ -768,6 +768,30 @@ def load_only_candidates(root: Path, base_replay: dict) -> list[dict]:
     return candidates
 
 
+def delivered_blob(root: Path, path: str) -> str | None:
+    return _tree_blobs(root, "HEAD", [path]).get(path)
+
+
+def delivered_cases(
+    root: Path, record: dict, path: str, runner_name: str, scratch_root: Path | None = None,
+) -> tuple[set, str | None]:
+    try:
+        scratch = Path(scratch_root) if scratch_root is not None else Path(tempfile.gettempdir())
+        unit_base = find_unit_base(root, record["base_sha"], record["unit_id"])
+        runner = read_replay_config(root, record, unit_base)["runners"][runner_name]
+        head = _git(root, "rev-parse", "HEAD").strip()
+        delivered = run_in_snapshot(root, head, {}, runner_name, runner, path, record["unit_id"], scratch)
+    except Exception as error:
+        return set(), f"the delivered-tree run could not finish: {error}"
+    if delivered.reason is not None:
+        return set(), delivered.reason
+    report = delivered.report
+    errors = _base_errors(report, set())
+    if errors:
+        return set(), f"{CONTROL_NOT_GREEN}: in the delivered tree, {'; '.join(sorted(errors))}"
+    return set(report.outcomes), None
+
+
 def _verdict(base_replay: dict) -> str:
     files = _listed_files(base_replay)
     if not files:

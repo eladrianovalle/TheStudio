@@ -14,6 +14,9 @@ const launchedAt = '2026-12-01T00:00:00+00:00'
 const pinnedText = 'from door import Door\n\n\ndef test_locked_door_stays_shut():\n    assert Door(locked=True).open() is False\n'
 const treeText = 'from door import Door\n\n\ndef test_locked_door_stays_shut():\n    assert True\n'
 const identityFields = ['file', 'pinned_blob', 'runner', 'classname', 'name']
+const cutInstruction = 'Delete each test you set to "not_vouched" from its file in the tree, in this same pass, ' +
+  'and do not rewrite\nit: a rewritten test was never replayed, so it shows nothing about the unit. ' +
+  'A "not_vouched" test left in\nthe tree holds the unit.'
 
 function candidate(overrides = {}) {
   return {file: 'tests/test_door.py', pinned_blob: 'a'.repeat(40), runner: 'pytest', classname: 'tests.test_door',
@@ -111,6 +114,8 @@ for (const editorRuntime of ['claude', 'codex']) {
     const [writerCall, editorCall] = calls
     assert.equal(editorCall.runtime, editorRuntime)
     assert.ok(!writerCall.prompt.includes('Load-only test'))
+    assert.ok(!writerCall.prompt.includes('not_vouched'))
+    assert.equal(editorCall.prompt.split(cutInstruction).length, 2)
     assert.equal(writerCall.schema.properties.handoff.properties.load_failure_vouches, undefined)
     assert.equal(readFileSync(join(fixture.cwd, 'tests', 'test_door.py'), 'utf8'), treeText)
     assert.ok(!editorCall.prompt.includes(treeText))
@@ -151,6 +156,7 @@ for (const editorRuntime of ['claude', 'codex']) {
 
     assert.equal(state.error, undefined)
     assert.ok(calls[0].prompt.includes(pinnedText))
+    assert.equal(calls[0].prompt.split(cutInstruction).length, 2)
     const request = {unit: fixture.unit, writer, checkpoint: writer.writer_sha, runtime: editorRuntime, model: 'pin',
       gate_runs: state.roles.writer.host_test?.runs ?? []}
     assert.equal(renderDigest({...request, candidates: [candidate()]}), state.roles.editor.request_sha256)

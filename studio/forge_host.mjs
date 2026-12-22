@@ -116,6 +116,9 @@ function loadFailureLines(candidates) {
     'wrong_result_rejected name one wrong result and the assertion that rejects it. Set "not_vouched" when the',
     'test only imports the new code, asserts a constant, asserts on a value or a mock it set up itself, or',
     'accepts any return value.',
+    'Delete each test you set to "not_vouched" from its file in the tree, in this same pass, and do not rewrite',
+    'it: a rewritten test was never replayed, so it shows nothing about the unit. A "not_vouched" test left in',
+    'the tree holds the unit.',
     ...candidates.map(entry => 'Load-only test: ' + JSON.stringify(candidateIdentity(entry)) +
       ' could not load on base (' + entry.phase + '): ' + entry.diagnostic),
     ...[...pinnedFiles.values()].flatMap(entry => [

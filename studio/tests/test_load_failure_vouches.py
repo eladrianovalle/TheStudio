@@ -16,8 +16,9 @@ TRIPLE_LOADING_TEST = "from app import triple\n\n\ndef test_triple():\n    asser
 TRIPLE_CODE = "\n\ndef triple(number):\n    return number * 3\n"
 IDENTITY = ("file", "pinned_blob", "runner", "classname", "name")
 FIX_AND_SEE = (
-    "  Fix: rebuild from the unit base, so the editor is shown each listed test and vouches for the text "
-    "that was replayed. Or change the test so it loads on base and fails in its body there.\n"
+    "  Fix: the editor must vouch for each listed test or cut it. Rebuild from the unit base, so the editor is "
+    "shown each one and either vouches for the text that was replayed or deletes the test. Or change the test so "
+    "it loads on base and fails in its body there.\n"
     "  See studio/commands/forge.md (`motora prompt forge` prints it)"
 )
 
@@ -168,8 +169,9 @@ def test_a_load_only_case_the_handoff_holds_no_vouch_for_is_held_naming_the_case
         f"load-failure-not-vouched: these new tests could not load on {unit.base_sha[:7]}, the commit this unit "
         "started from, and no accepted editor vouch covers them:\n"
         "  tests/test_double.py: tests.test_double::test_double (the editor's handoff holds no vouch for it)\n"
-        "  Fix: rebuild from the unit base, so the editor is shown each listed test and vouches for the text "
-        "that was replayed. Or change the test so it loads on base and fails in its body there.\n"
+        "  Fix: the editor must vouch for each listed test or cut it. Rebuild from the unit base, so the editor "
+        "is shown each one and either vouches for the text that was replayed or deletes the test. Or change the "
+        "test so it loads on base and fails in its body there.\n"
         "  See studio/commands/forge.md (`motora prompt forge` prints it)"
     ) in completed.stderr
     assert record_file(unit.repo).exists()

@@ -620,7 +620,8 @@ unit's new tests fail on the code the unit started from. When a git check failed
   the files at all. It names each file and its reason. A repository with no `[gate.replay]` table gets
   this for every unit that adds or edits a recognized test file (`no-runner`).
 - `load-failure-not-vouched`: a new case is `red_on_load`, meaning its file could not load on the unit
-  base, and no accepted editor vouch covers it. It names each case and why its vouch was refused; see
+  base, no accepted editor vouch covers it, and the delivered tree still holds it. It names each case
+  and why its vouch was refused, and its fix line says the editor must vouch for the test or cut it; see
   "Load failures and the vouch" below.
 - `declared-no-behavior-tests-red`: the unit declared `- **No new behavior:** <reason>` and a new case
   is red or red on load. Such a unit is asked for no vouch. A declared unit whose new cases all pass
@@ -726,7 +727,9 @@ vouched for the test text that was replayed (`specs/replay-runners.md`).
 - **The editor's request.** The host lists each candidate with its pinned text and asks for one
   `load_failure_vouches` entry per candidate: the five identity fields copied exactly, `verdict`
   (`vouched` or `not_vouched`), `behavior` and `wrong_result_rejected`. The editor judges the pinned
-  text, not the file in the tree, so repairing a test in the same pass earns nothing. The field and the
+  text, not the file in the tree, so repairing a test in the same pass earns nothing. It is told to
+  delete each test it sets to `not_vouched` from the file in the tree and not to rewrite it, because a
+  rewritten test was never replayed. The field and the
   instructions are added only when there is a candidate, so a unit with none sends the request it sent
   before. `render-editor` and `replay-editor` take the same `candidates` and render them the same way,
   so the measured fingerprint is the one a real run sends.
@@ -746,6 +749,17 @@ vouched for the test text that was replayed (`specs/replay-runners.md`).
   `red_on_load` case with `accepted`, the two texts, and the `reason` when refused;
   `base_replay.unmatched_vouches` echoes vouches that matched no offered case. A failed check keeps
   the attestation, so checking again after a fix that leaves `HEAD` alone still reads it.
+- **The cut.** The replay runs the pinned text, which still holds a test the editor deleted, so
+  `--check` looks at the delivered tree for each file with a `red_on_load` case that has no accepted
+  vouch. When the file's blob at `HEAD` equals the pinned blob, nothing was cut, no run starts and the
+  case is held. Otherwise the check runs the file's runner once more, in a snapshot of `HEAD`. A case
+  that run does not report is cut: `base_replay.vouches` lists it with `cut: true` beside the reason
+  its vouch was refused, and it raises no problem. A case the run reports, with any outcome, is held.
+  A run that ends with a reason, or in which the file cannot load or a hook fails, holds every such
+  case of the file, and the problem gives that reason. A cut needs no attestation, because the test is
+  gone whoever removed it, so it clears on a relaunch and after `HEAD` moved while a vouched case
+  beside it is held. A renamed test counts as cut, and its new name was never replayed; the check
+  already lists every test file that differs from the pin for a person to read.
 
 This guards against stale and misdirected evidence, not against a role that can write the git
 directory. Whether the editor declines a hollow test is a judgment the suite cannot show; the eight
