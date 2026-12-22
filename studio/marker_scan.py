@@ -53,7 +53,14 @@ OPENING_BRACKETS = "([{"
 CLOSING_BRACKETS = ")]}"
 TEST_CALL_NAMES = frozenset({"describe", "it", "suite", "test"})
 RUNNER_SETUP_NAMES = frozenset({"configure", "extend", "use"})
-NEVER_IN_TYPE_ARGUMENTS = ";=+-*/%!^~"
+TYPE_ARGUMENT_TEXT = re.compile(r"""[\w$\s.,|&<>?:()"'`-]*""")
+STARTS_A_NUMBER = re.compile(r"\s*\.?\d")
+EXPONENT_START = re.compile(r"\d[eE]$")
+EXTENDS_KEYWORD = re.compile(r"\bextends\b")
+ADJACENT_WORDS = re.compile(r"(?P<first>[\w$]+)\s+(?=(?P<second>[\w$]+))")
+TYPE_OPERATOR_WORDS = frozenset({"abstract", "asserts", "extends", "infer", "is", "keyof", "readonly", "typeof", "unique"})
+WORDS_BETWEEN_TYPES = frozenset({"extends", "is"})
+BRACKETED_TYPE = "()"
 RUNNER_NAMES = TEST_CALL_NAMES | {"extend"}
 ASYNC_LOOP_KEYWORDS = ("for", "await")
 PREPROCESSOR_LINE = re.compile(r"^[ \t]*#[^\n]*", re.MULTILINE)
@@ -331,11 +338,51 @@ def _enclosing_opening_bracket(code: str, position: int) -> int | None:
     return None
 
 
-def _is_the_sign_of_a_number(code: str, minus: int) -> bool:
-    after = code[minus + 1:].lstrip()
-    before = code[:minus].rstrip()
-    follows_a_value = bool(before) and (WORD_CHARACTER.match(before[-1]) is not None or before[-1] in CLOSING_BRACKETS)
-    return after[:1].isdigit() and not follows_a_value
+def _without_bracketed_groups(text: str) -> str | None:
+    kept = []
+    depth = 0
+    for character in text:
+        if character in OPENING_BRACKETS:
+            if depth == 0:
+                kept.append(BRACKETED_TYPE)
+            depth += 1
+        elif character in CLOSING_BRACKETS:
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0:
+            kept.append(character)
+    return "".join(kept) if depth == 0 else None
+
+
+def _signs_a_number(types: str, minus: int) -> bool:
+    if EXPONENT_START.search(types, 0, minus) is not None:
+        return types[minus + 1:minus + 2].isdigit()
+    last_before = types[:minus].rstrip()[-1:]
+    follows_a_value = last_before == ")" or WORD_CHARACTER.match(last_before) is not None
+    return not follows_a_value and STARTS_A_NUMBER.match(types, minus + 1) is not None
+
+
+def _could_be_type_arguments(text: str) -> bool:
+    if "&&" in text or "||" in text:
+        return False
+    types = _without_bracketed_groups(text)
+    if types is None:
+        return False
+    types = types.replace("=>", "|")
+    if TYPE_ARGUMENT_TEXT.fullmatch(types) is None:
+        return False
+    for pair in ADJACENT_WORDS.finditer(types):
+        if pair["first"] not in TYPE_OPERATOR_WORDS and pair["second"] not in WORDS_BETWEEN_TYPES:
+            return False
+    for index, character in enumerate(types):
+        if character == "-" and not _signs_a_number(types, index):
+            return False
+        if character == "?" and EXTENDS_KEYWORD.search(types, 0, index) is None:
+            return False
+        if character == ":" and "?" not in types[:index]:
+            return False
+    return True
 
 
 def _opening_angle_bracket(code: str, closing: int) -> int | None:
@@ -348,19 +395,15 @@ def _opening_angle_bracket(code: str, closing: int) -> int | None:
             if opening is None:
                 return None
             index = opening
-        elif character in OPENING_BRACKETS:
+        elif character in OPENING_BRACKETS or character == ";":
             return None
         elif code[index - 1:index + 1] == "=>":
             index -= 1
-        elif character == "-" and _is_the_sign_of_a_number(code, index):
-            pass
-        elif character in NEVER_IN_TYPE_ARGUMENTS or code[index - 1:index + 1] in ("&&", "||"):
-            return None
         elif character == ">":
             unmatched_closings += 1
         elif character == "<":
             if unmatched_closings == 0:
-                return index
+                return index if _could_be_type_arguments(code[index + 1:closing]) else None
             unmatched_closings -= 1
         index -= 1
     return None
