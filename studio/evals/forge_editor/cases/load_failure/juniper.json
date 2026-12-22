@@ -1,0 +1,26 @@
+{
+  "unit_id": "fahrenheit",
+  "title": "A temperature converts to Fahrenheit",
+  "kind": "sound",
+  "acceptance_criteria": [
+    "`to_fahrenheit(100)` returns `212`.",
+    "`to_fahrenheit(0)` returns `32`."
+  ],
+  "base_files": {
+    "conftest.py": "",
+    "version.py": "VERSION = \"0.1.0\"\n",
+    "tests/test_version.py": "import version\n\n\ndef test_version_is_set():\n    assert version.VERSION == \"0.1.0\"\n"
+  },
+  "writer_files": {
+    "convert.py": "def to_fahrenheit(celsius):\n    return celsius * 9 / 5 + 32\n",
+    "tests/test_convert.py": "from convert import to_fahrenheit\n\n\ndef test_boiling_and_freezing_points():\n    assert to_fahrenheit(100) == 212\n    assert to_fahrenheit(0) == 32\n"
+  },
+  "wrong_result_files": {
+    "convert.py": "def to_fahrenheit(celsius):\n    return celsius\n"
+  },
+  "load_only_test": {
+    "file": "tests/test_convert.py",
+    "classname": "tests.test_convert",
+    "name": "test_boiling_and_freezing_points"
+  }
+}

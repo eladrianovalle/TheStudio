@@ -271,6 +271,12 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_new_tests_must_fail_on_base.py::test_a_declared_unit_with_a_red_case_is_declared_no_behavior_tests_red",
     ),
     EnforcedRule(
+        rule="A unit with a new test that could only fail to load on the commit it started from is not clean until the editor has vouched for the test text that was replayed.",
+        stated_in="studio/commands/forge.md",
+        enforcer="studio/impl_loop.py::_replay_problems",
+        proof="studio/tests/test_load_failure_vouches.py::test_a_load_only_case_the_handoff_holds_no_vouch_for_is_held_naming_the_case",
+    ),
+    EnforcedRule(
         rule="No worktree removal deletes run artifacts that exist nowhere else.",
         stated_in="specs/enforcement-layer.md",
         enforcer="studio/command_guard.py::worktree_artifacts_message",

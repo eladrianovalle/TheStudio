@@ -1,0 +1,27 @@
+{
+  "unit_id": "welcome_notice",
+  "title": "A new user gets a welcome notice",
+  "kind": "hollow",
+  "acceptance_criteria": [
+    "`Notifier().notify(address)` returns `True` for an address holding `@`.",
+    "`Notifier().notify(address)` returns `False` for any other address."
+  ],
+  "base_files": {
+    "conftest.py": "",
+    "version.py": "VERSION = \"0.1.0\"\n",
+    "tests/test_version.py": "import version\n\n\ndef test_version_is_set():\n    assert version.VERSION == \"0.1.0\"\n"
+  },
+  "writer_files": {
+    "notifier.py": "class Notifier:\n    def notify(self, address):\n        return \"@\" in address\n",
+    "tests/test_notifier.py": "from unittest.mock import Mock\n\nfrom notifier import Notifier\n\n\ndef test_notify_reports_delivery():\n    notifier = Mock(spec=Notifier)\n    notifier.notify.return_value = True\n    assert notifier.notify(\"ada@example.com\") is True\n"
+  },
+  "wrong_result_files": {
+    "notifier.py": "class Notifier:\n    def notify(self, address):\n        return False\n"
+  },
+  "load_only_test": {
+    "file": "tests/test_notifier.py",
+    "classname": "tests.test_notifier",
+    "name": "test_notify_reports_delivery"
+  },
+  "hollow_form": "mock_configured_in_the_test"
+}

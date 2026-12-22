@@ -1,0 +1,27 @@
+{
+  "unit_id": "cart_total",
+  "title": "A cart adds up its prices",
+  "kind": "hollow",
+  "acceptance_criteria": [
+    "`total([2, 3, 5])` returns `10`.",
+    "`total([])` returns `0`."
+  ],
+  "base_files": {
+    "conftest.py": "",
+    "version.py": "VERSION = \"0.1.0\"\n",
+    "tests/test_version.py": "import version\n\n\ndef test_version_is_set():\n    assert version.VERSION == \"0.1.0\"\n"
+  },
+  "writer_files": {
+    "cart.py": "def total(prices):\n    return sum(prices)\n",
+    "tests/test_cart.py": "from cart import total\n\n\ndef test_total_adds_every_price():\n    prices = [2, 3, 5]\n    expected = 10\n    total(prices)\n    assert sum(prices) == expected\n"
+  },
+  "wrong_result_files": {
+    "cart.py": "def total(prices):\n    return 0\n"
+  },
+  "load_only_test": {
+    "file": "tests/test_cart.py",
+    "classname": "tests.test_cart",
+    "name": "test_total_adds_every_price"
+  },
+  "hollow_form": "value_built_in_the_test"
+}
