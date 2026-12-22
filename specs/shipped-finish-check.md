@@ -24,6 +24,9 @@ shipped_changed: Every install's sessions are refused their first stop each turn
 > `additionalContext`, which keeps the turn going without Claude Code's "stop hook reported a
 > problem" notice; see [finish-check-context-channel.md](./finish-check-context-channel.md). The
 > evidence and criteria below were measured on the old refusal channel.
+>
+> **2026-12-21:** back on the refusal channel. The quiet channel was followed by a change far less
+> often and missed its own pass line, so the owner chose the catches over the notice.
 
 ## In Plain Language
 

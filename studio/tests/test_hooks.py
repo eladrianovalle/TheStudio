@@ -152,6 +152,13 @@ def _context(result: subprocess.CompletedProcess, event_name: str) -> str:
     return output["additionalContext"]
 
 
+def _stop_reason(result: subprocess.CompletedProcess) -> str:
+    assert result.returncode == 0, result.stderr
+    output = json.loads(result.stdout)
+    assert output["decision"] == "block"
+    return output["reason"]
+
+
 def _decision(result: subprocess.CompletedProcess) -> dict | None:
     assert result.returncode == 0, result.stderr
     if not result.stdout.strip():
@@ -249,9 +256,9 @@ def test_stop_uses_each_repositorys_own_message_and_off_switch(machine, tmp_path
     switched_off = machine.run(second, "hook", "stop", stdin=_stop_payload())
     with_default = machine.run(third, "hook", "stop", stdin=_stop_payload())
 
-    assert _context(with_message, "Stop") == "message from the first repository"
+    assert _stop_reason(with_message) == "message from the first repository"
     assert _silent(switched_off)
-    assert _context(with_default, "Stop") == finish_check.DEFAULT_REASON
+    assert _stop_reason(with_default) == finish_check.DEFAULT_REASON
     assert _engine_entries(machine) == entries_before | {ONE}
 
 
@@ -261,7 +268,7 @@ def test_stop_in_a_source_checkout_keeps_its_message_at_the_checkout_root(machin
 
     result = machine.run(source_checkout / "studio", "hook", "stop", stdin=_stop_payload())
 
-    assert _context(result, "Stop") == "message at the checkout root"
+    assert _stop_reason(result) == "message at the checkout root"
 
 
 def _project_with_a_session_brief(root: Path) -> Path:
@@ -418,12 +425,12 @@ def test_a_linked_worktree_without_its_own_control_files_uses_the_main_checkouts
     own_message = machine.run(cwd, "hook", "stop", stdin=_stop_payload())
 
     assert not (worktree / ".studio" / "guard.toml").exists()
-    assert _context(stop, "Stop") == "message of the main checkout"
+    assert _stop_reason(stop) == "message of the main checkout"
     assert _decision(guard)["permissionDecision"] == "deny"
     assert "`motora migrate`" in _context(session_start, "SessionStart")
     assert _silent(stop_switched_off)
     assert _silent(session_start_switched_off)
-    assert _context(own_message, "Stop") == "message of the worktree"
+    assert _stop_reason(own_message) == "message of the worktree"
 
 
 def _migrated(root: Path, pin_before: str | None) -> tuple[Path, str]:
@@ -693,7 +700,7 @@ def test_a_hook_starts_python_only_in_a_project_and_prefers_the_recorded_interpr
     assert calls_before_the_project == ""
     assert _silent(guard)
     assert recorded_by_the_launcher == sys.executable + "\n"
-    assert _context(stop, "Stop") == finish_check.DEFAULT_REASON
+    assert _stop_reason(stop) == finish_check.DEFAULT_REASON
     assert trace.read_text(encoding="utf-8").splitlines() == [
         f"recorded {launcher} hook pre-tool-use", f"path {launcher} hook stop"]
 
@@ -1014,7 +1021,7 @@ def test_every_registered_command_acts_on_the_worktree_it_runs_in_not_the_sessio
     brief = _context(session_start, "SessionStart").split("\n\n")
     assert brief[0].startswith("Unfinished work:")
     assert brief[-1] == migrate.UNRECOGNIZED_HANDLER_CONTEXT.format(locators="hooks.Stop[0].hooks[0]")
-    assert _context(stop, "Stop") == "message of the entered worktree"
+    assert _stop_reason(stop) == "message of the entered worktree"
     denied = _decision(aimed_at_main)
     assert denied["permissionDecision"] == "deny"
     assert "target develop; this one targets main" in denied["permissionDecisionReason"]
