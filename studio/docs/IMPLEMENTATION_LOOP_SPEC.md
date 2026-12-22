@@ -628,7 +628,8 @@ base. When a git check failed it does not run. `scan` is `{"markers": [{"path", 
   `fdescribe(`, `fit(`, `xdescribe(`, `xit(`, `xtest(`, and an `only`, `skip` or `todo` option set to
   `true` or to a string in the options object of a `describe`, `it`, `suite` or `test` call, chained
   forms such as `test.each(...)(...)` included. A call that sets the runner up, `extend`, `use` or
-  `configure`, is not read as options. C#: `Ignore` or `Explicit` anywhere in an attribute
+  `configure`, is not read as options; a call on what `extend(...)` returns is. A runner kept under
+  another name is not recognised. C#: `Ignore` or `Explicit` anywhere in an attribute
   list (reported as `[Ignore` and `[Explicit`), `Skip =` inside a `Fact(` or `Theory(` attribute,
   `Assert.Ignore(`, `Assert.Inconclusive(`. A bracket opens an attribute list only where a
   declaration can start: at the top of the file, or after `{`, `}`, `;`, a preprocessor line or

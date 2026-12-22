@@ -212,6 +212,8 @@ def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_conditio
         ('test<Fixture>("door", { todo: "later" }, () => {});\n', [(1, "todo option")]),
         ('test?.("door",\n  { skip: "later" });\n', [(2, "skip option")]),
         ("test({ skip: true }, () => {});\n", [(1, "skip option")]),
+        ('test.extend({ fixture: true })("door", { skip: true }, () => {});\n', [(1, "skip option")]),
+        ('base.extend({\n  only: true,\n})("door", { todo: "later" }, () => {});\n', [(3, "todo option")]),
         ('test({ skip: true });\ntest({ todo: "later" });\ndescribe({\n  only: true,\n});\n',
          [(1, "skip option"), (2, "todo option"), (4, "only option")]),
         ('custom.test({ only: true },\n  () => {},\n);\nit("door", { todo: true },);\n',

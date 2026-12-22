@@ -53,6 +53,7 @@ OPENING_BRACKETS = "([{"
 CLOSING_BRACKETS = ")]}"
 TEST_CALL_NAMES = frozenset({"describe", "it", "suite", "test"})
 RUNNER_SETUP_NAMES = frozenset({"configure", "extend", "use"})
+RUNNER_NAMES = TEST_CALL_NAMES | {"extend"}
 ASYNC_LOOP_KEYWORDS = ("for", "await")
 ANGLE_BRACKET_STOPS = ";{}"
 PREPROCESSOR_LINE = re.compile(r"^[ \t]*#[^\n]*", re.MULTILINE)
@@ -387,9 +388,10 @@ def _is_an_option_of_a_test_call(code: str, position: int) -> bool:
     if call is None or code[call] != "(":
         return False
     names = _names_in_the_called_expression(code, call)
-    if names and names[0] in RUNNER_SETUP_NAMES:
+    called_by_name = WORD_CHARACTER.match(code[_end_of_code_before(code, call) - 1]) is not None
+    if called_by_name and names[0] in RUNNER_SETUP_NAMES:
         return False
-    return not TEST_CALL_NAMES.isdisjoint(names)
+    return not RUNNER_NAMES.isdisjoint(names)
 
 
 def _attribute_list_items(code: str, opening: int) -> list[tuple[int, int]]:
