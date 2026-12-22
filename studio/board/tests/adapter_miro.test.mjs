@@ -170,6 +170,34 @@ test('incomplete SVG and unexpected item forms cannot stand in for an empty regi
   assert.equal(run.state().state, 'complete')
 })
 
+test('a region read is complete when every item Miro left out is a connector that ends outside the read', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  const [{ call }] = run.requests()
+  const garden = svg(frame('r-garden', 'Garden', sticky('m-ready', 'Plant the hedge')))
+  const leftOut = 'Read 1 managed + 0 foreign items, 2 connectors left out because an end is not in this read'
+  run.add(call, { ...garden, skipped_count: 3, message: leftOut })
+  assert.equal(run.state().state, 'failed')
+  run.add(call, { ...garden, skipped_count: 2, message: 'Read 1 managed + 0 foreign items' })
+  assert.equal(run.state().state, 'failed')
+  run.add(call, { ...garden, skipped_count: 2, message: leftOut })
+  const read = run.state()
+  assert.equal(read.state, 'complete')
+  assert.deepEqual([...read.snapshot.items.keys()], ['m-ready'])
+})
+
+test('an open comment thread in a region read is not a canvas item', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  const [{ call }] = run.requests()
+  const thread = '<comment data-miro-id="c-thread" data-target="m-ready" data-read-only="false" ' +
+    'data-author="Someone" data-created="2026-01-01">Is the hedge still wanted?</comment>'
+  run.add(call, svg(frame('r-garden', 'Garden', sticky('m-ready', 'Plant the hedge') + thread)))
+  const read = run.state()
+  assert.equal(read.state, 'complete')
+  assert.deepEqual([...read.snapshot.items.keys()], ['m-ready'])
+})
+
 test('unexpected SVG text cannot confirm deletion', () => {
   const run = replay({ items: ['m-gone'] })
   run.answer(overview)
