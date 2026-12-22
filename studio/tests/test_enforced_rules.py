@@ -277,6 +277,12 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_load_failure_vouches.py::test_a_load_only_case_the_handoff_holds_no_vouch_for_is_held_naming_the_case",
     ),
     EnforcedRule(
+        rule="A unit that adds a skip or focus marker to a test file is not clean.",
+        stated_in="studio/commands/forge.md",
+        enforcer="studio/impl_loop.py::_marker_problem",
+        proof="studio/tests/test_marker_scan.py::test_an_added_marker_is_the_units_only_problem_and_says_how_to_fix_it",
+    ),
+    EnforcedRule(
         rule="No worktree removal deletes run artifacts that exist nowhere else.",
         stated_in="specs/enforcement-layer.md",
         enforcer="studio/command_guard.py::worktree_artifacts_message",
