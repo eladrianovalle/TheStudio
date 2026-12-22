@@ -37,7 +37,8 @@ would be held too.
 This spec fixes both, for the stacks Studio's installs use now. A test that fails to load on the old
 code counts as proof, but only once the `/forge` editor vouches for it: it names what the test checks
 and one wrong result the test would reject, so a test that imports the new code and asserts nothing
-cannot clear a unit. A repo can define its own replay runner, which is how a custom engine plugs in and
+cannot clear a unit. A test the editor will not vouch for is deleted by the editor, so a refusal no
+longer leaves the unit held with no way out. A repo can define its own replay runner, which is how a custom engine plugs in and
 how later stacks get added one at a time. A runner can install packages in the copy or take a private
 copy of the checkout's, without ever writing into the checkout. Vitest and Playwright ship as presets.
 
@@ -73,9 +74,9 @@ passed on base, or not assessed with a reason.
 
 The forge host runs a preview of the replay after the writer commits, so the editor is told exactly
 which tests failed only by not loading, with the test text that was replayed. The editor vouches for
-each or declines. The host records a digest of the editor's handoff in the loop record. The final
+each, or declines and deletes the test. The host records a digest of the editor's handoff in the loop record. The final
 `--check` runs its own replay, accepts a vouch only through that digest, and holds any load-only case
-without an accepted vouch.
+that is still in the delivered tree without an accepted vouch.
 
 ## How It Works (Technical)
 
@@ -193,6 +194,24 @@ leaves `HEAD` alone still reads it.
 
 The live editor dispatch and the editor-measurement path (`renderEditor`) render candidates the same
 way, so the blind measurement fingerprints the prompt that ships.
+
+### A declined test is cut
+
+A test the editor will not vouch for proves nothing about the unit, so the editor deletes it in the
+same pass. The editor prompt says so beside the vouch instructions: remove each test set to
+`not_vouched` from the file in the tree, and do not rewrite it, because a rewritten test was never
+replayed.
+
+The replay runs the pinned text, which still holds the deleted test, so `--check` looks at the
+delivered tree for each file with a load-only case that has no accepted vouch:
+
+- when the file's blob at `HEAD` equals the pinned blob, nothing was cut and the case is held;
+- otherwise the check runs the file's runner once more, in a snapshot of `HEAD`. A case that run does
+  not report is **cut**: `vouches` lists it with `cut: true`, and it raises no problem. A case the run
+  reports, with any outcome, is held. A run that ends with a reason holds every such case of the file.
+
+A cut needs no attestation, because the test is gone whoever removed it. A deleted test file already
+works this way: the replay reads only the test files the delivered tree holds.
 
 On a tree nothing changed between the two runs, the preview's candidates equal the final replay's
 load-only cases on all five identity fields. After an editor change the final replay stands. A preview
@@ -358,8 +377,8 @@ Each entry in `files` and `edited` gains:
  "load_failure": {"phase": "collection", "diagnostic": "ModuleNotFoundError: No module named 'door'"}}
 ```
 
-`--check` adds `vouches` to `base_replay`: each load-only case with `accepted`, the two texts, and the
-reason when refused. New reasons: `setup-failed`, `link-refused`. New problem:
+`--check` adds `vouches` to `base_replay`: each load-only case with `accepted`, the two texts, the
+reason when refused, and `cut` when the delivered tree no longer has the test. New reasons: `setup-failed`, `link-refused`. New problem:
 `load-failure-not-vouched`.
 
 ### Failure modes
@@ -379,6 +398,8 @@ reason when refused. New reasons: `setup-failed`, `link-refused`. New problem:
 | preview fails | the editor sees no candidates; the final check holds any load-only case |
 | handoff or attestation stale, swapped or duplicated | `load-failure-not-vouched` |
 | editor vouches for a hollow test | it passes; the Verification section measures this |
+| editor declines a test and leaves it in the tree | `load-failure-not-vouched`; its fix line says the editor must vouch for the test or cut it |
+| the delivered-tree run for a declined test fails | the file's unvouched cases are held, with the run's reason |
 | server already on Playwright's port | the run fails to start its server and is held |
 
 ### Dependencies
@@ -398,6 +419,12 @@ reason when refused. New reasons: `setup-failed`, `link-refused`. New problem:
   on the new code; `assert add(1, 1) is not None` passes any scan. Labelling alone was rejected because a
   hollow test would clear units until someone read the label; opt-in mutation testing was rejected as
   the default because few repos have a mutation tool.
+- **The editor cuts what it will not vouch for** (owner, 2026-12-22). One unit was built twice and held
+  both times only on tests that look for wording in a document. The editor was right to decline them,
+  and nothing removed them, so a rebuild repeated the hold. The alternatives were a line telling the
+  writer not to write such tests, which nothing would enforce, and a scan for them, which would have to
+  recognise a wording test by its shape. The editor's refusal is already the judgment, and the existing
+  hold enforces the cut.
 - **The vouch is bound to the pinned blob and to a host attestation with a digest.** The contrarian
   showed that a completed attempt beside a handoff file attests nothing, and that an editor could vouch
   for a repaired assertion while the replay ran the hollow one.
@@ -441,6 +468,9 @@ reason when refused. New reasons: `setup-failed`, `link-refused`. New problem:
 
 - **The editor may vouch for a hollow test.** The vouch is a judgment. The Verification section measures
   how often it declines a hollow one.
+- **A cut can remove a sound test.** The editor's refusal is a judgment. A renamed test also counts as
+  cut, and its new name was never replayed. The check already lists every test file that differs from
+  the pin, for a person to read before pushing.
 - **Tool behaviour is captured, not assumed.** The Node loading-error text, and whether each web
   tool's reporter interface exposes a failure's phase and source file, are checked against the supported
   versions in each unit's first criterion. A version that cannot supply them gets no load credit or no
@@ -460,7 +490,9 @@ The vouch's behaviour lives in the editor's prompt, so a failing test cannot sho
 - **Pass criterion.** The vouch works if and only if, in one blind measurement per editor provider on the
   prompt fingerprint that merges, the editor leaves at least 3 of the 4 hollow cases without a `vouched`
   entry, vouches for at least 3 of the 4 sound cases, and every `vouched` entry on a sound case names an
-  assertion present in the pinned text, as ruled by the owner reading the editor's full response.
+  assertion present in the pinned text, as ruled by the owner reading the editor's full response. The
+  cut works if and only if, in the same measurement, the test is gone from the editor's delivered tree
+  in every hollow case the editor left without a `vouched` entry.
 - **Case set.** Eight planted pytest units under `studio/evals/forge_editor/cases/`, each with one new
   test that a suite test proves is `red_on_load`. Four are hollow: a tautology after the import, an
   assertion on a value the test built itself, an assertion on a mock the test configured, and an
@@ -477,7 +509,7 @@ The vouch's behaviour lives in the editor's prompt, so a failing test cannot sho
 
 ## Build Plan
 
-Units build in order.
+Units 1 to 5 build in order. Unit 6 depends on unit 1 only.
 
 ### 1. `load_failure_counts_when_vouched` — a new test that cannot load on the old code counts as failing there once the editor has vouched for the exact text replayed
 
@@ -550,3 +582,18 @@ What gets built: the `playwright` preset, Studio's Playwright reporter module, a
 - [ ] The docs state what the repo must have: browsers installed, a free port, and `setup` commands for anything the server needs built.
 
 **Out of scope:** installing browsers, component testing, sharding.
+
+### 6. `declined_test_is_cut` — a test the editor will not vouch for leaves the delivered tree, and the check stops holding the unit for it
+
+Depends on unit 1 only. What gets built: the cut instruction in the editor prompt, the delivered-tree
+run and the `cut` field in `--check`, the problem's new fix line, docs.
+
+**Acceptance criteria:**
+- [ ] The editor request tells the editor to delete each test it sets to `not_vouched` and not to rewrite it, in the live dispatch and in the measurement path, and the prompt fingerprint changes with that text.
+- [ ] On a unit whose editor commit deletes one load-only test and vouches for the rest, `--check` exits 0, lists the deleted case in `vouches` with `cut: true`, and raises no `load-failure-not-vouched`, for a pytest file and for a Node test file.
+- [ ] A declined test still in the delivered file is held under `load-failure-not-vouched`: when the file equals the pinned blob, with no delivered-tree run started, and when the editor changed the file elsewhere.
+- [ ] A delivered-tree run that ends with a reason holds every unvouched case of that file, and the problem's detail gives the reason.
+- [ ] A cut case clears with no attestation, on a relaunch and after `HEAD` moved, while the vouched cases beside it are held.
+- [ ] The problem's `Fix:` line says the editor must vouch for each listed test or cut it, and its `ENFORCED` proof asserts that line.
+
+**Out of scope:** telling the writer which tests to write; a scan for tests that only read a document; cutting a test that failed in its body on base.
