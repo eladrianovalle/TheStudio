@@ -313,7 +313,7 @@ def test_a_declared_unit_whose_new_cases_all_skip_is_tests_not_replayed(unit):
     completed, report = check(unit)
 
     assert completed.returncode == 1
-    assert problem_names(report) == ["tests-not-replayed"]
+    assert problem_names(report) == ["tests-not-replayed", "test-markers-added"]
     assert "tests/test_skipped.py: all-skipped" in report["problems"][0]["detail"]
 
 

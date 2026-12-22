@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from config_loading import tomllib
 import gate_routes
+import marker_scan
 import pin
 import red_on_base
 import spec_rules
@@ -775,6 +776,7 @@ CHECK_TESTS_PASS_ON_BASE = "tests-pass-on-base"
 CHECK_TESTS_NOT_REPLAYED = "tests-not-replayed"
 CHECK_DECLARED_TESTS_RED = "declared-no-behavior-tests-red"
 CHECK_LOAD_FAILURE_NOT_VOUCHED = "load-failure-not-vouched"
+CHECK_TEST_MARKERS_ADDED = "test-markers-added"
 
 VOUCHED = "vouched"
 VOUCH_TEXT_FIELDS = ("behavior", "wrong_result_rejected")
@@ -1116,6 +1118,7 @@ def _check_record(tree: Path, path: Path) -> int:
     if record["pack_check"] is not None:
         packs = {"command": record["pack_check"], "exit_code": None}
     base_replay = red_on_base.not_run("a git check failed, so no test ran")
+    scan = marker_scan.not_scanned("a git check failed, so no test file was scanned")
 
     if not problems:
         try:
@@ -1146,6 +1149,8 @@ def _check_record(tree: Path, path: Path) -> int:
             if declared_reason is None:
                 base_replay["vouches"], base_replay["unmatched_vouches"] = _read_vouches(root, record, base_replay)
         problems.extend(_replay_problems(base_replay, declared_reason))
+        scan = marker_scan.scan(root, record)
+        problems.extend(_marker_problem(marker) for marker in scan["markers"])
 
     clean = not problems
     if clean:
@@ -1165,6 +1170,7 @@ def _check_record(tree: Path, path: Path) -> int:
         "packs": packs,
         "problems": problems,
         "base_replay": base_replay,
+        "scan": scan,
     }))
     pinned_changed = base_replay.get("pinned_changed", [])
     if pinned_changed:
@@ -1172,6 +1178,14 @@ def _check_record(tree: Path, path: Path) -> int:
         print(
             "These test files changed after the unit's first writer commit. They do not hold the unit, "
             f"but a person should read each change before the branch is pushed:\n{listed}",
+            file=sys.stderr,
+        )
+    hollow = [entry for entry in scan["assertions"] if entry["test"] is not None]
+    if hollow:
+        listed = "\n".join(f"  {entry['finding']}: {entry['path']}::{entry['test']}" for entry in hollow)
+        print(
+            "These new or changed tests assert nothing about the code, or only that a mock was called. They do "
+            f"not hold the unit, but a person should read each one before the branch is pushed:\n{listed}",
             file=sys.stderr,
         )
     if not clean:
@@ -1243,6 +1257,15 @@ def _replay_problems(base_replay: dict, declared_reason: str | None) -> list[dic
                    "that was replayed. Or change the test so it loads on base and fails in its body there.",
         })
     return problems
+
+
+def _marker_problem(marker: dict) -> dict:
+    return {
+        "name": CHECK_TEST_MARKERS_ADDED,
+        "detail": f"{marker['path']}:{marker['line']} {marker['kind']}",
+        "fix": "remove the marker so the test runs, and check again. This unit added that line to a test file, "
+               "and it skips a test or runs only some of them.",
+    }
 
 
 def _not_replayed_problem(reasons: list[str]) -> dict:

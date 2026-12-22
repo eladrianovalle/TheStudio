@@ -349,6 +349,7 @@ def test_check_is_clean_and_removes_the_record_when_every_check_passes(workspace
             "vouches": [],
             "unmatched_vouches": [],
         },
+        "scan": {"markers": [], "assertions": []},
     }
     assert workspace["test_log"].read_text() == "ran\n"
     assert not record_path(repo).exists()

@@ -597,15 +597,48 @@ so a person should read that change. Checking again cannot clear it, because `ba
 fix line names the record file to delete once someone has read it, or relaunch. A per-unit `--test`
 never reaches the check. It prints one JSON object, `{"clean", "unit_id", "branch", "tests":
 [{"suite", "command", "exit_code"}], "packs": {"command", "exit_code"} | null, "problems": [{"name",
-"detail"}], "base_replay"}`, where the default's `suite` is `null` and `tests` is `[]` when a git check
+"detail"}], "base_replay", "scan"}`, where the default's `suite` is `null` and `tests` is `[]` when a git check
 failed. `base_replay` is the report described under "The base replay" below, which can add the problems
-listed there; each of those is printed with its own fix line. Exit 0:
+listed there; each of those is printed with its own fix line. `scan` is the report described under
+"The marker scan" below. Exit 0:
 clean, record removed. Exit 1: not clean, record stamped with `checked_at` and `problems`, each problem
 printed as a sentence on stderr; checking a stamped record checks again. The check holds the same
 lock from reading the record to removing or stamping it, so a launch during a recheck refuses with
 `launch-in-progress` instead of having its new record deleted or overwritten. Exit 2: nothing was
 checked (no record, an unreadable one, the lock held by a run, a launch or another check, not a git tree,
 a git listing that failed, bad arguments), and no test ran.
+
+### The marker scan
+
+After the base replay, `--check` runs `marker_scan.py` over the same test files the replay lists: the
+ones the delivered tree (committed, staged, unstaged or untracked) adds or edits against the unit
+base. When a git check failed it does not run. `scan` is `{"markers": [{"path", "line", "kind"}],
+"assertions": [{"path", "test", "finding"}]}`, with a `reason` when nothing was scanned.
+
+- **Markers hold the unit.** Each marker on a line the unit added is its own problem,
+  `test-markers-added: <path>:<line> <kind>`, with a fix line. A new file counts whole; an edited file
+  counts only its added lines, so a marker that was already there, or one the unit removed, is not named.
+  Python is read as syntax, so text in a comment or a string is never a marker, and a name imported
+  from `pytest` or `unittest` is followed to where it came from: `pytest.mark.skip`, `skipif` and
+  `xfail`, calls to `pytest.skip`, `pytest.xfail` and `pytest.importorskip`, `unittest.skip*`,
+  `unittest.expectedFailure` and `raise SkipTest`. The other languages are matched after their
+  comments, strings and JavaScript regex literals are blanked. JavaScript and TypeScript: `.only(`,
+  `.skip(`, `.todo(`, `fdescribe(`, `fit(`, `xdescribe(`, `xit(`, `xtest(`, and an `only`, `skip` or
+  `todo` option set to `true` or to a string. C#: `[Ignore`, `[Explicit`, `Skip =` inside `[Fact(` or
+  `[Theory(` on one line, `Assert.Ignore(`, `Assert.Inconclusive(`. Go: `t.Skip(`, `t.Skipf(`,
+  `t.SkipNow(`. Java and Kotlin: `@Disabled`, `@Ignore`. A test file in any other language is not read
+  for markers. There is no waiver: a skip that is right, such as one for a platform, still holds the
+  unit until a person says to push.
+- **Assertions are reported, never held.** For each Python test function that is new, or whose code
+  differs from the unit base, the scan looks for an assertion in the test and in every function of the
+  same file it calls, directly or through another. `no-assertion` means it found none. `mock-only`
+  means it found only mock-call checks: an `assert_called*`, `assert_awaited*`, `assert_any_call` or
+  `assert_has_calls` method, or an `assert` that reads `called`, `call_count`, `call_args` or their
+  kin. An `assert`, a call whose name starts with `assert`, `fail`, and `pytest.raises`, `warns` and
+  `deprecated_call` count as real, and one real assertion keeps a test off the list. A helper defined
+  in the file and never called does not count. An assertion in an imported helper is not seen, and
+  `assert True` is. `--check` prints each listed test on stderr for a person to read. Every other test
+  file, and a Python file that does not parse, gets one entry with `test` null and `not-assessed`.
 
 ### The base replay
 
