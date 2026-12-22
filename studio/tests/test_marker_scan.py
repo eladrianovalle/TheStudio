@@ -190,6 +190,7 @@ def test_two_markers_of_the_same_kind_on_one_line_are_both_reported(suffix, text
         'const build = () => ({ only: true });\nrun(test, [{ todo: "later" }]);\n',
         "const custom = test.extend({ only: true });\n",
         'test.use({ skip: "later" });\ntest.describe.configure({\n  only: true,\n});\n',
+        'const custom = base.test.extend({ todo: "later" }, extra);\n',
     ],
 )
 def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_condition_give_nothing(text):
@@ -211,6 +212,8 @@ def test_an_option_outside_a_test_call_and_a_regex_after_a_keyword_or_a_conditio
         ('test<Fixture>("door", { todo: "later" }, () => {});\n', [(1, "todo option")]),
         ('test?.("door",\n  { skip: "later" });\n', [(2, "skip option")]),
         ("test({ skip: true }, () => {});\n", [(1, "skip option")]),
+        ('test({ skip: true });\ntest({ todo: "later" });\ndescribe({\n  only: true,\n});\n',
+         [(1, "skip option"), (2, "todo option"), (4, "only option")]),
         ('custom.test({ only: true },\n  () => {},\n);\nit("door", { todo: true },);\n',
          [(1, "only option"), (4, "todo option")]),
         ("for (const door of doors) count(door) / 2; xit('later', check); total / 2;\n", [(1, "xit(")]),

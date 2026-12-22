@@ -52,6 +52,7 @@ WORD_CHARACTER = re.compile(r"[\w$]")
 OPENING_BRACKETS = "([{"
 CLOSING_BRACKETS = ")]}"
 TEST_CALL_NAMES = frozenset({"describe", "it", "suite", "test"})
+RUNNER_SETUP_NAMES = frozenset({"configure", "extend", "use"})
 ASYNC_LOOP_KEYWORDS = ("for", "await")
 ANGLE_BRACKET_STOPS = ";{}"
 PREPROCESSOR_LINE = re.compile(r"^[ \t]*#[^\n]*", re.MULTILINE)
@@ -378,29 +379,6 @@ def _names_in_the_called_expression(code: str, opening_parenthesis: int) -> list
     return names
 
 
-def _closing_bracket(code: str, opening: int) -> int | None:
-    unmatched_openings = 0
-    for index in range(opening + 1, len(code)):
-        if code[index] in OPENING_BRACKETS:
-            unmatched_openings += 1
-        elif code[index] in CLOSING_BRACKETS:
-            if unmatched_openings == 0:
-                return index
-            unmatched_openings -= 1
-    return None
-
-
-def _is_the_only_argument(code: str, call: int, argument: int) -> bool:
-    if _end_of_code_before(code, argument) - 1 != call:
-        return False
-    argument_end = _closing_bracket(code, argument)
-    call_end = _closing_bracket(code, call)
-    if argument_end is None or call_end is None:
-        return True
-    after_argument = code[argument_end + 1:call_end].strip()
-    return after_argument in ("", ",")
-
-
 def _is_an_option_of_a_test_call(code: str, position: int) -> bool:
     options_object = _enclosing_opening_bracket(code, position)
     if options_object is None or code[options_object] != "{":
@@ -408,9 +386,10 @@ def _is_an_option_of_a_test_call(code: str, position: int) -> bool:
     call = _enclosing_opening_bracket(code, options_object)
     if call is None or code[call] != "(":
         return False
-    if _is_the_only_argument(code, call, options_object):
+    names = _names_in_the_called_expression(code, call)
+    if names and names[0] in RUNNER_SETUP_NAMES:
         return False
-    return not TEST_CALL_NAMES.isdisjoint(_names_in_the_called_expression(code, call))
+    return not TEST_CALL_NAMES.isdisjoint(names)
 
 
 def _attribute_list_items(code: str, opening: int) -> list[tuple[int, int]]:
