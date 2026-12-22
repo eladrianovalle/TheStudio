@@ -34,8 +34,8 @@ CLEAN_ANIMATION = {
 CLEAN_REPORT = {"assets": [CLEAN_ANIMATION]}
 
 
-def game_art(routes: list[str] | None = None) -> Department:
-    return Department(load_pack("game"), "art", "unused", routes or ["code-built"])
+def game_art(routes: list[str] | None = None, required_kinds: list[str] | None = None) -> Department:
+    return Department(load_pack("game"), "art", "unused", routes or ["code-built"], required_kinds or [])
 
 
 def animation(**changes) -> dict:
@@ -93,13 +93,21 @@ def report_command(tmp_path: Path, report: object, before: str = "", after: str 
     return "; ".join(parts)
 
 
-def write_config(tmp_path: Path, asset_command: str, routes: list[str] | None = None) -> Path:
+def write_config(
+    tmp_path: Path,
+    asset_command: str,
+    routes: list[str] | None = None,
+    required_kinds: list[str] | None = None,
+) -> Path:
     config = tmp_path / "implementation_loop.toml"
-    config.write_text(
-        "[packs.game.art]\n"
-        f"asset_command = {json.dumps(asset_command)}\n"
-        f"routes = {json.dumps(routes or ['code-built'])}\n"
-    )
+    lines = [
+        "[packs.game.art]",
+        f"asset_command = {json.dumps(asset_command)}",
+        f"routes = {json.dumps(routes or ['code-built'])}",
+    ]
+    if required_kinds is not None:
+        lines.append(f"required_kinds = {json.dumps(required_kinds)}")
+    config.write_text("\n".join(lines) + "\n")
     return config
 
 
@@ -122,9 +130,10 @@ def saved_result(repo: Path) -> dict:
     return json.loads((git_dir / "studio" / "pack-reports" / "game-art.json").read_text())
 
 
-def test_the_game_pack_declares_mesh_and_animation_only():
+def test_the_game_pack_declares_animation_gltf_nodes_and_mesh_only():
     kinds = load_pack("game")["departments"]["art"]["kinds"]
-    assert sorted(kinds) == ["animation", "mesh"]
+    assert sorted(kinds) == ["animation", "gltf_nodes", "mesh"]
+    assert kinds["gltf_nodes"] == ["missing_named_nodes"]
     assert kinds["mesh"] == ["triangles", "part_gap", "extent"]
     assert kinds["animation"] == ["foot_slide", "loop_seam", "below_floor", "stretch"]
 
@@ -191,7 +200,7 @@ def test_a_repeated_id_fails_once():
 def test_an_unknown_kind_fails():
     report = {"assets": [animation(kind="texture", metrics={})]}
     assert report_problems(report, game_art()) == [
-        'x: kind "texture" is not one the game pack knows (animation, mesh)'
+        'x: kind "texture" is not one the game pack knows (animation, gltf_nodes, mesh)'
     ]
 
 
@@ -245,6 +254,68 @@ def test_a_metric_at_its_limit_passes():
 def test_a_metric_beyond_the_required_ones_is_checked_the_same_way():
     report = {"assets": [with_metric("bone_count", {"value": 70, "max": 64})]}
     assert report_problems(report, game_art()) == ["x: metric bone_count is 70, above its max 64"]
+
+
+NO_GLTF_NODES = "the report has no asset of kind gltf_nodes, which this repository requires"
+CLEAN_GLTF_NODES = {
+    "id": "gltf_nodes:build/optimized/models/hero.glb",
+    "kind": "gltf_nodes",
+    "route": "code-built",
+    "metrics": {"missing_named_nodes": {"value": 0, "max": 0}},
+}
+
+
+def test_a_gltf_nodes_asset_without_its_metric_fails():
+    asset = dict(CLEAN_GLTF_NODES, metrics={})
+    assert report_problems({"assets": [asset]}, game_art()) == [
+        "gltf_nodes:build/optimized/models/hero.glb: kind gltf_nodes needs metric missing_named_nodes, "
+        "which the report does not have"
+    ]
+
+
+@pytest.mark.parametrize("report", [{"assets": []}, CLEAN_REPORT, {"assets": [animation(kind=["gltf_nodes"])]}])
+def test_a_report_lacking_a_required_kind_gets_a_problem_naming_it(report):
+    problems = report_problems(report, game_art(required_kinds=["gltf_nodes"]))
+    assert problems[-1] == NO_GLTF_NODES
+    assert problems.count(NO_GLTF_NODES) == 1
+
+
+def test_a_report_with_an_asset_of_each_required_kind_has_no_problems():
+    report = {"assets": [CLEAN_ANIMATION, CLEAN_GLTF_NODES]}
+    assert report_problems(report, game_art(required_kinds=["gltf_nodes", "animation"])) == []
+
+
+def test_each_missing_required_kind_is_named():
+    department = game_art(required_kinds=["mesh", "gltf_nodes", "animation"])
+    assert report_problems({"assets": [CLEAN_GLTF_NODES]}, department) == [
+        "the report has no asset of kind mesh, which this repository requires",
+        "the report has no asset of kind animation, which this repository requires",
+    ]
+
+
+def test_an_empty_report_fails_check_packs_when_a_kind_is_required(repo, tmp_path):
+    config = write_config(tmp_path, report_command(tmp_path, {"assets": []}), required_kinds=["gltf_nodes"])
+    result = check_packs(repo, "--config", str(config))
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [f"game.art: {NO_GLTF_NODES}", f"See {GAME_DOC}"]
+    assert saved_result(repo)["problems"] == [NO_GLTF_NODES]
+
+
+def test_an_empty_required_kinds_list_requires_nothing(repo, tmp_path):
+    config = write_config(tmp_path, report_command(tmp_path, {"assets": []}), required_kinds=[])
+    result = check_packs(repo, "--config", str(config))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines() == ["game.art: 0 assets"]
+
+
+def test_a_declaration_without_required_kinds_requires_none(tmp_path):
+    departments = packs.load_declaration(write_config(tmp_path, "true"))
+    assert [department.required_kinds for department in departments] == [[]]
+
+
+def test_a_declaration_carries_its_required_kinds(tmp_path):
+    config = write_config(tmp_path, "true", required_kinds=["gltf_nodes", "mesh"])
+    assert [department.required_kinds for department in packs.load_declaration(config)] == [["gltf_nodes", "mesh"]]
 
 
 def test_binary_assets_past_the_first_ten_are_counted():
@@ -518,6 +589,19 @@ def test_a_missing_explicit_config_cannot_be_checked(repo, tmp_path):
         ('[packs.game.art]\nasset_command = "true"\nroutes = []\n', "[packs.game.art] needs a non-empty routes list."),
         ('[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nuse = true\n', "has a key it does not take: use"),
         ('[packs.game.sound]\nasset_command = "true"\nroutes = ["code-built"]\n', "the game pack has no department sound (art)"),
+        (
+            '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = ["texture"]\n',
+            '[packs.game.art]: required_kinds names "texture", which is not a kind the game pack knows '
+            "(animation, gltf_nodes, mesh).",
+        ),
+        (
+            '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = [["mesh"]]\n',
+            '[packs.game.art]: required_kinds names ["mesh"], which is not a kind the game pack knows',
+        ),
+        (
+            '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = "gltf_nodes"\n',
+            "[packs.game.art]: required_kinds must be a list of kinds.",
+        ),
         ("[packs.game]\n", "[packs.game.art] is missing"),
         ('packs = "game"\n', "[packs] must be a table."),
         ("[packs.game.art\n", "not valid TOML"),

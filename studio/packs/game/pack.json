@@ -6,7 +6,8 @@
       "routes": ["code-built", "generated", "hand-authored"],
       "kinds": {
         "mesh": ["triangles", "part_gap", "extent"],
-        "animation": ["foot_slide", "loop_seam", "below_floor", "stretch"]
+        "animation": ["foot_slide", "loop_seam", "below_floor", "stretch"],
+        "gltf_nodes": ["missing_named_nodes"]
       },
       "binary_assets": {
         "allowed_by_route": "hand-authored",

@@ -136,7 +136,8 @@ routes = ["code-built"]
   is no separate `use` list to fall out of step with it.
 - Every pack name must match a shipped `packs/<name>/pack.json`. Every department of a used pack
   needs a non-empty `asset_command` and a non-empty `routes` list that is a subset of the pack's
-  routes. Any other key is refused.
+  routes. An optional `required_kinds` list names kinds the report must carry at least one asset of.
+  Any other key is refused.
 - `load_loop_config` already ignores tables it doesn't know, so `[packs]` never becomes a
   `LoopConfig` field. That keeps `test_doc_parity.py` unchanged.
 
@@ -320,8 +321,9 @@ on an unbuilt enforcement-layer unit.
 - **The session brief keeps a standing doc line, and drops the "no report yet" line.** The brief's own
   rule is that a nudge with no news gets skipped. The doc line is standing context an agent needs
   before it builds, in a repository that opted in.
-- **Shipped as data.** No pack-specific Python. A rule that needs logic waits until a second pack shows
-  one.
+- **Shipped as data.** No pack-specific logic in Studio's own code, but a pack may carry a measuring
+  tool. The tool only measures and prints a report; `check-packs` still judges every number. Amended
+  by `specs/engine-facts-and-web-gates.md`, which adds the game pack's first tool.
 
 ## Non-Goals / Cut Scope
 
