@@ -3,7 +3,7 @@ feature: /forge can look at the running product
 slug: forge-observe-command
 ticket: https://github.com/eladrianovalle/TheStudio/issues/220
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20261015_194438
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -14,11 +14,17 @@ verification_due: 2027-01-16
 # satisfy the gate having edited nothing.
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
-shipped_impact:
-shipped_changed:
+shipped_impact: minor
+shipped_changed: an editor can be told a capture command, but a sandboxed role cannot run a browser, so host captures took over
 ---
 
 # /forge Can Look at the Running Product — Architecture Spec
+
+> **Superseded 2026-12-21.** The evidence came back "criterion not met as written"
+> (`forge-observe-command-eval-results.md`), and it found that a sandboxed `/motora:forge` role
+> cannot start a headless browser, so an editor cannot run a browser capture itself. The route that
+> ships is the host taking the captures outside the sandbox, in `forge-editor-sees-the-game.md`.
+> The owner closed this spec on that record rather than measure it again.
 
 ## In Plain Language
 
