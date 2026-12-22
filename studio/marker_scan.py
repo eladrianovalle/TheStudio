@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ast
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 import red_on_base
@@ -11,6 +11,7 @@ NO_ASSERTION = "no-assertion"
 MOCK_ONLY = "mock-only"
 NOT_ASSESSED = "not-assessed"
 
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 REAL_ASSERTION = "real"
 MOCK_ASSERTION = "mock"
 
@@ -36,6 +37,7 @@ MOCK_CALL_ATTRIBUTES = frozenset({
 })
 
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+BLOCK_COMMENT_TOKEN = re.compile(r"/\*|\*/")
 REGEX_MAY_FOLLOW = frozenset("(,=:[!&|?{};<>+-*%~^")
 
 
@@ -52,6 +54,7 @@ class Language:
     strings: tuple[StringSyntax, ...]
     markers: tuple[tuple[str, re.Pattern], ...]
     regex_literals: bool = False
+    nested_block_comments: bool = False
 
 
 SINGLE_QUOTED = StringSyntax("'", "'", "\\", False)
@@ -90,7 +93,7 @@ CSHARP = Language(
     markers=(
         ("[Ignore", re.compile(r"\[\s*Ignore\b")),
         ("[Explicit", re.compile(r"\[\s*Explicit\b")),
-        ("Skip =", re.compile(r"\[\s*(?:Fact|Theory)\s*\([^\]\n]*\bSkip\s*=")),
+        ("Skip =", re.compile(r"\[\s*(?:Fact|Theory)\s*\([^\[\]]*?\b(?P<marker>Skip)\s*=")),
         _call_marker("Assert.Ignore"),
         _call_marker("Assert.Inconclusive"),
     ),
@@ -101,7 +104,7 @@ GO = Language(
     markers=tuple(_call_marker(name) for name in ("t.Skip", "t.Skipf", "t.SkipNow")),
 )
 
-JAVA_OR_KOTLIN = Language(
+JAVA = Language(
     strings=(StringSyntax('"""', '"""', "\\", True), DOUBLE_QUOTED, SINGLE_QUOTED),
     markers=(
         ("@Disabled", re.compile(r"@Disabled\b")),
@@ -120,8 +123,8 @@ LANGUAGE_FOR_SUFFIX = {
     ".cts": JAVASCRIPT,
     ".cs": CSHARP,
     ".go": GO,
-    ".java": JAVA_OR_KOTLIN,
-    ".kt": JAVA_OR_KOTLIN,
+    ".java": JAVA,
+    ".kt": replace(JAVA, nested_block_comments=True),
 }
 
 
@@ -161,6 +164,21 @@ def _regex_end(text: str, start: int) -> int | None:
     return None
 
 
+def _block_comment_end(text: str, start: int, nested: bool) -> int:
+    if not nested:
+        end = text.find("*/", start)
+        return len(text) if end == -1 else end + 2
+    depth = 1
+    for match in BLOCK_COMMENT_TOKEN.finditer(text, start):
+        if match[0] == "*/":
+            depth -= 1
+            if depth == 0:
+                return match.end()
+        else:
+            depth += 1
+    return len(text)
+
+
 def blank_comments_and_strings(text: str, language: Language) -> str:
     pieces = []
     last_code_character = None
@@ -173,8 +191,7 @@ def blank_comments_and_strings(text: str, language: Language) -> str:
             position = end
             continue
         if text.startswith("/*", position):
-            end = text.find("*/", position + 2)
-            end = len(text) if end == -1 else end + 2
+            end = _block_comment_end(text, position + 2, language.nested_block_comments)
             pieces.append(_blanked(text[position:end]))
             position = end
             continue
@@ -208,10 +225,11 @@ def lexed_markers(text: str, suffix: str) -> list[tuple[int, str]]:
     if language is None:
         return []
     code = blank_comments_and_strings(text, language)
-    found = set()
+    found = []
     for kind, pattern in language.markers:
         for match in pattern.finditer(code):
-            found.add((code.count("\n", 0, match.start()) + 1, kind))
+            position = match.start(match.lastgroup or 0)
+            found.append((code.count("\n", 0, position) + 1, kind))
     return sorted(found)
 
 
@@ -260,20 +278,12 @@ def _python_marker_kind(node: ast.AST, aliases: dict) -> str | None:
 
 def python_markers(tree: ast.AST) -> list[tuple[int, str]]:
     aliases = _import_aliases(tree)
-    found = set()
+    found = []
     for node in ast.walk(tree):
         kind = _python_marker_kind(node, aliases)
         if kind is not None:
-            found.add((node.lineno, kind))
+            found.append((node.lineno, kind))
     return sorted(found)
-
-
-def _is_definition(node: ast.AST) -> bool:
-    return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-
-
-def _is_function(node: ast.AST) -> bool:
-    return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
 
 
 def _own_nodes(function: ast.AST):
@@ -281,7 +291,7 @@ def _own_nodes(function: ast.AST):
     while pending:
         node = pending.pop()
         yield node
-        if not _is_definition(node):
+        if not isinstance(node, (*FUNCTIONS, ast.ClassDef)):
             pending.extend(ast.iter_child_nodes(node))
 
 
@@ -295,10 +305,7 @@ def _called_name(call: ast.Call) -> str | None:
 
 def _assertion_kind(node: ast.AST, aliases: dict) -> str | None:
     if isinstance(node, ast.Assert):
-        reads_mock_calls = any(
-            isinstance(part, ast.Attribute) and part.attr in MOCK_CALL_ATTRIBUTES for part in ast.walk(node.test)
-        )
-        return MOCK_ASSERTION if reads_mock_calls else REAL_ASSERTION
+        return MOCK_ASSERTION if _reads_only_mock_calls(node.test) else REAL_ASSERTION
     if not isinstance(node, ast.Call):
         return None
     name = _called_name(node)
@@ -306,37 +313,61 @@ def _assertion_kind(node: ast.AST, aliases: dict) -> str | None:
         return None
     if isinstance(node.func, ast.Attribute) and name in MOCK_CALL_ASSERTIONS:
         return MOCK_ASSERTION
-    if name.startswith("assert") or name == "fail":
+    if name.startswith("assert"):
+        if any(_reads_only_mock_calls(argument) for argument in node.args):
+            return MOCK_ASSERTION
+        return REAL_ASSERTION
+    if name == "fail":
         return REAL_ASSERTION
     if _dotted_name(node.func, aliases) in RAISING_CHECKS:
         return REAL_ASSERTION
     return None
 
 
+def _reads_only_mock_calls(expression: ast.AST) -> bool:
+    if isinstance(expression, ast.BoolOp):
+        return all(_reads_only_mock_calls(value) for value in expression.values)
+    if isinstance(expression, ast.UnaryOp):
+        return _reads_only_mock_calls(expression.operand)
+    return any(
+        isinstance(part, ast.Attribute) and part.attr in MOCK_CALL_ATTRIBUTES for part in ast.walk(expression)
+    )
+
+
 def _finding(test: ast.AST, helpers: dict, aliases: dict) -> str | None:
-    kinds = set()
-    seen = {id(test)}
-    pending = [test]
+    saw_mock_assertion = False
+    seen = set()
+    pending = [(test, ())]
     while pending:
-        function = pending.pop()
-        for node in _own_nodes(function):
+        function, enclosing = pending.pop()
+        if function in seen:
+            continue
+        seen.add(function)
+        nodes = list(_own_nodes(function))
+        local = {node.name: node for node in nodes if isinstance(node, FUNCTIONS)}
+        scopes = (local, *enclosing)
+        for node in nodes:
             kind = _assertion_kind(node, aliases)
-            if kind is not None:
-                kinds.add(kind)
+            if kind == REAL_ASSERTION:
+                return None
+            if kind == MOCK_ASSERTION:
+                saw_mock_assertion = True
             if not isinstance(node, ast.Call):
                 continue
-            for helper in helpers.get(_called_name(node), []):
-                if id(helper) not in seen:
-                    seen.add(id(helper))
-                    pending.append(helper)
-    if REAL_ASSERTION in kinds:
-        return None
-    return MOCK_ONLY if kinds else NO_ASSERTION
+            name = _called_name(node)
+            visible = ()
+            if isinstance(node.func, ast.Name):
+                visible = next((scopes[index:] for index, scope in enumerate(scopes) if name in scope), ())
+            if visible:
+                pending.append((visible[0][name], visible))
+            else:
+                pending.extend((helper, ()) for helper in helpers.get(name, ()))
+    return MOCK_ONLY if saw_mock_assertion else NO_ASSERTION
 
 
 def _tests(body: list, prefix: str = ""):
     for node in body:
-        if _is_function(node) and node.name.startswith("test"):
+        if isinstance(node, FUNCTIONS) and node.name.startswith("test"):
             yield f"{prefix}{node.name}", node
         elif isinstance(node, ast.ClassDef):
             yield from _tests(node.body, f"{prefix}{node.name}::")
@@ -348,9 +379,14 @@ def hollow_tests(tree: ast.Module, base_tree: ast.Module | None) -> list[tuple[s
         on_base = {name: ast.dump(test) for name, test in _tests(base_tree.body)}
     aliases = _import_aliases(tree)
     helpers = {}
-    for node in ast.walk(tree):
-        if _is_function(node):
-            helpers.setdefault(node.name, []).append(node)
+    pending = [tree]
+    while pending:
+        scope = pending.pop()
+        for node in _own_nodes(scope):
+            if isinstance(node, FUNCTIONS):
+                helpers.setdefault(node.name, []).append(node)
+            elif isinstance(node, ast.ClassDef):
+                pending.append(node)
     found = []
     for name, test in _tests(tree.body):
         if on_base.get(name) == ast.dump(test):
@@ -374,8 +410,8 @@ def _added_lines(root: Path, unit_base: str, entry: dict, source: bytes) -> set[
     if entry["kind"] == red_on_base.ADDED:
         return set(range(1, source.count(b"\n") + 2))
     diff = red_on_base._git(
-        root, "--literal-pathspecs", "diff", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
-        unit_base, "--", entry["path"],
+        root, "--literal-pathspecs", "diff", "-U0", "--inter-hunk-context=0", "--no-renames",
+        "--no-ext-diff", "--no-textconv", "--no-color", unit_base, "--", entry["path"],
     )
     added = set()
     for match in HUNK_HEADER.finditer(diff):
@@ -391,19 +427,21 @@ def _scan_file(root: Path, unit_base: str, entry: dict) -> tuple[list[tuple[int,
     if not target.is_file():
         return [], [(None, NOT_ASSESSED)]
     source = target.read_bytes()
-    added = _added_lines(root, unit_base, entry, source)
     suffix = PurePosixPath(path).suffix
-    if suffix != PYTHON_SUFFIX:
+    assertions = [(None, NOT_ASSESSED)]
+    if suffix == PYTHON_SUFFIX:
+        tree = _parsed(source)
+        if tree is None:
+            return [], assertions
+        base_source = None
+        if entry["kind"] == red_on_base.EDITED:
+            base_source = red_on_base._git_bytes(root, "cat-file", "blob", f"{unit_base}:{path}")
+        markers = python_markers(tree)
+        assertions = hollow_tests(tree, _parsed(base_source))
+    else:
         markers = lexed_markers(source.decode("utf-8", errors="replace"), suffix)
-        return [marker for marker in markers if marker[0] in added], [(None, NOT_ASSESSED)]
-    tree = _parsed(source)
-    if tree is None:
-        return [], [(None, NOT_ASSESSED)]
-    base_source = None
-    if entry["kind"] == red_on_base.EDITED:
-        base_source = red_on_base._git_bytes(root, "cat-file", "blob", f"{unit_base}:{path}")
-    markers = [marker for marker in python_markers(tree) if marker[0] in added]
-    return markers, hollow_tests(tree, _parsed(base_source))
+    added = _added_lines(root, unit_base, entry, source)
+    return [marker for marker in markers if marker[0] in added], assertions
 
 
 def not_scanned(reason: str) -> dict:

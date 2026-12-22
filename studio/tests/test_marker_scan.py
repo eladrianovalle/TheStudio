@@ -152,6 +152,7 @@ def test_each_listed_marker_is_found_on_its_line_under_its_kind(suffix, text, ki
         (".go", "func TestOpens(t *testing.T) {\n\tcount.Skip(1)\n}\n"),
         (".java", '// @Disabled\n/* @Ignore */\nString note = "@Disabled";\n'),
         (".kt", 'val note = """\n@Disabled\n@Ignore\n"""\n'),
+        (".kt", "/* outer\n/* inner */\n@Ignore\n*/\n"),
         (".java", "class DoorTest {\n    @DisabledOnOs(OS.WINDOWS)\n    void opens() {}\n}\n"),
     ],
 )
@@ -163,6 +164,17 @@ def test_code_after_a_string_or_a_regex_is_still_read():
     text = 'const quoted = /it\'s/;\nconst note = "a";\ntest.only("opens", () => {});\n'
 
     assert markers_in(".mjs", text) == [(3, ".only(")]
+
+
+@pytest.mark.parametrize(
+    ("suffix", "text", "kind"),
+    [
+        (".py", "import pytest\npytest.skip('first'); pytest.skip('second')\n", "pytest.skip("),
+        (".mjs", '\nit.only("first", check); it.only("second", check);\n', ".only("),
+    ],
+)
+def test_two_markers_of_the_same_kind_on_one_line_are_both_reported(suffix, text, kind):
+    assert markers_in(suffix, text) == [(2, kind), (2, kind)]
 
 
 def test_studios_own_scanner_tests_pass_the_scan():
@@ -241,11 +253,24 @@ def test_a_marker_added_to_a_file_that_already_had_one_is_named_alone(unit):
     skipped = "import pytest\n\n\n@pytest.mark.skip(reason='later')\ndef test_later():\n    assert True\n"
     unit.write("tests/test_door.py", skipped)
     base_sha = unit.commit("more base")
-    unit.write("tests/test_door.py", skipped + "\n\n@pytest.mark.xfail\ndef test_now():\n    assert 1 + 1 == 3\n")
+    git(unit.repo, "config", "diff.interHunkContext", "20")
+    delivered = "import app\n" + skipped + "\n\n@pytest.mark.xfail\ndef test_now():\n    assert 1 + 1 == 3\n"
+    unit.write("tests/test_door.py", delivered)
 
     found = marker_scan.scan(unit.repo, unit.record(base_sha=base_sha))
 
-    assert found["markers"] == [{"path": "tests/test_door.py", "line": 9, "kind": "pytest.mark.xfail"}]
+    assert found["markers"] == [{"path": "tests/test_door.py", "line": 10, "kind": "pytest.mark.xfail"}]
+
+
+def test_an_added_csharp_skip_argument_is_reported_on_its_own_line(unit):
+    path = "Assets/Tests/DoorTests.cs"
+    unit.write(path, '[Fact(\n    DisplayName = "Door")]\npublic void Opens() {}\n')
+    base_sha = unit.commit("more base")
+    unit.write(path, '[Fact(\n    Skip = "later",\n    DisplayName = "Door")]\npublic void Opens() {}\n')
+
+    found = marker_scan.scan(unit.repo, unit.record(base_sha=base_sha))
+
+    assert found["markers"] == [{"path": path, "line": 2, "kind": "Skip ="}]
 
 
 def test_a_test_with_no_assertion_is_no_assertion():
@@ -259,10 +284,11 @@ def test_a_test_with_no_assertion_is_no_assertion():
         "    listener.assert_not_called()\n    listener.assert_any_call(1)\n",
         "    assert listener.called\n",
         "    assert listener.call_count == 1\n",
+        "    self.assertEqual(listener.call_count, 1)\n",
     ],
 )
 def test_a_test_with_only_mock_call_assertions_is_mock_only(body):
-    text = "def test_door(listener):\n    listener(2)\n" + body
+    text = "def test_door(self, listener):\n    listener(2)\n" + body
 
     assert hollow(text) == [("test_door", "mock-only")]
 
@@ -272,6 +298,7 @@ def test_a_test_with_only_mock_call_assertions_is_mock_only(body):
     [
         "    assert app.open() is True\n",
         "    listener.assert_called_once_with(2)\n    assert app.open() is True\n",
+        "    assert listener.called and app.open() is True\n",
         "    with pytest.raises(ValueError):\n        app.open()\n",
         "    self.assertEqual(app.open(), True)\n",
         "    pytest.fail('never')\n",
@@ -290,6 +317,15 @@ def test_an_assertion_in_a_nested_helper_counts_only_when_the_test_calls_it():
 
     assert hollow(called) == []
     assert hollow(never_called) == [("test_door", "no-assertion")]
+
+
+def test_nested_helpers_of_another_test_do_not_count():
+    text = (
+        "def test_first():\n    def opened():\n        assert app.open() is True\n    opened()\n"
+        "def test_second():\n    def opened():\n        app.open()\n    opened()\n"
+    )
+
+    assert hollow(text) == [("test_second", "no-assertion")]
 
 
 def test_an_assertion_in_a_helper_the_test_calls_through_another_helper_counts():
