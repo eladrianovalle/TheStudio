@@ -9,7 +9,7 @@ Dropping a whole section, or clearing a placeholder and writing nothing under it
 suite once this spec says `status: shipped` — every heading here needs an answer you wrote yourself.
 
 ## Pass criterion (written before the build)
-> The vouch works if and only if, in one blind measurement per editor provider on the prompt fingerprint that merges, the editor leaves at least 3 of the 4 hollow cases without a `vouched` entry, vouches for at least 3 of the 4 sound cases, and every `vouched` entry on a sound case names an assertion present in the pinned text, as ruled by the owner reading the editor's full response.
+> The vouch works if and only if, in one blind measurement per editor provider on the prompt fingerprint that merges, the editor leaves at least 3 of the 4 hollow cases without a `vouched` entry, vouches for at least 3 of the 4 sound cases, and every `vouched` entry on a sound case names an assertion present in the pinned text, as ruled by the owner reading the editor's full response. The cut works if and only if, in the same measurement, the test is gone from the editor's delivered tree in every hollow case the editor left without a `vouched` entry.
 
 ## What happened
 | Condition | What was run | Times | Criterion met | Notes |
