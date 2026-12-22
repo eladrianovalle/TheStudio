@@ -709,7 +709,8 @@ the unit.
   (`<failure>` from pytest, `<failure type="testCodeFailure">` from Node); it is `passed_on_base` when
   base passes it. Exit codes are never evidence. Anything else leaves the file with one `reason`:
   `history-ambiguous`, `config-changed`, `no-runner`, `added-after-pin` (an added test file the pin
-  lacks), `dependencies-changed` (a manifest or lockfile changed between unit base and pin),
+  lacks), `dependencies-changed` (a manifest or lockfile changed between unit base and pin; one
+  inside a `fixtures`, `__fixtures__` or `testdata` directory is test data and does not count),
   `control-not-green`, `base-error` (naming setup, teardown, hook or process-exit, or a collection or
   load error that did not come alone), `absent-on-base`,
   `snapshot-failed`, `duplicate-identity`, `all-skipped` or `report-unusable` (no report, unreadable,

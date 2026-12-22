@@ -129,3 +129,4 @@ One of **criterion met** / **criterion not met** / **inconclusive, and why**.
 **Criterion not met**, by the owner's ruling on 2026-12-19. Over 1135 comparable checks, the context
 channel was followed by a concrete change at 0.188, below the pass line of 0.254. Whether to keep the
 context channel or go back to the block channel is a separate decision. This file does not make it.
+On 2026-12-21 the owner chose the block channel, and the hook went back to it.

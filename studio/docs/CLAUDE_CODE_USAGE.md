@@ -378,9 +378,10 @@ switch. This one runs at the *end* of a turn, and it **holds the first stop open
 message is under 600 characters. It hands the assistant one paragraph asking it to re-read the
 message it just wrote for work it said it would do and then didn't — work nothing was blocking — and
 the turn continues. Then the second stop goes through, so a turn is never held up more than once.
-The paragraph arrives as the Stop hook's `additionalContext` rather than as a refusal, so Claude Code
-shows no "stop hook reported a problem" notice. That needs a Claude Code that reads a Stop hook's
-`additionalContext` (2.1.327 does); an older one ends the turn unchecked.
+The paragraph arrives as a refusal of the stop (`decision: block`), so Claude Code shows "stop hook
+reported a problem" each time it fires. Handing it over quietly as the Stop hook's `additionalContext`
+was tried and measured: the assistant acted on the quiet paragraph far less often, so the refusal came
+back (`specs/finish-check-context-channel-eval-results.md`).
 
 Holding the turn open is the whole mechanism. The instructions telling an assistant to finish what it starts live
 in `CLAUDE.md`, which it reads *before* the work, when the loose ends are still hypothetical. The
