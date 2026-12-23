@@ -564,6 +564,8 @@ if stage == "writer":
     sha = git("rev-parse", "HEAD")
     handoff.update(base_sha=sha, writer_sha=sha, files_touched=changes, mvi_claimed=True,
                    mutation_check={"performed": False, "reason": "not_configured"})
+    if mode == "static_red":
+        handoff["static_ok"] = False
 else:
     assert git("log", "-1", "--format=%s") == "writer: demo_unit"
     if "EXPECTED_REVIEW_BASE" in os.environ:
@@ -833,6 +835,25 @@ def test_a_passing_pack_check_lets_the_writer_commit(project, mixed_clis):
     state = read_attempt(project, run)
     assert state['result']['writer'].get('static_ok') is not False
     assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'writer: demo_unit'
+
+
+def test_a_writer_reporting_a_failing_check_that_the_hosts_run_passes_leaves_its_change_uncommitted(
+        project, mixed_clis, monkeypatch):
+    declare_game_pack(project, "echo '{\\\"assets\\\": []}'")
+    monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'static_red')
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
+    assert run.returncode != 0
+    state = read_attempt(project, run)
+    assert state['result']['writer']['static_ok'] is False
+    assert state['result']['editorRan'] is False
+    assert state['last_verified_sha'] == state['base_sha']
+    assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'declare the game pack'
+    assert command(project, 'git', 'status', '--porcelain', '--', 'hello.txt').stdout == '?? hello.txt\n'
+    assert command(project, 'git', 'diff', '--cached', '--name-only').stdout == ''
+    assert (project / 'hello.txt').read_text() == 'demo'
+    git_dir = Path(command(project, 'git', 'rev-parse', '--absolute-git-dir').stdout.strip())
+    saved = json.loads((git_dir / 'studio/pack-reports/game-art.json').read_text())
+    assert saved['problems'] == []
 
 
 def commit_a_game_that_registers_the_fact_check(project, engine_entry):

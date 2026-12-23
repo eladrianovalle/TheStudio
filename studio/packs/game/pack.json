@@ -7,7 +7,11 @@
       "kinds": {
         "mesh": ["triangles", "part_gap", "extent"],
         "animation": ["foot_slide", "loop_seam", "below_floor", "stretch"],
-        "gltf_nodes": ["missing_named_nodes"]
+        "gltf_nodes": ["missing_named_nodes"],
+        "webgl_page": [
+          "page_errors", "draw_calls_before_loss", "context_lost_events",
+          "context_restored_events", "draw_calls_after_restore"
+        ]
       },
       "binary_assets": {
         "allowed_by_route": "hand-authored",
