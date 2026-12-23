@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -239,20 +240,17 @@ def _preset_for(name: str, table: dict, presets: dict) -> tuple[dict, str | None
     return presets[preset_name], None
 
 
-def _valid_setup(setup: object) -> bool:
-    return isinstance(setup, list) and all(_valid_text_list(command) for command in setup)
-
-
 def _why_not_usable(merged: dict) -> str | None:
     if not _valid_text_list(merged.get("argv")):
         return "argv is required and must be a list of words"
     if merged["args"] != [] and not _valid_text_list(merged["args"]):
         return "args must be a list of words"
-    if not _valid_setup(merged["setup"]):
+    setup = merged["setup"]
+    if not isinstance(setup, list) or not all(_valid_text_list(command) for command in setup):
         return "setup must be a list of commands, each a list of words"
     if merged["link"] != [] and not _valid_text_list(merged["link"]):
         return "link must be a list of paths"
-    setup_words = [word for command in merged["setup"] for word in command]
+    setup_words = [word for command in setup for word in command]
     if any("{report}" in word for word in setup_words):
         return "setup cannot contain {report}"
     if any("\0" in word for word in [*setup_words, *merged["link"]]):
@@ -678,6 +676,8 @@ def read_report(report_path: Path, dialect: str) -> RunResult:
 
 def _run_until(argv: list[str], working_directory: Path, environment: dict, log: Path, deadline: float) -> int:
     with open(log, "wb") as output:
+        if time.monotonic() >= deadline:
+            raise DeadlinePassed
         process = subprocess.Popen(
             argv, cwd=str(working_directory), env=environment, stdin=subprocess.DEVNULL,
             stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
@@ -701,6 +701,29 @@ def _copy_command(source: Path, destination: Path) -> list[str]:
     return ["cp", "-R", "-P", "--reflink=auto", str(source), str(destination)]
 
 
+def _link_target(tree: Path, link: Path, resolving: set[Path]) -> Path:
+    if link in resolving:
+        raise OSError(f"symbolic link cycle at {link}")
+    link_text = os.readlink(link)
+    shown = link.relative_to(tree)
+    if os.path.isabs(link_text):
+        raise ValueError(f"{shown} is an absolute link")
+    resolving = resolving | {link}
+    target = link.parent
+    for part in link_text.split("/"):
+        if not target.is_dir():
+            raise NotADirectoryError(target)
+        if part == "..":
+            if target == tree:
+                raise ValueError(f"{shown} is a link that leaves the snapshot")
+            target = target.parent
+        elif part and part != ".":
+            target = target / part
+            if target.is_symlink():
+                target = _link_target(tree, target, resolving)
+    return target
+
+
 def _unsafe_entry(tree: Path, copied: list[Path]) -> str | None:
     visited = set()
     pending = list(copied)
@@ -715,17 +738,17 @@ def _unsafe_entry(tree: Path, copied: list[Path]) -> str | None:
         for entry in entries:
             shown = os.path.relpath(entry.path, tree)
             if entry.is_symlink():
-                if os.path.isabs(os.readlink(entry.path)):
-                    return f"{shown} is an absolute link"
+                link = Path(entry.path)
                 try:
-                    target = Path(os.path.realpath(entry.path, strict=True))
-                except OSError:
+                    target = _link_target(tree, link, set())
+                    mode = link.stat().st_mode
+                except ValueError as error:
+                    return str(error)
+                except (OSError, RecursionError):
                     return f"{shown} is a link that dangles or loops"
-                if not target.is_relative_to(tree):
-                    return f"{shown} is a link that leaves the snapshot"
-                if target.is_dir():
+                if stat.S_ISDIR(mode):
                     pending.append(target)
-                elif not target.is_file():
+                elif not stat.S_ISREG(mode):
                     return f"{shown} links to something that is not a regular file or folder"
             elif entry.is_dir(follow_symlinks=False):
                 pending.append(Path(entry.path))
@@ -740,10 +763,11 @@ def _copy_links(
     copied = []
     for number, link in enumerate(runner["link"]):
         destination = working_directory / link
+        parents = destination.relative_to(tree).parents
+        if any((tree / parent).is_symlink() for parent in reversed(parents)):
+            return f"{LINK_REFUSED}: {link} sits behind a symbolic link in the snapshot"
         if os.path.lexists(destination):
             return f"{LINK_REFUSED}: {link} already exists in the snapshot"
-        if destination.parent.resolve() != destination.parent:
-            return f"{LINK_REFUSED}: {link} sits behind a symbolic link in the snapshot"
         destination.parent.mkdir(parents=True, exist_ok=True)
         log = scratch / f"copy-{number}.log"
         command = _copy_command(root / runner["cwd"] / link, destination)
@@ -776,13 +800,13 @@ def _run_setup(
 def _execute(root: Path, tree: Path, scratch: Path, runner: dict, path: str, deadline: float) -> RunResult:
     working_directory = tree / runner["cwd"]
     test_file = tree / path
-    if not working_directory.resolve().is_relative_to(tree) or not test_file.resolve().is_relative_to(tree):
-        return RunResult(reason=f"{SNAPSHOT_FAILED}: the runner's directory or test file resolves outside the snapshot")
-    target = os.path.relpath(test_file, working_directory)
     environment = _run_environment(scratch)
     refusal = _copy_links(root, tree, working_directory, scratch, runner, environment, deadline)
     if refusal is not None:
         return RunResult(reason=refusal)
+    if not working_directory.resolve().is_relative_to(tree) or not test_file.resolve().is_relative_to(tree):
+        return RunResult(reason=f"{SNAPSHOT_FAILED}: the runner's directory or test file resolves outside the snapshot")
+    target = os.path.relpath(test_file, working_directory)
     failure = _run_setup(working_directory, scratch, runner, target, environment, deadline)
     if failure is not None:
         return RunResult(reason=failure)
@@ -975,12 +999,12 @@ def _reason_before_running(entry: dict, context: dict) -> str | None:
         return f"{ADDED_AFTER_PIN}: the pin {_short(context['pin'])} does not hold it"
     if entry["runner"] is None:
         return _no_runner_reason(entry["path"], entry["pattern"])
-    unusable = config["runners"][entry["runner"]]["unusable"]
+    runner = config["runners"][entry["runner"]]
+    unusable = runner["unusable"]
     if unusable is not None:
         return f"{NO_RUNNER}: [gate.replay.{entry['runner']}] is not usable: {unusable}"
     if context["dependencies"]:
         return f"{DEPENDENCIES_CHANGED}: {', '.join(context['dependencies'])} changed between the unit base and the pin"
-    runner = config["runners"][entry["runner"]]
     if not runner["link"]:
         return None
     if context["delivered_dependencies"]:

@@ -38,7 +38,7 @@ timeout_seconds = 120
 
 - `{file}` becomes the test file's path relative to `cwd`. `setup` commands may use it too.
 - `{report}` becomes the path the report must be written to, outside the snapshot. A `setup` command
-  may not use it. The path is chosen after setup ends, so only the test command can write the report.
+  may not use it. The path is chosen after setup ends.
 
 To set an environment variable for the run, make `env` the first word of `argv`.
 
@@ -107,7 +107,7 @@ A copy is refused with `link-refused`, and nothing runs, when:
 - its destination already exists in the snapshot, or sits behind a symbolic link there;
 - the copied folder holds a symbolic link written as an absolute path, one that dangles or loops, or
   one that resolves outside the snapshot;
-- a folder that an allowed link leads to holds such a link;
+- a link leads through another unsafe link, or to a folder that holds one;
 - the copied folder holds anything that is not a regular file, a folder or a symbolic link, such as a
   FIFO.
 

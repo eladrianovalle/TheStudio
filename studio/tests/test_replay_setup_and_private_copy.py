@@ -59,14 +59,16 @@ SLEEP_LONG = "import time\n\ntime.sleep(60)\n"
 WRITE_INTO_DEPS_TEST = (
     "from pathlib import Path\n\nimport app\n\n\n"
     "def test_double():\n"
+    "    assert Path('deps/package/value.txt').read_text() == 'dependency'\n"
     "    Path('deps/package/value.txt').write_text('written by the test')\n"
     "    Path('deps/added-by-the-test.txt').write_text('new')\n"
     "    assert app.double(2) == 4\n"
 )
 WRITE_INTO_DEPS_THEN_HANG_TEST = (
-    "import time\nfrom pathlib import Path\n\n\n"
+    "import os\nimport time\nfrom pathlib import Path\n\n\n"
     "def test_double():\n"
     "    Path('deps/package/value.txt').write_text('written by the test')\n"
+    "    Path(os.environ['REPLAY_LOG']).write_text('wrote into the copy')\n"
     "    time.sleep(60)\n"
 )
 READ_THROUGH_LINKS_TEST = (
@@ -275,6 +277,16 @@ def test_a_setup_command_past_the_deadline_is_killed_and_reported_with_the_table
     assert time.monotonic() - started < 30
 
 
+def test_an_expired_deadline_does_not_start_a_command(tmp_path, monkeypatch):
+    def unexpected_process(*args, **kwargs):
+        pytest.fail("an expired replay step started")
+
+    monkeypatch.setattr(red_on_base.subprocess, "Popen", unexpected_process)
+
+    with pytest.raises(red_on_base.DeadlinePassed):
+        red_on_base._run_until([sys.executable, "-V"], tmp_path, {}, tmp_path / "output.log", time.monotonic() - 1)
+
+
 def test_a_local_package_built_by_setup_is_the_revisions_own_version(tmp_path):
     unit = unit_with_config(
         tmp_path, GATE_HEAD + pytest_table("pytest", PYTEST_ARGV, setup_fields(["tools/build.py"])),
@@ -306,22 +318,6 @@ def test_a_report_left_by_setup_is_not_read_when_the_runner_writes_none(tmp_path
     assert only_file(result)["reason"] == "report-unusable: the runner wrote no report"
 
 
-def test_a_test_reads_the_copied_folder_in_the_snapshot(tmp_path):
-    unit = linked_unit(tmp_path)
-    reads_the_copy = (
-        "from pathlib import Path\n\nimport app\n\n\n"
-        "def test_double():\n"
-        "    assert Path('deps/package/value.txt').read_text() == 'dependency'\n"
-        "    assert app.double(2) == 4\n"
-    )
-    add_the_double_unit(unit, reads_the_copy)
-
-    result = unit.replay()
-
-    assert result["verdict"] == "red"
-    assert only_file(result)["red"] == ["tests.test_double::test_double"]
-
-
 def test_a_test_that_writes_into_a_copied_folder_leaves_the_checkouts_folder_byte_identical(tmp_path):
     unit = linked_unit(tmp_path)
     add_the_double_unit(unit, WRITE_INTO_DEPS_TEST)
@@ -329,6 +325,7 @@ def test_a_test_that_writes_into_a_copied_folder_leaves_the_checkouts_folder_byt
 
     result = unit.replay()
 
+    assert result["verdict"] == "red"
     assert only_file(result)["red"] == ["tests.test_double::test_double"]
     assert folder_bytes(unit.repo / "deps") == before
     assert (unit.repo / "deps" / "package" / "value.txt").read_text() == "dependency"
@@ -353,7 +350,9 @@ def test_a_setup_command_that_writes_into_a_copied_folder_leaves_the_checkouts_f
     assert folder_bytes(unit.repo / "deps") == before
 
 
-def test_the_checkouts_folder_is_byte_identical_after_a_timeout(tmp_path):
+def test_the_checkouts_folder_is_byte_identical_after_a_timeout(tmp_path, monkeypatch):
+    log = tmp_path / "ran.log"
+    monkeypatch.setenv("REPLAY_LOG", str(log))
     unit = linked_unit(tmp_path, 'link = ["deps"]\ntimeout_seconds = 3\n')
     add_the_double_unit(unit, WRITE_INTO_DEPS_THEN_HANG_TEST)
     before = folder_bytes(unit.repo / "deps")
@@ -361,6 +360,7 @@ def test_the_checkouts_folder_is_byte_identical_after_a_timeout(tmp_path):
     result = unit.replay()
 
     assert only_file(result)["reason"] == "report-unusable: timed out after 3 seconds"
+    assert log.read_text() == "wrote into the copy"
     assert folder_bytes(unit.repo / "deps") == before
 
 
@@ -445,13 +445,21 @@ def test_an_unsafe_entry_in_a_copied_folder_is_link_refused_before_any_setup_com
     assert folder_bytes(unit.repo / "deps") == before
 
 
-def test_an_absolute_link_to_a_path_inside_the_snapshot_is_refused(tmp_path):
+@pytest.mark.parametrize("through_tracked_path", [False, True])
+def test_an_absolute_link_to_a_path_inside_the_snapshot_is_refused(tmp_path, through_tracked_path):
     tree = (tmp_path / "tree").resolve()
     (tree / "deps").mkdir(parents=True)
     (tree / "packages").mkdir()
-    os.symlink(str(tree / "packages"), tree / "deps" / "inside")
+    if through_tracked_path:
+        (tree / "packages" / "name.txt").write_text("shared")
+        os.symlink(str(tree / "packages"), tree / "inside")
+        os.symlink("../inside/name.txt", tree / "deps" / "shared")
+        expected = "inside is an absolute link"
+    else:
+        os.symlink(str(tree / "packages"), tree / "deps" / "inside")
+        expected = "deps/inside is an absolute link"
 
-    assert red_on_base._unsafe_entry(tree, [tree / "deps"]) == "deps/inside is an absolute link"
+    assert red_on_base._unsafe_entry(tree, [tree / "deps"]) == expected
 
 
 def test_a_link_two_hops_away_through_an_allowed_workspace_link_is_refused(tmp_path, monkeypatch):
@@ -577,24 +585,38 @@ def test_a_link_whose_destination_already_exists_in_the_snapshot_is_link_refused
     assert folder_bytes(unit.repo / "deps") == before
 
 
-def test_a_link_whose_destination_sits_behind_a_symbolic_link_is_link_refused(tmp_path, monkeypatch):
+@pytest.mark.parametrize("link_in_runner_directory", [False, True])
+def test_a_link_whose_destination_sits_behind_a_symbolic_link_is_link_refused(
+    tmp_path, monkeypatch, link_in_runner_directory,
+):
     log = tmp_path / "ran.log"
     monkeypatch.setenv("REPLAY_LOG", str(log))
     fields = 'link = ["vendor/store"]\n' + setup_fields(["tools/log.py", "setup"])
+    if link_in_runner_directory:
+        fields = 'cwd = "vendor"\nlink = ["store"]\n' + setup_fields(["tools/log.py", "setup"])
     unit = linked_unit(tmp_path, fields, {"tools/log.py": LOG_A_WORD}, [sys.executable, "tools/runner.py", "log"])
-    os.symlink("packages", unit.repo / "vendor")
+    if link_in_runner_directory:
+        destination = tmp_path / "elsewhere"
+        (destination / "store").mkdir(parents=True)
+        (destination / "store" / "value.txt").write_text("dependency")
+        os.symlink(destination, unit.repo / "vendor")
+        link = "store"
+    else:
+        os.symlink("packages", unit.repo / "vendor")
+        unit.write("packages/store/value.txt", "dependency")
+        destination = unit.repo / "packages"
+        link = "vendor/store"
     unit.write(".gitignore", IGNORE_PACKAGES + "packages/store/\n")
-    unit.write("packages/store/value.txt", "dependency")
     unit.commit("setup")
     unit.base_sha = git(unit.repo, "rev-parse", "HEAD")
     add_the_double_unit(unit)
-    before = folder_bytes(unit.repo / "packages")
+    before = folder_bytes(destination)
 
     result = unit.replay()
 
-    assert only_file(result)["reason"] == "link-refused: vendor/store sits behind a symbolic link in the snapshot"
+    assert only_file(result)["reason"] == f"link-refused: {link} sits behind a symbolic link in the snapshot"
     assert not log.exists()
-    assert folder_bytes(unit.repo / "packages") == before
+    assert folder_bytes(destination) == before
 
 
 def test_a_lockfile_changed_after_the_pin_is_dependencies_changed_for_a_linked_runner_and_no_snapshot_is_created(
