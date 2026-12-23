@@ -130,10 +130,17 @@ def saved_result(repo: Path) -> dict:
     return json.loads((git_dir / "studio" / "pack-reports" / "game-art.json").read_text())
 
 
-def test_the_game_pack_declares_animation_gltf_nodes_and_mesh_only():
+def test_the_game_pack_declares_animation_gltf_nodes_mesh_and_webgl_page_only():
     kinds = load_pack("game")["departments"]["art"]["kinds"]
-    assert sorted(kinds) == ["animation", "gltf_nodes", "mesh"]
+    assert sorted(kinds) == ["animation", "gltf_nodes", "mesh", "webgl_page"]
     assert kinds["gltf_nodes"] == ["missing_named_nodes"]
+    assert kinds["webgl_page"] == [
+        "page_errors",
+        "draw_calls_before_loss",
+        "context_lost_events",
+        "context_restored_events",
+        "draw_calls_after_restore",
+    ]
     assert kinds["mesh"] == ["triangles", "part_gap", "extent"]
     assert kinds["animation"] == ["foot_slide", "loop_seam", "below_floor", "stretch"]
 
@@ -200,7 +207,7 @@ def test_a_repeated_id_fails_once():
 def test_an_unknown_kind_fails():
     report = {"assets": [animation(kind="texture", metrics={})]}
     assert report_problems(report, game_art()) == [
-        'x: kind "texture" is not one the game pack knows (animation, gltf_nodes, mesh)'
+        'x: kind "texture" is not one the game pack knows (animation, gltf_nodes, mesh, webgl_page)'
     ]
 
 
@@ -592,7 +599,7 @@ def test_a_missing_explicit_config_cannot_be_checked(repo, tmp_path):
         (
             '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = ["texture"]\n',
             '[packs.game.art]: required_kinds names "texture", which is not a kind the game pack knows '
-            "(animation, gltf_nodes, mesh).",
+            "(animation, gltf_nodes, mesh, webgl_page).",
         ),
         (
             '[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\nrequired_kinds = [["mesh"]]\n',

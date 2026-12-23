@@ -564,6 +564,8 @@ if stage == "writer":
     sha = git("rev-parse", "HEAD")
     handoff.update(base_sha=sha, writer_sha=sha, files_touched=changes, mvi_claimed=True,
                    mutation_check={"performed": False, "reason": "not_configured"})
+    if mode == "static_red":
+        handoff["static_ok"] = False
 else:
     assert git("log", "-1", "--format=%s") == "writer: demo_unit"
     if "EXPECTED_REVIEW_BASE" in os.environ:
@@ -809,8 +811,19 @@ def test_a_bad_packs_table_stops_the_plan_naming_the_config(project):
     assert str(config.resolve()) in r.stderr and 'Shipped packs: game.' in r.stderr
 
 
-def test_a_failing_pack_check_fails_the_writer_and_leaves_its_change_uncommitted(project, mixed_clis):
-    declare_game_pack(project, 'exit 3')
+@pytest.mark.parametrize(
+    'asset_command, writer_reports_failure, problems',
+    [
+        ('exit 3', False, ['asset command exited 3: exit 3']),
+        ("echo '{\\\"assets\\\": []}'", True, []),
+    ],
+    ids=['host-check-fails', 'writer-check-fails'],
+)
+def test_a_failing_pack_check_leaves_the_writers_change_uncommitted(
+        project, mixed_clis, monkeypatch, asset_command, writer_reports_failure, problems):
+    declare_game_pack(project, asset_command)
+    if writer_reports_failure:
+        monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'static_red')
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode != 0
     state = read_attempt(project, run)
@@ -823,7 +836,7 @@ def test_a_failing_pack_check_fails_the_writer_and_leaves_its_change_uncommitted
     assert (project / 'hello.txt').read_text() == 'demo'
     git_dir = Path(command(project, 'git', 'rev-parse', '--absolute-git-dir').stdout.strip())
     saved = json.loads((git_dir / 'studio/pack-reports/game-art.json').read_text())
-    assert saved['problems'] == ['asset command exited 3: exit 3']
+    assert saved['problems'] == problems
 
 
 def test_a_passing_pack_check_lets_the_writer_commit(project, mixed_clis):

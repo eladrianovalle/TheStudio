@@ -47,6 +47,11 @@ whatever came out.
 | `animation` | `below_floor` | how far anything dips under the floor |
 | `animation` | `stretch` | the longest edge in a test pose relative to the rest pose |
 | `gltf_nodes` | `missing_named_nodes` | how many node names the code looks up are gone from an optimized model |
+| `webgl_page` | `page_errors` | how many uncaught errors the built page threw |
+| `webgl_page` | `draw_calls_before_loss` | how many times the page drew on its canvas before the forced context loss |
+| `webgl_page` | `context_lost_events` | how many context-lost events the canvas received |
+| `webgl_page` | `context_restored_events` | how many context-restored events the canvas received |
+| `webgl_page` | `draw_calls_after_restore` | how many times the page drew on its canvas after the context came back |
 
 ## Named nodes in optimized models
 
@@ -74,6 +79,59 @@ The tool exits 0 with a report, or 3 when it could not measure: stdout stays emp
 model is absent under `--root`, a file is not glTF, or a model has several scenes and no `scene`.
 The asset command must pass that exit code on, so `check-packs` fails rather than read a skipped
 measurement as clean.
+
+## The built page
+
+A built web game can throw at startup, draw nothing, or stay blank after a WebGL context loss, when
+the browser takes away the page's GPU drawing context and the game has to rebuild it. The pack ships
+a tool that opens the built page in a headless browser, counts its draws, forces a context loss and
+counts the draws that follow the restore:
+
+```bash
+node "$(motora where --engine-dir)/packs/game/tools/webgl_smoke.mjs" --url http://127.0.0.1:4173/ --route code-built
+```
+
+The repository's asset command builds the page, serves it, runs the tool on the ready URL and always
+stops the server. It passes the tool's report on to stdout unchanged and passes its exit code on.
+
+- `--url` is the page to open. The tool takes a URL that is already serving the built page; it builds
+  nothing and starts no server.
+- `--route` is the route written on the asset the tool reports.
+- `--canvas` is a CSS selector for the game's canvas. Leave it out when the page has one canvas with
+  a WebGL context. With several, the tool needs it, and it must match exactly one element.
+
+The tool loads `playwright` from the directory it is run in, and Chromium comes from that same
+install. The repository's setup provides both; Studio installs neither.
+
+The tool starts counting before the page loads. After the canvas draws, it forces the loss and leaves
+the lost event alone: cancelling that event is how a page asks for its context back, and that is the
+game's job. Once the event has been delivered the tool asks the browser to restore the context, then
+counts only the draws on that canvas after the restored event. It reports one asset, `webgl_page`:
+`page_errors` has a `max` of 0 and the other four metrics a `min` of 1.
+
+Each step waits for the page: for the load, for the first draw, for the lost event, and for a draw
+after the restore. The tool has no timeout option, and every wait has the same fixed deadline of 30
+seconds. A wait that runs out leaves its count at 0, which `check-packs` fails.
+
+The tool exits 0 when it measured, whatever the numbers, or 3 when it could not measure: stdout stays
+empty, and stderr says `not assessed:` and the cause. That happens when:
+
+- `playwright` cannot be loaded from the working directory, or Chromium does not start;
+- the URL does not load by the deadline;
+- several canvases have a WebGL context and no `--canvas` picks one, or `--canvas` matches no element
+  or more than one, or is not a selector the browser can read;
+- the browser has no `WEBGL_lose_context` extension to force the loss with;
+- nothing drew and the browser is drawing in software (SwiftShader, llvmpipe or Microsoft Basic
+  Render Driver), where a slow first frame cannot be told from a broken one. On any other renderer,
+  a page that drew nothing is measured as 0 and fails.
+
+What it does not cover:
+
+- Version one covers three.js drawing through WebGL only. Pixi, Phaser, WebGPU and a canvas drawn
+  from a worker are not measured.
+- A draw count is not a picture. A page that draws the wrong thing, or draws black, passes; the look
+  pass below is still where a person judges what is on screen.
+- The tool measures whatever the URL serves, so an asset command that serves a stale build passes.
 
 ## The report
 
@@ -120,6 +178,10 @@ static check, and a failure fails the unit the way a failing linter does. Nothin
 switches it off; only removing the `[packs.game]` table does. The check runs while the writer's change is still uncommitted, which is why the asset command
 must leave the working tree unchanged.
 
+The writer runs `check-packs` too and reports the result, and a writer's failing check holds the unit,
+even when the host's own run of that check passes. A writer sandbox that cannot start Chromium
+therefore holds every unit of a repository that requires `webgl_page`.
+
 Who decides the verdict:
 
 > `/forge` runs every build on the portable host, and the host runs `check-packs` on the writer's
@@ -151,6 +213,12 @@ is refused.
 
 ```toml
 required_kinds = ["gltf_nodes"]
+```
+
+A repository that ships a three.js page requires the page smoke the same way:
+
+```toml
+required_kinds = ["webgl_page"]
 ```
 
 Any other key in the table is refused.
