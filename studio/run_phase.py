@@ -2224,6 +2224,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="The config that declares the packs. Defaults to the repository's .studio/implementation_loop.toml.",
     )
 
+    check_engine_facts_parser = subparsers.add_parser(
+        "check-engine-facts",
+        help="Fail code that matches a superseded API on .studio/engine-facts.toml, and a package bump "
+             "whose facts were not re-verified.",
+    )
+    check_engine_facts_parser.add_argument(
+        "--base", default="HEAD",
+        help="The commit the change started from. Defaults to HEAD.",
+    )
+
     check_comments_parser = subparsers.add_parser(
         "check-comments",
         help="Refuse code comments a change adds to tracked code: compare --tree with --base and list each one.",
@@ -3341,6 +3351,9 @@ def _dispatch(args: argparse.Namespace) -> None:
     elif args.command == "check-packs":
         import packs
         sys.exit(packs.check_packs(args.config))
+    elif args.command == "check-engine-facts":
+        import engine_facts
+        sys.exit(engine_facts.check_engine_facts(args.base))
     elif args.command == "check-comments":
         import code_comments
         code_comments.check_trees(".", args.base, args.tree)
