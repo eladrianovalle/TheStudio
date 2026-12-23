@@ -10,8 +10,6 @@ import pytest
 
 from pinned_engine_support import clean_env, copy_engine, set_writable, tree_digests, write_marker
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-
 STUDIO_DIR = Path(__file__).resolve().parents[1]
 RUN_PHASE = STUDIO_DIR / "run_phase.py"
 TOOL = STUDIO_DIR / "packs" / "game" / "tools" / "webgl_smoke.mjs"
