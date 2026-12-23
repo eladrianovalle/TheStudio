@@ -246,8 +246,13 @@ def locked_version(packages: dict, manifest: str, name: str) -> str | None:
     for depth in range(len(directory_parts), -1, -1):
         key = "/".join((*directory_parts[:depth], "node_modules", name))
         entry = packages.get(key)
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("link") is True and _is_text(entry.get("resolved")):
+            entry = packages.get(entry["resolved"])
         if isinstance(entry, dict) and _is_text(entry.get("version")):
             return entry["version"]
+        return None
     return None
 
 

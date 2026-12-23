@@ -177,10 +177,11 @@ and the locked version, never saying the package moved). A claim already wrong a
 when this change edits other facts, as does a fact older than `max_age_days`.
 
 **Reading the lockfile.** Only a root `package-lock.json` with `lockfileVersion` 2 or 3. The consumer
-entry, `packages[<manifest directory relative to the lockfile's>]`, must exist. The version is the
-first `node_modules/<name>` entry with a concrete `version`, walking up from the manifest's directory
-as npm nests packages. A manifest missing from the lockfile exits 2 rather than borrow a same-named
-root dependency.
+entry, `packages[<manifest directory relative to the lockfile's>]`, must exist. The version comes
+from the nearest `node_modules/<name>` entry, walking up from the manifest's directory as npm nests
+packages. A `link` entry is read from the entry its `resolved` names. A nearest entry with no version
+exits 2 rather than borrow one from higher up, and so does a manifest missing from the lockfile
+rather than borrow a same-named root dependency.
 
 **At the final check.** When a `static_checks` entry's last word is `check-engine-facts`, both launch
 paths (`forge.py` and `impl_loop.py --branch`) record `fact_check`: Studio's own
@@ -227,7 +228,8 @@ Every file under `studio/` except the tests ships in the engine, so no file list
 - **Clean reimplementation** from described behavior. No third-party code is copied, including from
   the public skill collections the ideas came from. The owner asked for checks and tools, not
   personas or prose skills.
-- **No Verification section.** A test computes every verdict.
+- **A Verification section, added at approval.** A test computes every verdict, but passing tests do
+  not show that the holds help in a real game, so the spec also asks for evidence from one.
 - **The WebGL page smoke is its own spec** (owner, 2026-12-11), `specs/webgl-page-smoke.md`. It was
   this spec's riskiest unit: Studio's suite has no browser, and the sandboxed writer may not start
   Chromium. Splitting it lets the fact check and the node check be approved without it.
