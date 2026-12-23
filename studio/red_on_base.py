@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import tokenize
 import xml.etree.ElementTree as ElementTree
 from collections import Counter
@@ -27,7 +28,7 @@ DEFAULT_TIMEOUT_SECONDS = 600
 LONGEST_TIMEOUT_SECONDS = 86400
 PRESETS_PATH = Path(__file__).resolve().parent / "replay_presets.toml"
 PRESETS_INHERITED_BY_NAME = ("pytest", "node")
-RUNNER_FIELDS = ("files", "argv", "args", "cwd", "preset", "report", "timeout_seconds")
+RUNNER_FIELDS = ("files", "argv", "args", "cwd", "preset", "report", "setup", "link", "timeout_seconds")
 REPLAY_PLACEHOLDERS = re.compile(r"\{file\}|\{report\}")
 PYTEST_DIALECT = "pytest-junit"
 NODE_DIALECT = "node-junit"
@@ -56,6 +57,9 @@ SNAPSHOT_FAILED = "snapshot-failed"
 DUPLICATE_IDENTITY = "duplicate-identity"
 ALL_SKIPPED = "all-skipped"
 REPORT_UNUSABLE = "report-unusable"
+SETUP_FAILED = "setup-failed"
+LINK_REFUSED = "link-refused"
+SETUP_OUTPUT_LINES = 5
 
 ADDED = "added"
 EDITED = "edited"
@@ -136,6 +140,10 @@ class Report:
     duplicates: list = field(default_factory=list)
     suite_errors: list = field(default_factory=list)
     diagnostics: dict = field(default_factory=dict)
+
+
+class DeadlinePassed(Exception):
+    pass
 
 
 @dataclass
@@ -231,11 +239,24 @@ def _preset_for(name: str, table: dict, presets: dict) -> tuple[dict, str | None
     return presets[preset_name], None
 
 
+def _valid_setup(setup: object) -> bool:
+    return isinstance(setup, list) and all(_valid_text_list(command) for command in setup)
+
+
 def _why_not_usable(merged: dict) -> str | None:
     if not _valid_text_list(merged.get("argv")):
         return "argv is required and must be a list of words"
     if merged["args"] != [] and not _valid_text_list(merged["args"]):
         return "args must be a list of words"
+    if not _valid_setup(merged["setup"]):
+        return "setup must be a list of commands, each a list of words"
+    if merged["link"] != [] and not _valid_text_list(merged["link"]):
+        return "link must be a list of paths"
+    setup_words = [word for command in merged["setup"] for word in command]
+    if any("{report}" in word for word in setup_words):
+        return "setup cannot contain {report}"
+    if any("\0" in word for word in [*setup_words, *merged["link"]]):
+        return "setup and link cannot contain a null character"
     if not _valid_cwd(merged["cwd"]):
         return "cwd must be a relative path with no .."
     if merged.get("report") not in DIALECTS:
@@ -263,14 +284,15 @@ def resolve_runner(name: str, table: dict, presets: dict) -> dict | None:
     preset, why = _preset_for(name, table, presets)
     if why is not None:
         return {**unusable, "unusable": why}
-    defaults = {"args": [], "cwd": "", "timeout_seconds": DEFAULT_TIMEOUT_SECONDS}
+    defaults = {"args": [], "cwd": "", "setup": [], "link": [], "timeout_seconds": DEFAULT_TIMEOUT_SECONDS}
     merged = {**defaults, **preset, **table}
     why = _why_not_usable(merged)
     if why is not None:
         return {**unusable, "unusable": why}
     return {
         "files": merged["files"], "argv": merged["argv"], "args": merged["args"], "cwd": merged["cwd"],
-        "report": merged["report"], "timeout_seconds": merged["timeout_seconds"], "unusable": None,
+        "report": merged["report"], "setup": merged["setup"], "link": merged["link"],
+        "timeout_seconds": merged["timeout_seconds"], "unusable": None,
     }
 
 
@@ -392,6 +414,33 @@ def _is_dependency_manifest(path: str) -> bool:
 def dependency_changes(root: Path, unit_base: str, pin: str) -> list[str]:
     changed = _null_separated(_git(root, "diff", "--name-only", "--no-renames", "-z", unit_base, pin, "--"))
     return [path for path in changed if _is_dependency_manifest(path)]
+
+
+def delivered_dependency_changes(root: Path, unit_base: str) -> list[str]:
+    return [path for path in _changed_paths(root, unit_base, "AMDT") if _is_dependency_manifest(path)]
+
+
+def _is_tracked(root: Path, commit: str | None, path: str) -> bool:
+    if commit is None:
+        return bool(_git(root, "--literal-pathspecs", "ls-files", "-z", "--", path))
+    return bool(_git(root, "--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", commit, "--", path))
+
+
+def link_refusal(root: Path, runner: dict, revisions: list[tuple[str, str | None]]) -> str | None:
+    for link in runner["link"]:
+        link_path = PurePosixPath(link)
+        if link_path.is_absolute():
+            return f"{LINK_REFUSED}: {link} is an absolute path"
+        if ".." in link_path.parts:
+            return f"{LINK_REFUSED}: {link} holds .."
+        repository_path = (PurePosixPath(runner["cwd"]) / link_path).as_posix()
+        for label, commit in revisions:
+            if _is_tracked(root, commit, repository_path):
+                return f"{LINK_REFUSED}: {repository_path} has tracked content {label}"
+        source = root / repository_path
+        if source.is_symlink() or not source.is_dir():
+            return f"{LINK_REFUSED}: the checkout has no folder {repository_path}"
+    return None
 
 
 def _process_alive(pid: int) -> bool:
@@ -627,29 +676,122 @@ def read_report(report_path: Path, dialect: str) -> RunResult:
     return RunResult(report=report)
 
 
-def _execute(tree: Path, scratch: Path, runner: dict, path: str) -> RunResult:
-    report_path = scratch / "report.xml"
+def _run_until(argv: list[str], working_directory: Path, environment: dict, log: Path, deadline: float) -> int:
+    with open(log, "wb") as output:
+        process = subprocess.Popen(
+            argv, cwd=str(working_directory), env=environment, stdin=subprocess.DEVNULL,
+            stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        try:
+            return process.wait(timeout=max(deadline - time.monotonic(), 0))
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise DeadlinePassed from None
+
+
+def _last_lines(log: Path) -> str:
+    lines = [line.strip() for line in log.read_text(encoding="utf-8", errors="replace").splitlines()]
+    return " | ".join([line for line in lines if line][-SETUP_OUTPUT_LINES:])
+
+
+def _copy_command(source: Path, destination: Path) -> list[str]:
+    if sys.platform == "darwin":
+        return ["cp", "-c", "-R", "-P", str(source), str(destination)]
+    return ["cp", "-R", "-P", "--reflink=auto", str(source), str(destination)]
+
+
+def _unsafe_entry(tree: Path, copied: list[Path]) -> str | None:
+    visited = set()
+    pending = list(copied)
+    while pending:
+        directory = pending.pop()
+        resolved = os.path.realpath(directory)
+        if resolved in visited:
+            continue
+        visited.add(resolved)
+        with os.scandir(directory) as listing:
+            entries = sorted(listing, key=lambda entry: entry.name)
+        for entry in entries:
+            shown = os.path.relpath(entry.path, tree)
+            if entry.is_symlink():
+                if os.path.isabs(os.readlink(entry.path)):
+                    return f"{shown} is an absolute link"
+                try:
+                    target = Path(os.path.realpath(entry.path, strict=True))
+                except OSError:
+                    return f"{shown} is a link that dangles or loops"
+                if not target.is_relative_to(tree):
+                    return f"{shown} is a link that leaves the snapshot"
+                if target.is_dir():
+                    pending.append(target)
+                elif not target.is_file():
+                    return f"{shown} links to something that is not a regular file or folder"
+            elif entry.is_dir(follow_symlinks=False):
+                pending.append(Path(entry.path))
+            elif not entry.is_file(follow_symlinks=False):
+                return f"{shown} is not a regular file, folder or link"
+    return None
+
+
+def _copy_links(
+    root: Path, tree: Path, working_directory: Path, scratch: Path, runner: dict, environment: dict, deadline: float,
+) -> str | None:
+    copied = []
+    for number, link in enumerate(runner["link"]):
+        destination = working_directory / link
+        if os.path.lexists(destination):
+            return f"{LINK_REFUSED}: {link} already exists in the snapshot"
+        if destination.parent.resolve() != destination.parent:
+            return f"{LINK_REFUSED}: {link} sits behind a symbolic link in the snapshot"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        log = scratch / f"copy-{number}.log"
+        command = _copy_command(root / runner["cwd"] / link, destination)
+        if _run_until(command, tree, environment, log, deadline) != 0:
+            return f"{LINK_REFUSED}: {link} could not be copied: {_last_lines(log)}"
+        copied.append(destination)
+    unsafe = _unsafe_entry(tree, copied)
+    if unsafe is not None:
+        return f"{LINK_REFUSED}: {unsafe}"
+    return None
+
+
+def _run_setup(
+    working_directory: Path, scratch: Path, runner: dict, target: str, environment: dict, deadline: float,
+) -> str | None:
+    for number, words in enumerate(runner["setup"]):
+        command = [word.replace("{file}", target) for word in words]
+        log = scratch / f"setup-{number}.log"
+        try:
+            returncode = _run_until(command, working_directory, environment, log, deadline)
+        except OSError as error:
+            return f"{SETUP_FAILED}: `{shlex.join(command)}` could not start ({error})"
+        if returncode < 0:
+            return f"{SETUP_FAILED}: `{shlex.join(command)}` was killed by signal {-returncode}: {_last_lines(log)}"
+        if returncode != 0:
+            return f"{SETUP_FAILED}: `{shlex.join(command)}` exited {returncode}: {_last_lines(log)}"
+    return None
+
+
+def _execute(root: Path, tree: Path, scratch: Path, runner: dict, path: str, deadline: float) -> RunResult:
     working_directory = tree / runner["cwd"]
     test_file = tree / path
     if not working_directory.resolve().is_relative_to(tree) or not test_file.resolve().is_relative_to(tree):
         return RunResult(reason=f"{SNAPSHOT_FAILED}: the runner's directory or test file resolves outside the snapshot")
     target = os.path.relpath(test_file, working_directory)
+    environment = _run_environment(scratch)
+    refusal = _copy_links(root, tree, working_directory, scratch, runner, environment, deadline)
+    if refusal is not None:
+        return RunResult(reason=refusal)
+    failure = _run_setup(working_directory, scratch, runner, target, environment, deadline)
+    if failure is not None:
+        return RunResult(reason=failure)
+    report_path = Path(tempfile.mkdtemp(prefix="report-", dir=str(scratch.parent))) / "report.xml"
     argv = runner_command(runner, target, report_path)
-    timeout_seconds = runner["timeout_seconds"]
-    with open(scratch / "output.log", "wb") as output:
-        try:
-            process = subprocess.Popen(
-                argv, cwd=str(working_directory), env=_run_environment(scratch), stdin=subprocess.DEVNULL,
-                stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
-            )
-        except OSError as error:
-            return RunResult(reason=f"{REPORT_UNUSABLE}: `{shlex.join(argv)}` could not start ({error})")
-        try:
-            returncode = process.wait(timeout=timeout_seconds)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-            return RunResult(reason=f"{REPORT_UNUSABLE}: timed out after {timeout_seconds} seconds")
+    try:
+        returncode = _run_until(argv, working_directory, environment, scratch / "output.log", deadline)
+    except OSError as error:
+        return RunResult(reason=f"{REPORT_UNUSABLE}: `{shlex.join(argv)}` could not start ({error})")
     if returncode < 0:
         return RunResult(reason=f"{REPORT_UNUSABLE}: killed by signal {-returncode}")
     result = read_report(report_path, runner["report"])
@@ -664,6 +806,7 @@ def _snapshot_name(unit_id: str) -> str:
 def run_in_snapshot(
     root: Path, commit: str, overlay: dict, runner: dict, path: str, unit_id: str, scratch_root: Path,
 ) -> RunResult:
+    deadline = time.monotonic() + runner["timeout_seconds"]
     try:
         parent = Path(tempfile.mkdtemp(prefix=_snapshot_name(unit_id), dir=str(scratch_root)))
     except OSError as error:
@@ -690,7 +833,10 @@ def run_in_snapshot(
         except OSError as error:
             return RunResult(reason=f"{SNAPSHOT_FAILED}: could not write the pin's test files ({error})")
         scratch.mkdir()
-        return _execute(tree, scratch, runner, path)
+        try:
+            return _execute(root, tree, scratch, runner, path, deadline)
+        except DeadlinePassed:
+            return RunResult(reason=f"{REPORT_UNUSABLE}: timed out after {runner['timeout_seconds']} seconds")
     finally:
         if added:
             subprocess.run(
@@ -834,7 +980,21 @@ def _reason_before_running(entry: dict, context: dict) -> str | None:
         return f"{NO_RUNNER}: [gate.replay.{entry['runner']}] is not usable: {unusable}"
     if context["dependencies"]:
         return f"{DEPENDENCIES_CHANGED}: {', '.join(context['dependencies'])} changed between the unit base and the pin"
-    return None
+    runner = config["runners"][entry["runner"]]
+    if not runner["link"]:
+        return None
+    if context["delivered_dependencies"]:
+        return (
+            f"{DEPENDENCIES_CHANGED}: {', '.join(context['delivered_dependencies'])} changed between the unit base "
+            "and the delivered tree, which the copied folders come from"
+        )
+    revisions = [
+        (f"at the unit base {_short(context['unit_base'])}", context["unit_base"]),
+        (f"at the pin {_short(context['pin'])}", context["pin"]),
+        ("in the delivered tree", "HEAD"),
+        ("in the delivered tree", None),
+    ]
+    return link_refusal(context["root"], runner, revisions)
 
 
 def _file_result(entry: dict, context: dict) -> dict:
@@ -917,6 +1077,9 @@ def delivered_cases(
         unit_base = find_unit_base(root, record["base_sha"], record["unit_id"])
         runner = read_replay_config(root, record, unit_base)["runners"][runner_name]
         head = _git(root, "rev-parse", "HEAD").strip()
+        refusal = link_refusal(root, runner, [("in the delivered tree", head), ("in the delivered tree", None)])
+        if refusal is not None:
+            return set(), refusal
         delivered = run_in_snapshot(root, head, {}, runner, path, record["unit_id"], scratch)
     except Exception as error:
         return set(), f"the delivered-tree run could not finish: {error}"
@@ -975,6 +1138,7 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         "blobs": blobs,
         "overlay": {path: _git_bytes(root, "cat-file", "blob", blob) for path, blob in blobs.items()},
         "dependencies": dependency_changes(root, unit_base, pin) if pin is not None else [],
+        "delivered_dependencies": delivered_dependency_changes(root, unit_base),
     }
     results = [_file_result(entry, context) for entry in eligible]
     listing = {
@@ -1436,6 +1600,9 @@ def try_runner(root: Path, gate_config: Path, table_name: str, path: str) -> tup
         head = _git(root, "rev-parse", "HEAD").strip()
         if path not in _tree_blobs(root, head, [path]):
             return 1, f"{SNAPSHOT_FAILED}: {path} is not in the commit at HEAD {_short(head)}; commit it first"
+        refusal = link_refusal(root, runner, [(f"at HEAD {_short(head)}", head), ("in the index", None)])
+        if refusal is not None:
+            return 1, refusal
         result = run_in_snapshot(root, head, {}, runner, path, "try", scratch)
     except ReplayError as error:
         return 1, f"{SNAPSHOT_FAILED}: {error}"

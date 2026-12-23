@@ -765,15 +765,20 @@ the unit.
   **control**), then at the unit base with the pin's test files copied in (the **base**). An edited
   file runs at the unit base and at the pin, and the cases only the pin has are listed under `edited`
   as `new_cases`; those that passed at the pin then run on base like an added file's cases (the
-  spec's choice on edited test files). Each run has a timeout, the table's
-  `timeout_seconds`, after which the run's whole process group is killed. Snapshots are removed by path when the run ends; a worktree left by a
+  spec's choice on edited test files). A table's `setup` commands run in each snapshot first, and its
+  `link` folders are copied in from the checkout and checked before that (`REPLAY_RUNNERS.md`). Each
+  snapshot has one timeout for its copies, setup and run, the table's
+  `timeout_seconds`, after which the whole process group is killed. Snapshots are removed by path when the run ends; a worktree left by a
   replay whose process died is listed under `orphans` with the command that removes it.
 - **A case counts** as `red` only when it passed in the control and failed in its test body on base
   (`<failure>` from pytest, `<failure type="testCodeFailure">` from Node); it is `passed_on_base` when
   base passes it. Exit codes are never evidence. Anything else leaves the file with one `reason`:
   `history-ambiguous`, `config-changed`, `no-runner`, `added-after-pin` (an added test file the pin
-  lacks), `dependencies-changed` (a manifest or lockfile changed between unit base and pin; one
+  lacks), `dependencies-changed` (a manifest or lockfile changed between unit base and pin, or, for a
+  table with `link`, between unit base and the delivered tree; one
   inside a `fixtures`, `__fixtures__` or `testdata` directory is test data and does not count),
+  `link-refused` (a `link` path or an entry in a copied folder is unsafe), `setup-failed` (a `setup`
+  command failed, with the command and its last lines),
   `control-not-green`, `base-error` (naming setup, teardown, hook or process-exit, or a collection or
   load error that did not come alone), `absent-on-base`,
   `snapshot-failed`, `duplicate-identity`, `all-skipped` or `report-unusable` (no report, unreadable,
