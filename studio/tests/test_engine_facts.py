@@ -291,10 +291,10 @@ def test_a_sheet_that_is_new_in_this_change_must_be_true(tmp_path):
 TWO_PACKAGES = {**THREE_AT_187, "cannon-es": {"declared": "^0.20.0", "locked": "0.20.0"}}
 
 
-def inherited_drift_game(root: Path, cannon_replacement: str = "Use World.step.") -> Path:
+def inherited_drift_game(root: Path) -> Path:
     cannon_fact = fact(
         "cannon-old-step", package="cannon-es", verified_version="0.20.0", pattern="oldStep",
-        replacement=cannon_replacement,
+        replacement="Use World.step.",
     )
     repo = game(root, sheet_text(TWO_PACKAGES, [fact(), cannon_fact]))
     write(repo, "package.json", manifest_text({"three": "^0.188.0", "cannon-es": "^0.20.0"}))
@@ -331,6 +331,21 @@ def test_inherited_drift_still_only_warns_when_the_change_edits_another_packages
     result = check(repo)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.splitlines() == INHERITED_WARNINGS
+
+
+def test_reassigning_a_fact_to_another_package_writes_a_new_claim(tmp_path):
+    files = {
+        "package.json": manifest_text({"three": "^0.187.0", "cannon-es": "^0.20.0"}),
+        "package-lock.json": lockfile_text({"node_modules/three": "0.187.0", "node_modules/cannon-es": "0.20.0"}),
+    }
+    repo = game(tmp_path / "game", sheet_text(TWO_PACKAGES, [fact()]), files)
+    write(repo, SHEET, sheet_text(TWO_PACKAGES, [fact(package="cannon-es")]))
+    result = check(repo)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout.splitlines()[0] == (
+        f"{SHEET}: three-old-thing was verified against cannon-es 0.187.0, "
+        "but package-lock.json locks cannon-es at 0.20.0"
+    )
 
 
 def test_pointing_the_sheet_at_another_manifest_is_a_claim_this_change_wrote(tmp_path):
@@ -540,6 +555,7 @@ TOMORROW = (date.today() + timedelta(days=1)).isoformat()
         (sheet_text(THREE_AT_187, [fact(exclude="src/vendor/*")]), "exclude must be a list of globs"),
         (sheet_text(THREE_AT_187, [fact(exclude=[3])]), "exclude must be a list of globs"),
         (sheet_text(THREE_AT_187, [fact(pattern="THREE.(OldThing")]), "has a pattern that does not compile"),
+        (sheet_text(THREE_AT_187, [fact(pattern="a{99999999999999999999}")]), "has a pattern that does not compile"),
         (sheet_text(THREE_AT_187, [fact(), fact()]), "fact id three-old-thing appears twice"),
     ],
 )

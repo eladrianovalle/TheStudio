@@ -31,10 +31,8 @@ DRIFT_FIX = (
 
 
 class NotAssessed(Exception):
-    def __init__(self, path: str, cause: str):
+    def __init__(self, path: str, cause: str) -> None:
         super().__init__(f"{path}: {cause}")
-        self.path = path
-        self.cause = cause
 
 
 @dataclass(frozen=True)
@@ -159,7 +157,7 @@ def _fact(table: object, position: int, packages: dict, today: date) -> Fact:
         raise NotAssessed(SHEET, f"{label}: exclude must be a list of globs.")
     try:
         pattern = re.compile(table["pattern"])
-    except re.error as error:
+    except (re.error, OverflowError, RecursionError) as error:
         raise NotAssessed(SHEET, f"{label} has a pattern that does not compile: {error}.") from error
     return Fact(
         id=fact_id,
@@ -207,7 +205,7 @@ def sheet_claims(sheet: Sheet) -> list[Claim]:
         claims.append(Claim(("package", name, "declared"), name, "declared", recorded.declared, None))
         claims.append(Claim(("package", name, "locked"), name, "locked", recorded.locked, None))
     for fact in sheet.facts:
-        claims.append(Claim(("fact", fact.id), fact.package, "locked", fact.verified_version, fact.id))
+        claims.append(Claim(("fact", fact.package, fact.id), fact.package, "locked", fact.verified_version, fact.id))
     return claims
 
 
@@ -260,11 +258,9 @@ def declared_version(manifest_data: dict, name: str) -> str | None:
     return None
 
 
-def current_versions(sheet: Sheet, manifest_text: str | None, lockfile_text: str | None) -> dict:
+def current_versions(sheet: Sheet, manifest_text: str | None, lockfile_text: str) -> dict:
     if manifest_text is None:
         raise NotAssessed(sheet.manifest, "the manifest the sheet names does not exist.")
-    if lockfile_text is None:
-        raise NotAssessed(LOCKFILE, "no npm lockfile at the repository root.")
     manifest_data = _json_object(manifest_text, sheet.manifest)
     packages = lockfile_packages(lockfile_text, sheet.manifest)
     versions = {}
@@ -475,7 +471,7 @@ def check_engine_facts(base: str = "HEAD", cwd: Path | None = None) -> int:
     try:
         matches, failures, warnings = _assess(root, base, date.today())
     except NotAssessed as error:
-        print(f"check-engine-facts: not assessed: {error.path}: {error.cause}", file=sys.stderr)
+        print(f"check-engine-facts: not assessed: {error}", file=sys.stderr)
         return 2
     guide = _shown_path(GUIDE, root)
     for warning in warnings:
