@@ -676,10 +676,14 @@ def read_report(report_path: Path, dialect: str) -> RunResult:
     return RunResult(report=report)
 
 
+def _stop_at(deadline: float) -> None:
+    if time.monotonic() >= deadline:
+        raise DeadlinePassed
+
+
 def _run_until(argv: list[str], working_directory: Path, environment: dict, log: Path, deadline: float) -> int:
     with open(log, "wb") as output:
-        if time.monotonic() >= deadline:
-            raise DeadlinePassed
+        _stop_at(deadline)
         process = subprocess.Popen(
             argv, cwd=str(working_directory), env=environment, stdin=subprocess.DEVNULL,
             stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
@@ -703,7 +707,8 @@ def _copy_command(source: Path, destination: Path) -> list[str]:
     return ["cp", "-R", "-P", "--reflink=auto", str(source), str(destination)]
 
 
-def _link_target(tree: Path, link: Path, resolving: set[Path]) -> Path:
+def _link_target(tree: Path, link: Path, resolving: set[Path], deadline: float) -> Path:
+    _stop_at(deadline)
     if link in resolving:
         raise OSError(f"symbolic link cycle at {link}")
     link_text = os.readlink(link)
@@ -722,11 +727,11 @@ def _link_target(tree: Path, link: Path, resolving: set[Path]) -> Path:
         elif part and part != ".":
             target = target / part
             if target.is_symlink():
-                target = _link_target(tree, target, resolving)
+                target = _link_target(tree, target, resolving, deadline)
     return target
 
 
-def _unsafe_entry(tree: Path, copied: list[Path]) -> str | None:
+def _unsafe_entry(tree: Path, copied: list[Path], deadline: float) -> str | None:
     visited = set()
     pending = list(copied)
     while pending:
@@ -738,11 +743,12 @@ def _unsafe_entry(tree: Path, copied: list[Path]) -> str | None:
         with os.scandir(directory) as listing:
             entries = sorted(listing, key=lambda entry: entry.name)
         for entry in entries:
+            _stop_at(deadline)
             shown = os.path.relpath(entry.path, tree)
             if entry.is_symlink():
                 link = Path(entry.path)
                 try:
-                    target = _link_target(tree, link, set())
+                    target = _link_target(tree, link, set(), deadline)
                     mode = link.stat().st_mode
                 except ValueError as error:
                     return str(error)
@@ -776,7 +782,7 @@ def _copy_links(
         if _run_until(command, tree, environment, log, deadline) != 0:
             return f"{LINK_REFUSED}: {link} could not be copied: {_last_lines(log)}"
         copied.append(destination)
-    unsafe = _unsafe_entry(tree, copied)
+    unsafe = _unsafe_entry(tree, copied, deadline)
     if unsafe is not None:
         return f"{LINK_REFUSED}: {unsafe}"
     return None

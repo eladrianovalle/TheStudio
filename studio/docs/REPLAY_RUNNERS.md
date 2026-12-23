@@ -121,9 +121,9 @@ reflects what the checkout has installed now.
 
 ## A run that takes too long
 
-Copying, setup and the test command share one `timeout_seconds` budget per snapshot. Whatever is
-still going when it runs out is killed with its process group, and the file reports
-`report-unusable: timed out after <N> seconds`.
+Copying, checking each copy, setup and the test command share one `timeout_seconds` budget per
+snapshot. A command still going when it runs out is killed with its process group, and the file
+reports `report-unusable: timed out after <N> seconds`.
 
 ## Strict `junit`: the contract for a custom engine
 
