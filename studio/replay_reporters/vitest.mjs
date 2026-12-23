@@ -2,18 +2,18 @@ import { writeFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 
 const VERIFIED_MAJOR_VERSIONS = ['4', '5']
-const MODULE_LOADING_CODES = ['ERR_MODULE_NOT_FOUND']
 const MODULE_LOADING_MESSAGES = ['Cannot find module', 'Cannot find package', 'Failed to resolve import']
 const TIMEOUT_ERROR_NAME = 'TestTimeoutError'
 const TIMEOUT_MESSAGE = 'Test timed out in '
 const FINISHED_MODULE_STATES = ['passed', 'skipped']
+const INTERRUPTED_MODULE_STATES = ['queued', 'pending']
 
 function messageOf (errors) {
   return errors.map(error => String(error.message ?? '')).join('\n')
 }
 
 function isModuleLoadingError (error) {
-  if (MODULE_LOADING_CODES.includes(error.code)) {
+  if (error.code === 'ERR_MODULE_NOT_FOUND') {
     return true
   }
   const message = String(error.message ?? '')
@@ -95,12 +95,14 @@ export default class StudioPhasesReporter {
     const errors = testModule.errors()
     const tests = [...testModule.children.allTests()]
     const entry = { path, load_error: null, cases: tests.map(testCase => this.caseOf(testModule, testCase)) }
-    if (tests.length === 0 && errors.length > 0 && errors.every(isModuleLoadingError)) {
-      entry.load_error = messageOf(errors)
-    } else if (tests.length === 0 && errors.length > 0) {
-      entry.cases.push(failedCase('', path, 'unknown', messageOf(errors)))
-    } else if (tests.length === 0 && !FINISHED_MODULE_STATES.includes(testModule.state())) {
-      entry.cases.push(failedCase('', path, 'unknown', `the file ended in state ${testModule.state()}`))
+    if (tests.length === 0) {
+      const state = testModule.state()
+      if (errors.length > 0 && errors.every(isModuleLoadingError)) {
+        entry.load_error = messageOf(errors)
+      } else if (errors.length > 0 || !FINISHED_MODULE_STATES.includes(state)) {
+        const message = errors.length > 0 ? messageOf(errors) : `the file ended in state ${state}`
+        entry.cases.push(failedCase('', path, 'unknown', message))
+      }
     }
     if (unhandledErrors.length > 0) {
       entry.cases.push(failedCase('', 'unhandled error', 'unknown', messageOf(unhandledErrors)))
@@ -113,7 +115,21 @@ export default class StudioPhasesReporter {
     if (typeof outputFile !== 'string') {
       throw new Error('the Studio replay reporter needs --outputFile=<path>')
     }
-    const files = testModules.map(testModule => this.fileOf(testModule, unhandledErrors))
+    const interruptedModules = new Set(
+      testModules.filter(testModule => INTERRUPTED_MODULE_STATES.includes(testModule.state())),
+    )
+    const files = testModules.map(testModule => {
+      const fileErrors = unhandledErrors.filter(error => {
+        if (error.VITEST_TEST_PATH) {
+          return error.VITEST_TEST_PATH === testModule.moduleId
+        }
+        if (String(error.message ?? '').startsWith('[vitest-pool]: Worker ') && interruptedModules.size > 0) {
+          return interruptedModules.has(testModule)
+        }
+        return true
+      })
+      return this.fileOf(testModule, fileErrors)
+    })
     writeFileSync(resolve(this.vitest.config.root, outputFile), JSON.stringify({ files }))
   }
 }

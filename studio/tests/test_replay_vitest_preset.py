@@ -224,7 +224,16 @@ def install(version: str, destination: Path) -> Path:
     return destination
 
 
-@pytest.fixture(scope="session", params=RECORDED_VERSIONS)
+@pytest.fixture(scope="module", autouse=True)
+def npm_environment():
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("npm_config_audit", "false")
+        environment.delenv("npm_config_http_proxy", raising=False)
+        environment.delenv("NPM_CONFIG_HTTP_PROXY", raising=False)
+        yield
+
+
+@pytest.fixture(scope="module", params=RECORDED_VERSIONS)
 def project(request, tmp_path_factory) -> Path:
     return install(request.param, tmp_path_factory.mktemp("vitest") / "project")
 
@@ -483,8 +492,9 @@ def test_a_hook_that_fails_on_base_is_a_base_error_not_red(tmp_path, hook):
     assert entry["red"] == []
 
 
-def test_a_neighbour_whose_path_contains_the_targets_contributes_no_case(tmp_path):
-    unit = web_unit(tmp_path, {NEIGHBOUR: ALWAYS_FAILING_TEST})
+@pytest.mark.parametrize("neighbour", [ALWAYS_FAILING_TEST, LEAKING_TEST, KILLED_TEST], ids=["body", "leak", "killed"])
+def test_a_neighbour_whose_path_contains_the_targets_contributes_no_case(tmp_path, neighbour):
+    unit = web_unit(tmp_path, {NEIGHBOUR: neighbour})
     unit.write("src/door.js", DOOR_OPEN)
     unit.write(TARGET, DOOR_TEST)
     unit.commit("writer: demo")

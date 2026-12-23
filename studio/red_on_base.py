@@ -659,16 +659,14 @@ def _phases_case(case: object) -> tuple[tuple[str, str], str, str | None] | None
     if not isinstance(classname, str) or not isinstance(name, str) or not name:
         return None
     identity = (classname, name)
-    if outcome == PASSED:
-        return identity, PASSED, None
-    if outcome == SKIPPED:
-        return identity, SKIPPED, None
+    if outcome in (PASSED, SKIPPED):
+        return identity, outcome, None
     if outcome != FAILED:
         return None
     phase = case.get("phase")
     if phase == BODY_PHASE:
         return identity, FAILED, None
-    if not isinstance(phase, str) or not phase:
+    if not isinstance(phase, str) or not phase or phase in LOAD_PHASES:
         phase = UNKNOWN_PHASE
     return identity, ERRORED, phase
 

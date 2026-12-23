@@ -8,12 +8,11 @@ import pytest
 import red_on_base
 from impl_loop import STUDIO_ROOT
 from test_red_on_base import Unit, only_file
-from test_replay_runner_tables import GATE_HEAD, resolve, unit_with_config
+from test_replay_runner_tables import GATE_HEAD, unit_with_config
 
 TARGET = "web/door.test.ts"
 NEIGHBOUR = "web/trapdoor.test.ts"
 DOOR_TEST = "import { open } from './door';\n\ntest('opens', () => expect(open()).toBe(true));\n"
-TOOL_ARGS = ["run", "{file}", "--reporter={studio}/replay_reporters/vitest.mjs", "--outputFile={report}"]
 NOT_INSTALLED = "no-runner: vitest is not installed in the snapshot"
 
 FAKE_TOOL = '''import json
@@ -51,12 +50,12 @@ with open(os.environ["REPLAY_LOG"], "a") as log:
 
 
 def web_table(setup: list | None = None, argv: list | None = None) -> str:
+    override = f"argv = {json.dumps(argv)}\n" if argv is not None else ""
     return (
         "[gate.replay.web]\n"
         'files = ["web/*.test.ts"]\n'
-        f"argv = {json.dumps(argv or ['node_modules/.bin/vitest'])}\n"
-        f"args = {json.dumps(TOOL_ARGS)}\n"
-        'report = "studio-phases"\n'
+        'preset = "vitest"\n'
+        f"{override}"
         f"setup = {json.dumps(setup or [])}\n"
     )
 
@@ -94,19 +93,6 @@ def web_unit(root: Path, base_report: str, pin_report: str, monkeypatch, files: 
 
 def passing_at_the_pin() -> str:
     return phases(file_entry(TARGET, [case("passed")]))
-
-
-def test_the_studio_placeholder_becomes_the_studio_source_directory():
-    runner = resolve("web", {"files": ["web/*.test.ts"], "argv": ["node_modules/.bin/vitest"], "args": TOOL_ARGS,
-                             "report": "studio-phases"})
-
-    command = red_on_base.runner_command(runner, TARGET, Path("/scratch/report.xml"))
-
-    assert runner["unusable"] is None
-    assert command == [
-        "node_modules/.bin/vitest", "run", TARGET,
-        f"--reporter={STUDIO_ROOT}/replay_reporters/vitest.mjs", "--outputFile=/scratch/report.xml",
-    ]
 
 
 def test_a_case_failing_in_its_body_on_base_is_red_and_the_tool_ran_from_the_snapshot(tmp_path, monkeypatch):
@@ -155,6 +141,8 @@ def test_a_file_entry_with_a_load_error_and_no_case_on_base_is_red_on_load(tmp_p
         (case("failed", "hook"), "hook"),
         (case("failed", "timeout"), "timeout"),
         (case("failed", "unknown"), "unknown"),
+        (case("failed", "load", name="setup"), "unknown"),
+        (case("failed", "collection", name="setup"), "unknown"),
         (case("failed"), "unknown"),
         (case("failed", ""), "unknown"),
         ({**case("failed"), "phase": 3}, "unknown"),
@@ -167,8 +155,9 @@ def test_a_failure_outside_the_test_body_on_base_is_a_base_error_not_red(tmp_pat
 
     entry = only_file(result)
     assert result["verdict"] == "not-assessed"
-    assert entry["reason"] == f"base-error: {phase} in door::opens"
+    assert entry["reason"] == f"base-error: {phase} in door::{failure['name']}"
     assert entry["red"] == []
+    assert entry["red_on_load"] == []
 
 
 def test_a_load_error_beside_a_case_on_base_is_a_base_error(tmp_path, monkeypatch):

@@ -90,8 +90,10 @@ every failure is written with phase `unknown`, so the file is held until that ve
 added to the reporter's list.
 
 vitest treats the file as a filter, so `src/door.test.ts` also runs `nested/src/door.test.ts`. The
-neighbour's cases are reported under its own path and dropped. Workspaces with several projects and
-browser mode are not supported.
+neighbour's cases are reported under its own path and dropped. Unhandled errors with a test path
+follow that file. A worker error without a path follows files the workers did not finish, when
+vitest identifies any. Other unhandled errors apply to the whole run. Workspaces with several
+projects and browser mode are not supported.
 
 ## Which table runs a file
 
