@@ -177,10 +177,11 @@ and the locked version, never saying the package moved). A claim already wrong a
 when this change edits other facts, as does a fact older than `max_age_days`.
 
 **Reading the lockfile.** Only a root `package-lock.json` with `lockfileVersion` 2 or 3. The consumer
-entry, `packages[<manifest directory relative to the lockfile's>]`, must exist. The version is the
-first `node_modules/<name>` entry with a concrete `version`, walking up from the manifest's directory
-as npm nests packages. A manifest missing from the lockfile exits 2 rather than borrow a same-named
-root dependency.
+entry, `packages[<manifest directory relative to the lockfile's>]`, must exist. The version comes
+from the nearest `node_modules/<name>` entry, walking up from the manifest's directory as npm nests
+packages. A `link` entry is read from the entry its `resolved` names. A nearest entry with no version
+exits 2 rather than borrow one from higher up, and so does a manifest missing from the lockfile
+rather than borrow a same-named root dependency.
 
 **At the final check.** When a `static_checks` entry's last word is `check-engine-facts`, both launch
 paths (`forge.py` and `impl_loop.py --branch`) record `fact_check`: Studio's own

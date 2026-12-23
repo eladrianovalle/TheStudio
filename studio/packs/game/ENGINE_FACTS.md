@@ -89,6 +89,8 @@ a failure, never a pass:
 - no root `package-lock.json`, or one that is not npm `lockfileVersion` 2 or 3 (pnpm, yarn and bun
   lockfiles are not read);
 - a manifest the lockfile has no entry for, or a recorded package the manifest or lockfile lacks;
+- a recorded package whose nearest lockfile entry has no version, such as a link to a workspace
+  package that declares none;
 - a `--base` that is not a commit, or a directory outside git.
 
 ## Turning it on
