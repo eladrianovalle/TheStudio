@@ -9,6 +9,9 @@ things only it knows: which ways of making assets it allows, and the command tha
 assets. Studio then compares every measurement to its limit and fails the check when one is out of
 bounds, so no game re-implements those comparisons.
 
+No pack-specific logic in Studio's own code, but a pack may carry a measuring tool. A tool only
+measures and prints a report; `check-packs` still judges every number.
+
 ## The three routes
 
 A route is the way an asset gets made. The repository lists the routes it allows, and an asset made
@@ -43,6 +46,34 @@ whatever came out.
 | `animation` | `loop_seam` | the difference between a loop's first and last frame |
 | `animation` | `below_floor` | how far anything dips under the floor |
 | `animation` | `stretch` | the longest edge in a test pose relative to the rest pose |
+| `gltf_nodes` | `missing_named_nodes` | how many node names the code looks up are gone from an optimized model |
+
+## Named nodes in optimized models
+
+An asset optimizer can merge, rename or drop the named parts of a model (its nodes), and code that
+looks one up by name then finds nothing. The pack ships a tool that counts the names that went
+missing. The repository's asset command runs it and passes its report on to stdout unchanged:
+
+```bash
+node "$(motora where --engine-dir)/packs/game/tools/gltf_named_nodes.mjs" --required art/required-nodes.json --root build/optimized --route hand-authored
+```
+
+- `--required` is a JSON file the repository keeps. It maps each model's path under `--root` to the
+  node names the code looks up: `{"models/hero.glb": ["Muzzle", "Hand_R"]}`.
+- `--root` is the folder the optimizer writes to. The tool runs no optimizer; it reads what is there.
+- `--route` is the route written on every asset the tool reports. It must be one of the repository's
+  routes, and a repository that commits `.glb` files needs `hand-authored` anyway.
+
+The tool reads `.gltf` and `.glb` files. It takes the scene the model's `scene` names, or its only
+scene, and walks that scene's nodes and their children. A name found only outside that scene counts
+as missing. Each model becomes one asset, `gltf_nodes:<root>/<model path>`, whose
+`missing_named_nodes` has a `max` of 0, and stderr names each missing node.
+
+The tool exits 0 with a report, or 3 when it could not measure: stdout stays empty, and stderr says
+`not assessed:`, the cause and the file. That happens when the list is missing or empty, a listed
+model is absent under `--root`, a file is not glTF, or a model has several scenes and no `scene`.
+The asset command must pass that exit code on, so `check-packs` fails rather than read a skipped
+measurement as clean.
 
 ## The report
 
@@ -75,7 +106,7 @@ printed. Each problem is printed as `game.art: <problem>`, followed by the path 
 | Exit | Meaning |
 |---|---|
 | 0 | Every report is within its limits, or no pack is declared. |
-| 1 | At least one problem: the command failed, changed the tree, printed a bad report, or a binary asset is tracked without the route that allows one. |
+| 1 | At least one problem: the command failed, changed the tree, printed a bad report or one without a required kind, or a binary asset is tracked without the route that allows one. |
 | 2 | Nothing could be checked: the `[packs]` table is invalid, or this is not a git repository. |
 
 Every run saves the command's output and every problem it printed to
@@ -113,4 +144,13 @@ routes = ["code-built"]
 ```
 
 `routes` is the routes this repository allows, from `code-built`, `generated` and `hand-authored`.
+
+`required_kinds` is optional. A report with no asset of a kind it lists fails, naming the kind, so a
+measurement the asset command skipped cannot pass as an empty report. A kind the pack does not know
+is refused.
+
+```toml
+required_kinds = ["gltf_nodes"]
+```
+
 Any other key in the table is refused.

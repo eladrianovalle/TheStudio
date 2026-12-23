@@ -9,6 +9,7 @@ import pytest
 
 import editor_results
 from pinned_engine_support import copy_engine, copy_engine_with_results
+from test_engine_facts import SHEET, THREE_AT_187, fact, set_versions, sheet_text, write
 
 
 STUDIO = Path(__file__).resolve().parents[1]
@@ -574,6 +575,11 @@ else:
         pathlib.Path("hello.txt").write_text("editor edit")
         changes = ["hello.txt"]
         handoff["files_touched"] = ["hello.txt"]
+    if mode == "bump":
+        lockfile = pathlib.Path("package-lock.json")
+        lockfile.write_text(lockfile.read_text().replace("0.187.0", "0.188.0"))
+        changes = ["package-lock.json"]
+        handoff["files_touched"] = ["package-lock.json"]
     handoff.update(mvi_verdict=True, edits="Reviewed", reverted=False, committed=False,
                    criteria_verdicts=[{"criterion": "Prints **demo**.", "verdict": "pass",
                                        "evidence": "Read hello.txt at the tested checkpoint."}])
@@ -694,6 +700,7 @@ def test_a_delivered_run_whose_final_check_fails_exits_1_and_keeps_the_problems(
     record = json.loads((project / '.git' / 'studio-forge.json').read_text())
     assert (record['unit_id'], record['branch'], record['base_sha']) == ('demo_unit', 'impl/demo_unit', state['base_sha'])
     assert record['checked_at'] is not None
+    assert record['fact_check'] is None
     assert [problem.split(':', 1)[0] for problem in record['problems']] == ['tests-failed']
 
 
@@ -826,6 +833,54 @@ def test_a_passing_pack_check_lets_the_writer_commit(project, mixed_clis):
     state = read_attempt(project, run)
     assert state['result']['writer'].get('static_ok') is not False
     assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'writer: demo_unit'
+
+
+def commit_a_game_that_registers_the_fact_check(project, engine_entry):
+    registered = f'"{sys.executable}" "{engine_entry}" check-engine-facts'
+    (project / '.studio/implementation_loop.toml').write_text(
+        f'[gate]\ntest_command="true"\nrequire_mutation_check=false\nstatic_checks=[{json.dumps(registered)}]\n')
+    set_versions(project, '^0.187.0', '0.187.0')
+    write(project, SHEET, sheet_text(THREE_AT_187, [fact()]))
+    command(project, 'git', 'add', '-A', check=True)
+    command(project, 'git', 'commit', '-qm', 'a game that registers the fact check', check=True)
+    return registered
+
+
+@pytest.fixture
+def mixed_clis_that_can_read_json(request, tmp_path_factory, monkeypatch):
+    import shutil
+    ast_grep = shutil.which('ast-grep')
+    assert ast_grep, 'the host reads a changed JSON file for comments with ast-grep'
+    request.getfixturevalue('mixed_clis')
+    tools = tmp_path_factory.mktemp('ast-grep-bin')
+    (tools / 'ast-grep').symlink_to(ast_grep)
+    monkeypatch.setenv('PATH', os.environ['PATH'] + os.pathsep + str(tools))
+
+
+def test_a_bump_only_the_editor_adds_fails_the_unit_with_facts_failed(
+        project, mixed_clis_that_can_read_json, monkeypatch, unsuspended_engine):
+    registered = commit_a_game_that_registers_the_fact_check(project, unsuspended_engine)
+    monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'bump')
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex', entry=unsuspended_engine)
+    assert run.returncode == 1, run.stdout + run.stderr
+    state = read_attempt(project, run)
+    assert state['result']['writer'].get('static_ok') is not False
+    assert state['result']['delivered'] is True
+    assert command(project, 'git', 'log', '-2', '--format=%s').stdout.split('\n')[:2] == [
+        'editor: demo_unit', 'writer: demo_unit']
+    assert command(project, 'git', 'show', '--name-only', '--format=', 'HEAD').stdout.split() == ['package-lock.json']
+    record = json.loads((project / '.git' / 'studio-forge.json').read_text())
+    assert record['fact_check'] == f'{registered} --base {state["base_sha"]}'
+    assert [problem.split(':', 1)[0] for problem in record['problems']] == ['facts-failed']
+    assert 'this change moved three from 0.187.0 to 0.188.0 in package-lock.json' in record['problems'][0]
+    assert 'facts-failed: ' in run.stderr
+
+
+def test_the_same_unit_is_clean_when_the_editor_adds_no_bump(project, mixed_clis, unsuspended_engine):
+    commit_a_game_that_registers_the_fact_check(project, unsuspended_engine)
+    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'codex', entry=unsuspended_engine)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert not (project / '.git' / 'studio-forge.json').exists()
 
 
 WEB_RUNS = [{'suite': 'web', 'command': 'exit 7', 'exit_code': 7}, {'suite': None, 'command': 'true', 'exit_code': 0}]

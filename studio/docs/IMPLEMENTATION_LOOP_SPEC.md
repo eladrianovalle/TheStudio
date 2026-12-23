@@ -559,9 +559,11 @@ The original native launcher used `impl_loop.py --branch <branch>` to record a r
 tells a session running an older `forge.md` to restart. When every other check passes, the launch
 writes `studio-forge.json` into the tree's git directory (`git rev-parse --absolute-git-dir`: `.git/`
 for the main checkout, `.git/worktrees/<name>/` for a linked one), so `git add -A` and
-`git reset --hard` never touch it. It holds twelve fields: `unit_id`, `branch`, `tree`, `base_sha`,
+`git reset --hard` never touch it. It holds thirteen fields: `unit_id`, `branch`, `tree`, `base_sha`,
 `test_command` (the repository's `[gate] test_command`), `pack_check` (the `check-packs` command added
-to the static checks, or `null` with no pack), `suites` (the `[gate.suites]` tables as loaded at
+to the static checks, or `null` with no pack), `fact_check` (Studio's own
+`check-engine-facts --base <base_sha>` when a `static_checks` entry's last word is
+`check-engine-facts`, or `null`; a record written before the field existed reads as `null`), `suites` (the `[gate.suites]` tables as loaded at
 launch), `gate_config` (the config file the launch read, relative to its repository's top level, or
 `null` outside a repository), `gate_config_sha256` (that file's hash at launch), `started_at`, `checked_at` (`null` until a check finds problems) and
 `problems`. A record written before `suites`, `gate_config` and `gate_config_sha256` existed reads as `{}`, `null` and `null`. The launch prints `launched_at` with the knobs, and
@@ -591,12 +593,15 @@ changed. A rename counts as both its old and its new path. Each runs through the
 tree's root with its output on stderr, and every one runs even after another fails; each red one is
 its own `tests-failed`, naming the suite or "the default test command". Then the recorded pack check
 runs when there is one, giving `packs-failed` (whose detail carries the first line `check-packs`
-printed). When the record's `gate_config` is among the changed files it adds `gate-config-changed`
+printed). The recorded fact check runs the same way, giving `facts-failed` on any non-zero exit, so a
+package bump the editor committed fails the unit while one committed before `base_sha` only warns.
+No other static check is run again. When the record's `gate_config` is among the changed files it adds `gate-config-changed`
 and still runs the tests: the next launch on this branch would be gated by a config the unit wrote,
 so a person should read that change. Checking again cannot clear it, because `base_sha` is fixed; the
 fix line names the record file to delete once someone has read it, or relaunch. A per-unit `--test`
 never reaches the check. It prints one JSON object, `{"clean", "unit_id", "branch", "tests":
-[{"suite", "command", "exit_code"}], "packs": {"command", "exit_code"} | null, "problems": [{"name",
+[{"suite", "command", "exit_code"}], "packs": {"command", "exit_code"} | null, "facts": {"command",
+"exit_code"} | null, "problems": [{"name",
 "detail"}], "base_replay", "scan"}`, where the default's `suite` is `null` and `tests` is `[]` when a git check
 failed. `base_replay` is the report described under "The base replay" below, which can add the problems
 listed there; each of those is printed with its own fix line. `scan` is the report described under

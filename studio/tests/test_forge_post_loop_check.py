@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from impl_loop import STUDIO_ROOT
+from test_engine_facts import SHEET, THREE_AT_187, fact, set_versions, sheet_text, write
 
 IMPL_LOOP = STUDIO_ROOT / "impl_loop.py"
 
@@ -18,6 +19,7 @@ RECORD_FIELDS = {
     "base_sha",
     "test_command",
     "pack_check",
+    "fact_check",
     "suites",
     "gate_config",
     "gate_config_sha256",
@@ -106,7 +108,7 @@ def check(directory: Path, *extra: str) -> subprocess.CompletedProcess:
     return run_impl_loop(directory, "--check", *extra)
 
 
-def test_a_launch_writes_the_record_with_its_eleven_fields_into_the_tree_git_directory(workspace):
+def test_a_launch_writes_the_record_into_the_tree_git_directory(workspace):
     repo = workspace["repo"]
     head = git(repo, "rev-parse", "HEAD")
 
@@ -126,6 +128,7 @@ def test_a_launch_writes_the_record_with_its_eleven_fields_into_the_tree_git_dir
         "base_sha": head,
         "test_command": workspace["test_command"],
         "pack_check": None,
+        "fact_check": None,
         "suites": {},
         "gate_config": None,
         "gate_config_sha256": None,
@@ -336,6 +339,7 @@ def test_check_is_clean_and_removes_the_record_when_every_check_passes(workspace
         "branch": "impl/demo",
         "tests": [{"suite": None, "command": workspace["test_command"], "exit_code": 0}],
         "packs": None,
+        "facts": None,
         "problems": [],
         "base_replay": {
             "verdict": "no-test-changes",
@@ -490,6 +494,143 @@ def test_a_red_test_command_and_a_red_pack_check_are_both_reported_by_one_check(
     assert "second line" not in report["problems"][1]["detail"]
     assert workspace["test_log"].read_text() == "ran\n"
     assert len(read_record(repo)["problems"]) == 2
+
+
+def fact_check_from(base_sha: str) -> str:
+    return f'"{sys.executable}" "{STUDIO_ROOT / "run_phase.py"}" check-engine-facts --base {base_sha}'
+
+
+def commit_a_game_with_a_fact_sheet(repo: Path) -> None:
+    set_versions(repo, "^0.187.0", "0.187.0")
+    write(repo, SHEET, sheet_text(THREE_AT_187, [fact()], max_age_days=0))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a game with a fact sheet")
+
+
+def commit_a_bump(repo: Path, subject: str) -> None:
+    set_versions(repo, "^0.187.0", "0.188.0")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", subject)
+
+
+@pytest.mark.parametrize(
+    "static_checks",
+    [["motora check-engine-facts"], ["ruff check", "  python studio/run_phase.py check-engine-facts  ", "npm run lint"]],
+    ids=["only-entry", "among-others"],
+)
+def test_a_launch_with_the_fact_check_registered_records_its_rerun_from_the_unit_base(workspace, static_checks):
+    config = workspace["config"]
+    config.write_text(config.read_text() + f"static_checks = {json.dumps(static_checks)}\n")
+    head = git(workspace["repo"], "rev-parse", "HEAD")
+
+    completed = launch(workspace, "--unit", "demo")
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout)["static_checks"] == static_checks
+    assert read_record(workspace["repo"])["fact_check"] == fact_check_from(head)
+
+
+@pytest.mark.parametrize(
+    "static_checks",
+    [[], ["ruff check"], ["motora check-engine-facts --base main"], ["motora check-engine-facts-later"]],
+    ids=["no-static-checks", "another-check", "not-the-last-word", "a-longer-word"],
+)
+def test_a_launch_without_the_fact_check_registered_records_none(workspace, static_checks):
+    config = workspace["config"]
+    config.write_text(config.read_text() + f"static_checks = {json.dumps(static_checks)}\n")
+
+    completed = launch(workspace, "--unit", "demo")
+
+    assert completed.returncode == 0, completed.stderr
+    assert read_record(workspace["repo"])["fact_check"] is None
+
+
+def test_a_bump_committed_before_the_unit_only_warns_at_the_final_check(workspace):
+    repo = workspace["repo"]
+    commit_a_game_with_a_fact_sheet(repo)
+    commit_a_bump(repo, "a bump from before the unit")
+    fact_check = fact_check_from(git(repo, "rev-parse", "HEAD"))
+    write_record(workspace, fact_check=fact_check)
+    commit_writer(repo)
+
+    completed = check(repo)
+
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    assert report["clean"] is True
+    assert report["facts"] == {"command": fact_check, "exit_code": 0}
+    assert "three-old-thing was verified against three 0.187.0" in completed.stderr
+    assert "the base already had this drift" in completed.stderr
+    assert not record_path(repo).exists()
+
+
+def test_a_bump_committed_after_the_unit_base_is_facts_failed_and_keeps_the_record(workspace):
+    repo = workspace["repo"]
+    commit_a_game_with_a_fact_sheet(repo)
+    fact_check = fact_check_from(git(repo, "rev-parse", "HEAD"))
+    write_record(workspace, fact_check=fact_check)
+    commit_writer(repo)
+    commit_a_bump(repo, "editor: demo")
+
+    completed = check(repo)
+
+    assert completed.returncode == 1
+    report = json.loads(completed.stdout)
+    assert report["facts"] == {"command": fact_check, "exit_code": 1}
+    assert [problem["name"] for problem in report["problems"]] == ["facts-failed"]
+    detail = report["problems"][0]["detail"]
+    assert detail.startswith("the engine fact check exited 1: ")
+    assert "this change moved three from 0.187.0 to 0.188.0 in package-lock.json" in detail
+    assert "more than 0 days ago" in completed.stderr
+    assert "re-verify three-old-thing" in completed.stderr
+    assert workspace["test_log"].read_text() == "ran\n"
+    assert read_record(repo)["problems"][0].startswith("facts-failed: ")
+
+
+def test_a_fact_check_that_cannot_assess_the_tree_is_facts_failed(workspace):
+    repo = workspace["repo"]
+    write_record(workspace, fact_check=fact_check_from(git(repo, "rev-parse", "HEAD")))
+    commit_writer(repo)
+
+    completed = check(repo)
+
+    assert completed.returncode == 1
+    report = json.loads(completed.stdout)
+    assert report["facts"]["exit_code"] == 2
+    assert [problem["name"] for problem in report["problems"]] == ["facts-failed"]
+    assert "not assessed: .studio/engine-facts.toml" in report["problems"][0]["detail"]
+
+
+def test_a_record_without_the_fact_check_field_checks_as_before(workspace):
+    repo = workspace["repo"]
+    commit_a_game_with_a_fact_sheet(repo)
+    path = write_record(workspace)
+    assert "fact_check" not in json.loads(path.read_text())
+    commit_writer(repo)
+    commit_a_bump(repo, "editor: demo")
+
+    completed = check(repo)
+
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    assert report["clean"] is True
+    assert report["facts"] is None
+    assert report["problems"] == []
+    assert not record_path(repo).exists()
+
+
+def test_a_failed_git_check_runs_no_fact_check(workspace):
+    repo = workspace["repo"]
+    fact_log = workspace["tmp"] / "facts-ran.log"
+    write_record(workspace, fact_check=f"echo ran >> {shlex.quote(str(fact_log))}")
+
+    completed = check(repo)
+
+    assert completed.returncode == 1
+    report = json.loads(completed.stdout)
+    assert [problem["name"] for problem in report["problems"]] == ["no-writer-commit"]
+    assert report["facts"] == {"command": f"echo ran >> {shlex.quote(str(fact_log))}", "exit_code": None}
+    assert not fact_log.exists()
 
 
 def test_a_stamped_record_is_checked_again_and_passing_removes_it(workspace):
@@ -884,8 +1025,8 @@ def test_a_record_without_suites_or_gate_config_runs_only_its_test_command(suite
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("suites", {"web": {"command": "true"}}), ("suites", []), ("gate_config", 5)],
-    ids=["suite-without-paths", "suites-not-a-table", "gate-config-not-text"],
+    [("suites", {"web": {"command": "true"}}), ("suites", []), ("gate_config", 5), ("fact_check", 5)],
+    ids=["suite-without-paths", "suites-not-a-table", "gate-config-not-text", "fact-check-not-text"],
 )
 def test_a_record_with_a_malformed_new_field_is_unreadable_and_runs_no_test(suited, field, value):
     repo = suited["repo"]

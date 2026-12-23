@@ -7,7 +7,7 @@ import os
 import stat
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
@@ -15,7 +15,7 @@ from config_loading import tomllib
 from impl_loop import project_config_root
 
 PACKS_DIR = Path(__file__).resolve().parent / "packs"
-DEPARTMENT_KEYS = ("asset_command", "routes")
+DEPARTMENT_KEYS = ("asset_command", "routes", "required_kinds")
 BINARY_ASSETS_SHOWN = 10
 OUTPUT_QUOTED_CHARACTERS = 80
 SESSION_GIT_TIMEOUT_SECONDS = 5
@@ -35,6 +35,7 @@ class Department:
     name: str
     asset_command: str
     routes: list
+    required_kinds: list = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -108,7 +109,18 @@ def declared_departments(data: dict, config_path: Path) -> list[Department]:
                         f"{section}: route {json.dumps(route)} is not one of the {pack_name} pack's "
                         f"routes ({', '.join(contract['routes'])})."
                     )
-            departments.append(Department(pack, department_name, asset_command, list(routes)))
+            required_kinds = declaration.get("required_kinds", [])
+            if not isinstance(required_kinds, list):
+                raise refusal(f"{section}: required_kinds must be a list of kinds.")
+            for kind in required_kinds:
+                if not isinstance(kind, str) or kind not in contract["kinds"]:
+                    raise refusal(
+                        f"{section}: required_kinds names {json.dumps(kind, default=str)}, which is not a kind the "
+                        f"{pack_name} pack knows ({', '.join(sorted(contract['kinds']))})."
+                    )
+            departments.append(
+                Department(pack, department_name, asset_command, list(routes), list(required_kinds))
+            )
     return departments
 
 
@@ -199,6 +211,10 @@ def report_problems(report: object, department: Department) -> list[str]:
             continue
         seen_ids.add(asset_id)
         problems.extend(_asset_problems(asset_id, asset, department))
+    reported_kinds = [asset.get("kind") for asset in report["assets"] if isinstance(asset, dict)]
+    for required_kind in department.required_kinds:
+        if required_kind not in reported_kinds:
+            problems.append(f"the report has no asset of kind {required_kind}, which this repository requires")
     return problems
 
 

@@ -225,6 +225,12 @@ ENFORCED: list[EnforcedRule] = [
         proof="studio/tests/test_packs.py::test_metric_above_its_max_fails",
     ),
     EnforcedRule(
+        rule="Code that matches a superseded API on the repository's fact sheet fails `check-engine-facts`.",
+        stated_in="studio/packs/game/ENGINE_FACTS.md",
+        enforcer="studio/engine_facts.py::find_matches",
+        proof="studio/tests/test_engine_facts.py::test_a_superseded_api_fails_with_its_replacement_and_the_guide",
+    ),
+    EnforcedRule(
         rule="The finalize verdict is the debate's own.",
         stated_in="studio/commands/run-phase.md",
         enforcer="studio/run_phase.py::_final_verdict",
