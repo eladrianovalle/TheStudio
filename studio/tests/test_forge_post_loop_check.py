@@ -350,6 +350,14 @@ def test_check_is_clean_and_removes_the_record_when_every_check_passes(workspace
             "unmatched_vouches": [],
         },
         "scan": {"markers": [], "assertions": []},
+        "spec": {
+            "path": None,
+            "approval": "unknown",
+            "reason": f"no approved spec at {base_sha[:7]} plans this unit",
+            "unnamed_drift": [],
+            "grade_baseline": "unknown",
+            "grade_baseline_reason": "native-run: the portable host left no attempt record for this launch",
+        },
     }
     assert workspace["test_log"].read_text() == "ran\n"
     assert not record_path(repo).exists()

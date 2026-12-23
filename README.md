@@ -204,6 +204,9 @@ python studio/run_phase.py stats                  # dashboard: shipped features,
 python studio/run_phase.py stats --phase studio   # filter to one phase
 python studio/run_phase.py stats --json           # machine-readable aggregate (includes a shipped_specs key)
 
+# List the files a spec names, and which changed since it was approved
+python studio/run_phase.py spec-drift <slug>
+
 # Build a spec unit with the current host as writer and the opposite host as editor
 python studio/run_phase.py forge --spec <slug> --unit <unit_id>
 # Use a Codex writer and a Claude editor, with an optional editor model pin

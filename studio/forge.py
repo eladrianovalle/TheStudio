@@ -17,6 +17,7 @@ from impl_loop import (CheckError, check_command, check_loop, gate_command, load
                        runtime_knobs, validate_work_dir, PROJECT_ROOT_ENV)
 import editor_results
 import pin
+import spec_drift
 import spec_rules
 from stats import parse_frontmatter
 
@@ -154,6 +155,10 @@ def run(args):
         spec_rules.require_runnable_unit_id(unit["unit_id"])
     except spec_rules.UnitRefusal as refusal:
         raise ValueError(str(refusal)) from refusal
+    if "spec" in unit:
+        sentence = spec_drift.launch_sentence(cwd, unit["spec"])
+        if sentence is not None:
+            print(sentence, file=sys.stderr)
     config = project_config_root(cwd) / ".studio/implementation_loop.toml"
     knobs = load_knobs(config, test_command_fallback=args.test)
     gate_config = knobs.pop("gate_config")
