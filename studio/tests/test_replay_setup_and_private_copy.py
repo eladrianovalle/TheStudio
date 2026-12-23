@@ -482,6 +482,16 @@ def test_the_walk_of_a_copied_folder_stops_when_the_deadline_passes(tmp_path, mo
         red_on_base._unsafe_entry(tree, [tree / "deps"], 5)
 
 
+def test_the_walk_stops_when_the_deadline_passes_among_empty_folders(tmp_path, monkeypatch):
+    tree = (tmp_path / "tree").resolve()
+    for number in range(20):
+        (tree / "deps" / f"folder-{number}").mkdir(parents=True)
+    a_clock_that_steps_on_every_reading(monkeypatch)
+
+    with pytest.raises(red_on_base.DeadlinePassed):
+        red_on_base._unsafe_entry(tree, [tree / "deps"], 30)
+
+
 def test_resolving_a_chain_of_links_stops_when_the_deadline_passes(tmp_path, monkeypatch):
     tree = (tmp_path / "tree").resolve()
     (tree / "deps").mkdir(parents=True)

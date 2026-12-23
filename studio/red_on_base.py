@@ -735,6 +735,7 @@ def _unsafe_entry(tree: Path, copied: list[Path], deadline: float) -> str | None
     visited = set()
     pending = list(copied)
     while pending:
+        _stop_at(deadline)
         directory = pending.pop()
         resolved = os.path.realpath(directory)
         if resolved in visited:
