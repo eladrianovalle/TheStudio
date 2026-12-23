@@ -1,0 +1,8 @@
+[pytest]
+args = ["-p", "no:cacheprovider", "--junitxml={report}", "{file}"]
+report = "pytest-junit"
+
+[node]
+args = ["--test", "--test-reporter=junit", "--test-reporter-destination={report}",
+        "--test-reporter=tap", "--test-reporter-destination={report}.tap", "{file}"]
+report = "node-junit"

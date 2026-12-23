@@ -749,19 +749,24 @@ the unit.
   argv = ["node"]
   ```
 
-  `pytest` and `node` are the only runners. Studio appends its junit report flags and the file to
-  `argv` and runs it without a shell. Node also writes a TAP report, because its junit report leaves
+  A table named `pytest` or `node` takes the shipped preset of that name, which appends the junit
+  report flags and the file to `argv`; the command runs without a shell. A repository can also define
+  a whole runner of its own, for a custom engine or another stack. `REPLAY_RUNNERS.md` lists every
+  field, the strict `junit` report such a runner writes, and the `red_on_base.py try` command that
+  tests a table. Tables are tried in file order and the first whose `files` matches a test file runs
+  it. Node also writes a TAP report, because its junit report leaves
   out a failure that belongs to a `describe` suite rather than a case, such as a failing `after` hook;
   such a failure keeps the control from being green and is a `base-error` on base. A recognized file no runner covers is `no-runner`, naming its
-  pattern, the runner it needs and whether Studio supports that runner.
+  pattern, the runner it needs and whether Studio ships a preset for it. A file whose table cannot be
+  used is `no-runner` too, naming the table and what is wrong with it, and no command starts.
 - **Snapshots.** Each run gets its own `git worktree add --detach` in a fresh temporary directory
   named `studio-replay-<pid>-<unit>-…`, with hooks off, `PYTHONPATH` and `NODE_PATH` dropped, and
   `TMPDIR`, the report and Python's bytecode outside the snapshot. An added file runs at the pin (the
   **control**), then at the unit base with the pin's test files copied in (the **base**). An edited
   file runs at the unit base and at the pin, and the cases only the pin has are listed under `edited`
   as `new_cases`; those that passed at the pin then run on base like an added file's cases (the
-  spec's choice on edited test files). Each run has a fixed timeout
-  (`RUN_TIMEOUT_SECONDS`). Snapshots are removed by path when the run ends; a worktree left by a
+  spec's choice on edited test files). Each run has a timeout, the table's
+  `timeout_seconds`, after which the run's whole process group is killed. Snapshots are removed by path when the run ends; a worktree left by a
   replay whose process died is listed under `orphans` with the command that removes it.
 - **A case counts** as `red` only when it passed in the control and failed in its test body on base
   (`<failure>` from pytest, `<failure type="testCodeFailure">` from Node); it is `passed_on_base` when

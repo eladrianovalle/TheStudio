@@ -9,6 +9,7 @@ import pytest
 
 import editor_results as measurement
 import red_on_base
+from config_loading import tomllib
 from test_red_on_base import GATE_CONFIG, git
 
 CASES_DIR = measurement.DATASET / "cases" / "load_failure"
@@ -54,9 +55,8 @@ def replay_unit(case: dict, repo: Path, scratch: Path) -> dict:
     built = build_unit(case, repo)
     scratch.mkdir()
     record = {"unit_id": case["unit_id"], "base_sha": built["base_sha"], "gate_config": None}
-    config = {"changed": False, "gate_config": GATE_CONFIG, "test_files": [], "runners": {
-        "pytest": {"files": ["tests/test_*.py"], "argv": [sys.executable, "-m", "pytest"], "cwd": ""},
-    }}
+    runners, test_files = red_on_base.parse_replay_tables(tomllib.loads(REPLAY_CONFIG))
+    config = {"changed": False, "gate_config": GATE_CONFIG, "test_files": test_files, "runners": runners}
     return {**built, "replay": red_on_base.replay(repo, record, scratch_root=scratch, config=config)}
 
 
