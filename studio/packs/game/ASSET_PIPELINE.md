@@ -119,7 +119,7 @@ empty, and stderr says `not assessed:` and the cause. That happens when:
 - `playwright` cannot be loaded from the working directory, or Chromium does not start;
 - the URL does not load by the deadline;
 - several canvases have a WebGL context and no `--canvas` picks one, or `--canvas` matches no element
-  or more than one;
+  or more than one, or is not a selector the browser can read;
 - the browser has no `WEBGL_lose_context` extension to force the loss with;
 - nothing drew and the browser is drawing in software (SwiftShader, llvmpipe or Microsoft Basic
   Render Driver), where a slow first frame cannot be told from a broken one. On any other renderer,

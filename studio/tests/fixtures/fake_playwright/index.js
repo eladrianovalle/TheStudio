@@ -137,6 +137,9 @@ class FakePage {
       setTimeout,
       document: {
         querySelectorAll(selector) {
+          if (selector.split('[').length !== selector.split(']').length) {
+            throw new DOMException(`'${selector}' is not a valid selector.`, 'SyntaxError');
+          }
           return page.canvases.filter((canvas) => canvas.description.selectors.includes(selector));
         },
         createElement() {

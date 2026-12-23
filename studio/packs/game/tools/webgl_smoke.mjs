@@ -116,6 +116,15 @@ function instrumentPage() {
   };
 }
 
+function selectorCanBeRead(selector) {
+  try {
+    document.querySelectorAll(selector);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function candidateHasDrawn(selector) {
   const records = window.__studioWebglSmoke.records;
   if (selector === null) {
@@ -228,6 +237,9 @@ async function measurePage(page, options) {
     );
   }
 
+  if (selector !== null && !(await page.evaluate(selectorCanBeRead, selector))) {
+    throw new NotAssessed(`--canvas is not a CSS selector the browser can read: ${selector}`);
+  }
   await reachedByDeadline(page, candidateHasDrawn, selector);
   const selection = await page.evaluate(selectTarget, selector);
   if (selection.problem === 'several') {

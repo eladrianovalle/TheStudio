@@ -314,6 +314,15 @@ def test_several_eligible_canvases_without_a_selector_are_not_assessed(tmp_path)
     assert_browser_closed(game)
 
 
+def test_a_selector_the_browser_cannot_read_is_not_assessed(tmp_path):
+    game = game_with_page(tmp_path / "game", scenario(canvases=[canvas("game")]))
+    result = run_tool(game, "--canvas", "[")
+    assert_not_assessed(result, "--canvas is not a CSS selector the browser can read", "[")
+    assert events(game, "wait") == []
+    assert events(game, "lose_context") == []
+    assert_browser_closed(game)
+
+
 @pytest.mark.parametrize("selector, matched", [("#missing", 0), ("canvas", 2)])
 def test_a_selector_that_does_not_match_exactly_one_element_is_not_assessed(tmp_path, selector, matched):
     game = game_with_page(tmp_path / "game", scenario(canvases=[canvas("decoy"), canvas("game")]))
