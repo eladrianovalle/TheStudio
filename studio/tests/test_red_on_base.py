@@ -315,7 +315,7 @@ def test_a_file_no_runner_covers_is_no_runner_and_keeps_the_unit_not_assessed_be
     door = by_path["Assets/Tests/DoorTests.cs"]
     assert door["runner"] is None
     assert door["matched_by"] == "default"
-    assert door["reason"] == "no-runner: matches *Tests.cs; needs a C# runner, which Studio does not support yet"
+    assert door["reason"] == "no-runner: matches *Tests.cs; needs a C# runner, which Studio ships no preset for: add a [gate.replay.<name>] table that runs it and writes a junit report"
 
 
 def test_a_no_runner_file_whose_runner_studio_supports_says_how_to_cover_it(unit):

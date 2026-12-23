@@ -154,8 +154,8 @@ def test_a_test_file_no_runner_covers_holds_the_unit_as_not_replayed_beside_a_re
     assert problem_names(report) == ["tests-not-replayed"]
     assert (
         "tests-not-replayed: Studio could not show that this unit's new tests fail without its change:\n"
-        "  Assets/Tests/DoorTests.cs: no-runner: matches *Tests.cs; needs a C# runner, which Studio does not support yet\n"
-        "  door_test.go: no-runner: matches *_test.go; needs a Go runner, which Studio does not support yet\n"
+        "  Assets/Tests/DoorTests.cs: no-runner: matches *Tests.cs; needs a C# runner, which Studio ships no preset for: add a [gate.replay.<name>] table that runs it and writes a junit report\n"
+        "  door_test.go: no-runner: matches *_test.go; needs a Go runner, which Studio ships no preset for: add a [gate.replay.<name>] table that runs it and writes a junit report\n"
         "  Fix: fix the listed reasons and check again. If the fix changes the gate config or pinned tests, "
         "rebuild from the unit base with those fixes in place.\n"
         "  See studio/commands/forge.md (`motora prompt forge` prints it)"
