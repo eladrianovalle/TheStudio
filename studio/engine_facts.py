@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import warnings
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
@@ -462,34 +463,35 @@ def _assess(root: Path, base: str, today: date) -> tuple[list[Match], list[str],
     return matches, failures, warnings
 
 
-def _package_note(sheet: Sheet, name: str, versions: Versions) -> str | None:
-    wrong_claims = [
-        claim for claim in sheet_claims(sheet)
-        if claim.package == name and claim.value != getattr(versions, claim.field)
-    ]
-    if not wrong_claims:
-        return None
-    fact_ids = [claim.fact_id for claim in wrong_claims if claim.fact_id is not None]
-    sentence = f"{name}: {LOCKFILE} locks {versions.locked} and {sheet.manifest} declares {versions.declared}"
-    if fact_ids:
-        return f"{sentence}; facts to re-verify: {', '.join(fact_ids)}."
-    return f"{sentence}; only its [packages.{name}] table is out of date."
-
-
 def session_note(target: Path) -> str:
     root = Path(target)
     sheet_text = _text_now(root, SHEET)
     if sheet_text is None:
         return ""
-    sheet = parse_sheet(sheet_text, date.today())
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=FutureWarning, module=__name__)
+        sheet = parse_sheet(sheet_text, date.today())
     current = current_versions(sheet, _text_now(root, sheet.manifest), _lockfile_now(root))
-    package_notes = []
-    for name in sheet.packages:
-        package_note = _package_note(sheet, name, current[name])
-        if package_note is not None:
-            package_notes.append(package_note)
-    if not package_notes:
+    stale_packages: dict[str, list[str]] = {}
+    for claim in sheet_claims(sheet):
+        if claim.value == getattr(current[claim.package], claim.field):
+            continue
+        fact_ids = stale_packages.setdefault(claim.package, [])
+        if claim.fact_id is not None:
+            fact_ids.append(claim.fact_id)
+    if not stale_packages:
         return ""
+
+    package_notes = []
+    for name, versions in current.items():
+        if name not in stale_packages:
+            continue
+        fact_ids = stale_packages[name]
+        sentence = f"{name}: {LOCKFILE} locks {versions.locked} and {sheet.manifest} declares {versions.declared}"
+        if fact_ids:
+            package_notes.append(f"{sentence}; facts to re-verify: {', '.join(fact_ids)}.")
+        else:
+            package_notes.append(f"{sentence}; only its [packages.{name}] table is out of date.")
     return " ".join([
         f"Engine facts: {SHEET} is behind the versions this repository installs.",
         *package_notes,

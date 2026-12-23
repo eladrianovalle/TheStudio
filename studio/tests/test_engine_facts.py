@@ -668,6 +668,7 @@ def brief_blocks(repo: Path) -> tuple[int, list[str]]:
         text=True,
         env=clean_env(),
     )
+    assert result.stderr == ""
     if not result.stdout.strip():
         return result.returncode, []
     return result.returncode, json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].split("\n\n")
@@ -686,7 +687,7 @@ def break_the_sheet_syntax(repo: Path) -> None:
 
 
 def break_a_fact_pattern(repo: Path) -> None:
-    write(repo, SHEET, sheet_text(THREE_AT_187, [fact(pattern="(")]))
+    write(repo, SHEET, sheet_text(THREE_AT_187, [fact(pattern="[[")]))
 
 
 def delete_the_lockfile(repo: Path) -> None:

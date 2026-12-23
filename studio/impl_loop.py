@@ -991,14 +991,13 @@ def _git_problems(root: Path, record: dict) -> list[dict]:
     return problems
 
 
-def _run_recorded_check(command: str, root: Path) -> tuple[int, str]:
+def _run_recorded_check(command: str, root: Path) -> tuple[int, list[str]]:
     result = subprocess.run(
         command, shell=True, cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     sys.stderr.write(result.stdout)
     printed_lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    first_line = printed_lines[0] if printed_lines else "it printed nothing"
-    return result.returncode, first_line
+    return result.returncode, printed_lines or ["it printed nothing"]
 
 
 def check_loop(tree: Path) -> int:
@@ -1187,18 +1186,19 @@ def _check_record(tree: Path, path: Path) -> int:
             if test_run["exit_code"] != 0:
                 problems.append(_tests_failed_problem(test_run))
         if packs is not None:
-            packs["exit_code"], first_line = _run_recorded_check(record["pack_check"], root)
+            packs["exit_code"], lines = _run_recorded_check(packs["command"], root)
             if packs["exit_code"] != 0:
                 problems.append({
                     "name": CHECK_PACKS_FAILED,
-                    "detail": f"the pack check exited {packs['exit_code']}: {first_line}",
+                    "detail": f"the pack check exited {packs['exit_code']}: {lines[0]}",
                 })
         if facts is not None:
-            facts["exit_code"], first_line = _run_recorded_check(record["fact_check"], root)
+            facts["exit_code"], lines = _run_recorded_check(facts["command"], root)
             if facts["exit_code"] != 0:
+                failure_line = next((line for line in lines if not line.startswith("warning: ")), lines[0])
                 problems.append({
                     "name": CHECK_FACTS_FAILED,
-                    "detail": f"the engine fact check exited {facts['exit_code']}: {first_line}",
+                    "detail": f"the engine fact check exited {facts['exit_code']}: {failure_line}",
                 })
         base_replay = red_on_base.replay(root, record)
         declared_reason = red_on_base.no_new_behavior_reason(root, record)

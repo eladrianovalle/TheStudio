@@ -108,7 +108,7 @@ def check(directory: Path, *extra: str) -> subprocess.CompletedProcess:
     return run_impl_loop(directory, "--check", *extra)
 
 
-def test_a_launch_writes_the_record_with_its_eleven_fields_into_the_tree_git_directory(workspace):
+def test_a_launch_writes_the_record_into_the_tree_git_directory(workspace):
     repo = workspace["repo"]
     head = git(repo, "rev-parse", "HEAD")
 
@@ -502,7 +502,7 @@ def fact_check_from(base_sha: str) -> str:
 
 def commit_a_game_with_a_fact_sheet(repo: Path) -> None:
     set_versions(repo, "^0.187.0", "0.187.0")
-    write(repo, SHEET, sheet_text(THREE_AT_187, [fact()]))
+    write(repo, SHEET, sheet_text(THREE_AT_187, [fact()], max_age_days=0))
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "a game with a fact sheet")
 
@@ -581,6 +581,7 @@ def test_a_bump_committed_after_the_unit_base_is_facts_failed_and_keeps_the_reco
     detail = report["problems"][0]["detail"]
     assert detail.startswith("the engine fact check exited 1: ")
     assert "this change moved three from 0.187.0 to 0.188.0 in package-lock.json" in detail
+    assert "more than 0 days ago" in completed.stderr
     assert "re-verify three-old-thing" in completed.stderr
     assert workspace["test_log"].read_text() == "ran\n"
     assert read_record(repo)["problems"][0].startswith("facts-failed: ")
