@@ -1105,7 +1105,24 @@ def _read_vouches(root: Path, record: dict, base_replay: dict) -> tuple[list[dic
             answered.add(identity)
         listed.append(entry)
     unmatched = [vouch for vouch in vouches if _vouch_identity(vouch) not in answered]
+    _mark_cut_cases(root, record, listed)
     return listed, unmatched
+
+
+def _mark_cut_cases(root: Path, record: dict, listed: list[dict]) -> None:
+    unvouched_by_file = {}
+    for entry in listed:
+        if not entry["accepted"]:
+            unvouched_by_file.setdefault(entry["file"], []).append(entry)
+    for path, entries in unvouched_by_file.items():
+        if red_on_base.delivered_blob(root, path) in (None, entries[0]["pinned_blob"]):
+            continue
+        reported, run_reason = red_on_base.delivered_cases(root, record, path, entries[0]["runner"])
+        for entry in entries:
+            if run_reason is not None:
+                entry["reason"] += f"; the run of the delivered file could not show the test was cut ({run_reason})"
+            elif (entry["classname"], entry["name"]) not in reported:
+                entry["cut"] = True
 
 
 def _check_record(tree: Path, path: Path) -> int:
@@ -1243,7 +1260,9 @@ def _replay_problems(base_replay: dict, declared_reason: str | None) -> list[dic
             "fix": "rebuild from the unit base with a new test that fails there, or first declare "
                    "`- **No new behavior:** <reason>` in its approved spec.",
         })
-    not_vouched = [entry for entry in base_replay.get("vouches", []) if not entry["accepted"]]
+    not_vouched = [
+        entry for entry in base_replay.get("vouches", []) if not entry["accepted"] and not entry.get("cut")
+    ]
     if not_vouched:
         listed = "".join(
             f"\n  {entry['file']}: {red_on_base.case_name((entry['classname'], entry['name']))} ({entry['reason']})"
@@ -1253,8 +1272,9 @@ def _replay_problems(base_replay: dict, declared_reason: str | None) -> list[dic
             "name": CHECK_LOAD_FAILURE_NOT_VOUCHED,
             "detail": f"these new tests could not load on {base_replay['unit_base']}, the commit this unit started "
                       f"from, and no accepted editor vouch covers them:{listed}",
-            "fix": "rebuild from the unit base, so the editor is shown each listed test and vouches for the text "
-                   "that was replayed. Or change the test so it loads on base and fails in its body there.",
+            "fix": "the editor must vouch for each listed test or cut it. Rebuild from the unit base, so the "
+                   "editor is shown each one and either vouches for the text that was replayed or deletes the "
+                   "test. Or change the test so it loads on base and fails in its body there.",
         })
     return problems
 
