@@ -227,7 +227,8 @@ Every file under `studio/` except the tests ships in the engine, so no file list
 - **Clean reimplementation** from described behavior. No third-party code is copied, including from
   the public skill collections the ideas came from. The owner asked for checks and tools, not
   personas or prose skills.
-- **No Verification section.** A test computes every verdict.
+- **A Verification section, added at approval.** A test computes every verdict, but passing tests do
+  not show that the holds help in a real game, so the spec also asks for evidence from one.
 - **The WebGL page smoke is its own spec** (owner, 2026-12-11), `specs/webgl-page-smoke.md`. It was
   this spec's riskiest unit: Studio's suite has no browser, and the sandboxed writer may not start
   Chromium. Splitting it lets the fact check and the node check be approved without it.

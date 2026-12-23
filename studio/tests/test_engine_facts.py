@@ -428,13 +428,43 @@ def test_a_root_manifest_reads_the_root_entry(tmp_path, lockfile_version):
     assert result.stdout.splitlines() == [CLEAN_LINE]
 
 
-def test_an_entry_without_a_concrete_version_is_passed_over():
+def test_a_nearer_link_resolves_to_its_target_and_shadows_the_ancestor():
     packages = {
         "packages/web/node_modules/three": {"resolved": "packages/three", "link": True},
+        "packages/three": {"name": "three", "version": "0.188.0"},
         "node_modules/three": {"version": "0.187.0"},
     }
-    assert engine_facts.locked_version(packages, "packages/web/package.json", "three") == "0.187.0"
+    assert engine_facts.locked_version(packages, "packages/web/package.json", "three") == "0.188.0"
     assert engine_facts.locked_version(packages, "packages/web/package.json", "cannon-es") is None
+
+
+@pytest.mark.parametrize(
+    "nearest",
+    [
+        {"resolved": "packages/three", "link": True},
+        {"link": True},
+        {"resolved": "https://example.com/three.tgz"},
+    ],
+    ids=["link-to-a-missing-target", "link-without-a-target", "no-version"],
+)
+def test_a_nearer_entry_without_a_version_does_not_fall_through_to_the_ancestor(nearest):
+    packages = {
+        "packages/web/node_modules/three": nearest,
+        "node_modules/three": {"version": "0.187.0"},
+    }
+    assert engine_facts.locked_version(packages, "packages/web/package.json", "three") is None
+
+
+def test_a_link_shadowing_an_ancestor_that_matches_the_sheet_still_fails_the_check(tmp_path):
+    repo = workspace_game(tmp_path / "game", {"node_modules/three": "0.187.0"}, 3, ("", "packages/web"),
+                          recorded="0.187.0")
+    lockfile = json.loads((repo / "package-lock.json").read_text(encoding="utf-8"))
+    lockfile["packages"]["packages/web/node_modules/three"] = {"resolved": "packages/three", "link": True}
+    lockfile["packages"]["packages/three"] = {"name": "three", "version": "0.188.0"}
+    write(repo, "package-lock.json", json.dumps(lockfile))
+    result = check(repo)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "this change moved three from 0.187.0 to 0.188.0 in package-lock.json" in result.stdout
 
 
 def test_a_manifest_missing_from_the_lockfile_is_not_assessed_even_with_a_same_named_root_dependency(tmp_path):
