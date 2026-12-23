@@ -125,6 +125,8 @@ def test_studios_own_tables_resolve_through_the_shipped_presets():
         "args": ["-p", "no:cacheprovider", "--junitxml={report}", "{file}"],
         "cwd": "studio",
         "report": "pytest-junit",
+        "setup": [],
+        "link": [],
         "timeout_seconds": 600,
         "unusable": None,
     }
