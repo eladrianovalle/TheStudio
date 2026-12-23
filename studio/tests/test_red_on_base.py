@@ -64,6 +64,11 @@ def git(directory: Path, *arguments: str) -> str:
     return completed.stdout.strip()
 
 
+def registered_worktrees(repo: Path) -> list[str]:
+    listing = git(repo, "worktree", "list", "--porcelain")
+    return [line for line in listing.splitlines() if line.startswith("worktree ")]
+
+
 def replay_config(pytest_argv: list[str] = PYTEST_ARGV) -> str:
     return (
         '[gate]\ntest_command = "true"\n\n'
@@ -1012,7 +1017,7 @@ def test_a_killed_replay_leaves_an_orphan_the_next_replay_lists_with_its_removal
     assert [orphan["path"] for orphan in orphans] == [str(leftover.resolve())]
     subprocess.run(orphans[0]["command"], shell=True, check=True, capture_output=True)
     assert not leftover.exists()
-    assert "studio-replay-" not in git(unit.repo, "worktree", "list")
+    assert len(registered_worktrees(unit.repo)) == 1
     assert list(later_scratch.iterdir()) == []
 
 
