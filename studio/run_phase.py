@@ -3167,6 +3167,14 @@ def _do_check_updates(args: argparse.Namespace) -> None:
         pass
 
     try:
+        import engine_facts
+        fact_note = engine_facts.session_note(target)
+        if fact_note:
+            blocks.append(fact_note)
+    except Exception:
+        pass
+
+    try:
         old_handler = _old_handler_context(target)
         if old_handler:
             blocks.append(old_handler)

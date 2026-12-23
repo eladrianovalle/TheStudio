@@ -102,3 +102,8 @@ static_checks = ["motora check-engine-facts"]
 
 Nothing registers it for you. Once it is registered, deleting the sheet fails the check instead of
 silencing it.
+
+Keep `check-engine-facts` the last word of the entry. `/motora:forge` then runs the check once more
+after the editor, from the commit the unit started on, and a version bump the editor added fails
+the unit with `facts-failed`. An entry that ends in anything else, such as a `--base`, is not run
+again.

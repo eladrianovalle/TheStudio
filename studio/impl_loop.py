@@ -716,6 +716,21 @@ def pack_check_command(path: Path | None = None) -> str | None:
     return f'"{sys.executable}" "{run_phase}" check-packs --config "{config_path}"'
 
 
+def fact_check_command(static_checks: list[str], base_sha: str) -> str | None:
+    registered = any(entry.split()[-1:] == [FACT_CHECK_SUBCOMMAND] for entry in static_checks)
+    if not registered:
+        return None
+    run_phase = STUDIO_ROOT / "run_phase.py"
+    for quoted_path in (sys.executable, str(run_phase)):
+        refusal = explain_unquotable_path(quoted_path)
+        if refusal is not None:
+            raise LoopConfigError(
+                f"static_checks registers {FACT_CHECK_SUBCOMMAND}, but its rerun at the final check cannot be "
+                f"quoted.\n{refusal}"
+            )
+    return f'"{sys.executable}" "{run_phase}" {FACT_CHECK_SUBCOMMAND} --base {base_sha}'
+
+
 def gate_command(config_path: Path, base_sha: str) -> str:
     runner = STUDIO_ROOT / "gate_routes.py"
     for quoted_path in (sys.executable, str(runner), str(config_path)):
@@ -761,6 +776,8 @@ def load_knobs(path: Path | None = None, test_command_fallback: str | None = Non
     return knobs
 
 
+FACT_CHECK_SUBCOMMAND = "check-engine-facts"
+
 LOOP_RECORD_NAME = "studio-forge.json"
 LOOP_LOCK_NAME = "studio-forge.lock"
 
@@ -772,6 +789,7 @@ CHECK_WRONG_BRANCH = "wrong-branch"
 CHECK_NO_WRITER_COMMIT = "no-writer-commit"
 CHECK_TESTS_FAILED = "tests-failed"
 CHECK_PACKS_FAILED = "packs-failed"
+CHECK_FACTS_FAILED = "facts-failed"
 CHECK_GATE_CONFIG_CHANGED = "gate-config-changed"
 CHECK_TESTS_PASS_ON_BASE = "tests-pass-on-base"
 CHECK_TESTS_NOT_REPLAYED = "tests-not-replayed"
@@ -863,7 +881,16 @@ def _read_record(path: Path) -> dict:
     gate_config_sha256 = record.get("gate_config_sha256")
     if not (gate_config_sha256 is None or isinstance(gate_config_sha256, str)):
         raise ValueError("its gate_config_sha256 is neither text nor null")
-    return {**record, "suites": suites, "gate_config": gate_config, "gate_config_sha256": gate_config_sha256}
+    fact_check = record.get("fact_check")
+    if not (fact_check is None or isinstance(fact_check, str)):
+        raise ValueError("its fact_check is neither text nor null")
+    return {
+        **record,
+        "suites": suites,
+        "gate_config": gate_config,
+        "gate_config_sha256": gate_config_sha256,
+        "fact_check": fact_check,
+    }
 
 
 @contextmanager
@@ -889,6 +916,7 @@ def open_loop_record(
     suites: dict,
     gate_config: str | None,
     gate_config_sha256: str | None = None,
+    fact_check: str | None = None,
 ) -> str:
     root = _tree_root(tree)
     path = _git_dir(root) / LOOP_RECORD_NAME
@@ -923,6 +951,7 @@ def open_loop_record(
             "base_sha": base_sha,
             "test_command": test_command,
             "pack_check": pack_check,
+            "fact_check": fact_check,
             "suites": suites,
             "gate_config": gate_config,
             "gate_config_sha256": gate_config_sha256,
@@ -962,7 +991,7 @@ def _git_problems(root: Path, record: dict) -> list[dict]:
     return problems
 
 
-def _run_pack_check(command: str, root: Path) -> tuple[int, str]:
+def _run_recorded_check(command: str, root: Path) -> tuple[int, str]:
     result = subprocess.run(
         command, shell=True, cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
@@ -1135,6 +1164,9 @@ def _check_record(tree: Path, path: Path) -> int:
     packs = None
     if record["pack_check"] is not None:
         packs = {"command": record["pack_check"], "exit_code": None}
+    facts = None
+    if record["fact_check"] is not None:
+        facts = {"command": record["fact_check"], "exit_code": None}
     base_replay = red_on_base.not_run("a git check failed, so no test ran")
     scan = marker_scan.not_scanned("a git check failed, so no test file was scanned")
     spec = spec_drift.not_assessed("a git check failed, so the spec was not read")
@@ -1155,11 +1187,18 @@ def _check_record(tree: Path, path: Path) -> int:
             if test_run["exit_code"] != 0:
                 problems.append(_tests_failed_problem(test_run))
         if packs is not None:
-            packs["exit_code"], first_line = _run_pack_check(record["pack_check"], root)
+            packs["exit_code"], first_line = _run_recorded_check(record["pack_check"], root)
             if packs["exit_code"] != 0:
                 problems.append({
                     "name": CHECK_PACKS_FAILED,
                     "detail": f"the pack check exited {packs['exit_code']}: {first_line}",
+                })
+        if facts is not None:
+            facts["exit_code"], first_line = _run_recorded_check(record["fact_check"], root)
+            if facts["exit_code"] != 0:
+                problems.append({
+                    "name": CHECK_FACTS_FAILED,
+                    "detail": f"the engine fact check exited {facts['exit_code']}: {first_line}",
                 })
         base_replay = red_on_base.replay(root, record)
         declared_reason = red_on_base.no_new_behavior_reason(root, record)
@@ -1188,6 +1227,7 @@ def _check_record(tree: Path, path: Path) -> int:
         "branch": record["branch"],
         "tests": tests,
         "packs": packs,
+        "facts": facts,
         "problems": problems,
         "base_replay": base_replay,
         "scan": scan,
@@ -1461,6 +1501,7 @@ def _launch(args: argparse.Namespace) -> str:
             suites=knobs["suites"],
             gate_config=knobs["gate_config"],
             gate_config_sha256=_gate_config_digest(tree_being_built, knobs["gate_config"]),
+            fact_check=fact_check_command(knobs["static_checks"], knobs["base_sha"]),
         )
 
     return json.dumps(knobs)

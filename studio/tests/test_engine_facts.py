@@ -652,3 +652,119 @@ def test_motora_runs_the_check_from_the_pinned_engine_in_a_consuming_repository(
         f"See {engine_dir / 'packs' / 'game' / 'ENGINE_FACTS.md'}",
     ]
     assert git(repo, "status", "--porcelain", "--untracked-files=all") == ""
+
+
+PACK_DOC_SENTENCE = (
+    f"This repository uses Studio's game pack. Read {STUDIO / 'packs' / 'game' / 'ASSET_PIPELINE.md'} "
+    "before building or changing an asset."
+)
+TWO_PACKAGES_AT_187 = {**THREE_AT_187, "rapier": {"declared": "^1.0.0", "locked": "1.0.0"}}
+
+
+def brief_blocks(repo: Path) -> tuple[int, list[str]]:
+    result = subprocess.run(
+        [sys.executable, str(RUN_PHASE), "check-updates", "--target", str(repo)],
+        capture_output=True,
+        text=True,
+        env=clean_env(),
+    )
+    if not result.stdout.strip():
+        return result.returncode, []
+    return result.returncode, json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].split("\n\n")
+
+
+def declare_game_pack(repo: Path) -> None:
+    write(
+        repo,
+        ".studio/implementation_loop.toml",
+        '[gate]\ntest_command = "true"\n[packs.game.art]\nasset_command = "true"\nroutes = ["code-built"]\n',
+    )
+
+
+def break_the_sheet_syntax(repo: Path) -> None:
+    write(repo, SHEET, "[packages.three\n")
+
+
+def break_a_fact_pattern(repo: Path) -> None:
+    write(repo, SHEET, sheet_text(THREE_AT_187, [fact(pattern="(")]))
+
+
+def delete_the_lockfile(repo: Path) -> None:
+    (repo / "package-lock.json").unlink()
+
+
+def write_a_version_1_lockfile(repo: Path) -> None:
+    write(repo, "package-lock.json", lockfile_text({"node_modules/three": "0.188.0"}, 1))
+
+
+def test_the_session_brief_adds_nothing_without_a_sheet(tmp_path):
+    repo = game(tmp_path / "game", None)
+    assert engine_facts.session_note(repo) == ""
+    assert brief_blocks(repo) == (0, [])
+
+
+def test_the_session_brief_adds_nothing_while_every_claim_holds(tmp_path):
+    repo = game(tmp_path / "game", sheet_text(THREE_AT_187, [fact()]))
+    assert engine_facts.session_note(repo) == ""
+    assert brief_blocks(repo) == (0, [])
+
+
+def test_the_session_brief_names_the_package_behind_its_lockfile_and_only_the_facts_to_re_verify(tmp_path):
+    facts = [
+        fact("three-old-thing"),
+        fact("three-current-thing", verified_version="0.188.0"),
+        fact("three-other-thing"),
+        fact("rapier-thing", package="rapier", verified_version="1.0.0"),
+    ]
+    repo = game(tmp_path / "game", sheet_text(TWO_PACKAGES_AT_187, facts))
+    write(repo, "package.json", manifest_text({"three": "^0.188.0", "rapier": "^1.0.0"}))
+    write(
+        repo,
+        "package-lock.json",
+        lockfile_text({"node_modules/three": "0.188.0", "node_modules/rapier": "1.0.0"}),
+    )
+    returncode, blocks = brief_blocks(repo)
+    assert returncode == 0
+    assert blocks == [
+        f"Engine facts: {SHEET} is behind the versions this repository installs. "
+        "three: package-lock.json locks 0.188.0 and package.json declares ^0.188.0; "
+        "facts to re-verify: three-old-thing, three-other-thing. "
+        f"Read {GUIDE} before changing code that uses these packages."
+    ]
+    assert git(repo, "status", "--porcelain", "--untracked-files=all").split() == [
+        "M", "package-lock.json", "M", "package.json",
+    ]
+
+
+def test_the_session_brief_names_a_package_whose_recorded_versions_alone_are_wrong(tmp_path):
+    repo = game(tmp_path / "game", sheet_text(THREE_AT_187, [fact(verified_version="0.188.0")]))
+    set_versions(repo, "^0.188.0", "0.188.0")
+    assert engine_facts.session_note(repo) == (
+        f"Engine facts: {SHEET} is behind the versions this repository installs. "
+        "three: package-lock.json locks 0.188.0 and package.json declares ^0.188.0; "
+        "only its [packages.three] table is out of date. "
+        f"Read {GUIDE} before changing code that uses these packages."
+    )
+
+
+def test_the_session_brief_follows_the_pack_note_in_its_own_block(tmp_path):
+    repo = game(tmp_path / "game", sheet_text(THREE_AT_187, [fact()]))
+    declare_game_pack(repo)
+    set_versions(repo, "^0.187.0", "0.188.0")
+    returncode, blocks = brief_blocks(repo)
+    assert returncode == 0
+    assert blocks[0] == PACK_DOC_SENTENCE
+    assert blocks[1].startswith(f"Engine facts: {SHEET} is behind")
+    assert "facts to re-verify: three-old-thing." in blocks[1]
+    assert len(blocks) == 2
+
+
+@pytest.mark.parametrize(
+    "break_the_game",
+    [break_the_sheet_syntax, break_a_fact_pattern, delete_the_lockfile, write_a_version_1_lockfile],
+)
+def test_the_session_brief_exits_0_and_keeps_its_other_lines_when_the_facts_cannot_be_read(tmp_path, break_the_game):
+    repo = game(tmp_path / "game", sheet_text(THREE_AT_187, [fact()]))
+    declare_game_pack(repo)
+    break_the_game(repo)
+    assert brief_blocks(repo) == (0, [PACK_DOC_SENTENCE])
