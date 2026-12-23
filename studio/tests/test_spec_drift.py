@@ -364,7 +364,7 @@ def test_pr_body_writes_a_marked_section_equal_to_a_rerun_at_that_head(draft_pr,
     assert rerun.splitlines()[0] == f"{SPEC} draft at {head[:7]}"
     assert body_file.read_text() == (
         "## Why\n\nMerging is the approval.\n\n"
-        f"<!-- studio:spec-paths {SPEC} {blob} -->\n{rerun}<!-- /studio:spec-paths -->\n"
+        f"<!-- studio:spec-paths {SPEC} {blob} -->\n```\n{rerun}```\n<!-- /studio:spec-paths -->\n"
     )
 
 
@@ -383,7 +383,7 @@ def test_pr_body_replaces_an_earlier_section_and_leaves_the_rest_alone(draft_pr,
 
     body = body_file.read_text()
     rerun = draft_pr.drift("demo", "--rev", head).stdout
-    second_section = f"<!-- studio:spec-paths {SPEC} {blob} -->\n{rerun}<!-- /studio:spec-paths -->"
+    second_section = f"<!-- studio:spec-paths {SPEC} {blob} -->\n```\n{rerun}```\n<!-- /studio:spec-paths -->"
     assert second_section != first_section
     assert "named      README.md" in second_section
     assert body == (
@@ -400,9 +400,10 @@ def test_pr_body_creates_the_file_and_lists_an_approved_spec_as_a_draft_listing(
     head = git(approved.root, "rev-parse", "--short", "HEAD")
     body = body_file.read_text().splitlines()
     assert body[0].startswith(f"<!-- studio:spec-paths {SPEC} ")
-    assert body[1] == f"{SPEC} draft at {head}"
+    assert body[1] == "```"
+    assert body[2] == f"{SPEC} draft at {head}"
     assert "named      src/new.py" in body
-    assert body[-1] == "<!-- /studio:spec-paths -->"
+    assert body[-2:] == ["```", "<!-- /studio:spec-paths -->"]
 
 
 def test_the_spec_command_writes_the_path_list_into_the_pull_request_body_before_opening_it():
@@ -733,7 +734,7 @@ def test_pr_body_keeps_the_bytes_outside_its_section_and_another_specs_section(d
     draft_pr.drift("demo", "--pr-body", str(body_file))
 
     rerun = draft_pr.drift("demo", "--rev", head).stdout
-    second_section = f"<!-- studio:spec-paths {SPEC} {blob} -->\n{rerun}<!-- /studio:spec-paths -->\n"
+    second_section = f"<!-- studio:spec-paths {SPEC} {blob} -->\n```\n{rerun}```\n<!-- /studio:spec-paths -->\n"
     assert body_file.read_bytes().decode() == before + second_section + after
 
 

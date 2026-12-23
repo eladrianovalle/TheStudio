@@ -246,7 +246,7 @@ def pr_body_section(root: Path, spec_path: str, rev: str = "HEAD") -> str:
         raise SpecDriftError(result["reason"])
     blob = _git(root, "rev-parse", f"{rev}:{spec_path}").strip()
     listing = "\n".join(lines(result))
-    return f"<!-- {SECTION_NAME} {spec_path} {blob} -->\n{listing}\n{SECTION_CLOSING}\n"
+    return f"<!-- {SECTION_NAME} {spec_path} {blob} -->\n```\n{listing}\n```\n{SECTION_CLOSING}\n"
 
 
 def _earlier_section(spec_path: str) -> re.Pattern:
