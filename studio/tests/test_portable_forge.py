@@ -850,8 +850,7 @@ def commit_a_game_that_registers_the_fact_check(project, engine_entry):
 def mixed_clis_that_can_read_json(request, tmp_path_factory, monkeypatch):
     import shutil
     ast_grep = shutil.which('ast-grep')
-    if not ast_grep:
-        pytest.skip('the host reads a changed JSON file for comments with ast-grep')
+    assert ast_grep, 'the host reads a changed JSON file for comments with ast-grep'
     request.getfixturevalue('mixed_clis')
     tools = tmp_path_factory.mktemp('ast-grep-bin')
     (tools / 'ast-grep').symlink_to(ast_grep)
