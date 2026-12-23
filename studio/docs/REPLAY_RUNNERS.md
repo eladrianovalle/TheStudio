@@ -65,7 +65,7 @@ matches nothing.
 
 ## A run that takes too long
 
-A run still going after `timeout_seconds` is killed together with every process it started, and the
+A run still going after `timeout_seconds` is killed with its process group, and the
 file reports `report-unusable: timed out after <N> seconds`.
 
 ## Strict `junit`: the contract for a custom engine
@@ -78,7 +78,7 @@ A runner with no preset reports in the `junit` format. The reader accepts exactl
   means it was skipped. `<error>` means anything else went wrong.
 - A `testcase` has at most one of those children.
 
-A report that breaks a rule is `report-unusable`, and the reason names the testcase and the rule.
+A report that breaks a rule is `report-unusable`, and the reason names the element and the rule.
 
 **Load failures.** A new test often cannot load on the old code, because what it imports does not
 exist yet. To have that counted, the wrapper writes a report whose only `testcase` holds

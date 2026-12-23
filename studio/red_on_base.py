@@ -28,13 +28,11 @@ LONGEST_TIMEOUT_SECONDS = 86400
 PRESETS_PATH = Path(__file__).resolve().parent / "replay_presets.toml"
 PRESETS_INHERITED_BY_NAME = ("pytest", "node")
 RUNNER_FIELDS = ("files", "argv", "args", "cwd", "preset", "report", "timeout_seconds")
-FILE_PLACEHOLDER = "{file}"
-REPORT_PLACEHOLDER = "{report}"
+REPLAY_PLACEHOLDERS = re.compile(r"\{file\}|\{report\}")
 PYTEST_DIALECT = "pytest-junit"
 NODE_DIALECT = "node-junit"
 STRICT_DIALECT = "junit"
 DIALECTS = (PYTEST_DIALECT, NODE_DIALECT, STRICT_DIALECT)
-TAP_SUFFIX = ".tap"
 SPEC_DIRECTORIES = ("specs", ".studio/specs")
 NO_NEW_BEHAVIOR_LINE = re.compile(r"^\s*[-*]\s+\*\*No new behavior:\*\*(.*)$")
 SNAPSHOT_PREFIX = "studio-replay-"
@@ -116,11 +114,9 @@ NODE_LOADING_ERROR = re.compile(
 )
 PYTEST_LOAD_PHASE = "collection"
 PYTEST_NO_TESTS_EXIT_CODE = 5
-NODE_LOAD_PHASE = "load"
-STRICT_LOAD_PHASE = "load"
-STRICT_LOAD_TYPE = "load"
+LOAD_PHASE = "load"
 STRICT_OUTCOME_CHILDREN = ("failure", "error", "skipped")
-LOAD_PHASES = (PYTEST_LOAD_PHASE, NODE_LOAD_PHASE, STRICT_LOAD_PHASE)
+LOAD_PHASES = (PYTEST_LOAD_PHASE, LOAD_PHASE)
 NODE_TAP_FAILURE = re.compile(r"^(\s*)not ok \d+ - (.*)$")
 
 PASSED = "passed"
@@ -247,7 +243,11 @@ def _why_not_usable(merged: dict) -> str | None:
     if not _valid_timeout(merged["timeout_seconds"]):
         return f"timeout_seconds must be a whole number from 1 to {LONGEST_TIMEOUT_SECONDS}"
     words = [*merged["argv"], *merged["args"]]
-    for placeholder in (FILE_PLACEHOLDER, REPORT_PLACEHOLDER):
+    if any("\0" in word for word in words):
+        return "argv and args cannot contain a null character"
+    if "\0" in merged["cwd"]:
+        return "cwd cannot contain a null character"
+    for placeholder in ("{file}", "{report}"):
         if not any(placeholder in word for word in words):
             return f"argv and args together must contain {placeholder}"
     return None
@@ -427,12 +427,13 @@ def find_orphans(root: Path) -> list[dict]:
 
 
 def tap_path(report_path: Path) -> Path:
-    return report_path.with_name(report_path.name + TAP_SUFFIX)
+    return report_path.with_name(report_path.name + ".tap")
 
 
 def runner_command(runner: dict, target: str, report_path: Path) -> list[str]:
+    replacements = {"{file}": target, "{report}": str(report_path)}
     return [
-        word.replace(FILE_PLACEHOLDER, target).replace(REPORT_PLACEHOLDER, str(report_path))
+        REPLAY_PLACEHOLDERS.sub(lambda match: replacements[match.group()], word)
         for word in [*runner["argv"], *runner["args"]]
     ]
 
@@ -471,7 +472,7 @@ def _node_outcome(case: ElementTree.Element, loading_diagnostic: str | None) -> 
             failure_text = failure.text or ""
             if NODE_FILE_PROCESS_FAILURE.search(failure_text):
                 if loading_diagnostic and NODE_EXIT_OF_A_LOADING_ERROR.search(failure_text):
-                    return ERRORED, NODE_LOAD_PHASE
+                    return ERRORED, LOAD_PHASE
                 return ERRORED, NODE_PROCESS_EXIT
             return FAILED, None
         return ERRORED, NODE_FAILURE_PHASES.get(failure_type, failure_type or "unknown")
@@ -546,8 +547,8 @@ def _strict_outcome(outcome_children: list) -> tuple[str, str | None]:
         return FAILED, None
     if child.tag == "skipped":
         return SKIPPED, None
-    if child.get("type") == STRICT_LOAD_TYPE:
-        return ERRORED, STRICT_LOAD_PHASE
+    if child.get("type") == "load":
+        return ERRORED, LOAD_PHASE
     return ERRORED, "error"
 
 
@@ -578,7 +579,7 @@ def _read_strict_junit(root: ElementTree.Element) -> RunResult:
                 f"(it has {found})"
             ))
         outcome, phase = _strict_outcome(outcome_children)
-        if phase == STRICT_LOAD_PHASE:
+        if phase == LOAD_PHASE:
             report.diagnostics[identity] = _strict_diagnostic(outcome_children[0])
         report.outcomes[identity] = outcome
         report.phases[identity] = phase
@@ -590,7 +591,7 @@ def read_report(report_path: Path, dialect: str) -> RunResult:
         return RunResult(reason=f"{REPORT_UNUSABLE}: the runner wrote no report")
     try:
         document = ElementTree.parse(report_path)
-    except ElementTree.ParseError as error:
+    except (ElementTree.ParseError, LookupError, ValueError) as error:
         return RunResult(reason=f"{REPORT_UNUSABLE}: the report is not readable XML ({error})")
     except OSError as error:
         return RunResult(reason=f"{REPORT_UNUSABLE}: the report could not be read ({error})")
@@ -619,7 +620,7 @@ def read_report(report_path: Path, dialect: str) -> RunResult:
                 report.diagnostics[identity] = _pytest_diagnostic(case.find("error"))
         else:
             outcome, phase = _node_outcome(case, loading_diagnostic)
-            if phase == NODE_LOAD_PHASE and loading_diagnostic is not None:
+            if phase == LOAD_PHASE and loading_diagnostic is not None:
                 report.diagnostics[identity] = loading_diagnostic
         report.outcomes[identity] = outcome
         report.phases[identity] = phase
@@ -1412,9 +1413,7 @@ def _tried_case_lines(report: Report) -> list[str]:
     return lines
 
 
-def try_runner(
-    root: Path, gate_config: Path, table_name: str, path: str, scratch_root: Path | None = None,
-) -> tuple[int, str]:
+def try_runner(root: Path, gate_config: Path, table_name: str, path: str) -> tuple[int, str]:
     table = f"[gate.replay.{table_name}]"
     try:
         with open(gate_config, "rb") as handle:
@@ -1433,9 +1432,9 @@ def try_runner(
     if recognized["runner"] != table_name:
         return 1, f"{NO_RUNNER}: [{recognized['matched_by']}] comes first and matches {path}, so {table} never runs it"
     try:
-        scratch = Path(scratch_root) if scratch_root is not None else Path(tempfile.gettempdir())
+        scratch = Path(tempfile.gettempdir())
         head = _git(root, "rev-parse", "HEAD").strip()
-        if delivered_blob(root, path) is None:
+        if path not in _tree_blobs(root, head, [path]):
             return 1, f"{SNAPSHOT_FAILED}: {path} is not in the commit at HEAD {_short(head)}; commit it first"
         result = run_in_snapshot(root, head, {}, runner, path, "try", scratch)
     except ReplayError as error:

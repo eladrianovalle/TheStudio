@@ -223,6 +223,8 @@ def test_a_table_missing_what_a_run_needs_is_not_usable(name, fields, why):
         ('colour = "red"\nshape = "round"\n', "unknown field colour, shape"),
         ('args = ["--junitxml={report}"]\n', "argv and args together must contain {file}"),
         ('args = ["{file}"]\n', "argv and args together must contain {report}"),
+        ('args = ["{file}", "{report}", "\\u0000"]\n', "argv and args cannot contain a null character"),
+        ('cwd = "\\u0000"\n', "cwd cannot contain a null character"),
         ("timeout_seconds = 0\n", "timeout_seconds must be a whole number from 1 to 86400"),
         ("timeout_seconds = 86401\n", "timeout_seconds must be a whole number from 1 to 86400"),
         ("timeout_seconds = 1.5\n", "timeout_seconds must be a whole number from 1 to 86400"),
@@ -451,16 +453,17 @@ def test_a_run_past_its_timeout_is_killed_with_its_process_group_and_reported_wi
 
 def test_try_prints_the_cases_read_from_one_run_at_head_and_leaves_no_snapshot(tmp_path):
     unit = engine_unit(tmp_path)
-    unit.write("checks/door.check", "expect door_is_shut door shut\nexpect door_is_open door open\n")
+    path = "checks/{report}/door.check"
+    unit.write(path, "expect door_is_shut door shut\nexpect door_is_open door open\n")
     head = unit.commit("add a check")
-    unit.write("checks/door.check", "expect only_in_the_working_tree door shut\n")
+    unit.write(path, "expect only_in_the_working_tree door shut\n")
     before = unit.state()
 
-    completed = run_try(unit, "engine", "checks/door.check")
+    completed = run_try(unit, "engine", path)
 
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.splitlines() == [
-        f"[gate.replay.engine] ran checks/door.check at {head[:7]} and exited 0",
+        f"[gate.replay.engine] ran {path} at {head[:7]} and exited 0",
         "door::door_is_open: failed",
         "door::door_is_shut: passed",
     ]
@@ -488,6 +491,8 @@ def test_try_runs_from_an_installed_studio_with_a_named_config(tmp_path):
     ("arguments", "refusal"),
     [
         (["emit", "reports/broken.xml"], "report-unusable: the report is not readable XML"),
+        (["emit", "reports/unknown-encoding.xml"], "report-unusable: the report is not readable XML"),
+        (["emit", "reports/unsupported-encoding.xml"], "report-unusable: the report is not readable XML"),
         (["broken", "checks/door.check"], "no-runner: [gate.replay.broken] is not usable: unknown field colour"),
         (["absent", "checks/door.check"], "no [gate.replay.absent] table with a files list"),
         (["emit", "checks/door.check"], "no-runner: [gate.replay.engine] comes first and matches checks/door.check"),
@@ -503,6 +508,8 @@ def test_try_prints_the_refusal_and_leaves_no_snapshot(tmp_path, arguments, refu
     )
     unit.write("checks/door.check", "expect door_is_shut door shut\n")
     unit.write("reports/broken.xml", "<testsuites><testcase")
+    unit.write("reports/unknown-encoding.xml", '<?xml version="1.0" encoding="unknown"?><testsuite/>')
+    unit.write("reports/unsupported-encoding.xml", '<?xml version="1.0" encoding="utf-7"?><testsuite/>')
     unit.commit("add checks")
     unit.write("checks/uncommitted.check", "expect door_is_shut door shut\n")
     before = unit.state()
