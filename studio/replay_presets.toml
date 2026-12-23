@@ -6,3 +6,8 @@ report = "pytest-junit"
 args = ["--test", "--test-reporter=junit", "--test-reporter-destination={report}",
         "--test-reporter=tap", "--test-reporter-destination={report}.tap", "{file}"]
 report = "node-junit"
+
+[vitest]
+argv = ["node_modules/.bin/vitest"]
+args = ["run", "{file}", "--reporter={studio}/replay_reporters/vitest.mjs", "--outputFile={report}"]
+report = "studio-phases"

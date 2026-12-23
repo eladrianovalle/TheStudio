@@ -171,7 +171,7 @@ def test_the_preset_file_ships_in_an_installed_studio(tmp_path):
 
     assert (installed / "replay_presets.toml").is_file()
     presets = json.loads(printed.stdout)
-    assert sorted(presets) == ["node", "pytest"]
+    assert sorted(presets) == ["node", "pytest", "vitest"]
     assert presets == red_on_base.load_presets()
 
 
@@ -205,7 +205,7 @@ def test_a_timeout_at_either_end_of_the_range_is_usable(timeout_seconds):
 @pytest.mark.parametrize(
     ("name", "fields", "why"),
     [
-        ("engine", {"argv": ["engine", "{file}", "{report}"]}, "report must be one of pytest-junit, node-junit, junit"),
+        ("engine", {"argv": ["engine", "{file}", "{report}"]}, "report must be one of pytest-junit, node-junit, studio-phases, junit"),
         ("engine", {"report": "junit"}, "argv is required and must be a list of words"),
         ("pytest", {"argv": ["python"], "args": "{file} {report}"}, "args must be a list of words"),
         ("pytest", {"argv": ["python"], "cwd": "../elsewhere"}, "cwd must be a relative path with no .."),
@@ -221,7 +221,7 @@ def test_a_table_missing_what_a_run_needs_is_not_usable(name, fields, why):
 @pytest.mark.parametrize(
     ("fields", "why"),
     [
-        ('preset = "jest"\n', "unknown preset jest; Studio ships node, pytest"),
+        ('preset = "jest"\n', "unknown preset jest; Studio ships node, pytest, vitest"),
         ('colour = "red"\nshape = "round"\n', "unknown field colour, shape"),
         ('args = ["--junitxml={report}"]\n', "argv and args together must contain {file}"),
         ('args = ["{file}"]\n', "argv and args together must contain {report}"),

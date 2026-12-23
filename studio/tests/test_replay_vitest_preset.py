@@ -1,0 +1,498 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import red_on_base
+from impl_loop import STUDIO_ROOT
+from pinned_engine_support import copy_engine
+from test_red_on_base import only_file
+from test_replay_runner_tables import GATE_HEAD, resolve, unit_with_config
+
+PROJECTS = Path(__file__).resolve().parent / "fixtures" / "vitest_projects"
+RECORDED_VERSIONS = ("4.1.12", "5.1.2")
+REPLAYED_VERSION = "5.1.2"
+REPORTER = STUDIO_ROOT / "replay_reporters" / "vitest.mjs"
+TARGET = "src/door.test.js"
+NEIGHBOUR = "nested/src/door.test.js"
+WEB_TABLE = (
+    "[gate.replay.web]\n"
+    'files = ["src/*.test.js"]\n'
+    'preset = "vitest"\n'
+    'setup = [["npm", "ci"]]\n'
+)
+
+DOOR_OPEN = "export function open () {\n  return 'open'\n}\n\nexport const mode = 'ready'\n"
+DOOR_SHUT = "export function open () {\n  return 'shut'\n}\n"
+DOOR_TEST = """import { describe, expect, it } from 'vitest'
+import { open } from './door.js'
+
+describe('door', () => {
+  it('opens', () => {
+    expect(open()).toBe('open')
+  })
+})
+"""
+OUTCOMES_TEST = """import { beforeEach, describe, expect, it, test } from 'vitest'
+import { open } from './door.js'
+
+describe('door', () => {
+  it('opens', () => {
+    expect(open()).toBe('open')
+  })
+  it('locks', () => {
+    expect(open()).toBe('locked')
+  })
+  it.skip('creaks', () => {})
+  describe('hinge', () => {
+    beforeEach(() => {
+      throw new Error('the hinge is missing')
+    })
+    it('swings', () => {
+      expect(open()).toBe('open')
+    })
+  })
+})
+
+test('stands alone', () => {})
+"""
+LOCK_TEST = """import { expect, it } from 'vitest'
+import { lock } from './lock.js'
+
+it('locks', () => {
+  expect(lock()).toBe('locked')
+})
+"""
+LOCK = "export function lock () {\n  return 'locked'\n}\n"
+MISSING_PACKAGE_TEST = """import { expect, it } from 'vitest'
+import hinge from 'no-such-hinge-package'
+
+it('swings', () => {
+  expect(hinge).toBe(1)
+})
+"""
+PASSING_HOOKS_TEST = """import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { open } from './door.js'
+
+describe('door', () => {
+  beforeEach(() => {})
+  afterEach(() => {})
+  it('locks', () => {
+    expect(open()).toBe('locked')
+  })
+  it('opens', () => {
+    expect(open()).toBe('open')
+  })
+})
+"""
+SUITE_HOOKS_TEST = """import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+describe('before all', () => {
+  beforeAll(() => {
+    throw new Error('beforeAll broke')
+  })
+  it('one', () => {})
+})
+
+describe('after all', () => {
+  afterAll(() => {
+    throw new Error('afterAll broke')
+  })
+  it('two', () => {})
+})
+
+describe('after each', () => {
+  afterEach(() => {
+    throw new Error('afterEach broke')
+  })
+  it('three', () => {
+    expect(1).toBe(2)
+  })
+})
+
+describe('second hook', () => {
+  beforeEach(() => {})
+  beforeEach(() => {
+    throw new Error('the second hook broke')
+  })
+  afterEach(() => {})
+  it('four', () => {})
+})
+
+describe('slow hook', () => {
+  beforeEach(async () => {
+    await new Promise(resolve => setTimeout(resolve, 2000))
+  }, 50)
+  it('five', () => {})
+})
+"""
+FILE_HOOK_TEST = """import { beforeAll, it } from 'vitest'
+
+beforeAll(() => {
+  throw new Error('the file hook broke')
+})
+
+it('one', () => {})
+"""
+TIMEOUT_TEST = """import { it } from 'vitest'
+
+it('waits', async () => {
+  await new Promise(resolve => setTimeout(resolve, 2000))
+}, 50)
+"""
+KILLED_TEST = """import { it } from 'vitest'
+
+process.kill(process.pid, 'SIGKILL')
+
+it('never runs', () => {})
+"""
+THROWING_TEST = """import { it } from 'vitest'
+
+it('registered', () => {})
+
+throw new Error('thrown while loading')
+"""
+LEAKING_TEST = """import { it } from 'vitest'
+
+it('leaks', () => {
+  Promise.reject(new Error('leaked'))
+})
+"""
+ALWAYS_FAILING_TEST = """import { expect, it } from 'vitest'
+
+it('drops', () => {
+  expect(1).toBe(2)
+})
+"""
+KILLED_UNLESS_READY_TEST = """import { expect, it } from 'vitest'
+import * as door from './door.js'
+
+if (door.mode !== 'ready') {
+  process.kill(process.pid, 'SIGKILL')
+}
+
+it('opens', () => {
+  expect(door.open()).toBe('open')
+})
+"""
+HOOK_TEST = """import { %(hook)s, describe, expect, it } from 'vitest'
+import { open } from './door.js'
+
+describe('door', () => {
+  %(hook)s(() => {
+    if (open() !== 'open') {
+      throw new Error('the door is not ready')
+    }
+  })
+  it('opens', () => {
+    expect(open()).toBe('open')
+  })
+})
+"""
+FAKE_RUN = """import Reporter from %(reporter)s
+
+const reporter = new Reporter()
+const testModule = {
+  type: 'module',
+  id: 'module',
+  moduleId: process.cwd() + '/src/door.test.js',
+  errors: () => [],
+  state: () => 'failed',
+}
+const testCase = {
+  type: 'test',
+  id: 'case',
+  name: 'opens',
+  parent: testModule,
+  result: () => ({ state: 'failed', errors: [{ name: 'AssertionError', message: 'still shut' }] }),
+}
+testModule.children = { allTests: () => [testCase] }
+reporter.onInit({ version: %(version)s, config: { root: process.cwd(), outputFile: 'report.json' } })
+reporter.onTestRunEnd([testModule], [])
+"""
+
+
+def install(version: str, destination: Path) -> Path:
+    destination.mkdir()
+    for name in ("package.json", "package-lock.json"):
+        shutil.copy2(PROJECTS / version / name, destination / name)
+    subprocess.run(["npm", "ci"], cwd=str(destination), check=True, capture_output=True, text=True)
+    (destination / "src").mkdir()
+    (destination / "src" / "door.js").write_text(DOOR_OPEN)
+    return destination
+
+
+@pytest.fixture(scope="session", params=RECORDED_VERSIONS)
+def project(request, tmp_path_factory) -> Path:
+    return install(request.param, tmp_path_factory.mktemp("vitest") / "project")
+
+
+def run_vitest(project: Path, target: str, tmp_path: Path, files: dict) -> list:
+    for path, text in files.items():
+        (project / path).parent.mkdir(parents=True, exist_ok=True)
+        (project / path).write_text(text)
+    report = tmp_path / "report.json"
+    runner = resolve("web", {"files": ["src/*.test.js"], "preset": "vitest"})
+    try:
+        subprocess.run(
+            red_on_base.runner_command(runner, target, report), cwd=str(project), capture_output=True, text=True,
+        )
+        return json.loads(report.read_text())["files"]
+    finally:
+        for path in files:
+            (project / path).unlink()
+
+
+def without_messages(entries: list) -> list:
+    return [
+        {**entry, "cases": [{name: value for name, value in case.items() if name != "message"} for case in entry["cases"]]}
+        for entry in entries
+    ]
+
+
+def messages(entries: list) -> dict:
+    return {case["name"]: case["message"] for entry in entries for case in entry["cases"]}
+
+
+def case(classname: str, name: str, outcome: str, phase: str | None = None) -> dict:
+    return {"classname": classname, "name": name, "outcome": outcome, "phase": phase}
+
+
+def test_the_fixture_installs_the_recorded_version_of_vitest(project):
+    installed = json.loads((project / "node_modules" / "vitest" / "package.json").read_text())["version"]
+    wanted = json.loads((project / "package.json").read_text())["devDependencies"]["vitest"]
+
+    assert installed == wanted
+    assert installed in RECORDED_VERSIONS
+
+
+def test_the_reporter_writes_file_phase_and_outcome_for_pass_body_failure_skip_and_failing_before_each(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: OUTCOMES_TEST})
+
+    assert without_messages(entries) == [{
+        "path": TARGET,
+        "load_error": None,
+        "cases": [
+            case("door", "opens", "passed"),
+            case("door", "locks", "failed", "body"),
+            case("door", "creaks", "skipped"),
+            case("door > hinge", "swings", "failed", "hook"),
+            case("", "stands alone", "passed"),
+        ],
+    }]
+    assert "expected 'open' to be 'locked'" in messages(entries)["locks"]
+    assert messages(entries)["swings"] == "the hinge is missing"
+    assert messages(entries)["opens"] == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "diagnostic"),
+    [
+        (LOCK_TEST, "Cannot find module './lock.js'"),
+        (MISSING_PACKAGE_TEST, "Cannot find package 'no-such-hinge-package'"),
+    ],
+)
+def test_the_reporter_writes_a_load_error_and_no_case_for_a_file_importing_a_missing_module(
+    project, tmp_path, text, diagnostic,
+):
+    entries = run_vitest(project, "src/lock.test.js", tmp_path, {"src/lock.test.js": text})
+
+    assert [entry["path"] for entry in entries] == ["src/lock.test.js"]
+    assert entries[0]["cases"] == []
+    assert entries[0]["load_error"].startswith(diagnostic)
+
+
+def test_a_body_failure_between_hooks_that_pass_is_a_body_failure(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: PASSING_HOOKS_TEST})
+
+    assert without_messages(entries)[0]["cases"] == [
+        case("door", "locks", "failed", "body"),
+        case("door", "opens", "passed"),
+    ]
+
+
+def test_every_failing_hook_marks_its_cases_as_failed_in_a_hook(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: SUITE_HOOKS_TEST})
+
+    assert without_messages(entries)[0]["cases"] == [
+        case("before all", "one", "failed", "hook"),
+        case("after all", "two", "failed", "hook"),
+        case("after each", "three", "failed", "hook"),
+        case("second hook", "four", "failed", "hook"),
+        case("slow hook", "five", "failed", "hook"),
+    ]
+    assert messages(entries)["one"] == "beforeAll broke"
+    assert messages(entries)["two"] == "afterAll broke"
+    assert messages(entries)["three"].endswith("\nafterEach broke")
+
+
+def test_a_failing_before_all_at_the_top_of_the_file_is_a_hook_failure_not_a_load_error(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: FILE_HOOK_TEST})
+
+    assert without_messages(entries) == [
+        {"path": TARGET, "load_error": None, "cases": [case("", "one", "failed", "hook")]},
+    ]
+
+
+def test_a_test_that_runs_out_of_time_is_a_timeout(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: TIMEOUT_TEST})
+
+    assert without_messages(entries)[0]["cases"] == [case("", "waits", "failed", "timeout")]
+
+
+def test_a_worker_killed_at_top_level_is_reported_as_unknown_failures_not_a_load_error(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: KILLED_TEST})
+
+    assert [entry["path"] for entry in entries] == [TARGET]
+    assert entries[0]["load_error"] is None
+    assert without_messages(entries)[0]["cases"] == [
+        case("", TARGET, "failed", "unknown"),
+        case("", "unhandled error", "failed", "unknown"),
+    ]
+
+
+def test_an_error_thrown_while_the_file_loads_is_an_unknown_failure_not_a_load_error(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: THROWING_TEST})
+
+    assert without_messages(entries) == [
+        {"path": TARGET, "load_error": None, "cases": [case("", TARGET, "failed", "unknown")]},
+    ]
+    assert messages(entries)[TARGET] == "thrown while loading"
+
+
+def test_an_unhandled_error_beside_a_passing_case_is_an_unknown_failure(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: LEAKING_TEST})
+
+    assert without_messages(entries)[0]["cases"] == [
+        case("", "leaks", "passed"),
+        case("", "unhandled error", "failed", "unknown"),
+    ]
+    assert messages(entries)["unhandled error"] == "leaked"
+
+
+def test_the_file_filter_also_runs_a_neighbour_and_each_case_is_reported_under_its_own_file(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: DOOR_TEST, NEIGHBOUR: ALWAYS_FAILING_TEST})
+
+    by_path = {entry["path"]: entry["cases"] for entry in without_messages(entries)}
+    assert by_path == {
+        TARGET: [case("door", "opens", "passed")],
+        NEIGHBOUR: [case("", "drops", "failed", "body")],
+    }
+
+
+@pytest.mark.parametrize(("version", "phase"), [("3.2.4", "unknown"), ("6.0.0", "unknown"), ("5.1.2", "body")])
+def test_a_failure_under_a_version_that_was_not_recorded_has_an_unknown_phase(tmp_path, version, phase):
+    script = FAKE_RUN % {"reporter": json.dumps(REPORTER.as_uri()), "version": json.dumps(version)}
+
+    subprocess.run(["node", "--input-type=module", "-e", script], cwd=str(tmp_path), check=True)
+
+    assert json.loads((tmp_path / "report.json").read_text()) == {"files": [{
+        "path": TARGET,
+        "load_error": None,
+        "cases": [{**case("door", "opens", "failed", phase), "classname": "", "message": "still shut"}],
+    }]}
+
+
+def test_the_vitest_preset_runs_the_snapshots_own_vitest_with_studios_reporter():
+    runner = resolve("web", {"files": ["src/*.test.js"], "preset": "vitest"})
+
+    assert runner["unusable"] is None
+    assert runner["report"] == "studio-phases"
+    assert red_on_base.snapshot_tool(runner) == "node_modules/.bin/vitest"
+    assert red_on_base.runner_command(runner, TARGET, Path("/scratch/report.xml")) == [
+        "node_modules/.bin/vitest", "run", TARGET, f"--reporter={REPORTER}", "--outputFile=/scratch/report.xml",
+    ]
+
+
+def test_the_reporter_ships_in_an_installed_studio(tmp_path):
+    installed = copy_engine(tmp_path / "engine")
+
+    assert (installed / "replay_reporters" / "vitest.mjs").read_text() == REPORTER.read_text()
+
+
+def web_unit(root: Path, files: dict | None = None):
+    project_files = {
+        name: (PROJECTS / REPLAYED_VERSION / name).read_text() for name in ("package.json", "package-lock.json")
+    }
+    return unit_with_config(root, GATE_HEAD + WEB_TABLE, {**project_files, "src/door.js": DOOR_SHUT, **(files or {})})
+
+
+def test_a_test_that_fails_in_its_body_on_base_is_red(tmp_path):
+    unit = web_unit(tmp_path)
+    unit.write("src/door.js", DOOR_OPEN)
+    unit.write(TARGET, DOOR_TEST)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert entry["reason"] is None
+    assert result["verdict"] == "red"
+    assert entry["red"] == ["door::opens"]
+    assert entry["red_on_load"] == []
+    assert entry["cases"] == [{"classname": "door", "name": "opens", "outcome": "red"}]
+
+
+def test_a_test_importing_a_module_the_unit_adds_is_red_on_load(tmp_path):
+    unit = web_unit(tmp_path)
+    unit.write("src/lock.js", LOCK)
+    unit.write("src/lock.test.js", LOCK_TEST)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert entry["reason"] is None
+    assert result["verdict"] == "red"
+    assert entry["red"] == []
+    assert entry["red_on_load"] == [{"classname": "", "name": "locks"}]
+    assert entry["load_failure"]["phase"] == "load"
+    assert entry["load_failure"]["diagnostic"].startswith("Cannot find module './lock.js'")
+
+
+def test_a_worker_killed_at_top_level_on_base_is_a_base_error_not_red_on_load(tmp_path):
+    unit = web_unit(tmp_path)
+    unit.write("src/door.js", DOOR_OPEN)
+    unit.write(TARGET, KILLED_UNLESS_READY_TEST)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert result["verdict"] == "not-assessed"
+    assert entry["reason"] == f"base-error: unknown in {TARGET}; unknown in unhandled error"
+    assert entry["red_on_load"] == []
+    assert entry["red"] == []
+    assert entry["load_failure"] is None
+
+
+@pytest.mark.parametrize("hook", ["beforeAll", "beforeEach"])
+def test_a_hook_that_fails_on_base_is_a_base_error_not_red(tmp_path, hook):
+    unit = web_unit(tmp_path)
+    unit.write("src/door.js", DOOR_OPEN)
+    unit.write(TARGET, HOOK_TEST % {"hook": hook})
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert result["verdict"] == "not-assessed"
+    assert entry["reason"] == "base-error: hook in door::opens"
+    assert entry["red"] == []
+
+
+def test_a_neighbour_whose_path_contains_the_targets_contributes_no_case(tmp_path):
+    unit = web_unit(tmp_path, {NEIGHBOUR: ALWAYS_FAILING_TEST})
+    unit.write("src/door.js", DOOR_OPEN)
+    unit.write(TARGET, DOOR_TEST)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert entry["path"] == TARGET
+    assert entry["reason"] is None
+    assert entry["cases"] == [{"classname": "door", "name": "opens", "outcome": "red"}]
+    assert result["verdict"] == "red"

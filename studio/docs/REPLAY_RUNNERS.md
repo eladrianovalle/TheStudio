@@ -29,7 +29,7 @@ timeout_seconds = 120
 | `args` | Words appended to `argv`. Presets keep their report flags here. |
 | `cwd` | The directory the command runs in, relative to the repository root, with no `..`. |
 | `preset` | A shipped preset to start from. |
-| `report` | The report format the command writes: `pytest-junit`, `node-junit` or `junit`. |
+| `report` | The report format the command writes: `pytest-junit`, `node-junit`, `studio-phases` or `junit`. |
 | `setup` | Commands run in the snapshot before the test command, each a list of words: `[["npm", "ci"]]`. |
 | `link` | Folders copied into the snapshot from the checkout, as paths relative to `cwd`. |
 | `timeout_seconds` | How long one snapshot may take for its copies, its setup and its run together, from 1 to 86400. The default is 600. |
@@ -40,13 +40,16 @@ timeout_seconds = 120
 - `{report}` becomes the path the report must be written to, outside the snapshot. A `setup` command
   may not use it. The path is chosen after setup ends.
 
+A third placeholder is optional: `{studio}` becomes the directory Studio's own source is installed in,
+in `argv` and `args`. A table uses it to pass the tool a reporter module that Studio ships.
+
 To set an environment variable for the run, make `env` the first word of `argv`.
 
 ## Presets
 
-A preset is a table Studio ships in `studio/replay_presets.toml`. Studio ships `pytest` and `node`.
-Each supplies `args` and `report`, so the repository's table only needs `files`, `argv` and, when the
-tests run from a subdirectory, `cwd`.
+A preset is a table Studio ships in `studio/replay_presets.toml`. Studio ships `pytest`, `node` and
+`vitest`. `pytest` and `node` supply `args` and `report`, so the repository's table only needs `files`,
+`argv` and, when the tests run from a subdirectory, `cwd`. `vitest` supplies `argv` too.
 
 A table named `pytest` or `node` takes the preset of the same name. A table with any other name takes
 one by setting `preset = "pytest"`. A field the repository sets replaces the preset's field whole: a
@@ -54,6 +57,41 @@ table that sets `args` must write the report flags and `{file}` itself.
 
 The `node` preset writes a TAP report beside the JUnit one, at `{report}.tap`, and the `node-junit`
 reader looks for it there. A table that replaces the preset's `args` has to keep that flag.
+
+### vitest
+
+```toml
+[gate.replay.web]
+files = ["web/src/**/*.test.ts"]
+preset = "vitest"
+cwd = "web"
+setup = [["npm", "ci"]]
+```
+
+The preset runs the snapshot's own `node_modules/.bin/vitest` on one file, with a reporter Studio
+ships in `studio/replay_reporters/vitest.mjs`. The reporter writes the `studio-phases` report described
+below, because vitest's own reports cannot tell a failed hook from a failed test. What it writes:
+
+| On the old code | Report | Result |
+|---|---|---|
+| an assertion or error in the test body | `failed`, phase `body` | `red` |
+| the file imports a module or package that is not there | `load_error`, no case | `red_on_load` |
+| a `beforeEach`, `afterEach`, `beforeAll` or `afterAll` fails or times out | `failed`, phase `hook`, for every test the hook covers | `base-error` |
+| the test runs out of time | `failed`, phase `timeout` | `base-error` |
+| the file throws while loading, calls `process.exit`, registers no test, or its worker dies | one `failed` case named after the file, phase `unknown` | `base-error` |
+| an error nothing caught, beside any outcome | a `failed` case named `unhandled error`, phase `unknown` | `base-error` |
+
+A test that imports a name an existing module does not export yet loads fine under vitest and fails in
+its body, so it is `red`, not `red_on_load`.
+
+The reporter tells a hook from the body by vitest's hook events, and that is checked against real
+vitest 4.1.12 and 5.1.2 in `studio/tests/test_replay_vitest_preset.py`. Under any other major version
+every failure is written with phase `unknown`, so the file is held until that version is checked and
+added to the reporter's list.
+
+vitest treats the file as a filter, so `src/door.test.ts` also runs `nested/src/door.test.ts`. The
+neighbour's cases are reported under its own path and dropped. Workspaces with several projects and
+browser mode are not supported.
 
 ## Which table runs a file
 
@@ -66,6 +104,16 @@ preset Studio does not ship, a missing `argv` or `report`, a missing placeholder
 absolute or holds `..`, a `setup` that is not a list of commands or uses `{report}`, a `link` that is
 not a list of paths, and a `timeout_seconds` outside its range. A table with no `files` list matches
 nothing.
+
+## A tool that must come from the snapshot
+
+When the command of a table is a path under `node_modules/.bin/`, such as
+`argv = ["node_modules/.bin/vitest"]` or the same after `env NAME=value` words, Studio looks for that
+file in the snapshot, under `cwd`, after `setup` ends. When it is not there, no test command starts
+and the file reports `no-runner: <tool> is not installed in the snapshot`. A copy of the tool
+installed globally or kept in the `npx` cache is never used, because it can be another version. Write
+the path this way instead of `npx <tool>`, and get the package into the snapshot with `setup` or
+`link`.
 
 ## Packages in a snapshot
 
@@ -143,6 +191,30 @@ exist yet. To have that counted, the wrapper writes a report whose only `testcas
 attribute, or the last line of its text, is shown to the editor as the diagnostic. The new cases are
 then `red_on_load`, and the `/motora:forge` editor has to vouch for each one. A load error beside any
 other testcase is a `base-error`, and the file is held.
+
+## `studio-phases`: a report that says where a failure happened
+
+A stock JUnit report often cannot tell a failed assertion from a failed hook. The `studio-phases`
+format is one JSON document that can:
+
+```json
+{"files": [{"path": "web/src/door.test.ts", "load_error": null,
+            "cases": [{"classname": "door", "name": "opens",
+                       "outcome": "failed", "phase": "body", "message": "..."}]}]}
+```
+
+- `path` is the test file a case was defined in, written the way `{file}` was. The reader keeps
+  only the entry whose `path` equals the file being replayed, so a neighbouring file the tool also
+  selected adds no case.
+- `outcome` is `passed`, `failed` or `skipped`. `classname` may be empty; `name` may not.
+- `phase` says where a failed case failed. Only `body` counts as the test failing. Any other phase,
+  such as `hook`, `timeout` or `unknown`, and a failed case with no phase, is a `base-error` on the
+  old code.
+- `load_error` is text when the file could not be loaded, and `null` otherwise. An entry with a
+  load error and no case makes the new cases `red_on_load`, with that text as the diagnostic. A load
+  error beside a case is a `base-error`.
+
+A document that does not have this shape is `report-unusable`.
 
 ## Trying a table
 

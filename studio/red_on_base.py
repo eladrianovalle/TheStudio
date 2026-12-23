@@ -27,14 +27,16 @@ from stats import build_plan_section, parse_frontmatter
 
 DEFAULT_TIMEOUT_SECONDS = 600
 LONGEST_TIMEOUT_SECONDS = 86400
-PRESETS_PATH = Path(__file__).resolve().parent / "replay_presets.toml"
+STUDIO_SOURCE = Path(__file__).resolve().parent
+PRESETS_PATH = STUDIO_SOURCE / "replay_presets.toml"
 PRESETS_INHERITED_BY_NAME = ("pytest", "node")
 RUNNER_FIELDS = ("files", "argv", "args", "cwd", "preset", "report", "setup", "link", "timeout_seconds")
-REPLAY_PLACEHOLDERS = re.compile(r"\{file\}|\{report\}")
+REPLAY_PLACEHOLDERS = re.compile(r"\{file\}|\{report\}|\{studio\}")
 PYTEST_DIALECT = "pytest-junit"
 NODE_DIALECT = "node-junit"
+PHASES_DIALECT = "studio-phases"
 STRICT_DIALECT = "junit"
-DIALECTS = (PYTEST_DIALECT, NODE_DIALECT, STRICT_DIALECT)
+DIALECTS = (PYTEST_DIALECT, NODE_DIALECT, PHASES_DIALECT, STRICT_DIALECT)
 SPEC_DIRECTORIES = ("specs", ".studio/specs")
 NO_NEW_BEHAVIOR_LINE = re.compile(r"^\s*[-*]\s+\*\*No new behavior:\*\*(.*)$")
 SNAPSHOT_PREFIX = "studio-replay-"
@@ -122,6 +124,10 @@ PYTEST_NO_TESTS_EXIT_CODE = 5
 LOAD_PHASE = "load"
 STRICT_OUTCOME_CHILDREN = ("failure", "error", "skipped")
 LOAD_PHASES = (PYTEST_LOAD_PHASE, LOAD_PHASE)
+BODY_PHASE = "body"
+UNKNOWN_PHASE = "unknown"
+SNAPSHOT_TOOL_DIRECTORY = "node_modules/.bin/"
+ENVIRONMENT_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 NODE_TAP_FAILURE = re.compile(r"^(\s*)not ok \d+ - (.*)$")
 
 PASSED = "passed"
@@ -480,11 +486,22 @@ def tap_path(report_path: Path) -> Path:
 
 
 def runner_command(runner: dict, target: str, report_path: Path) -> list[str]:
-    replacements = {"{file}": target, "{report}": str(report_path)}
+    replacements = {"{file}": target, "{report}": str(report_path), "{studio}": str(STUDIO_SOURCE)}
     return [
         REPLAY_PLACEHOLDERS.sub(lambda match: replacements[match.group()], word)
         for word in [*runner["argv"], *runner["args"]]
     ]
+
+
+def snapshot_tool(runner: dict) -> str | None:
+    words = list(runner["argv"])
+    if words[0] == "env":
+        words = words[1:]
+        while words and ENVIRONMENT_ASSIGNMENT.match(words[0]):
+            words = words[1:]
+    if words and words[0].startswith(SNAPSHOT_TOOL_DIRECTORY):
+        return words[0]
+    return None
 
 
 def _run_environment(scratch: Path) -> dict:
@@ -635,9 +652,73 @@ def _read_strict_junit(root: ElementTree.Element) -> RunResult:
     return RunResult(report=report)
 
 
-def read_report(report_path: Path, dialect: str) -> RunResult:
+def _phases_case(case: object) -> tuple[tuple[str, str], str, str | None] | None:
+    if not isinstance(case, dict):
+        return None
+    classname, name, outcome = case.get("classname"), case.get("name"), case.get("outcome")
+    if not isinstance(classname, str) or not isinstance(name, str) or not name:
+        return None
+    identity = (classname, name)
+    if outcome == PASSED:
+        return identity, PASSED, None
+    if outcome == SKIPPED:
+        return identity, SKIPPED, None
+    if outcome != FAILED:
+        return None
+    phase = case.get("phase")
+    if phase == BODY_PHASE:
+        return identity, FAILED, None
+    if not isinstance(phase, str) or not phase:
+        phase = UNKNOWN_PHASE
+    return identity, ERRORED, phase
+
+
+def _read_studio_phases(report_path: Path, target: str) -> RunResult:
+    try:
+        document = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return RunResult(reason=f"{REPORT_UNUSABLE}: the report is not readable JSON ({error})")
+    files = document.get("files") if isinstance(document, dict) else None
+    if not isinstance(files, list):
+        return RunResult(reason=f"{REPORT_UNUSABLE}: the report has no files list")
+    report = Report()
+    for position, entry in enumerate(files, start=1):
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            return RunResult(reason=f"{REPORT_UNUSABLE}: file {position} of the report has no path")
+        cases = entry.get("cases", [])
+        load_error = entry.get("load_error")
+        if not isinstance(cases, list) or not (load_error is None or isinstance(load_error, str)):
+            return RunResult(reason=(
+                f"{REPORT_UNUSABLE}: {entry['path']} breaks the rule that cases is a list and load_error is "
+                "text or null"
+            ))
+        if entry["path"] != target:
+            continue
+        if load_error is not None:
+            identity = (target, LOAD_PHASE)
+            report.outcomes[identity] = ERRORED
+            report.phases[identity] = LOAD_PHASE
+            report.diagnostics[identity] = load_error
+        for case_position, case in enumerate(cases, start=1):
+            read = _phases_case(case)
+            if read is None:
+                return RunResult(reason=(
+                    f"{REPORT_UNUSABLE}: case {case_position} of {target} breaks the rule that a case has a "
+                    "text classname, a non-empty name and an outcome of passed, failed or skipped"
+                ))
+            identity, outcome, phase = read
+            if identity in report.outcomes:
+                report.duplicates.append(case_name(identity))
+            report.outcomes[identity] = outcome
+            report.phases[identity] = phase
+    return RunResult(report=report)
+
+
+def read_report(report_path: Path, dialect: str, target: str = "") -> RunResult:
     if not report_path.is_file():
         return RunResult(reason=f"{REPORT_UNUSABLE}: the runner wrote no report")
+    if dialect == PHASES_DIALECT:
+        return _read_studio_phases(report_path, target)
     try:
         document = ElementTree.parse(report_path)
     except (ElementTree.ParseError, LookupError, ValueError) as error:
@@ -812,6 +893,9 @@ def _execute(root: Path, tree: Path, scratch: Path, runner: dict, path: str, dea
     failure = _run_setup(working_directory, scratch, runner, target, environment, deadline)
     if failure is not None:
         return RunResult(reason=failure)
+    tool = snapshot_tool(runner)
+    if tool is not None and not (working_directory / tool).is_file():
+        return RunResult(reason=f"{NO_RUNNER}: {PurePosixPath(tool).name} is not installed in the snapshot")
     report_path = Path(tempfile.mkdtemp(prefix="report-", dir=str(scratch.parent))) / "report.xml"
     argv = runner_command(runner, target, report_path)
     try:
@@ -820,7 +904,7 @@ def _execute(root: Path, tree: Path, scratch: Path, runner: dict, path: str, dea
         return RunResult(reason=f"{REPORT_UNUSABLE}: `{shlex.join(argv)}` could not start ({error})")
     if returncode < 0:
         return RunResult(reason=f"{REPORT_UNUSABLE}: killed by signal {-returncode}")
-    result = read_report(report_path, runner["report"])
+    result = read_report(report_path, runner["report"], target)
     result.exit_code = returncode
     return result
 
