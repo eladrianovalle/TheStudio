@@ -1418,7 +1418,7 @@ def try_runner(root: Path, gate_config: Path, table_name: str, path: str) -> tup
     try:
         with open(gate_config, "rb") as handle:
             data = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError) as error:
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         return 1, f"{NO_RUNNER}: {gate_config} could not be read ({error})"
     runners, test_files = parse_replay_tables(data)
     runner = runners.get(table_name)

@@ -521,3 +521,16 @@ def test_try_prints_the_refusal_and_leaves_no_snapshot(tmp_path, arguments, refu
     assert refusal in completed.stderr
     assert unit.state() == before
     assert unit.state()["scratch"] == []
+
+
+def test_try_refuses_a_gate_config_that_is_not_utf8(tmp_path):
+    unit = engine_unit(tmp_path)
+    config = unit.repo / GATE_CONFIG
+    config.write_bytes(b"\xff")
+
+    completed = run_try(unit, "engine", "checks/door.check", "--config", str(config))
+
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+    assert completed.stderr.startswith(f"no-runner: {config} could not be read (")
+    assert unit.state()["scratch"] == []
