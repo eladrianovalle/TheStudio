@@ -811,8 +811,19 @@ def test_a_bad_packs_table_stops_the_plan_naming_the_config(project):
     assert str(config.resolve()) in r.stderr and 'Shipped packs: game.' in r.stderr
 
 
-def test_a_failing_pack_check_fails_the_writer_and_leaves_its_change_uncommitted(project, mixed_clis):
-    declare_game_pack(project, 'exit 3')
+@pytest.mark.parametrize(
+    'asset_command, writer_reports_failure, problems',
+    [
+        ('exit 3', False, ['asset command exited 3: exit 3']),
+        ("echo '{\\\"assets\\\": []}'", True, []),
+    ],
+    ids=['host-check-fails', 'writer-check-fails'],
+)
+def test_a_failing_pack_check_leaves_the_writers_change_uncommitted(
+        project, mixed_clis, monkeypatch, asset_command, writer_reports_failure, problems):
+    declare_game_pack(project, asset_command)
+    if writer_reports_failure:
+        monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'static_red')
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode != 0
     state = read_attempt(project, run)
@@ -825,7 +836,7 @@ def test_a_failing_pack_check_fails_the_writer_and_leaves_its_change_uncommitted
     assert (project / 'hello.txt').read_text() == 'demo'
     git_dir = Path(command(project, 'git', 'rev-parse', '--absolute-git-dir').stdout.strip())
     saved = json.loads((git_dir / 'studio/pack-reports/game-art.json').read_text())
-    assert saved['problems'] == ['asset command exited 3: exit 3']
+    assert saved['problems'] == problems
 
 
 def test_a_passing_pack_check_lets_the_writer_commit(project, mixed_clis):
@@ -835,25 +846,6 @@ def test_a_passing_pack_check_lets_the_writer_commit(project, mixed_clis):
     state = read_attempt(project, run)
     assert state['result']['writer'].get('static_ok') is not False
     assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'writer: demo_unit'
-
-
-def test_a_writer_reporting_a_failing_check_that_the_hosts_run_passes_leaves_its_change_uncommitted(
-        project, mixed_clis, monkeypatch):
-    declare_game_pack(project, "echo '{\\\"assets\\\": []}'")
-    monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'static_red')
-    run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
-    assert run.returncode != 0
-    state = read_attempt(project, run)
-    assert state['result']['writer']['static_ok'] is False
-    assert state['result']['editorRan'] is False
-    assert state['last_verified_sha'] == state['base_sha']
-    assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'declare the game pack'
-    assert command(project, 'git', 'status', '--porcelain', '--', 'hello.txt').stdout == '?? hello.txt\n'
-    assert command(project, 'git', 'diff', '--cached', '--name-only').stdout == ''
-    assert (project / 'hello.txt').read_text() == 'demo'
-    git_dir = Path(command(project, 'git', 'rev-parse', '--absolute-git-dir').stdout.strip())
-    saved = json.loads((git_dir / 'studio/pack-reports/game-art.json').read_text())
-    assert saved['problems'] == []
 
 
 def commit_a_game_that_registers_the_fact_check(project, engine_entry):

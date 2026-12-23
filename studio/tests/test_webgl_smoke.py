@@ -147,6 +147,7 @@ def assert_healthy(values: dict) -> None:
 def assert_not_assessed(result: subprocess.CompletedProcess, cause: str, affected: str) -> None:
     assert result.returncode == 3, result.stdout + result.stderr
     assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1
     assert result.stderr.startswith("not assessed: ")
     assert cause in result.stderr
     assert result.stderr.rstrip().endswith(affected)
@@ -231,8 +232,8 @@ def test_suppressing_only_the_targets_recovery_reports_no_draw_after_restore_bes
     assert_browser_closed(game)
 
 
-def test_a_recovering_target_beside_a_decoy_that_stops_is_healthy(tmp_path):
-    canvases = [canvas("decoy", redraws_after_restore=False), canvas("game")]
+def test_a_recovering_target_beside_a_drawing_decoy_is_healthy(tmp_path):
+    canvases = [canvas("decoy"), canvas("game")]
     game = game_with_page(tmp_path / "game", scenario(canvases=canvases))
     assert_healthy(measured(run_tool(game, "--canvas", "#game")))
     assert lost_canvases(game) == ["game"]
@@ -358,9 +359,11 @@ def test_a_url_not_loaded_by_the_deadline_is_not_assessed(tmp_path):
     assert_browser_closed(game)
 
 
-def test_a_browser_without_the_lose_context_extension_is_not_assessed(tmp_path):
-    game = game_with_page(tmp_path / "game", scenario(lose_context_extension=False))
+@pytest.mark.parametrize("draws", [True, False], ids=["draws", "idle"])
+def test_a_browser_without_the_lose_context_extension_is_not_assessed(tmp_path, draws):
+    game = game_with_page(tmp_path / "game", scenario(lose_context_extension=False, canvases=[canvas(draws=draws)]))
     assert_not_assessed(run_tool(game), "the browser has no WEBGL_lose_context", PAGE_URL)
+    assert events(game, "lose_context") == []
     assert_browser_closed(game)
 
 

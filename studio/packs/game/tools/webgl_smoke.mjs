@@ -143,7 +143,15 @@ function selectTarget(selector) {
     }
     state.target = state.records.find((record) => record.canvas === matches[0]) ?? null;
   }
-  return { problem: null, drawsBeforeLoss: state.target === null ? 0 : state.target.drawsBeforeLoss };
+  const target = state.target;
+  if (target !== null) {
+    target.loseContextExtension = target.context.getExtension('WEBGL_lose_context');
+  }
+  return {
+    problem: null,
+    drawsBeforeLoss: target?.drawsBeforeLoss ?? 0,
+    missingLoseContextExtension: target !== null && target.loseContextExtension === null,
+  };
 }
 
 function readRendererName() {
@@ -164,14 +172,8 @@ function readRendererName() {
 
 function forceContextLoss() {
   const target = window.__studioWebglSmoke.target;
-  const extension = target.context.getExtension('WEBGL_lose_context');
-  if (extension === null) {
-    return false;
-  }
-  target.loseContextExtension = extension;
   target.lossRequested = true;
-  extension.loseContext();
-  return true;
+  target.loseContextExtension.loseContext();
 }
 
 function lostDispatchIsComplete() {
@@ -237,7 +239,7 @@ async function measurePage(page, options) {
     throw new NotAssessed(`--canvas must match one element and matched ${selection.count}: ${selector}`);
   }
 
-  const counts = { drawsBeforeLoss: 0, lostEvents: 0, restoredEvents: 0, drawsAfterRestore: 0 };
+  let counts = { drawsBeforeLoss: 0, lostEvents: 0, restoredEvents: 0, drawsAfterRestore: 0 };
   if (selection.drawsBeforeLoss === 0) {
     const rendererName = await page.evaluate(readRendererName);
     if (SOFTWARE_RENDERER.test(rendererName)) {
@@ -245,15 +247,17 @@ async function measurePage(page, options) {
         `the software renderer drew nothing by the deadline of ${deadlineSeconds} seconds: ${rendererName}`,
       );
     }
-  } else {
-    if (!(await page.evaluate(forceContextLoss))) {
-      throw new NotAssessed(`the browser has no WEBGL_lose_context to force a context loss with: ${url}`);
-    }
+  }
+  if (selection.missingLoseContextExtension) {
+    throw new NotAssessed(`the browser has no WEBGL_lose_context to force a context loss with: ${url}`);
+  }
+  if (selection.drawsBeforeLoss > 0) {
+    await page.evaluate(forceContextLoss);
     if (await reachedByDeadline(page, lostDispatchIsComplete)) {
       await page.evaluate(requestRestore);
       await reachedByDeadline(page, hasDrawnAfterRestore);
     }
-    Object.assign(counts, await page.evaluate(readCounts));
+    counts = await page.evaluate(readCounts);
   }
 
   return {
