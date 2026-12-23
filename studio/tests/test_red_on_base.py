@@ -69,12 +69,12 @@ def registered_worktrees(repo: Path) -> list[str]:
     return [line for line in listing.splitlines() if line.startswith("worktree ")]
 
 
-def replay_config(pytest_argv: list[str] = PYTEST_ARGV) -> str:
+def replay_config(pytest_argv: list[str] = PYTEST_ARGV, pytest_fields: str = "") -> str:
     return (
         '[gate]\ntest_command = "true"\n\n'
         "[gate.replay.pytest]\n"
         'files = ["tests/test_*.py"]\n'
-        f"argv = {json.dumps(pytest_argv)}\n\n"
+        f"argv = {json.dumps(pytest_argv)}\n{pytest_fields}\n"
         "[gate.replay.node]\n"
         'files = ["tests/*.test.mjs"]\n'
         'argv = ["node"]\n'
@@ -82,7 +82,7 @@ def replay_config(pytest_argv: list[str] = PYTEST_ARGV) -> str:
 
 
 class Unit:
-    def __init__(self, root: Path, pytest_argv: list[str] = PYTEST_ARGV):
+    def __init__(self, root: Path, pytest_argv: list[str] = PYTEST_ARGV, pytest_fields: str = ""):
         self.repo = root / "repo"
         self.scratch = root / "scratch"
         self.scratch.mkdir()
@@ -97,7 +97,7 @@ class Unit:
         self.write("requirements.txt", "pytest\n")
         self.write("tests/test_old.py", "def test_old():\n    assert True\n")
         self.write("tools/runner.py", FAKE_RUNNER)
-        self.write(GATE_CONFIG, replay_config(pytest_argv))
+        self.write(GATE_CONFIG, replay_config(pytest_argv, pytest_fields))
         self.commit("initial")
         git(self.repo, "checkout", "-q", "-B", "impl/demo")
         self.base_sha = git(self.repo, "rev-parse", "HEAD")
@@ -980,9 +980,8 @@ def test_a_file_whose_every_case_skips_at_the_pin_is_all_skipped(unit):
         ("kill", f"report-unusable: killed by signal {int(signal.SIGKILL)}"),
     ],
 )
-def test_a_report_that_cannot_be_used_is_report_unusable(tmp_path, monkeypatch, mode, detail):
-    monkeypatch.setattr(red_on_base, "RUN_TIMEOUT_SECONDS", 1)
-    unit = Unit(tmp_path, [sys.executable, "tools/runner.py", mode])
+def test_a_report_that_cannot_be_used_is_report_unusable(tmp_path, mode, detail):
+    unit = Unit(tmp_path, [sys.executable, "tools/runner.py", mode], "timeout_seconds = 1\n")
     unit.write("tests/test_value.py", VALUE_TEST)
     unit.commit("writer: demo")
 
