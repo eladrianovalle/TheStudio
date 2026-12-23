@@ -352,9 +352,11 @@ def _no_runner_reason(path: str, pattern: str) -> str:
             f"{NO_RUNNER}: matches {pattern}; needs a {needed} runner, which Studio supports: "
             f"add a [gate.replay.{needed}] table whose files cover it"
         )
-    if needed is None:
-        return f"{NO_RUNNER}: matches {pattern}; needs a runner for its file type, which Studio does not support yet"
-    return f"{NO_RUNNER}: matches {pattern}; needs a {needed} runner, which Studio does not support yet"
+    kind = "runner for its file type" if needed is None else f"{needed} runner"
+    return (
+        f"{NO_RUNNER}: matches {pattern}; needs a {kind}, which Studio ships no preset for: "
+        "add a [gate.replay.<name>] table that runs it and writes a junit report"
+    )
 
 
 def _null_separated(text: str) -> list[str]:
