@@ -774,7 +774,8 @@ the unit.
   files and test data. Test data is the files added or changed at the pin under a `fixtures`,
   `__fixtures__` or `testdata` directory, excluding recognized test files. A test whose setup needs a
   new file outside those directories still gets `base-error`. A test-data file deleted at the pin
-  stays on base. Copies go only into the snapshot. A path that crosses a symbolic link on base
+  stays on base. Copies go only into the snapshot. A test-data file keeps the pin's executable bit,
+  and one that is a symbolic link at the pin is copied as a link. A path that crosses a symbolic link on base
   gets `snapshot-failed`, naming the path. `test_data` lists the sorted test-data paths selected for
   copying, even if no base run starts.
 - **A case counts** as `red` only when it passed in the control and failed in its test body on base

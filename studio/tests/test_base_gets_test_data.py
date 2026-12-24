@@ -60,6 +60,23 @@ OLD_TEST_WITH_A_CASE_ONLY_WHEN_THE_DATA_EXISTS = (
     "    def test_flagged():\n        assert True\n"
 )
 
+READS_THROUGH_A_LINK_TEST = (
+    "import pathlib\n\n\ndef test_current():\n"
+    "    assert (pathlib.Path(__file__).parent / 'fixtures' / 'current.txt').read_text() == 'ok\\n'\n"
+)
+GIVEN_SCRIPT = "#!/bin/sh\necho 2\n"
+SCRIPT_CANNOT_RUN_TEST = (
+    "import os\nimport pathlib\n\n\ndef test_given_cannot_run():\n"
+    "    assert not os.access(pathlib.Path(__file__).parent / 'fixtures' / 'given.sh', os.X_OK)\n"
+)
+DOUBLE_TEST_RUNNING_A_SCRIPT = (
+    "import pathlib\nimport subprocess\n\nimport pytest\n\nimport app\n\n\n"
+    "@pytest.fixture\ndef given():\n"
+    "    script = pathlib.Path(__file__).parent / 'fixtures' / 'given.sh'\n"
+    "    return int(subprocess.run([str(script)], capture_output=True, text=True, check=True).stdout)\n"
+    "\n\ndef test_double(given):\n    assert app.double(given) == 4\n"
+)
+
 
 def checkout_bytes(repo: Path) -> dict:
     contents = {}
@@ -406,6 +423,82 @@ def test_a_test_data_file_that_is_a_symbolic_link_on_base_is_snapshot_failed_and
         "snapshot-failed: tests/fixtures/numbers.json crosses a symbolic link on base"
     )
     assert outside.read_text() == "outside\n"
+
+
+def test_a_pinned_symbolic_link_in_test_data_is_copied_as_a_link(unit):
+    unit.write("tests/fixtures/value.txt", "ok\n")
+    (unit.repo / "tests/fixtures/current.txt").symlink_to("value.txt")
+    unit.write("tests/test_current.py", READS_THROUGH_A_LINK_TEST)
+    unit.commit("writer: demo")
+
+    result = replay_keeping_the_checkout(unit)
+
+    entry = only_file(result)
+    assert entry["reason"] is None
+    assert entry["red"] == []
+    assert entry["passed_on_base"] == ["tests.test_current::test_current"]
+    assert result["verdict"] == "pass-on-base"
+    assert result["test_data"] == ["tests/fixtures/current.txt", "tests/fixtures/value.txt"]
+
+
+def test_a_regular_file_the_pin_turns_into_a_symbolic_link_is_copied_as_a_link(unit):
+    unit.write("tests/fixtures/current.txt", "stale\n")
+    unit.base_sha = unit.commit("existing data")
+    unit.write("tests/fixtures/value.txt", "ok\n")
+    (unit.repo / "tests/fixtures/current.txt").unlink()
+    (unit.repo / "tests/fixtures/current.txt").symlink_to("value.txt")
+    unit.write("tests/test_current.py", READS_THROUGH_A_LINK_TEST)
+    unit.commit("writer: demo")
+
+    result = replay_keeping_the_checkout(unit)
+
+    assert only_file(result)["passed_on_base"] == ["tests.test_current::test_current"]
+    assert result["verdict"] == "pass-on-base"
+
+
+def test_an_executable_script_the_unit_adds_as_test_data_runs_on_base(unit):
+    unit.write("app.py", DOUBLE_CODE)
+    unit.write("tests/fixtures/given.sh", GIVEN_SCRIPT)
+    (unit.repo / "tests/fixtures/given.sh").chmod(0o755)
+    unit.write("tests/test_double.py", DOUBLE_TEST_RUNNING_A_SCRIPT)
+    unit.commit("writer: demo")
+
+    result = replay_keeping_the_checkout(unit)
+
+    entry = only_file(result)
+    assert entry["reason"] is None
+    assert entry["red"] == ["tests.test_double::test_double"]
+    assert result["verdict"] == "red"
+
+
+def test_a_script_the_unit_only_makes_executable_runs_on_base(unit):
+    unit.write("tests/fixtures/given.sh", GIVEN_SCRIPT)
+    unit.base_sha = unit.commit("existing script that cannot run")
+    unit.write("app.py", DOUBLE_CODE)
+    (unit.repo / "tests/fixtures/given.sh").chmod(0o755)
+    unit.write("tests/test_double.py", DOUBLE_TEST_RUNNING_A_SCRIPT)
+    unit.commit("writer: demo")
+
+    result = replay_keeping_the_checkout(unit)
+
+    entry = only_file(result)
+    assert entry["reason"] is None
+    assert entry["red"] == ["tests.test_double::test_double"]
+    assert result["test_data"] == ["tests/fixtures/given.sh"]
+
+
+def test_a_script_the_unit_stops_from_running_cannot_run_on_base_either(unit):
+    unit.write("tests/fixtures/given.sh", GIVEN_SCRIPT)
+    (unit.repo / "tests/fixtures/given.sh").chmod(0o755)
+    unit.base_sha = unit.commit("existing script that runs")
+    (unit.repo / "tests/fixtures/given.sh").chmod(0o644)
+    unit.write("tests/test_given.py", SCRIPT_CANNOT_RUN_TEST)
+    unit.commit("writer: demo")
+
+    result = replay_keeping_the_checkout(unit)
+
+    assert only_file(result)["passed_on_base"] == ["tests.test_given::test_given_cannot_run"]
+    assert result["verdict"] == "pass-on-base"
 
 
 def test_a_submodule_under_a_test_data_directory_is_not_copied_and_the_replay_still_finishes(unit):
