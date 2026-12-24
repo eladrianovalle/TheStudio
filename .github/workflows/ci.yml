@@ -29,6 +29,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff pytest
           npm install -g @ast-grep/cli@0.51.3
+          npx --yes playwright@1.57.0 install --with-deps chromium firefox
 
       # ruff is the same static-check gate impl_loop.py ships as the default
       # for consumers, so we run it on ourselves here.

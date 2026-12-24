@@ -11,3 +11,8 @@ report = "node-junit"
 argv = ["node_modules/.bin/vitest"]
 args = ["run", "{file}", "--reporter={studio}/replay_reporters/vitest.mjs", "--outputFile={report}"]
 report = "studio-phases"
+
+[playwright]
+argv = ["env", "CI=1", "STUDIO_REPLAY_REPORT={report}", "node_modules/.bin/playwright"]
+args = ["test", "{file}", "--reporter={studio}/replay_reporters/playwright.mjs", "--retries=0"]
+report = "studio-phases"
