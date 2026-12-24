@@ -78,16 +78,30 @@ below, because vitest's own reports cannot tell a failed hook from a failed test
 | the file imports a module or package that is not there | `load_error`, no case | `red_on_load` |
 | a `beforeEach`, `afterEach`, `beforeAll` or `afterAll` fails or times out | `failed`, phase `hook`, for every test the hook covers | `base-error` |
 | the test runs out of time | `failed`, phase `timeout` | `base-error` |
+| a cleanup returned by `beforeEach`, an `aroundEach`, an `onTestFinished` callback or a fixture's teardown fails | `failed`, phase `unknown` | `base-error` |
+| any test fails in a file that defines fixtures with `test.extend`, its own or imported | `failed`, phase `unknown` | `base-error` |
 | the file throws while loading, calls `process.exit`, registers no test, or its worker dies | one `failed` case named after the file, phase `unknown` | `base-error` |
 | an error nothing caught, beside any outcome | a `failed` case named `unhandled error`, phase `unknown` | `base-error` |
 
 A test that imports a name an existing module does not export yet loads fine under vitest and fails in
 its body, so it is `red`, not `red_on_load`.
 
-The reporter tells a hook from the body by vitest's hook events, and that is checked against real
-vitest 4.1.12 and 5.1.2 in `studio/tests/test_replay_vitest_preset.py`. Under any other major version
-every failure is written with phase `unknown`, so the file is held until that version is checked and
-added to the reporter's list.
+vitest tells a reporter when a hook starts and ends, and nothing about fixtures, cleanups, `aroundEach`
+or `onTestFinished`. So a failure counts as `body` only on positive evidence. For the replay run the
+reporter switches vitest to a runner Studio ships, `studio/replay_reporters/vitest_runner.mjs`, which
+marks a test when the function passed to `it` or `test` throws. A failed test without that mark, and
+outside a hook, is `unknown`.
+
+vitest sets a fixture up inside that same call, so the runner cannot tell a fixture's setup from the
+test body. It marks nothing once `test.extend` has been called in the worker, and every failing test
+of such a file is held. A unit whose new tests use fixtures clears only through a test that cannot
+load on the old code.
+
+A repository's own `runner` setting is not used during replay.
+
+This is checked against real vitest 4.1.12 and 5.1.2 in `studio/tests/test_replay_vitest_preset.py`.
+Under any other major version the runner is not switched and every failure is written with phase
+`unknown`, so the file is held until that version is checked and added to the reporter's list.
 
 vitest treats the file as a filter, so `src/door.test.ts` also runs `nested/src/door.test.ts`. The
 neighbour's cases are reported under its own path and dropped. Unhandled errors with a test path

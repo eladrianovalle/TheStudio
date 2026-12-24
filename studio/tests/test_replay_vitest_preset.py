@@ -15,6 +15,7 @@ PROJECTS = Path(__file__).resolve().parent / "fixtures" / "vitest_projects"
 RECORDED_VERSIONS = ("4.1.12", "5.1.2")
 REPLAYED_VERSION = "5.1.2"
 REPORTER = STUDIO_ROOT / "replay_reporters" / "vitest.mjs"
+REPORTER_RUNNER = STUDIO_ROOT / "replay_reporters" / "vitest_runner.mjs"
 TARGET = "src/door.test.js"
 NEIGHBOUR = "nested/src/door.test.js"
 WEB_TABLE = (
@@ -191,6 +192,103 @@ describe('door', () => {
   })
 })
 """
+LIFECYCLE_TEST = """import { aroundEach, beforeEach, describe, it, onTestFinished } from 'vitest'
+
+describe('cleanup', () => {
+  beforeEach(() => () => {
+    throw new Error('the cleanup broke')
+  })
+  it('one', () => {})
+})
+
+describe('late cleanup', () => {
+  beforeEach(() => async () => {
+    await new Promise(resolve => setTimeout(resolve, 5))
+    throw new Error('the late cleanup broke')
+  })
+  it('two', () => {})
+})
+
+describe('around before', () => {
+  aroundEach(async () => {
+    throw new Error('aroundEach broke before the test')
+  })
+  it('three', () => {})
+})
+
+describe('around after', () => {
+  aroundEach(async (runTest) => {
+    await runTest()
+    throw new Error('aroundEach broke after the test')
+  })
+  it('four', () => {})
+})
+
+it('five', () => {
+  onTestFinished(() => {
+    throw new Error('the finished callback broke')
+  })
+})
+
+it('six', async () => {
+  await new Promise(resolve => setTimeout(resolve, 5))
+  throw new Error('the late body broke')
+})
+"""
+FIXTURES_TEST = """import { expect, test } from 'vitest'
+
+const brokenSetup = test.extend({
+  door: async ({}, use) => {
+    await new Promise(resolve => setTimeout(resolve, 5))
+    throw new Error('the fixture setup broke')
+  },
+})
+brokenSetup('setup', ({ door }) => {})
+
+const brokenTeardown = test.extend({
+  door: async ({}, use) => {
+    await use(1)
+    throw new Error('the fixture teardown broke')
+  },
+})
+brokenTeardown('teardown', ({ door }) => {})
+
+const working = test.extend({
+  door: async ({}, use) => {
+    await use(1)
+  },
+})
+working('body with a fixture', ({ door }) => {
+  expect(door).toBe(2)
+})
+
+test('body beside fixtures', () => {
+  expect(1).toBe(2)
+})
+"""
+SHARED_FIXTURES = """import { test as base } from 'vitest'
+
+export const test = base.extend({
+  door: async ({}, use) => {
+    throw new Error('the shared fixture broke')
+  },
+})
+"""
+IMPORTED_FIXTURE_TEST = """import { test } from './shared-fixtures.js'
+
+test('enters', ({ door }) => {})
+"""
+CLEANUP_NEEDS_THE_DOOR_TEST = """import { beforeEach, it } from 'vitest'
+import { open } from './door.js'
+
+beforeEach(() => () => {
+  if (open() !== 'open') {
+    throw new Error('cleanup broke')
+  }
+})
+
+it('opens', () => {})
+"""
 FAKE_RUN = """import Reporter from %(reporter)s
 
 const reporter = new Reporter()
@@ -206,10 +304,11 @@ const testCase = {
   id: 'case',
   name: 'opens',
   parent: testModule,
+  meta: () => ({ studioReplayBodyFailed: true }),
   result: () => ({ state: 'failed', errors: [{ name: 'AssertionError', message: 'still shut' }] }),
 }
 testModule.children = { allTests: () => [testCase] }
-reporter.onInit({ version: %(version)s, config: { root: process.cwd(), outputFile: 'report.json' } })
+reporter.onInit({ version: %(version)s, projects: [], config: { root: process.cwd(), outputFile: 'report.json' } })
 reporter.onTestRunEnd([testModule], [])
 """
 
@@ -345,6 +444,41 @@ def test_a_failing_before_all_at_the_top_of_the_file_is_a_hook_failure_not_a_loa
     ]
 
 
+def test_a_failure_outside_the_test_body_and_outside_a_hook_has_an_unknown_phase(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: LIFECYCLE_TEST})
+
+    assert without_messages(entries)[0]["cases"] == [
+        case("cleanup", "one", "failed", "unknown"),
+        case("late cleanup", "two", "failed", "unknown"),
+        case("around before", "three", "failed", "unknown"),
+        case("around after", "four", "failed", "unknown"),
+        case("", "five", "failed", "unknown"),
+        case("", "six", "failed", "body"),
+    ]
+    assert messages(entries)["one"] == "the cleanup broke"
+    assert messages(entries)["five"] == "the finished callback broke"
+
+
+def test_a_failure_in_a_file_that_defines_fixtures_has_an_unknown_phase(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: FIXTURES_TEST})
+
+    assert without_messages(entries)[0]["cases"] == [
+        case("", "setup", "failed", "unknown"),
+        case("", "teardown", "failed", "unknown"),
+        case("", "body with a fixture", "failed", "unknown"),
+        case("", "body beside fixtures", "failed", "unknown"),
+    ]
+
+
+def test_a_failure_under_a_fixture_defined_in_an_imported_file_has_an_unknown_phase(project, tmp_path):
+    entries = run_vitest(
+        project, TARGET, tmp_path, {TARGET: IMPORTED_FIXTURE_TEST, "src/shared-fixtures.js": SHARED_FIXTURES},
+    )
+
+    assert without_messages(entries)[0]["cases"] == [case("", "enters", "failed", "unknown")]
+    assert messages(entries)["enters"] == "the shared fixture broke"
+
+
 def test_a_test_that_runs_out_of_time_is_a_timeout(project, tmp_path):
     entries = run_vitest(project, TARGET, tmp_path, {TARGET: TIMEOUT_TEST})
 
@@ -419,6 +553,7 @@ def test_the_reporter_ships_in_an_installed_studio(tmp_path):
     installed = copy_engine(tmp_path / "engine")
 
     assert (installed / "replay_reporters" / "vitest.mjs").read_text() == REPORTER.read_text()
+    assert (installed / "replay_reporters" / "vitest_runner.mjs").read_text() == REPORTER_RUNNER.read_text()
 
 
 def web_unit(root: Path, files: dict | None = None):
@@ -489,6 +624,20 @@ def test_a_hook_that_fails_on_base_is_a_base_error_not_red(tmp_path, hook):
     entry = only_file(result)
     assert result["verdict"] == "not-assessed"
     assert entry["reason"] == "base-error: hook in door::opens"
+    assert entry["red"] == []
+
+
+def test_a_cleanup_that_fails_on_base_under_an_empty_test_is_a_base_error_not_red(tmp_path):
+    unit = web_unit(tmp_path)
+    unit.write("src/door.js", DOOR_OPEN)
+    unit.write(TARGET, CLEANUP_NEEDS_THE_DOOR_TEST)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert result["verdict"] == "not-assessed"
+    assert entry["reason"] == "base-error: unknown in opens"
     assert entry["red"] == []
 
 

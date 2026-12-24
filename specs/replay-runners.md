@@ -383,6 +383,19 @@ name includes its Playwright project, so two browser projects give distinct iden
 If a supported tool version gives a reporter no way to tell a hook from the body, its failures are
 `phase: unknown` and stay held, and the preset does not ship for that version.
 
+**vitest needs a runner as well as a reporter** (owner, 2026-12-24). vitest reports when a hook starts
+and ends, and nothing about a fixture, a cleanup returned by `beforeEach`, an `aroundEach` or an
+`onTestFinished` callback. A failure in one of those looked like a body failure, so an empty test whose
+cleanup fails on base would have cleared a unit. Stack traces cannot separate them: the runner's frames
+are gone after an `await`. So `body` needs positive evidence. During replay the reporter sets vitest's
+`runner` to `studio/replay_reporters/vitest_runner.mjs`, which marks a test in its `meta` when the
+function passed to `it` throws; a failed test without the mark, outside a hook, is `unknown`. vitest
+sets fixtures up inside that same call, so once `test.extend` has been called in the worker the runner
+marks nothing and every failing test of the file is held. A repository's own `runner` setting is not
+used during replay. Holding every vitest body failure was rejected because a unit that changes an
+existing module would never clear; matching function names in stack traces was rejected because it
+misses the same failures after an `await`.
+
 **Playwright's server.** `CI=1` makes the common `reuseExistingServer: !process.env.CI` start the
 snapshot's own server, but a config that sets `reuseExistingServer: true` would reuse whatever is
 running, which tests the new code on base. Not reusing a server under replay is a stated prerequisite of

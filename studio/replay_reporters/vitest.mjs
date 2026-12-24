@@ -1,7 +1,9 @@
 import { writeFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const VERIFIED_MAJOR_VERSIONS = ['4', '5']
+const RUNNER = fileURLToPath(new URL('./vitest_runner.mjs', import.meta.url))
 const MODULE_LOADING_MESSAGES = ['Cannot find module', 'Cannot find package', 'Failed to resolve import']
 const TIMEOUT_ERROR_NAME = 'TestTimeoutError'
 const TIMEOUT_MESSAGE = 'Test timed out in '
@@ -46,6 +48,12 @@ export default class StudioPhasesReporter {
   onInit (vitest) {
     this.vitest = vitest
     this.verified = VERIFIED_MAJOR_VERSIONS.includes(String(vitest.version).split('.')[0])
+    if (this.verified) {
+      vitest.config.runner = RUNNER
+      for (const project of vitest.projects) {
+        project.config.runner = RUNNER
+      }
+    }
   }
 
   onHookStart (hook) {
@@ -81,11 +89,13 @@ export default class StudioPhasesReporter {
       return failedCase(classname, testCase.name, 'unknown', `the test ended in state ${result.state}`)
     }
     const errors = result.errors ?? []
-    let phase = 'body'
+    let phase = 'unknown'
     if (this.unfinishedHooks(testCase) > 0) {
       phase = 'hook'
     } else if (errors.some(isTestTimeout)) {
       phase = 'timeout'
+    } else if (testCase.meta().studioReplayBodyFailed === true) {
+      phase = 'body'
     }
     return failedCase(classname, testCase.name, this.phaseOf(phase), messageOf(errors))
   }
