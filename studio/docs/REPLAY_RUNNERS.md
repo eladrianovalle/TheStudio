@@ -90,7 +90,7 @@ its body, so it is `red`, not `red_on_load`.
 vitest tells a reporter when a hook starts and ends, and nothing about fixtures, cleanups, `aroundEach`
 or `onTestFinished`. So a failure counts as `body` only on positive evidence. For the replay run the
 reporter switches vitest to a runner Studio ships, `studio/replay_reporters/vitest_runner.mjs`, which
-counts the errors thrown by the function passed to `it` or `test`. A failed test is `body` only when
+counts the errors vitest records from the function passed to `it` or `test`. A failed test is `body` only when
 that count equals the number of errors the test recorded, over every retry. One error from anywhere
 else makes it `unknown`.
 

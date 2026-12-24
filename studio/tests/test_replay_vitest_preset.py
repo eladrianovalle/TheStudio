@@ -352,6 +352,21 @@ describe('body twice', () => {
   })
 })
 """
+AGGREGATE_ERRORS_TEST = """import { beforeEach, describe, it } from 'vitest'
+
+describe('empty aggregate and cleanup', () => {
+  beforeEach(() => () => {
+    throw new Error('the cleanup broke')
+  })
+  it('one', () => {
+    throw new AggregateError([], 'the body aggregate')
+  })
+})
+
+it('two', () => {
+  throw new AggregateError([new Error('first'), new Error('second')], 'the body aggregate')
+})
+"""
 VITEST_WITHOUT_A_FIXTURE_REGISTRY = """export function test () {}
 
 export class TestRunner {
@@ -364,16 +379,20 @@ RUN_A_FAILING_TASK = """import Runner from './vitest_runner.mjs'
 
 const testCase = {
   meta: {},
+  result: { errors: [] },
   callback: async () => {
     throw new Error('still shut')
   },
 }
+const runner = new Runner()
 let thrown = null
 try {
-  await new Runner().runTask(testCase)
+  await runner.runTask(testCase)
 } catch (error) {
   thrown = error.message
+  testCase.result.errors.push(error)
 }
+await runner.onTaskFinished(testCase)
 console.log(JSON.stringify({ thrown, meta: testCase.meta }))
 """
 CLEANUP_NEEDS_THE_DOOR_TEST = """import { beforeEach, it } from 'vitest'
@@ -598,6 +617,15 @@ def test_a_body_failure_beside_any_other_failure_has_an_unknown_phase(project, t
         case("retried", "two", "failed", "unknown"),
         case("cleanup first", "three", "failed", "unknown"),
         case("body twice", "four", "failed", "body"),
+    ]
+
+
+def test_an_aggregate_error_from_the_body_is_counted_the_way_vitest_records_it(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: AGGREGATE_ERRORS_TEST})
+
+    assert without_messages(entries)[0]["cases"] == [
+        case("empty aggregate and cleanup", "one", "failed", "unknown"),
+        case("", "two", "failed", "body"),
     ]
 
 

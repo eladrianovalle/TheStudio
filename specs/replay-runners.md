@@ -389,7 +389,7 @@ and ends, and nothing about a fixture, a cleanup returned by `beforeEach`, an `a
 cleanup fails on base would have cleared a unit. Stack traces cannot separate them: the runner's frames
 are gone after an `await`. So `body` needs positive evidence. During replay the reporter sets vitest's
 `runner` to `studio/replay_reporters/vitest_runner.mjs`, which counts in the test's `meta` the errors
-thrown by the function passed to `it`. A failed test is `body` only when that count equals the number
+vitest records from the function passed to `it`. A failed test is `body` only when that count equals the number
 of errors it recorded over every retry, so a body failure beside a failing cleanup is `unknown`. vitest
 sets fixtures up inside that same call, so the runner watches the one internal function every fixture
 definition passes through, and once a fixture has been defined in the worker, or when that function

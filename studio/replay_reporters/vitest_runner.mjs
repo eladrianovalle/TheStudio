@@ -19,17 +19,32 @@ if (fixturesAreTracked) {
   }
 }
 
+const recordedBeforeBodyThrew = new WeakMap()
+
+function recordedErrors (testCase) {
+  return testCase.result?.errors?.length ?? 0
+}
+
 export default class StudioPhasesRunner extends TestRunner {
   async runTask (testCase) {
     const callback = TestRunner.getTestFn(testCase)
     try {
       await callback()
     } catch (error) {
-      if (fixturesAreTracked && !fixturesDefined) {
-        const thrown = Array.isArray(error) ? error.length : 1
-        testCase.meta.studioReplayBodyErrors = (testCase.meta.studioReplayBodyErrors ?? 0) + thrown
-      }
+      recordedBeforeBodyThrew.set(testCase, recordedErrors(testCase))
       throw error
+    }
+  }
+
+  async onTaskFinished (testCase) {
+    await super.onTaskFinished?.(testCase)
+    if (!recordedBeforeBodyThrew.has(testCase)) {
+      return
+    }
+    const recordedByBody = recordedErrors(testCase) - recordedBeforeBodyThrew.get(testCase)
+    recordedBeforeBodyThrew.delete(testCase)
+    if (fixturesAreTracked && !fixturesDefined) {
+      testCase.meta.studioReplayBodyErrors = (testCase.meta.studioReplayBodyErrors ?? 0) + recordedByBody
     }
   }
 }
