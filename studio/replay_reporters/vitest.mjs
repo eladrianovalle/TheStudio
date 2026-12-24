@@ -94,7 +94,7 @@ export default class StudioPhasesReporter {
       phase = 'hook'
     } else if (errors.some(isTestTimeout)) {
       phase = 'timeout'
-    } else if (testCase.meta().studioReplayBodyFailed === true) {
+    } else if (errors.length > 0 && testCase.meta().studioReplayBodyErrors === errors.length) {
       phase = 'body'
     }
     return failedCase(classname, testCase.name, this.phaseOf(phase), messageOf(errors))

@@ -79,7 +79,8 @@ below, because vitest's own reports cannot tell a failed hook from a failed test
 | a `beforeEach`, `afterEach`, `beforeAll` or `afterAll` fails or times out | `failed`, phase `hook`, for every test the hook covers | `base-error` |
 | the test runs out of time | `failed`, phase `timeout` | `base-error` |
 | a cleanup returned by `beforeEach`, an `aroundEach`, an `onTestFinished` callback or a fixture's teardown fails | `failed`, phase `unknown` | `base-error` |
-| any test fails in a file that defines fixtures with `test.extend`, its own or imported | `failed`, phase `unknown` | `base-error` |
+| any test fails in a file that defines fixtures, its own or imported, with `extend`, `override` or `scoped` | `failed`, phase `unknown` | `base-error` |
+| the test body fails and so does anything else, in the same attempt or another retry | `failed`, phase `unknown` | `base-error` |
 | the file throws while loading, calls `process.exit`, registers no test, or its worker dies | one `failed` case named after the file, phase `unknown` | `base-error` |
 | an error nothing caught, beside any outcome | a `failed` case named `unhandled error`, phase `unknown` | `base-error` |
 
@@ -89,13 +90,16 @@ its body, so it is `red`, not `red_on_load`.
 vitest tells a reporter when a hook starts and ends, and nothing about fixtures, cleanups, `aroundEach`
 or `onTestFinished`. So a failure counts as `body` only on positive evidence. For the replay run the
 reporter switches vitest to a runner Studio ships, `studio/replay_reporters/vitest_runner.mjs`, which
-marks a test when the function passed to `it` or `test` throws. A failed test without that mark, and
-outside a hook, is `unknown`.
+counts the errors thrown by the function passed to `it` or `test`. A failed test is `body` only when
+that count equals the number of errors the test recorded, over every retry. One error from anywhere
+else makes it `unknown`.
 
 vitest sets a fixture up inside that same call, so the runner cannot tell a fixture's setup from the
-test body. It marks nothing once `test.extend` has been called in the worker, and every failing test
-of such a file is held. A unit whose new tests use fixtures clears only through a test that cannot
-load on the old code.
+test body. It watches the one function every fixture definition passes through in vitest, whichever
+of `extend`, `override` or `scoped` was called and on whichever variant of `test`. Once a fixture has
+been defined in the worker it counts nothing, and every failing test of such a file is held. It also
+counts nothing when it cannot find that function. A unit whose new tests use fixtures clears only
+through a test that cannot load on the old code.
 
 A repository's own `runner` setting is not used during replay.
 

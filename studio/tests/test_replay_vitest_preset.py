@@ -278,6 +278,104 @@ IMPORTED_FIXTURE_TEST = """import { test } from './shared-fixtures.js'
 
 test('enters', ({ door }) => {})
 """
+FIXTURE_ON_A_CHAINED_TEST = """import { test } from 'vitest'
+
+const chained = test.concurrent.extend({
+  door: async ({}, use) => {
+    throw new Error('the fixture setup broke')
+  },
+})
+chained('enters', ({ door }) => {})
+"""
+FIXTURE_FROM_OVERRIDE = """import { describe, test } from 'vitest'
+
+describe('door', () => {
+  test.override({
+    door: async ({}, use) => {
+      throw new Error('the fixture setup broke')
+    },
+  })
+  test('enters', ({ door }) => {})
+})
+"""
+FIXTURE_FROM_SCOPED = """import { describe, test } from 'vitest'
+
+describe('door', () => {
+  test.scoped({
+    door: async ({}, use) => {
+      throw new Error('the fixture setup broke')
+    },
+  })
+  test('enters', ({ door }) => {})
+})
+"""
+MIXED_FAILURES_TEST = """import { beforeEach, describe, expect, it } from 'vitest'
+
+describe('body and cleanup', () => {
+  beforeEach(() => () => {
+    throw new Error('the cleanup broke')
+  })
+  it('one', () => {
+    expect(1).toBe(2)
+  })
+})
+
+describe('retried', () => {
+  let attempts = 0
+  beforeEach(() => () => {
+    if (attempts > 1) {
+      throw new Error('the cleanup broke on the retry')
+    }
+  })
+  it('two', { retry: 1 }, () => {
+    attempts += 1
+    expect(attempts).toBe(2)
+  })
+})
+
+describe('cleanup first', () => {
+  let attempts = 0
+  beforeEach(() => () => {
+    if (attempts === 1) {
+      throw new Error('the cleanup broke on the first attempt')
+    }
+  })
+  it('three', { retry: 1 }, () => {
+    attempts += 1
+    expect(attempts).toBe(1)
+  })
+})
+
+describe('body twice', () => {
+  it('four', { retry: 1 }, () => {
+    expect(1).toBe(2)
+  })
+})
+"""
+VITEST_WITHOUT_A_FIXTURE_REGISTRY = """export function test () {}
+
+export class TestRunner {
+  static getTestFn (testCase) {
+    return testCase.callback
+  }
+}
+"""
+RUN_A_FAILING_TASK = """import Runner from './vitest_runner.mjs'
+
+const testCase = {
+  meta: {},
+  callback: async () => {
+    throw new Error('still shut')
+  },
+}
+let thrown = null
+try {
+  await new Runner().runTask(testCase)
+} catch (error) {
+  thrown = error.message
+}
+console.log(JSON.stringify({ thrown, meta: testCase.meta }))
+"""
 CLEANUP_NEEDS_THE_DOOR_TEST = """import { beforeEach, it } from 'vitest'
 import { open } from './door.js'
 
@@ -304,7 +402,7 @@ const testCase = {
   id: 'case',
   name: 'opens',
   parent: testModule,
-  meta: () => ({ studioReplayBodyFailed: true }),
+  meta: () => ({ studioReplayBodyErrors: 1 }),
   result: () => ({ state: 'failed', errors: [{ name: 'AssertionError', message: 'still shut' }] }),
 }
 testModule.children = { allTests: () => [testCase] }
@@ -479,6 +577,30 @@ def test_a_failure_under_a_fixture_defined_in_an_imported_file_has_an_unknown_ph
     assert messages(entries)["enters"] == "the shared fixture broke"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [FIXTURE_ON_A_CHAINED_TEST, FIXTURE_FROM_OVERRIDE, FIXTURE_FROM_SCOPED],
+    ids=["chained", "override", "scoped"],
+)
+def test_a_fixture_defined_through_any_test_api_gives_an_unknown_phase(project, tmp_path, text):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: text})
+
+    assert [(entry["name"], entry["outcome"], entry["phase"]) for entry in entries[0]["cases"]] == [
+        ("enters", "failed", "unknown"),
+    ]
+
+
+def test_a_body_failure_beside_any_other_failure_has_an_unknown_phase(project, tmp_path):
+    entries = run_vitest(project, TARGET, tmp_path, {TARGET: MIXED_FAILURES_TEST})
+
+    assert without_messages(entries)[0]["cases"] == [
+        case("body and cleanup", "one", "failed", "unknown"),
+        case("retried", "two", "failed", "unknown"),
+        case("cleanup first", "three", "failed", "unknown"),
+        case("body twice", "four", "failed", "body"),
+    ]
+
+
 def test_a_test_that_runs_out_of_time_is_a_timeout(project, tmp_path):
     entries = run_vitest(project, TARGET, tmp_path, {TARGET: TIMEOUT_TEST})
 
@@ -554,6 +676,21 @@ def test_the_reporter_ships_in_an_installed_studio(tmp_path):
 
     assert (installed / "replay_reporters" / "vitest.mjs").read_text() == REPORTER.read_text()
     assert (installed / "replay_reporters" / "vitest_runner.mjs").read_text() == REPORTER_RUNNER.read_text()
+
+
+def test_the_runner_marks_nothing_when_it_cannot_watch_fixture_registration(tmp_path):
+    package = tmp_path / "node_modules" / "vitest"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text('{"name": "vitest", "type": "module", "exports": "./index.js"}')
+    (package / "index.js").write_text(VITEST_WITHOUT_A_FIXTURE_REGISTRY)
+    shutil.copy2(REPORTER_RUNNER, tmp_path / "vitest_runner.mjs")
+
+    completed = subprocess.run(
+        ["node", "--input-type=module", "-e", RUN_A_FAILING_TASK], cwd=str(tmp_path), capture_output=True, text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {"thrown": "still shut", "meta": {}}
 
 
 def web_unit(root: Path, files: dict | None = None):

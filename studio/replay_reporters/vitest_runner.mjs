@@ -1,11 +1,22 @@
 import { TestRunner, test } from 'vitest'
 
-let fixturesDefined = false
-const extend = test.extend
+function fixturesClassOf (testApi) {
+  const chainableContext = Object.getOwnPropertySymbols(testApi)
+    .map(symbol => testApi[symbol])
+    .find(value => typeof value?.getFixtures === 'function')
+  return chainableContext?.getFixtures()?.constructor
+}
 
-test.extend = function (...fixtures) {
-  fixturesDefined = true
-  return extend.apply(this, fixtures)
+const fixturesClass = fixturesClassOf(test)
+const parseUserFixtures = fixturesClass?.prototype?.parseUserFixtures
+const fixturesAreTracked = typeof parseUserFixtures === 'function'
+let fixturesDefined = false
+
+if (fixturesAreTracked) {
+  fixturesClass.prototype.parseUserFixtures = function (...parameters) {
+    fixturesDefined = true
+    return parseUserFixtures.apply(this, parameters)
+  }
 }
 
 export default class StudioPhasesRunner extends TestRunner {
@@ -14,7 +25,10 @@ export default class StudioPhasesRunner extends TestRunner {
     try {
       await callback()
     } catch (error) {
-      testCase.meta.studioReplayBodyFailed = !fixturesDefined
+      if (fixturesAreTracked && !fixturesDefined) {
+        const thrown = Array.isArray(error) ? error.length : 1
+        testCase.meta.studioReplayBodyErrors = (testCase.meta.studioReplayBodyErrors ?? 0) + thrown
+      }
       throw error
     }
   }
