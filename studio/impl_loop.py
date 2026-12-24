@@ -1235,9 +1235,10 @@ def _check_record(tree: Path, path: Path) -> int:
     }))
     pinned_changed = base_replay.get("pinned_changed", [])
     if pinned_changed:
+        file_kind = "pinned" if base_replay.get("test_data") else "test"
         listed = "\n".join(f"  {entry['change']}: {entry['path']}" for entry in pinned_changed)
         print(
-            "These test files changed after the unit's first writer commit. They do not hold the unit, "
+            f"These {file_kind} files changed after the unit's first writer commit. They do not hold the unit, "
             f"but a person should read each change before the branch is pushed:\n{listed}",
             file=sys.stderr,
         )

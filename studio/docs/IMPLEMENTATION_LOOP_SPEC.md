@@ -762,14 +762,22 @@ the unit.
 - **Snapshots.** Each run gets its own `git worktree add --detach` in a fresh temporary directory
   named `studio-replay-<pid>-<unit>-…`, with hooks off, `PYTHONPATH` and `NODE_PATH` dropped, and
   `TMPDIR`, the report and Python's bytecode outside the snapshot. An added file runs at the pin (the
-  **control**), then at the unit base with the pin's test files copied in (the **base**). An edited
-  file runs at the unit base and at the pin, and the cases only the pin has are listed under `edited`
+  **control**), then with the base run's copies. An edited file runs at the unit base without those
+  copies and at the pin. The cases only the pin has are listed under `edited`
   as `new_cases`; those that passed at the pin then run on base like an added file's cases (the
   spec's choice on edited test files). A table's `setup` commands run in each snapshot first, and its
   `link` folders are copied in from the checkout and checked before that (`REPLAY_RUNNERS.md`). Each
   snapshot has one timeout for its copies, setup and run, the table's
   `timeout_seconds`, after which the whole process group is killed. Snapshots are removed by path when the run ends; a worktree left by a
   replay whose process died is listed under `orphans` with the command that removes it.
+- **What the base run is built from.** The unit base plus the pin's contents for added or edited test
+  files and test data. Test data is the files added or changed at the pin under a `fixtures`,
+  `__fixtures__` or `testdata` directory, excluding recognized test files. A test whose setup needs a
+  new file outside those directories still gets `base-error`. A test-data file deleted at the pin
+  stays on base. Copies go only into the snapshot. A test-data file keeps the pin's executable bit,
+  and one that is a symbolic link at the pin is copied as a link. A path that crosses a symbolic link on base
+  gets `snapshot-failed`, naming the path. `test_data` lists the sorted test-data paths selected for
+  copying, even if no base run starts.
 - **A case counts** as `red` only when it passed in the control and failed in its test body on base
   (`<failure>` from pytest, `<failure type="testCodeFailure">` from Node); it is `passed_on_base` when
   base passes it. Exit codes are never evidence. Anything else leaves the file with one `reason`:
@@ -787,8 +795,8 @@ the unit.
   a new case is red or red on load, else `pass-on-base` when a new case passed on base;
   `no-test-changes` when there is no new case. `mixed` is true when a failing new case sits beside a
   passing one.
-- **`pinned_changed`** names each test file whose delivered content differs from the pin. It marks a
-  test file present at the pin as `gone` when the delivered tree lacks it.
+- **`pinned_changed`** names each test file and each copied test-data file whose delivered content
+  differs from the pin. It marks one present at the pin as `gone` when the delivered tree lacks it.
 
 **Load failures and the vouch.** A new test that imports code the unit adds usually cannot load on the
 unit base at all. That counts as failing there, under its own label, once the `/motora:forge` editor has

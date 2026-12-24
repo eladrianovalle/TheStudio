@@ -4,6 +4,8 @@ import os
 import stat
 import sys
 import time
+import types
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -64,12 +66,11 @@ WRITE_INTO_DEPS_TEST = (
     "    Path('deps/added-by-the-test.txt').write_text('new')\n"
     "    assert app.double(2) == 4\n"
 )
-WRITE_INTO_DEPS_THEN_HANG_TEST = (
-    "import os\nimport time\nfrom pathlib import Path\n\n\n"
-    "def test_double():\n"
-    "    Path('deps/package/value.txt').write_text('written by the test')\n"
-    "    Path(os.environ['REPLAY_LOG']).write_text('wrote into the copy')\n"
-    "    time.sleep(60)\n"
+WRITE_INTO_DEPS_THEN_HANG = (
+    "import os\nimport time\nfrom pathlib import Path\n\n"
+    "Path('deps/package/value.txt').write_text('written by the runner')\n"
+    "Path(os.environ['REPLAY_LOG']).write_text('wrote into the copy')\n"
+    "time.sleep(60)\n"
 )
 READ_THROUGH_LINKS_TEST = (
     "from pathlib import Path\n\nimport app\n\n\n"
@@ -353,8 +354,11 @@ def test_a_setup_command_that_writes_into_a_copied_folder_leaves_the_checkouts_f
 def test_the_checkouts_folder_is_byte_identical_after_a_timeout(tmp_path, monkeypatch):
     log = tmp_path / "ran.log"
     monkeypatch.setenv("REPLAY_LOG", str(log))
-    unit = linked_unit(tmp_path, 'link = ["deps"]\ntimeout_seconds = 3\n')
-    add_the_double_unit(unit, WRITE_INTO_DEPS_THEN_HANG_TEST)
+    unit = linked_unit(
+        tmp_path, 'link = ["deps"]\ntimeout_seconds = 3\n',
+        {"tools/hang.py": WRITE_INTO_DEPS_THEN_HANG}, [sys.executable, "tools/hang.py"],
+    )
+    add_the_double_unit(unit)
     before = folder_bytes(unit.repo / "deps")
 
     result = unit.replay()
@@ -459,7 +463,69 @@ def test_an_absolute_link_to_a_path_inside_the_snapshot_is_refused(tmp_path, thr
         os.symlink(str(tree / "packages"), tree / "deps" / "inside")
         expected = "deps/inside is an absolute link"
 
-    assert red_on_base._unsafe_entry(tree, [tree / "deps"]) == expected
+    assert red_on_base._unsafe_entry(tree, [tree / "deps"], float("inf")) == expected
+
+
+def a_clock_that_steps_on_every_reading(monkeypatch):
+    readings = count()
+    monkeypatch.setattr(red_on_base, "time", types.SimpleNamespace(monotonic=lambda: next(readings)))
+
+
+def test_the_walk_of_a_copied_folder_stops_when_the_deadline_passes(tmp_path, monkeypatch):
+    tree = (tmp_path / "tree").resolve()
+    (tree / "deps").mkdir(parents=True)
+    for number in range(20):
+        (tree / "deps" / f"file-{number}.txt").write_text("dependency")
+    a_clock_that_steps_on_every_reading(monkeypatch)
+
+    with pytest.raises(red_on_base.DeadlinePassed):
+        red_on_base._unsafe_entry(tree, [tree / "deps"], 5)
+
+
+def test_the_walk_stops_when_the_deadline_passes_among_empty_folders(tmp_path, monkeypatch):
+    tree = (tmp_path / "tree").resolve()
+    for number in range(20):
+        (tree / "deps" / f"folder-{number}").mkdir(parents=True)
+    a_clock_that_steps_on_every_reading(monkeypatch)
+
+    with pytest.raises(red_on_base.DeadlinePassed):
+        red_on_base._unsafe_entry(tree, [tree / "deps"], 30)
+
+
+def test_resolving_a_chain_of_links_stops_when_the_deadline_passes(tmp_path, monkeypatch):
+    tree = (tmp_path / "tree").resolve()
+    (tree / "deps").mkdir(parents=True)
+    (tree / "packages").mkdir()
+    (tree / "packages" / "link-0").write_text("shared")
+    for number in range(1, 20):
+        os.symlink(f"link-{number - 1}", tree / "packages" / f"link-{number}")
+    os.symlink("../packages/link-19", tree / "deps" / "chain")
+    a_clock_that_steps_on_every_reading(monkeypatch)
+
+    with pytest.raises(red_on_base.DeadlinePassed):
+        red_on_base._unsafe_entry(tree, [tree / "deps"], 5)
+
+
+def test_a_deadline_that_passes_while_a_copied_folder_is_checked_is_a_timeout(tmp_path, monkeypatch):
+    log = tmp_path / "ran.log"
+    monkeypatch.setenv("REPLAY_LOG", str(log))
+    fields = 'link = ["deps"]\n' + setup_fields(["tools/log.py", "setup"])
+    unit = linked_unit(tmp_path, fields, {"tools/log.py": LOG_A_WORD}, [sys.executable, "tools/runner.py", "log"])
+    add_the_double_unit(unit)
+    before = folder_bytes(unit.repo / "deps")
+    check_the_copy = red_on_base._unsafe_entry
+
+    def check_the_copy_as_the_deadline_passes(tree, copied, deadline):
+        monkeypatch.setattr(red_on_base, "time", types.SimpleNamespace(monotonic=lambda: deadline))
+        return check_the_copy(tree, copied, deadline)
+
+    monkeypatch.setattr(red_on_base, "_unsafe_entry", check_the_copy_as_the_deadline_passes)
+
+    result = unit.replay()
+
+    assert only_file(result)["reason"] == "report-unusable: timed out after 600 seconds"
+    assert not log.exists()
+    assert folder_bytes(unit.repo / "deps") == before
 
 
 def test_a_link_two_hops_away_through_an_allowed_workspace_link_is_refused(tmp_path, monkeypatch):
