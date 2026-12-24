@@ -395,18 +395,40 @@ def _tree_blobs(root: Path, commit: str, paths: list[str]) -> dict:
     return blobs
 
 
-def pinned_changes(root: Path, pin: str, config: dict) -> list[dict]:
+def pinned_changes(root: Path, pin: str, config: dict, test_data: dict) -> list[dict]:
     changes = [
         {"path": path, "change": "changed" if os.path.lexists(root / path) else "gone"}
-        for path in _changed_paths(root, pin, "AMDT") if recognize(path, config) is not None
+        for path in _changed_paths(root, pin, "AMDT") if recognize(path, config) is not None or path in test_data
     ]
     return sorted(changes, key=lambda entry: entry["change"])
 
 
+def _is_inside_fixture_directory(path: str) -> bool:
+    return any(directory in FIXTURE_DIRECTORIES for directory in PurePosixPath(path).parts[:-1])
+
+
+def pinned_test_data(root: Path, unit_base: str, pin: str, config: dict) -> dict:
+    changed = _null_separated(
+        _git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", unit_base, pin, "--")
+    )
+    candidates = [
+        path for path in changed if _is_inside_fixture_directory(path) and recognize(path, config) is None
+    ]
+    if not candidates:
+        return {}
+    listing = _git(root, "--literal-pathspecs", "ls-tree", "-r", "-z", pin, "--", *candidates)
+    blobs = {}
+    for entry in _null_separated(listing):
+        meta, _, path = entry.partition("\t")
+        _, object_type, object_id = meta.split()
+        if object_type == "blob":
+            blobs[path] = object_id
+    return blobs
+
+
 def _is_dependency_manifest(path: str) -> bool:
     manifest = PurePosixPath(path)
-    inside_fixture_directory = any(directory in FIXTURE_DIRECTORIES for directory in manifest.parts[:-1])
-    if inside_fixture_directory:
+    if _is_inside_fixture_directory(path):
         return False
     return any(fnmatch.fnmatchcase(manifest.name, pattern) for pattern in DEPENDENCY_FILES)
 
@@ -943,7 +965,7 @@ def assess_added(entry: dict, context: dict) -> dict:
 def _assess_on_base(entry: dict, context: dict, proof: set) -> dict:
     root, runner = context["root"], context["config"]["runners"][entry["runner"]]
     base = run_in_snapshot(
-        root, context["unit_base"], context["overlay"], runner, entry["path"],
+        root, context["unit_base"], {**context["test_data"], **context["overlay"]}, runner, entry["path"],
         context["unit_id"], context["scratch_root"],
     )
     if base.reason is not None:
@@ -1160,6 +1182,7 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         config = read_replay_config(root, record, unit_base)
     eligible = eligible_files(root, unit_base, config)
     blobs = _pinned_blobs(root, pin, eligible)
+    test_data = pinned_test_data(root, unit_base, pin, config) if pin is not None else {}
     context = {
         "root": root,
         "unit_id": unit_id,
@@ -1170,6 +1193,7 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         "scratch_root": scratch_root,
         "blobs": blobs,
         "overlay": {path: _git_bytes(root, "cat-file", "blob", blob) for path, blob in blobs.items()},
+        "test_data": {path: _git_bytes(root, "cat-file", "blob", blob) for path, blob in test_data.items()},
         "dependencies": dependency_changes(root, unit_base, pin) if pin is not None else [],
         "delivered_dependencies": delivered_dependency_changes(root, unit_base),
     }
@@ -1184,7 +1208,8 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         "pin": _short(pin),
         **listing,
         "mixed": _mixed(listing),
-        "pinned_changed": pinned_changes(root, pin, config) if pin is not None else [],
+        "test_data": sorted(test_data),
+        "pinned_changed": pinned_changes(root, pin, config, test_data) if pin is not None else [],
         "orphans": orphans,
     }
 
