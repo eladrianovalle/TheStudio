@@ -83,6 +83,8 @@ DEPENDENCY_FILES = (
 )
 
 FIXTURE_DIRECTORIES = ("fixtures", "__fixtures__", "testdata")
+SYMBOLIC_LINK_MODE = "120000"
+EXECUTABLE_MODE = "100755"
 
 RUNNER_FOR_SUFFIX = {
     ".py": "pytest",
@@ -395,18 +397,40 @@ def _tree_blobs(root: Path, commit: str, paths: list[str]) -> dict:
     return blobs
 
 
-def pinned_changes(root: Path, pin: str, config: dict) -> list[dict]:
+def pinned_changes(root: Path, pin: str, config: dict, test_data: dict) -> list[dict]:
     changes = [
         {"path": path, "change": "changed" if os.path.lexists(root / path) else "gone"}
-        for path in _changed_paths(root, pin, "AMDT") if recognize(path, config) is not None
+        for path in _changed_paths(root, pin, "AMDT") if recognize(path, config) is not None or path in test_data
     ]
     return sorted(changes, key=lambda entry: entry["change"])
 
 
+def _is_inside_fixture_directory(path: str) -> bool:
+    return any(directory in FIXTURE_DIRECTORIES for directory in PurePosixPath(path).parts[:-1])
+
+
+def pinned_test_data(root: Path, unit_base: str, pin: str, config: dict) -> dict:
+    changed = _null_separated(
+        _git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", unit_base, pin, "--")
+    )
+    candidates = [
+        path for path in changed if _is_inside_fixture_directory(path) and recognize(path, config) is None
+    ]
+    if not candidates:
+        return {}
+    listing = _git(root, "--literal-pathspecs", "ls-tree", "-r", "-z", pin, "--", *candidates)
+    pinned = {}
+    for entry in _null_separated(listing):
+        meta, _, path = entry.partition("\t")
+        mode, object_type, object_id = meta.split()
+        if object_type == "blob":
+            pinned[path] = {"mode": mode, "blob": object_id}
+    return pinned
+
+
 def _is_dependency_manifest(path: str) -> bool:
     manifest = PurePosixPath(path)
-    inside_fixture_directory = any(directory in FIXTURE_DIRECTORIES for directory in manifest.parts[:-1])
-    if inside_fixture_directory:
+    if _is_inside_fixture_directory(path):
         return False
     return any(fnmatch.fnmatchcase(manifest.name, pattern) for pattern in DEPENDENCY_FILES)
 
@@ -836,9 +860,21 @@ def _snapshot_name(unit_id: str) -> str:
     return f"{SNAPSHOT_PREFIX}{os.getpid()}-{re.sub(r'[^A-Za-z0-9_]', '_', unit_id)}-"
 
 
+def _write_pinned_file(destination: Path, content: bytes, mode: str | None) -> None:
+    if mode == SYMBOLIC_LINK_MODE:
+        destination.unlink(missing_ok=True)
+        destination.symlink_to(os.fsdecode(content))
+        return
+    destination.write_bytes(content)
+    if mode is not None:
+        destination.chmod(0o755 if mode == EXECUTABLE_MODE else 0o644)
+
+
 def run_in_snapshot(
     root: Path, commit: str, overlay: dict, runner: dict, path: str, unit_id: str, scratch_root: Path,
+    modes: dict | None = None,
 ) -> RunResult:
+    modes = modes or {}
     deadline = time.monotonic() + runner["timeout_seconds"]
     try:
         parent = Path(tempfile.mkdtemp(prefix=_snapshot_name(unit_id), dir=str(scratch_root)))
@@ -858,13 +894,15 @@ def run_in_snapshot(
         added = True
         try:
             for overlay_path, content in overlay.items():
-                destination = tree / overlay_path
-                if destination.resolve() != destination:
+                relative_path = Path(overlay_path)
+                prefixes = [*reversed(relative_path.parents), relative_path]
+                if any((tree / prefix).is_symlink() for prefix in prefixes):
                     return RunResult(reason=f"{SNAPSHOT_FAILED}: {overlay_path} crosses a symbolic link on base")
+                destination = tree / relative_path
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_bytes(content)
+                _write_pinned_file(destination, content, modes.get(overlay_path))
         except OSError as error:
-            return RunResult(reason=f"{SNAPSHOT_FAILED}: could not write the pin's test files ({error})")
+            return RunResult(reason=f"{SNAPSHOT_FAILED}: could not copy pinned file {overlay_path} ({error})")
         scratch.mkdir()
         try:
             return _execute(root, tree, scratch, runner, path, deadline)
@@ -943,8 +981,8 @@ def assess_added(entry: dict, context: dict) -> dict:
 def _assess_on_base(entry: dict, context: dict, proof: set) -> dict:
     root, runner = context["root"], context["config"]["runners"][entry["runner"]]
     base = run_in_snapshot(
-        root, context["unit_base"], context["overlay"], runner, entry["path"],
-        context["unit_id"], context["scratch_root"],
+        root, context["unit_base"], {**context["test_data"], **context["overlay"]}, runner, entry["path"],
+        context["unit_id"], context["scratch_root"], modes=context["test_data_modes"],
     )
     if base.reason is not None:
         return {"reason": base.reason}
@@ -1160,6 +1198,7 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         config = read_replay_config(root, record, unit_base)
     eligible = eligible_files(root, unit_base, config)
     blobs = _pinned_blobs(root, pin, eligible)
+    test_data = pinned_test_data(root, unit_base, pin, config) if pin is not None else {}
     context = {
         "root": root,
         "unit_id": unit_id,
@@ -1170,6 +1209,10 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         "scratch_root": scratch_root,
         "blobs": blobs,
         "overlay": {path: _git_bytes(root, "cat-file", "blob", blob) for path, blob in blobs.items()},
+        "test_data": {
+            path: _git_bytes(root, "cat-file", "blob", pinned["blob"]) for path, pinned in test_data.items()
+        },
+        "test_data_modes": {path: pinned["mode"] for path, pinned in test_data.items()},
         "dependencies": dependency_changes(root, unit_base, pin) if pin is not None else [],
         "delivered_dependencies": delivered_dependency_changes(root, unit_base),
     }
@@ -1184,7 +1227,8 @@ def _replay(root: Path, record: dict, scratch_root: Path, orphans: list[dict], c
         "pin": _short(pin),
         **listing,
         "mixed": _mixed(listing),
-        "pinned_changed": pinned_changes(root, pin, config) if pin is not None else [],
+        "test_data": sorted(test_data),
+        "pinned_changed": pinned_changes(root, pin, config, test_data) if pin is not None else [],
         "orphans": orphans,
     }
 

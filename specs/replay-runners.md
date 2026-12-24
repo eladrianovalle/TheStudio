@@ -240,8 +240,8 @@ The base run now also gets the pin's content of every file that:
   names the `dependencies-changed` rule already treats as test data), and
 - no replay runner or `test_files` pattern recognizes as a test file.
 
-Each file is written the way a pinned test file is, into the snapshot only, and a path that crosses a
-symbolic link on base is `snapshot-failed`. A file the pin deletes stays on base. The **before** run
+Each file is written into the snapshot only, with the pin's executable bit, and one that is a symbolic
+link at the pin is copied as a link. A path that crosses a symbolic link on base is `snapshot-failed`. A file the pin deletes stays on base. The **before** run
 that lists an edited test file's existing cases gets none of it. The replay result lists the copied
 paths under `test_data`, and `pinned_changed` names one whose delivered content differs from the pin.
 
