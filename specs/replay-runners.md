@@ -246,9 +246,10 @@ that lists an edited test file's existing cases gets none of it. The replay resu
 paths under `test_data`, and `pinned_changed` names one whose delivered content differs from the pin.
 
 The copy cannot clear a unit that the old rule would have held for a good reason. With the data in
-place a test either fails in its body, because the code it exercises is missing, or passes, and a test
-that passes on base holds the unit as before. A unit whose whole change is a data file under one of
-these names therefore proves nothing, and is held.
+place each new test either fails in its body, because the code it exercises is missing, or passes on
+base. The verdict rule is unchanged: a unit is held when none of its new tests is red, and a test that
+passes on base beside a red one is reported as mixed. So a unit whose whole change is a data file
+under one of these names has no red test, and is held.
 
 ### Runner tables
 
@@ -464,7 +465,8 @@ reason when refused, and `cut` when the delivered tree no longer has the test. N
   `specs/forge-test-integrity.md` rejected support-file overlays because an overlay can restore what a
   test should miss. This narrows that rejection to files outside a test-data directory: data under
   those three names is part of the test, and copying it can only turn a setup failure into a body
-  failure or a pass, and a pass still holds the unit. The alternatives were rebuilding each such unit
+  failure or a pass on base. A unit still needs a red test to clear, so the copy cannot clear a unit
+  whose tests all pass there. The alternatives were rebuilding each such unit
   with its fixture data merged first, which a second writer can undo, and accepting the hold by hand.
 - **The vouch is bound to the pinned blob and to a host attestation with a digest.** The contrarian
   showed that a completed attempt beside a handoff file attests nothing, and that an editor could vouch
@@ -514,8 +516,8 @@ reason when refused, and `cut` when the delivered tree no longer has the test. N
   the pin, for a person to read before pushing.
 - **A directory name is the whole test for test data.** Behaviour a unit ships in a file under
   `fixtures`, `__fixtures__` or `testdata` reaches the base run with the tests. A test of that behaviour
-  then passes on base and the unit is held, which fails the safe way; the remedy is to keep shipped
-  files out of those directories.
+  then passes on base. The unit is held when it has no red test, which fails the safe way, and is
+  reported as mixed when it has one; the remedy is to keep shipped files out of those directories.
 - **Tool behaviour is captured, not assumed.** The Node loading-error text, and whether each web
   tool's reporter interface exposes a failure's phase and source file, are checked against the supported
   versions in each unit's first criterion. A version that cannot supply them gets no load credit or no
@@ -652,7 +654,7 @@ list, their entries in `pinned_changed`, docs.
 **Acceptance criteria:**
 - [ ] A unit that adds a pytest test whose fixture reads a file the unit adds under a `fixtures` directory is `red`, where the same unit was `base-error` naming setup; the same holds for `__fixtures__` and `testdata`, for a file the unit changes, and for a Node test file that reads the data in a `before` hook.
 - [ ] A data file the unit adds outside those directories is not copied and the unit stays `base-error`, and a file under one of them that a runner or `test_files` pattern recognizes is handled as a test file, not listed as test data.
-- [ ] A unit whose test passes on base once its data is copied is `tests-pass-on-base`, not `red`.
+- [ ] A unit whose new tests all pass on base once their data is copied is `tests-pass-on-base`, and one with a passing new test beside a red one is `red` with `mixed` true.
 - [ ] `base_replay.test_data` lists the copied paths, the **before** run of an edited test file does not get them, and a test-data file the delivered tree changed after the pin appears in `pinned_changed`.
 - [ ] A test-data path that crosses a symbolic link on base gives `snapshot-failed` naming the path, and after any replay the checkout holds the same bytes as before.
 - [ ] `IMPLEMENTATION_LOOP_SPEC.md` says what the base run is built from, test data included.
