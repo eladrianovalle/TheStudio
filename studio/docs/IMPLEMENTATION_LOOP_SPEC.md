@@ -497,7 +497,9 @@ is that result alone, so a role whose sandbox cannot start the tests no longer o
 host measured. The role's own report is kept beside `host_test` in the attempt record as
 `role_test: {command, exit_code, passed}`. The editor's prompt lists each gate run at `writer_sha`
 with its suite, command and exit code, and tells it to report a local runner failure in `tests`
-without requesting recovery. In `replay-editor`, where no writer runs, the host runs the gate once
+without requesting recovery. The writer's prompt says the host's run outside its sandbox decides, so a
+test that cannot start in the sandbox, such as one that launches a browser, is reported in `tests`
+and named in `load_bearing`, and is no reason to set `stuck`. In `replay-editor`, where no writer runs, the host runs the gate once
 on the replayed revision to get that list, and `render-editor` takes it as `gate_runs` on each item.
 If an editor change fails the host gate or the editor requests recovery, the
 host rolls back the verified editor changes and tests the restored writer checkpoint. Each role

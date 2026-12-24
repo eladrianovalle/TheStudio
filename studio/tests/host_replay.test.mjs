@@ -305,6 +305,34 @@ test('a replay runs the gate on the replayed revision and lists its runs for the
   assert.match(calls[0].prompt, /A test runner that fails or cannot start in your sandbox is not a reason to request recovery/)
 })
 
+test('a writer whose sandbox could not run the tests is told the host gate decides, and a host pass delivers it', async () => {
+  const fixture = tree()
+  const calls = []
+  const adapter = runtime => async call => {
+    calls.push({runtime, ...call})
+    Object.assign(call.execution, {actual_runtime: runtime, completed: true, session_id: randomUUID(),
+      observed_models: call.model ? [call.model] : []})
+    if (call.prompt.includes('You are the WRITER')) {
+      writeFileSync(join(fixture.cwd, 'hello.txt'), 'pass')
+      return {changes: ['hello.txt'],
+        handoff: {unit_id: 'demo', base_sha: fixture.base, writer_sha: fixture.base, files_touched: ['hello.txt'],
+          tests: {command: caseCommand, passed: false, exit_code: 1}, mvi_claimed: true,
+          mutation_check: {performed: false, reason: 'not_configured'},
+          load_bearing: ['the browser test could not start in the sandbox'], stage: 'writer'}}
+    }
+    return {changes: [], handoff: structuredClone(editorReply)}
+  }
+  const state = await forge(fixture.unit, {claude: adapter('claude'), codex: adapter('codex')})
+  assert.equal(state.error, undefined)
+  assert.match(calls[0].prompt, /The host runs the gate outside your sandbox after you return, and that run decides/)
+  assert.match(calls[0].prompt, /A test that fails or cannot start only because of your sandbox, such as one that launches a browser, is not a reason to set stuck/)
+  assert.equal(calls.length, 2)
+  assert.equal(fixture.git('log', '-1', '--format=%s'), 'writer: demo')
+  assert.equal(state.roles.writer.host_test.passed, true)
+  assert.deepEqual(state.roles.writer.role_test, {command: caseCommand, exit_code: 1, passed: false})
+  assert.equal(state.result.flagged, false)
+})
+
 test('replay-editor lists a red gate run at the replayed revision with its exit code', () => {
   const fixture = tree()
   const writer = writerCommit(fixture)
