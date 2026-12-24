@@ -20,7 +20,6 @@ from test_red_on_base import (
 
 ENTRY = STUDIO_ROOT / "impl_loop.py"
 IMPLEMENTATION_LOOP_SPEC = STUDIO_ROOT / "docs" / "IMPLEMENTATION_LOOP_SPEC.md"
-TEST_DATA_DIRECTORIES = ["fixtures", "__fixtures__", "testdata"]
 NUMBERS = '{"given": 2, "doubled": 4}\n'
 VALUE_NUMBERS = '{"value": 1}\n'
 
@@ -93,7 +92,7 @@ def unit(tmp_path):
     return Unit(tmp_path)
 
 
-@pytest.mark.parametrize("directory", TEST_DATA_DIRECTORIES)
+@pytest.mark.parametrize("directory", ["fixtures", "__fixtures__", "testdata", "fixtures/project"])
 def test_a_pytest_fixture_reading_data_the_unit_adds_under_a_test_data_directory_is_red(unit, directory):
     unit.write("app.py", DOUBLE_CODE)
     unit.write(f"tests/{directory}/numbers.json", NUMBERS)
@@ -110,31 +109,12 @@ def test_a_pytest_fixture_reading_data_the_unit_adds_under_a_test_data_directory
     assert result["test_data"] == [f"tests/{directory}/numbers.json"]
 
 
-def test_a_test_data_directory_anywhere_above_the_file_counts(unit):
-    unit.write("app.py", DOUBLE_CODE)
-    unit.write("tests/fixtures/project/numbers.json", NUMBERS)
-    unit.write("tests/test_double.py", double_test_reading("fixtures/project"))
-    unit.commit("writer: demo")
-
-    result = unit.replay()
-
-    assert result["verdict"] == "red"
-    assert result["test_data"] == ["tests/fixtures/project/numbers.json"]
-
-
 def test_data_the_unit_changes_under_a_test_data_directory_is_red(unit):
-    unit.write("tests/fixtures/numbers.json", '{"given": 2}\n')
+    unit.write("tests/fixtures/numbers.json", "not json\n")
     unit.base_sha = unit.commit("existing data")
     unit.write("app.py", DOUBLE_CODE)
     unit.write("tests/fixtures/numbers.json", NUMBERS)
-    unit.write(
-        "tests/test_double.py",
-        numbers_fixture("fixtures").replace("json.loads(data_file.read_text())", "Numbers(data_file)")
-        + "\n\nclass Numbers:\n    def __init__(self, data_file):\n"
-        "        data = json.loads(data_file.read_text())\n"
-        "        self.given = data['given']\n        self.doubled = data['doubled']\n"
-        "\n\ndef test_double(numbers):\n    assert app.double(numbers.given) == numbers.doubled\n",
-    )
+    unit.write("tests/test_double.py", double_test_reading("fixtures"))
     unit.commit("writer: demo")
 
     result = replay_keeping_the_checkout(unit)
@@ -265,23 +245,6 @@ def test_check_holds_a_unit_whose_new_tests_pass_on_base_with_their_data_as_test
     assert report["base_replay"]["test_data"] == ["tests/fixtures/numbers.json"]
 
 
-def test_check_passes_a_unit_whose_new_test_is_red_once_its_data_is_copied(unit):
-    launched = run_impl_loop(ENTRY, unit.repo, str(unit.repo / GATE_CONFIG), "--branch", "impl/demo", "--unit", "demo")
-    assert launched.returncode == 0, launched.stderr
-    unit.write("app.py", DOUBLE_CODE)
-    unit.write("tests/fixtures/numbers.json", NUMBERS)
-    unit.write("tests/test_double.py", double_test_reading("fixtures"))
-    unit.commit("writer: demo")
-
-    completed = run_impl_loop(ENTRY, unit.repo, "--check")
-    report = json.loads(completed.stdout)
-
-    assert completed.returncode == 0, completed.stderr
-    assert report["problems"] == []
-    assert report["base_replay"]["verdict"] == "red"
-    assert report["base_replay"]["test_data"] == ["tests/fixtures/numbers.json"]
-
-
 def test_a_passing_new_test_beside_a_red_one_both_reading_copied_data_is_red_and_mixed(unit):
     unit.write("app.py", DOUBLE_CODE)
     unit.write("tests/fixtures/numbers.json", '{"given": 2, "doubled": 4, "value": 1}\n')
@@ -335,20 +298,6 @@ def test_test_data_lists_the_copied_paths_sorted_and_leaves_out_what_the_pin_del
     ]
 
 
-def test_the_copied_test_data_is_the_pins_content_not_the_delivered_trees(unit):
-    unit.write("app.py", DOUBLE_CODE)
-    unit.write("tests/fixtures/numbers.json", NUMBERS)
-    unit.write("tests/test_double.py", double_test_reading("fixtures"))
-    unit.commit("writer: demo")
-    unit.write("tests/fixtures/numbers.json", "not json\n")
-    unit.commit("editor: demo")
-
-    result = replay_keeping_the_checkout(unit)
-
-    assert only_file(result)["red"] == ["tests.test_double::test_double"]
-    assert result["verdict"] == "red"
-
-
 def test_the_before_run_of_an_edited_test_file_does_not_get_the_test_data(unit):
     unit.write("tests/test_old.py", OLD_TEST_WITH_A_CASE_ONLY_WHEN_THE_DATA_EXISTS)
     unit.base_sha = unit.commit("existing cases")
@@ -369,7 +318,9 @@ def test_the_before_run_of_an_edited_test_file_does_not_get_the_test_data(unit):
     assert edited["passed_on_base"] == ["tests.test_old::test_flagged", "tests.test_old::test_more"]
 
 
-def test_pinned_changed_names_test_data_the_delivered_tree_changed_or_dropped_after_the_pin(unit):
+def test_check_uses_the_pinned_data_and_reports_delivered_changes(unit):
+    launched = run_impl_loop(ENTRY, unit.repo, str(unit.repo / GATE_CONFIG), "--branch", "impl/demo", "--unit", "demo")
+    assert launched.returncode == 0, launched.stderr
     unit.write("app.py", DOUBLE_CODE)
     unit.write("tests/fixtures/numbers.json", NUMBERS)
     unit.write("tests/fixtures/dropped.json", "{}\n")
@@ -377,18 +328,32 @@ def test_pinned_changed_names_test_data_the_delivered_tree_changed_or_dropped_af
     unit.write("tests/data/elsewhere.json", "{}\n")
     unit.write("tests/test_double.py", double_test_reading("fixtures"))
     unit.commit("writer: demo")
-    unit.write("tests/fixtures/numbers.json", '{"given": 3, "doubled": 6}\n')
+    unit.write("tests/fixtures/numbers.json", "not json\n")
     unit.write("tests/data/elsewhere.json", '{"changed": true}\n')
     unit.write("tests/fixtures/late.json", "{}\n")
     unit.delete("tests/fixtures/dropped.json")
     unit.commit("editor: demo")
 
-    result = replay_keeping_the_checkout(unit)
+    before = checkout_bytes(unit.repo)
+    completed = run_impl_loop(ENTRY, unit.repo, "--check")
+    assert checkout_bytes(unit.repo) == before
+
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    assert report["problems"] == []
+    result = report["base_replay"]
+    assert result["verdict"] == "red"
+    assert only_file(result)["red"] == ["tests.test_double::test_double"]
+    assert result["test_data"] == [
+        "tests/fixtures/dropped.json", "tests/fixtures/numbers.json", "tests/fixtures/steady.json",
+    ]
 
     assert result["pinned_changed"] == [
         {"path": "tests/fixtures/numbers.json", "change": "changed"},
         {"path": "tests/fixtures/dropped.json", "change": "gone"},
     ]
+    assert "These pinned files changed after the unit's first writer commit." in completed.stderr
+    assert "  changed: tests/fixtures/numbers.json\n  gone: tests/fixtures/dropped.json" in completed.stderr
 
 
 def test_test_data_untouched_since_the_pin_is_not_in_pinned_changed(unit):
@@ -400,11 +365,12 @@ def test_test_data_untouched_since_the_pin_is_not_in_pinned_changed(unit):
     assert unit.replay()["pinned_changed"] == []
 
 
-def test_a_test_data_path_crossing_a_symbolic_link_on_base_is_snapshot_failed_naming_the_path(unit):
+@pytest.mark.parametrize("cyclic", [False, True], ids=["outside", "cyclic"])
+def test_a_test_data_path_crossing_a_symbolic_link_on_base_is_snapshot_failed_naming_the_path(unit, cyclic):
     linked = unit.repo / "tests/fixtures"
     outside = unit.scratch.parent / "outside"
     outside.mkdir()
-    linked.symlink_to(outside, target_is_directory=True)
+    linked.symlink_to(linked.name if cyclic else outside, target_is_directory=True)
     unit.base_sha = unit.commit("prepare a linked directory")
     linked.unlink()
     unit.write("app.py", DOUBLE_CODE)

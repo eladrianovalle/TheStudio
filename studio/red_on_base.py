@@ -880,13 +880,15 @@ def run_in_snapshot(
         added = True
         try:
             for overlay_path, content in overlay.items():
-                destination = tree / overlay_path
-                if destination.resolve() != destination:
+                relative_path = Path(overlay_path)
+                prefixes = [*reversed(relative_path.parents), relative_path]
+                if any((tree / prefix).is_symlink() for prefix in prefixes):
                     return RunResult(reason=f"{SNAPSHOT_FAILED}: {overlay_path} crosses a symbolic link on base")
+                destination = tree / relative_path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(content)
         except OSError as error:
-            return RunResult(reason=f"{SNAPSHOT_FAILED}: could not write the pin's test files ({error})")
+            return RunResult(reason=f"{SNAPSHOT_FAILED}: could not copy pinned file {overlay_path} ({error})")
         scratch.mkdir()
         try:
             return _execute(root, tree, scratch, runner, path, deadline)
