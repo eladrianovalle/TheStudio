@@ -113,11 +113,14 @@ export default class StudioPhasesReporter {
     if (result.status === 'skipped' && testCase.expectedStatus === 'skipped') {
       return { classname, name, outcome: 'skipped', phase: null, message: '' }
     }
-    if (result.status === testCase.expectedStatus) {
+    const phase = this.verified ? phaseOf(result) : 'unknown'
+    const failedInTheBody = result.status === 'failed' && phase === 'body'
+    const endedAsExpected = result.status === testCase.expectedStatus
+    if (endedAsExpected && (result.status !== 'failed' || failedInTheBody)) {
       return { classname, name, outcome: 'passed', phase: null, message: '' }
     }
     const message = messageOf(result.errors) || `the test ended ${result.status}, expected ${testCase.expectedStatus}`
-    return failedCase(classname, name, this.verified ? phaseOf(result) : 'unknown', message)
+    return failedCase(classname, name, phase, message)
   }
 
   filesOf (suite) {

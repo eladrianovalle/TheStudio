@@ -166,7 +166,9 @@ cannot load as an error of the whole run, which the reporter cannot tie to one f
 spec against the page, as above, so it loads on the old code and fails in its body.
 
 A failed test is `body` only when Playwright's `Before Hooks` step is present and no hook or fixture
-step holds an error. The phases are checked against real Playwright 1.57.0 in
+step holds an error. A test marked `test.fail()` is `passed` only when it failed in its body: with
+a failure anywhere else it is written as `failed` with that phase, although Playwright itself counts
+it as expected. The phases are checked against real Playwright 1.57.0 in
 `studio/tests/test_replay_playwright_preset.py`. Under any other minor version every failure is
 written with phase `unknown`, so the file is held until that version is checked and added to the
 reporter's list.

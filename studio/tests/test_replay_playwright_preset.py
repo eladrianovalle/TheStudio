@@ -62,11 +62,17 @@ test.describe('door', () => {
     await new Promise(resolve => setTimeout(resolve, 5000))
   })
   test.skip('creaks', async () => {})
+  test.fail('stays shut', async () => {
+    expect(1).toBe(2)
+  })
   test.describe('hinge', () => {
     test.beforeEach(async () => {
       throw new Error('the hinge is missing')
     })
     test('swings', async () => {})
+    test.fail('sticks', async () => {
+      expect(1).toBe(2)
+    })
   })
 })
 """
@@ -148,6 +154,11 @@ def result(status: str, errors: list, steps: list) -> dict:
 
 def body_failure(message: str = ASSERTION, category: str = "expect") -> dict:
     return result("failed", [message], [before_hooks(), step("the failing step", category, message), after_hooks()])
+
+
+def broken_before_each() -> dict:
+    message = "Error: the hinge is missing"
+    return result("failed", [message], [before_hooks(step("beforeEach hook", "hook", message)), after_hooks()])
 
 
 def fake_test(results: list, expected: str = "passed", title: str = "opens", nested: bool = False, file: str = TARGET) -> dict:
@@ -269,7 +280,9 @@ def test_the_reporter_writes_file_phase_and_outcome_for_each_kind_of_result(proj
             case("door", "has a handle to click [chromium]", "failed", "timeout"),
             case("door", "waits too long [chromium]", "failed", "timeout"),
             case("door", "creaks [chromium]", "skipped"),
+            case("door", "stays shut [chromium]", "passed"),
             case("door > hinge", "swings [chromium]", "failed", "hook"),
+            case("door > hinge", "sticks [chromium]", "failed", "hook"),
         ],
     }]
     assert "the hinge is missing" in messages(document["files"])["swings [chromium]"]
@@ -387,6 +400,8 @@ def test_a_failure_under_a_version_that_was_not_recorded_has_an_unknown_phase(tm
         ([result("passed", [], [])], "passed", "passed", None),
         ([result("skipped", [], [])], "skipped", "skipped", None),
         ([body_failure()], "failed", "passed", None),
+        ([broken_before_each()], "failed", "failed", "hook"),
+        ([result("failed", [ASSERTION], [after_hooks()])], "failed", "failed", "unknown"),
         ([result("passed", [], [before_hooks(), after_hooks()])], "failed", "failed", "unknown"),
         ([result("skipped", [], [])], "passed", "failed", "unknown"),
         ([], "passed", "failed", "unknown"),
@@ -394,7 +409,8 @@ def test_a_failure_under_a_version_that_was_not_recorded_has_an_unknown_phase(tm
         ([result("passed", [], []), body_failure()], "passed", "failed", "body"),
     ],
     ids=[
-        "passed", "skipped", "failed-as-expected", "passed-against-expectation", "did-not-run", "no-result",
+        "passed", "skipped", "failed-as-expected", "expected-to-fail-and-a-hook-failed",
+        "expected-to-fail-and-the-phase-is-unknown", "passed-against-expectation", "did-not-run", "no-result",
         "last-result-passed", "last-result-failed",
     ],
 )

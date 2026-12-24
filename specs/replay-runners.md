@@ -380,7 +380,8 @@ filter (Playwright as a regular expression), so a neighbour like `aa.spec.ts` ca
 `a.spec.ts`; its cases are dropped, and a target that registers none is `control-not-green`. A case's
 name includes its Playwright project, so two browser projects give distinct identities.
 
-The document may also carry `errors`, a list of texts for failures of the whole run. Playwright reports
+**A report can carry run errors** (owner, 2026-12-24). The document may also carry `errors`, a list of
+texts for failures of the whole run. Playwright reports
 a server that cannot start and a spec that cannot load this way, with no test to attach them to. Any
 entry holds the file: `control-not-green` at the pin, `base-error` on base.
 
