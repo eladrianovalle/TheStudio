@@ -164,6 +164,10 @@ function rolePrompt(prompt, stage, unitId, checkpoint, writer, commentCheck, stu
   if (stage === 'writer') {
     prompt = prompt.slice(0, prompt.indexOf('- When (and only when) tests pass, COMMIT'))
     prompt += '\nDeclare mvi_claimed truthfully; set stuck and mvi_claimed=false if blocked. Report load_bearing choices.'
+    prompt += '\nThe host runs the gate outside your sandbox after you return, and that run decides whether your work ' +
+      'is kept. A test that fails or cannot start only because of your sandbox, such as one that launches a browser, ' +
+      'is not a reason to set stuck: report its real command, exit code and result in tests, name it in load_bearing ' +
+      'with what your sandbox refused, and claim mvi when the unit is otherwise complete.'
     prompt += '\nUse the full current base SHA for BOTH base_sha and writer_sha: ' + checkpoint
     prompt += '\nDo not edit files under .claude/. When one is a link, edit the file it points to and list that path.'
     prompt += '\nTo run Studio itself, run ' + studioCommand + ' followed by its arguments.'
