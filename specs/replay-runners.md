@@ -42,6 +42,10 @@ longer leaves the unit held with no way out. A repo can define its own replay ru
 how later stacks get added one at a time. A runner can install packages in the copy or take a private
 copy of the checkout's, without ever writing into the checkout. Vitest and Playwright ship as presets.
 
+The replay also copies the test data a unit adds, such as a small fixture project its tests install,
+onto the old code along with the tests. Without it those tests stop before they start, in the step
+that prepares the data, and that proves nothing either.
+
 ## Architecture at a Glance
 
 ```mermaid
@@ -222,6 +226,30 @@ This guards against stale and misdirected evidence, not against a role that can 
 directory. `IMPLEMENTATION_LOOP_SPEC.md`'s sentence that `--check` "reads git and the record, never the
 agents' handoffs" changes: it reads this one field, only through the digest in the record.
 
+### The base gets the unit's test data
+
+`specs/forge-test-integrity.md` builds the base run from the unit base plus only the pin's test files.
+A test whose setup reads data the unit adds then fails in setup on base, and a setup failure is a
+`base-error`, never proof. The first web preset met this at once: its tests install a fixture project
+from a folder the unit adds, in a shared setup step.
+
+The base run now also gets the pin's content of every file that:
+
+- the pin adds or changes against the unit base, and
+- has a directory named `fixtures`, `__fixtures__` or `testdata` in its path (`FIXTURE_DIRECTORIES`, the
+  names the `dependencies-changed` rule already treats as test data), and
+- no replay runner or `test_files` pattern recognizes as a test file.
+
+Each file is written the way a pinned test file is, into the snapshot only, and a path that crosses a
+symbolic link on base is `snapshot-failed`. A file the pin deletes stays on base. The **before** run
+that lists an edited test file's existing cases gets none of it. The replay result lists the copied
+paths under `test_data`, and `pinned_changed` names one whose delivered content differs from the pin.
+
+The copy cannot clear a unit that the old rule would have held for a good reason. With the data in
+place a test either fails in its body, because the code it exercises is missing, or passes, and a test
+that passes on base holds the unit as before. A unit whose whole change is a data file under one of
+these names therefore proves nothing, and is held.
+
 ### Runner tables
 
 `SUPPORTED_RUNNERS`, `_report_flags` and the runner-name filter in `parse_replay_tables` are replaced by
@@ -381,6 +409,8 @@ Each entry in `files` and `edited` gains:
 reason when refused, and `cut` when the delivered tree no longer has the test. New reasons: `setup-failed`, `link-refused`. New problem:
 `load-failure-not-vouched`.
 
+`base_replay` gains `test_data`: the paths copied onto the base beside the test files, sorted.
+
 ### Failure modes
 
 | Failure | What Studio does |
@@ -401,6 +431,9 @@ reason when refused, and `cut` when the delivered tree no longer has the test. N
 | editor declines a test and leaves it in the tree | `load-failure-not-vouched`; its fix line says the editor must vouch for the test or cut it |
 | the delivered-tree run for a declined test fails | the file's unvouched cases are held, with the run's reason |
 | server already on Playwright's port | the run fails to start its server and is held |
+| a test's setup needs data the unit adds under a test-data directory | the data is copied onto the base, and the test is judged by how its body fares there |
+| a test's setup needs a file the unit adds anywhere else | not copied; the setup failure is `base-error`, as before |
+| a test-data path crosses a symbolic link on base | `snapshot-failed`, naming the path |
 
 ### Dependencies
 
@@ -425,6 +458,14 @@ reason when refused, and `cut` when the delivered tree no longer has the test. N
   writer not to write such tests, which nothing would enforce, and a scan for them, which would have to
   recognise a wording test by its shape. The editor's refusal is already the judgment, and the existing
   hold enforces the cut.
+- **The base gets the unit's test data** (owner, 2026-12-23). The vitest preset's unit met every
+  criterion and was held, because its tests install a fixture project in a shared setup step and the
+  base had no such folder. With the folder in place, the same tests failed in their bodies on base.
+  `specs/forge-test-integrity.md` rejected support-file overlays because an overlay can restore what a
+  test should miss. This narrows that rejection to files outside a test-data directory: data under
+  those three names is part of the test, and copying it can only turn a setup failure into a body
+  failure or a pass, and a pass still holds the unit. The alternatives were rebuilding each such unit
+  with its fixture data merged first, which a second writer can undo, and accepting the hold by hand.
 - **The vouch is bound to the pinned blob and to a host attestation with a digest.** The contrarian
   showed that a completed attempt beside a handoff file attests nothing, and that an editor could vouch
   for a repaired assertion while the replay ran the hollow one.
@@ -471,6 +512,10 @@ reason when refused, and `cut` when the delivered tree no longer has the test. N
 - **A cut can remove a sound test.** The editor's refusal is a judgment. A renamed test also counts as
   cut, and its new name was never replayed. The check already lists every test file that differs from
   the pin, for a person to read before pushing.
+- **A directory name is the whole test for test data.** Behaviour a unit ships in a file under
+  `fixtures`, `__fixtures__` or `testdata` reaches the base run with the tests. A test of that behaviour
+  then passes on base and the unit is held, which fails the safe way; the remedy is to keep shipped
+  files out of those directories.
 - **Tool behaviour is captured, not assumed.** The Node loading-error text, and whether each web
   tool's reporter interface exposes a failure's phase and source file, are checked against the supported
   versions in each unit's first criterion. A version that cannot supply them gets no load credit or no
@@ -509,7 +554,8 @@ The vouch's behaviour lives in the editor's prompt, so a failing test cannot sho
 
 ## Build Plan
 
-Units 1 to 5 build in order. Unit 6 depends on unit 1 only.
+Units 1 to 5 build in order. Unit 6 depends on unit 1 only. Unit 7 depends on unit 1 only and is built
+before units 4 and 5 are checked, because their tests need it.
 
 ### 1. `load_failure_counts_when_vouched` — a new test that cannot load on the old code counts as failing there once the editor has vouched for the exact text replayed
 
@@ -597,3 +643,18 @@ run and the `cut` field in `--check`, the problem's new fix line, docs.
 - [ ] The problem's `Fix:` line says the editor must vouch for each listed test or cut it, and its `ENFORCED` proof asserts that line.
 
 **Out of scope:** telling the writer which tests to write; a scan for tests that only read a document; cutting a test that failed in its body on base.
+
+### 7. `base_gets_the_units_test_data` — a test that needs data the unit adds is judged on base by its body, not held for failing in setup
+
+Depends on unit 1 only. What gets built: the test-data files in the base overlay, the `test_data`
+list, their entries in `pinned_changed`, docs.
+
+**Acceptance criteria:**
+- [ ] A unit that adds a pytest test whose fixture reads a file the unit adds under a `fixtures` directory is `red`, where the same unit was `base-error` naming setup; the same holds for `__fixtures__` and `testdata`, for a file the unit changes, and for a Node test file that reads the data in a `before` hook.
+- [ ] A data file the unit adds outside those directories is not copied and the unit stays `base-error`, and a file under one of them that a runner or `test_files` pattern recognizes is handled as a test file, not listed as test data.
+- [ ] A unit whose test passes on base once its data is copied is `tests-pass-on-base`, not `red`.
+- [ ] `base_replay.test_data` lists the copied paths, the **before** run of an edited test file does not get them, and a test-data file the delivered tree changed after the pin appears in `pinned_changed`.
+- [ ] A test-data path that crosses a symbolic link on base gives `snapshot-failed` naming the path, and after any replay the checkout holds the same bytes as before.
+- [ ] `IMPLEMENTATION_LOOP_SPEC.md` says what the base run is built from, test data included.
+
+**Out of scope:** copying anything outside the three directory names; a configurable list of names; deleting from the base a test-data file the pin deletes.
