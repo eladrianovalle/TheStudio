@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
-import { relative } from 'node:path'
+import { createRequire } from 'node:module'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const VERIFIED_VERSIONS = ['1.57', '1.62', '1.66']
@@ -10,6 +11,8 @@ const ACTION_CATEGORY = 'pw:api'
 const ACTION_TIMEOUT_NAME = 'TimeoutError: '
 const ACTION_TIMEOUT_MESSAGE = /Timeout \d+ms exceeded/
 const COLOUR_CODES = /\u001b\[[0-9;]*m/g
+const PARSER_MODULE = 'playwright/lib/transform/babelBundle'
+const FUNCTION_TYPES = ['ArrowFunctionExpression', 'FunctionExpression']
 const STACK_FRAME = /^\s*at (?:async )?(?:(.+?) \()?(.+):(\d+):(\d+)\)?$/
 
 function textOf (error) {
@@ -78,50 +81,83 @@ function framesOf (error) {
     }))
 }
 
-function isBefore (first, second) {
-  return first.line < second.line || (first.line === second.line && first.column < second.column)
+function parserOfTheProject () {
+  const fromTheProject = createRequire(join(process.cwd(), 'package.json'))
+  const fromPlaywright = createRequire(fromTheProject.resolve('@playwright/test'))
+  return fromPlaywright(PARSER_MODULE).babelParse
 }
 
-function setupLocationsOf (step) {
-  const own = SETUP_AND_TEARDOWN_CATEGORIES.includes(step.category) && step.location ? [step.location] : []
-  return own.concat(step.steps.flatMap(setupLocationsOf))
-}
-
-function declarationsIn (tests) {
-  const declarations = []
-  for (const testCase of tests) {
-    declarations.push(testCase.location)
-    for (const result of testCase.results) {
-      declarations.push(...result.steps.flatMap(setupLocationsOf))
+function callsIn (node, found = []) {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      callsIn(child, found)
     }
+    return found
   }
-  return declarations
+  if (node === null || typeof node !== 'object') {
+    return found
+  }
+  if (node.type === 'CallExpression') {
+    found.push(node)
+  }
+  for (const child of Object.values(node)) {
+    callsIn(child, found)
+  }
+  return found
 }
 
-function isDeclaredWhereItSays (testCase, sources) {
-  const { file, line, column } = testCase.location
-  if (!sources.has(file)) {
-    sources.set(file, readFileSync(file, 'utf8').split('\n'))
-  }
-  const declaration = (sources.get(file)[line - 1] ?? '').slice(column - 1)
-  return testCase.title !== '' && declaration.includes(testCase.title)
+function isAt (position, location) {
+  return position.line === location.line && position.column + 1 === location.column
 }
 
-function cameFromTheBody (error, testCase, declarations) {
+function textOfTitle (argument) {
+  if (argument?.type === 'StringLiteral') {
+    return argument.value
+  }
+  if (argument?.type === 'TemplateLiteral' && argument.expressions.length === 0) {
+    return argument.quasis[0].value.cooked
+  }
+  return null
+}
+
+function declares (call, testCase) {
+  const callee = call.callee
+  const reportedPlaces = [callee.loc.start, callee.loc.end]
+  if (callee.type === 'MemberExpression') {
+    reportedPlaces.push(callee.property.loc.start)
+  }
+  return reportedPlaces.some(place => isAt(place, testCase.location)) &&
+    textOfTitle(call.arguments[0]) === testCase.title
+}
+
+function bodyOf (testCase, calls) {
+  const declaring = calls.filter(call => declares(call, testCase))
+  if (declaring.length !== 1) {
+    return null
+  }
+  const body = declaring[0].arguments[declaring[0].arguments.length - 1]
+  return FUNCTION_TYPES.includes(body.type) ? body.loc : null
+}
+
+function isInside (frame, body) {
+  const column = frame.column - 1
+  const afterTheStart = frame.line > body.start.line ||
+    (frame.line === body.start.line && column >= body.start.column)
+  const beforeTheEnd = frame.line < body.end.line ||
+    (frame.line === body.end.line && column < body.end.column)
+  return afterTheStart && beforeTheEnd
+}
+
+function cameFromTheBody (error, file, body) {
   const frames = framesOf(error)
   if (frames.length === 0) {
     return false
   }
   const outermost = frames[frames.length - 1]
-  const start = testCase.location
-  if (outermost.name !== '' || outermost.file !== start.file || isBefore(outermost, start)) {
-    return false
-  }
-  return !declarations.some(declaration =>
-    declaration.file === start.file && isBefore(start, declaration) && !isBefore(outermost, declaration))
+  return outermost.file === file && isInside(outermost, body)
 }
 
-function phaseOf (result, testCase, declarations, sources) {
+function phaseOf (result, findBody, file) {
   if (result.status === 'timedOut') {
     return 'timeout'
   }
@@ -138,9 +174,11 @@ function phaseOf (result, testCase, declarations, sources) {
   if (result.errors.some(isActionTimeout) || result.steps.some(timedOutInAnAction)) {
     return 'timeout'
   }
-  const everyErrorCameFromTheBody = result.errors.length > 0 &&
-    isDeclaredWhereItSays(testCase, sources) &&
-    result.errors.every(error => cameFromTheBody(error, testCase, declarations))
+  if (result.errors.length === 0) {
+    return 'unknown'
+  }
+  const body = findBody()
+  const everyErrorCameFromTheBody = body !== null && result.errors.every(error => cameFromTheBody(error, file, body))
   return everyErrorCameFromTheBody ? 'body' : 'unknown'
 }
 
@@ -152,8 +190,8 @@ export default class StudioPhasesReporter {
   constructor () {
     this.suite = null
     this.verified = false
-    this.declarations = []
-    this.sources = new Map()
+    this.parse = null
+    this.callsOf = new Map()
     this.runErrors = []
   }
 
@@ -171,6 +209,15 @@ export default class StudioPhasesReporter {
     this.runErrors.push(textOf(error))
   }
 
+  bodyOf (testCase) {
+    const file = testCase.location.file
+    if (!this.callsOf.has(file)) {
+      this.parse = this.parse ?? parserOfTheProject()
+      this.callsOf.set(file, callsIn(this.parse(readFileSync(file, 'utf8'), file, true)))
+    }
+    return bodyOf(testCase, this.callsOf.get(file))
+  }
+
   caseOf (testCase) {
     const classname = describesAround(testCase).join(' > ')
     const name = nameOf(testCase)
@@ -181,7 +228,7 @@ export default class StudioPhasesReporter {
     if (result.status === 'skipped' && testCase.expectedStatus === 'skipped') {
       return { classname, name, outcome: 'skipped', phase: null, message: '' }
     }
-    const phase = this.verified ? phaseOf(result, testCase, this.declarations, this.sources) : 'unknown'
+    const phase = this.verified ? phaseOf(result, () => this.bodyOf(testCase), testCase.location.file) : 'unknown'
     const failedInTheBody = result.status === 'failed' && phase === 'body'
     const endedAsExpected = result.status === testCase.expectedStatus
     if (endedAsExpected && (result.status !== 'failed' || failedInTheBody)) {
@@ -193,9 +240,7 @@ export default class StudioPhasesReporter {
 
   filesOf (suite) {
     const files = new Map()
-    const tests = suite.allTests()
-    this.declarations = declarationsIn(tests)
-    for (const testCase of tests) {
+    for (const testCase of suite.allTests()) {
       const path = relative(process.cwd(), testCase.location.file)
       if (!files.has(path)) {
         files.set(path, { path, load_error: null, cases: [] })

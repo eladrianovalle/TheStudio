@@ -159,8 +159,8 @@ What the reporter writes:
 | the test runs out its test timeout | `failed`, phase `timeout` | `base-error` |
 | a `beforeEach`, `beforeAll`, `afterEach`, `afterAll` or a fixture fails, with or without a failure in the test | `failed`, phase `hook` | `base-error` |
 | the test was interrupted, did not run, or passed when it was marked `test.fail()` | `failed`, phase `unknown` | `base-error` |
-| the error was thrown outside the test's own lines, as when a `beforeEach` or a fixture starts work it does not wait for and that work fails while the test runs | `failed`, phase `unknown` | `base-error` |
-| the function passed to `test` has a name, or the test's title is not written on the line that declares it | `failed`, phase `unknown` | `base-error` |
+| the error was thrown outside the function passed to `test`, as when a `beforeEach` or a fixture starts work it does not wait for and that work fails while the test runs | `failed`, phase `unknown` | `base-error` |
+| the test's title is not written as plain text in its `test(...)` call, as in a loop that builds titles, or its function is passed in a variable | `failed`, phase `unknown` | `base-error` |
 | the spec cannot load, the server cannot start, or a worker dies | a run error | `base-error` |
 
 A spec that imports a module the unit adds is held, not `red_on_load`: Playwright reports a spec it
@@ -168,16 +168,15 @@ cannot load as an error of the whole run, which the reporter cannot tie to one f
 spec against the page, as above, so it loads on the old code and fails in its body.
 
 A failed test is `body` only when Playwright's `Before Hooks` step is present, no hook or fixture
-step holds an error, and every error came from inside the test. Playwright gives a reporter no step
-for an error that setup code throws later, so the reporter reads where each error was thrown. The
-outermost frame of its stack has to be an unnamed function in the test's file, at or after the line
-that declares the test and before the next test, hook or fixture the file declares. The test's title
-has to be written on the line Playwright reports for it, which shows the reported positions are
-those of the source file: Playwright 1.57 reports other positions for a `.js` spec in a package with
-`"type": "module"` under some Node versions, and those failures are held.
+step holds an error, and every error was thrown inside the function passed to `test`. Playwright
+gives a reporter no step for an error that setup code throws later, so the reporter finds that
+function itself. It parses the spec with the parser Playwright ships, finds the one `test(...)` call
+at the position Playwright reports whose title is the test's, and takes the function that call is
+given. The outermost frame of each error's stack has to lie inside that function. A test whose call
+cannot be found this way is held, which covers Playwright 1.57 reporting other positions for a `.js`
+spec in a package with `"type": "module"` under some Node versions.
 
-One case is left: an unnamed callback written between a test and the next declaration, started by
-setup code and failing while that test runs, reads as the test's own failure. A test marked `test.fail()` is `passed` only when it failed in its body: with
+A test marked `test.fail()` is `passed` only when it failed in its body: with
 a failure anywhere else it is written as `failed` with that phase, although Playwright itself counts
 it as expected. The phases are checked against real Playwright 1.57.0, 1.62.0 and 1.66.1 in
 `studio/tests/test_replay_playwright_preset.py`. Under any other minor version every failure is
