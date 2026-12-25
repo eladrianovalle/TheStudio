@@ -184,9 +184,13 @@ runtime when a twin acts for `by`, filled from the variables forge already check
 - **Hand-ins.** A `handed_in` lists in `replaces` every hand-in on the frame it saw and that nothing had
   replaced. One that nothing replaces is *current*. It also lists in `answers` every sent change waiting
   on the frame that it saw.
-- **Intent snapshots.** A `ready`, `approved`, `no_build` or `change_sent` event on a drawn frame carries
-  `intent`: each of the frame's own item ids with its text, as read at the commit the event extends.
-  A `change_sent` or `no_build` also lists in `closes` the open changes it ends.
+- **Snapshots.** A `ready`, `approved`, `no_build` or `change_sent` event on a drawn frame carries a
+  *snapshot* of it, as read at the commit the event extends: `intent`, each of the frame's own item ids with
+  its text; `parent`, the frame it sits in or null; and `parts`, the ids of its drawn children. A
+  `change_sent` or `no_build` also lists in `closes` the open changes it ends.
+- **Baselines.** A `change_opened` that opens a change carries in `baseline` the snapshot the change starts
+  from: the frame as it stands, or, when it reads changed while held (section 3), the recorded snapshot it
+  is closest to. It is written once, so sending the change, or opening a later one, cannot move it.
 
 #### 1.4 The delivery record
 
@@ -372,9 +376,12 @@ standing marks and takes them back: the frame reads `draft` and is free, and not
 other held frame it lists none and opens a change, which stays *open* until a `change_sent` or `no_build`
 lists it in `closes`. Under an open change the frame keeps its state and its items can be edited and
 saved. `change` is refused on a free frame, while a change is open and from a twin, so a twin never opens
-a change; `send` and `accept` list every open change and are refused when none is open. What an open or
-sent change altered is listed, each added, changed and removed item with its earlier text, against the
-recorded intent that differs in the fewest items (ties go to the lowest event id). The opening is its own
+a change; `send` and `accept` list every open change and are refused when none is open.
+
+What a change altered is listed as each added, changed and removed item with its earlier text, each part
+added or removed, and a new parent. The list runs from the change's own `baseline` to the drawing while the
+change is open, and to the snapshot in its `change_sent` once it is sent. So a waiting change still shows
+the work it asks for, and a later change shows only its own. The opening is its own
 event type because a `ruling` has no effect and a twin may write one, a `question` is anyone's and holds
 the build, and `change_sent` and `no_build` end a change with the intent it ends on, so none of them can
 say that a change has begun. Kept only in a drawing tool until it is sent, an open change would be
@@ -385,7 +392,7 @@ invisible to a second person, a fresh clone and a build.
 `/motora:spec` to plan a unit for the changed items, and that command writes a `link` whose `re` names
 the change. One read by rule 3 needs no step of its own: its spec handoff or hand-in reads the frame as
 it now stands, and the spec handoff writes the same `link`. A sent change stops waiting when a hand-in
-lists it in `answers`, when a `link` names it, or when a `no_build` records the same intent, which is how
+lists it in `answers`, when a `link` names it, or when a `no_build` records the same snapshot, which is how
 a change that proves unnecessary is closed. Sending moves no state: an approved frame stays approved and
 flagged until the change's work arrives, and a unit added for it reopens the frame as below.
 
@@ -417,13 +424,19 @@ reviewable delivery under it cannot be dropped, so it stays.
 **What gets past the hold.** A drawing committed outside `save`, by hand in git or by a merge of two
 branches, can still change a held frame. Only for this does the reader compare a drawing with what was
 recorded; `save` prevents the rest. A held frame is checked when a standing mark or a standing
-approval on its current basis records its intent. Its items must then equal the intent of a standing
-mark, of a person's `approved`, or of a `change_sent` or `no_build` on it. One with no change open whose
-items equal none of them reads *changed while held*: its state does not move, it lists its changes the
-same way, `next` gives its intent owner "open a change", and `frames check` fails naming it until a
-change is opened and ended. A frame with nothing recorded, such as a container never marked and not yet
-approved, is held as its items stand, and so is one whose only mark carries no `intent`; `frames check`
-says nothing about either.
+approval on its current basis carries a snapshot. Its items, parent and parts together must then equal one
+snapshot: that of a standing mark, of a person's `approved`, or of a `change_sent` or `no_build` on it. One
+with no change open that equals none of them reads *changed while held*: its state does not move, it lists
+what differs from the closest snapshot (the fewest differences, ties to the lowest event id), `next` gives
+its intent owner "open a change", and `frames check` fails naming it until a change is opened and ended. A
+frame with nothing recorded, such as a container never marked and not yet approved, is held as it stands,
+and so is one whose only mark carries no snapshot; `frames check` says nothing about either.
+
+A held frame that is gone from the drawing cannot read anything, so `frames check` looks for it from the
+other side. An address with no live frame, and not dropped, fails the check when it has a standing mark, a
+hand-in or an approval of its own, or when a spec with an undropped unit names it. None of these can be
+true of a frame that was free to delete. No change can settle it: the frame is put back from an earlier
+commit. Every other missing frame was deleted properly, and its events are orphans (section 4).
 
 **Reopening.** Moving a note, renaming, editing intent where the hold allows it, a second approval of the
 same evidence or a no-code delivery changes no state. Adding, dropping or reparenting a child, marking a
@@ -451,7 +464,12 @@ serves other tools.
 | `show <address>` | intent items, owners and their source, spec, children, conversation, evidence, links, an open or waiting change with what it altered, diagnostics |
 | `next [<address>]` | the next steps (below); with no address, for every root |
 | `say`, `ready`, `take`, `handin`, `drop`, `change`, `send`, `accept`, `decide`, `link` / `save` | commit one event (`change` writes `change_opened`, `send` writes `change_sent`, `accept` writes `no_build`) / a new drawing, refused if it changes a held frame |
-| `check --base <ref>` | fail if an event or delivery file was changed or removed, a chain is false, or a held frame reads changed while held |
+| `check [--base <ref>]` | fail if an event or delivery file was changed or removed since the base, a chain added since it is false, a held frame reads changed while held, or a held frame is missing |
+
+**The base of a check.** The two history tests cover the commits after the merge base of `HEAD` and
+`--base`. Without `--base`, that is the remote's default branch as last fetched (`origin/HEAD`, else
+`origin/main`). The command fetches nothing, prints the commit it used, and refuses, asking for `--base`,
+when neither exists.
 
 **Age.** Time moves no state and no step. An In progress frame shows how long it has been In progress,
 read from the events on it and under it (its unit leaves and every frame inside it): since the oldest
@@ -507,9 +525,10 @@ is written to it, and is picked up on a later run once the answer is in. The com
 ready frame and then follows that frame's next step; an unspecced `build` frame goes to `/motora:spec`; a
 merged spec still marked `draft` gets its approval commit first on the build branch, as `/motora:spec`
 already asks; forge lines run in order and stop at the first non-zero exit; then `frames check`, push,
-draft PR, `frames link`. Given one frame's address, `build <address>` follows `frames next <address>` in
-the same way, so a person can build one frame. It takes only that frame and what is under it, and writes
-nothing when the address is unknown or the frame has no step for an agent.
+draft PR, `frames link`, and `frames check` and push again, so the pull request holds its own link. Given
+one frame's address, `build <address>` follows `frames next <address>` in the same way, so a person can
+build one frame. It takes only that frame and what is under it, and writes nothing when the address is
+unknown or the frame has no step for an agent.
 File and Miro boards keep today's path.
 **`/motora:spec`** reads through `frames list` and `frames show` and writes the `frame:` line. Planning
 a frame with a sent change waiting, it writes a `link` whose `re` names that change.
@@ -666,8 +685,8 @@ JSON; no Excalidraw code is needed. Standard library only.
 
 ## Key Decisions
 
-The owner approved these choices before this spec was written here. The last five rows are new in this
-document: they come from reading today's forge, and nobody has approved them yet.
+The owner approved these choices before this spec was written here, except the rows marked "New", which come
+from reading today's forge and from this document's own review. Merging this spec approves those too.
 
 | Decision | Rejected, and why |
 |---|---|
@@ -699,6 +718,8 @@ document: they come from reading today's forge, and nobody has approved them yet
 | Of two marks that disagree on `mode`, the lowest event id wins; a frame that loses its last counted child reads by its own marks | Stopping until a person chooses: a rare case gets a step of its own. |
 | Two roles, held by seats | A discipline as a third role. Owners as names: a twin has no discipline, and a second person means re-owning frame by frame. |
 | One build at a time over any frame, and writers read the other checkout before writing | Two builds over one frame: forge's lock is per checkout, so the same unit is built twice. Checking one checkout only: a frame is approved past a change nobody built. |
+| New: a change carries the snapshot it started from | Listing a change against the closest recorded snapshot, as first approved: sending records the new drawing, which is then the closest, so the list goes empty just when the work must be planned. |
+| New: a snapshot holds the parent and parts, and the check looks for missing held frames | Items only, as first approved: a held frame moved or deleted by hand in git passes the check. |
 | New: `motora frames` is Python, beside forge | Node, beside the older board tool: a second copy of the unit parser, and the final check calling out to publish. |
 | New: a record commit is stepped over by the replay and by the vouch check | Publishing outside the branch: a clean clone has no evidence. Leaving them: a second check refuses a unit the first one accepted. |
 | New: writers commit past ignore rules, and the bridge template re-includes the folders | Refusing until the ignore rule is fixed: every repository on today's recipe is stopped at its first event. |
@@ -804,8 +825,9 @@ Depends on 1. Drawn frames only; unit leaves arrive in unit 4.
 - [ ] `show` prints the conversation with who, role, agent runtime and time, places each answer under its question, and lists open questions; a question closes only on an in-person answer from a holder of the intent seat, and stays closed after the seat changes hands and the branch is squash merged in a fresh clone.
 - [ ] `ready` is accepted from a holder of the intent seat or their twin, refused from anyone else, and stores the ownership path from the frame to the one that declared the owner, with the seat and its holders.
 - [ ] `handin` and `drop` are refused without text; `drop`, `change`, `send` and `accept` are refused from a twin; `drop` is refused once the frame has a hand-in; `take` is refused unless it names a standing `ready` event, and a `taken` event stops counting when its mark is dropped.
-- [ ] `ready` records the frame's items as its intent; `change` on a frame whose mark stands and nobody has taken takes the mark back, after which `take` naming it is refused; `send` and `accept` list every open change in `closes` and are refused when none is open.
+- [ ] `ready` records the frame's items, parent and parts; `change` on a taken frame records the same three as its baseline; `change` on a frame whose mark stands and nobody has taken takes the mark back, after which `take` naming it is refused; `send` and `accept` list every open change in `closes` and are refused when none is open.
 - [ ] A `ready` event still counts after a later handover of the frame or of the seat and a squash merge in a fresh clone, and one whose path does not start at its frame or end at its author never counts.
+- [ ] `check` without `--base` uses the merge base with the last-fetched default branch and prints it, and refuses, asking for `--base`, in a repository with no remote.
 - [ ] `check` fails when an event file is edited or removed against a base, or when an added event's path differs from the drawing in the commit before it.
 - [ ] In a repository that ignores `.studio/*` with only the pin and the specs re-included, every writer's event is in `HEAD` and in a fresh clone.
 - [ ] Repeating an event id with the same content adds no commit and different content is refused, and a write racing a held lock or moved tip leaves no file behind.
@@ -858,7 +880,9 @@ Depends on 1, 2 and 3. Adds derived leaves, state, `decide`, `next` and the hold
 - [ ] While a change is open, `take`, `handin` and an approval of the frame's own evidence are refused, `next` gives the frame only the send-or-no-build step and its unit leaves only their person steps, and a review of one of those unit leaves is accepted; after `send`, an approval of the frame's own evidence is refused and a send-back accepted until a new hand-in that lists the change in `answers`, a `link` naming the change or a `no_build` on the same intent answers it.
 - [ ] An approved frame with a change open or sent keeps its state and lists each added, changed and removed item with its earlier text in a fresh clone after a squash merge, the same under both merge orders; `accept` ends the change, and a later change lists only what it altered; after `send` the frame gets the spec handoff with the changed items, or the hand-in step, and its state moves only when the unit or hand-in arrives.
 - [ ] A question on a held frame is asked and answered with no change open; a part marked ready inside a Draft parent is held while the parent's other items still save, and the parent can then be neither deleted nor lose that part; a held frame cannot be deleted, and once dropped it can.
-- [ ] A drawing committed outside `save` that changes a held frame with no change open makes it read changed while held, listing each item against the closest recorded intent, gives its intent owner "open a change", and makes `check` fail naming it, and opening and ending a change clears all three; a frame whose only mark carries no intent is held as its items stand, and neither `show` nor `check` reports it.
+- [ ] A drawing committed outside `save` that changes a held frame with no change open makes it read changed while held, listing what differs from the closest recorded snapshot, gives its intent owner "open a change", and makes `check` fail naming it, and opening and ending a change clears all three; a frame whose only mark carries no intent is held as its items stand, and neither `show` nor `check` reports it.
+- [ ] Right after `send`, the waiting change lists every item, part and parent it altered with the earlier text, for the first change on a frame and for a later one after an accepted change, and the spec handoff carries that list; two changes waiting at once each list their own.
+- [ ] A held frame given another parent, or gaining or losing a part, in a commit made outside `save` reads changed while held with that difference named, and `check` fails, also after a squash merge in a fresh clone. A held frame deleted that way makes `check` fail naming it, whether a mark, a hand-in, an approval or a spec held it, and putting it back clears the failure; deleting a Draft frame, a dropped one (its spec still naming it included), or one whose mark was taken back does not fail.
 - [ ] A unit added for a change takes the frame and every approved ancestor to `in_progress`, and each ancestor needs a new decision once the unit is approved; a child sent back and approved again on the same evidence restores its ancestors' approvals.
 - [ ] For a frame with an open question and for its unit leaves, `next` prints only the answer step; a twin's answer does not clear it and an intent owner's does.
 - [ ] An approval that leaves every counted child of a frame approved, by a holder of that frame's sign-off, leaves both approved in two commits, including when the frame also holds drawn children; while another child is open it writes one commit, and so it does when the approver does not hold the frame's sign-off, leaving the frame `delivered`.
@@ -877,7 +901,7 @@ Depends on 4.
 - [ ] A container that reads `ready` only because its parts do is never taken itself; its ready parts are.
 - [ ] `build <address>` on a board with two ready frames takes only the named frame and what is under it and leaves the other untaken, and an unknown address or a frame with no step for an agent writes nothing and says why.
 - [ ] A merged spec still marked draft is approved as the first commit on the build branch, and an unmerged one stops with its approval step.
-- [ ] In an end-to-end fixture with stand-in roles, units run in plan order, stop at the first non-zero forge exit with its record committed, and `frames check` runs before any push.
+- [ ] In an end-to-end fixture with stand-in roles, units run in plan order, stop at the first non-zero forge exit with its record committed, and `frames check` runs before every push; after the draft pull request is opened, the `link` event is pushed too, so a fresh clone of the branch holds it.
 - [ ] The spec command reads through `frames list` then `frames show`, and the spec checker accepts specs with and without a `frame:` line.
 - [ ] The spec command, planning a frame with a sent change waiting, writes a `link` naming that change, and a board run reaching a frame with a change open writes nothing to it and runs no forge line under it, checked by the command-text tests.
 - [ ] File boards, Miro boards and specs with no frame behave as before.
