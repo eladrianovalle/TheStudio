@@ -10,7 +10,7 @@ export default defineConfig({
   use: { baseURL: address },
   projects: browsers.map(browserName => ({ name: browserName, use: { browserName } })),
   webServer: {
-    command: 'node server.js',
+    command: 'node server.mjs',
     url: address,
     reuseExistingServer: !process.env.CI,
   },

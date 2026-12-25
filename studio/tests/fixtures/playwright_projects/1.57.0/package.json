@@ -1,7 +1,6 @@
 {
   "name": "studio-playwright-replay-fixture",
   "private": true,
-  "type": "module",
   "devDependencies": {
     "@playwright/test": "1.57.0"
   }

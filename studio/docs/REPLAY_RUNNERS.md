@@ -153,22 +153,33 @@ What the reporter writes:
 
 | On the old code | Report | Result |
 |---|---|---|
-| an assertion fails in the test | `failed`, phase `body` | `red` |
+| an assertion fails in the test, or in a helper or step the test awaits | `failed`, phase `body` | `red` |
 | an auto-retrying assertion runs out its `expect` timeout, as `await expect(page.getByTestId('new-element')).toBeVisible()` does when the element is not on the page | `failed`, phase `body` | `red` |
 | an action such as `click` runs out its own timeout | `failed`, phase `timeout` | `base-error` |
 | the test runs out its test timeout | `failed`, phase `timeout` | `base-error` |
 | a `beforeEach`, `beforeAll`, `afterEach`, `afterAll` or a fixture fails, with or without a failure in the test | `failed`, phase `hook` | `base-error` |
 | the test was interrupted, did not run, or passed when it was marked `test.fail()` | `failed`, phase `unknown` | `base-error` |
+| the error was thrown outside the test's own lines, as when a `beforeEach` or a fixture starts work it does not wait for and that work fails while the test runs | `failed`, phase `unknown` | `base-error` |
+| the function passed to `test` has a name, or the test's title is not written on the line that declares it | `failed`, phase `unknown` | `base-error` |
 | the spec cannot load, the server cannot start, or a worker dies | a run error | `base-error` |
 
 A spec that imports a module the unit adds is held, not `red_on_load`: Playwright reports a spec it
 cannot load as an error of the whole run, which the reporter cannot tie to one file. Write the new
 spec against the page, as above, so it loads on the old code and fails in its body.
 
-A failed test is `body` only when Playwright's `Before Hooks` step is present and no hook or fixture
-step holds an error. A test marked `test.fail()` is `passed` only when it failed in its body: with
+A failed test is `body` only when Playwright's `Before Hooks` step is present, no hook or fixture
+step holds an error, and every error came from inside the test. Playwright gives a reporter no step
+for an error that setup code throws later, so the reporter reads where each error was thrown. The
+outermost frame of its stack has to be an unnamed function in the test's file, at or after the line
+that declares the test and before the next test, hook or fixture the file declares. The test's title
+has to be written on the line Playwright reports for it, which shows the reported positions are
+those of the source file: Playwright 1.57 reports other positions for a `.js` spec in a package with
+`"type": "module"` under some Node versions, and those failures are held.
+
+One case is left: an unnamed callback written between a test and the next declaration, started by
+setup code and failing while that test runs, reads as the test's own failure. A test marked `test.fail()` is `passed` only when it failed in its body: with
 a failure anywhere else it is written as `failed` with that phase, although Playwright itself counts
-it as expected. The phases are checked against real Playwright 1.57.0 in
+it as expected. The phases are checked against real Playwright 1.57.0, 1.62.0 and 1.66.1 in
 `studio/tests/test_replay_playwright_preset.py`. Under any other minor version every failure is
 written with phase `unknown`, so the file is held until that version is checked and added to the
 reporter's list.

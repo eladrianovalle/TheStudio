@@ -16,8 +16,10 @@ from test_red_on_base import only_file
 from test_replay_runner_tables import GATE_HEAD, resolve, unit_with_config
 
 PROJECTS = Path(__file__).resolve().parent / "fixtures" / "playwright_projects"
-RECORDED_VERSION = "1.57.0"
-PROJECT_FILES = ("package.json", "package-lock.json", "playwright.config.js", "server.js")
+RECORDED_VERSIONS = ("1.57.0", "1.62.0", "1.66.1")
+RECORDED_VERSION = RECORDED_VERSIONS[0]
+VERSION_FILES = ("package.json", "package-lock.json")
+SHARED_FILES = ("playwright.config.js", "server.mjs")
 REPORTER = STUDIO_ROOT / "replay_reporters" / "playwright.mjs"
 TARGET = "e2e/door.spec.js"
 NEIGHBOUR = "nested/e2e/door.spec.js"
@@ -83,6 +85,112 @@ test('shows the new element', async ({ page }) => {
   await expect(page.getByTestId('new-element')).toBeVisible()
 })
 """
+ORIGINS_SPEC = """import { expect, test as base } from '@playwright/test'
+
+const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
+
+async function checkedAbove () {
+  await wait(10)
+  expect(1).toBe(2)
+}
+
+base.describe('setup throws later', () => {
+  base.beforeEach(() => {
+    setTimeout(() => {
+      throw new Error('the setup broke later')
+    }, 50)
+  })
+  base('waits', async () => {
+    await wait(300)
+  })
+})
+
+base.describe('setup asserts later', () => {
+  base.beforeEach(() => {
+    wait(50).then(() => {
+      expect(1).toBe(2)
+    })
+  })
+  base('waits', async () => {
+    await wait(300)
+  })
+})
+
+base.describe('hook below the test', () => {
+  base('waits', async () => {
+    await wait(300)
+  })
+  base.beforeEach(() => {
+    wait(50).then(() => {
+      expect(1).toBe(2)
+    })
+  })
+})
+
+base.describe('helper below the test', () => {
+  base('waits', async () => {
+    await wait(300)
+  })
+  async function later () {
+    await wait(50)
+    expect(1).toBe(2)
+  }
+  base.beforeEach(() => {
+    later()
+  })
+})
+
+const withDoor = base.extend({
+  door: async ({}, use) => {
+    wait(50).then(() => {
+      expect(1).toBe(2)
+    })
+    await use('door')
+  },
+})
+
+withDoor.describe('fixture asserts later', () => {
+  withDoor('waits', async ({ door }) => {
+    await wait(300)
+  })
+})
+
+base.describe('body', () => {
+  base('throws', async () => {
+    throw new Error('thrown by the test')
+  })
+  base('asserts after waiting', async () => {
+    await wait(20)
+    expect(1).toBe(2)
+  })
+  base('asserts in a helper it awaits', async () => {
+    await wait(10)
+    await checkedAbove()
+  })
+  base('asserts in a step', async () => {
+    await base.step('inner', async () => {
+      await wait(10)
+      expect(1).toBe(2)
+    })
+  })
+  base('is a named function', async function named () {
+    expect(1).toBe(2)
+  })
+})
+"""
+LATE_SETUP_SPEC = """import { expect, test } from '@playwright/test'
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/')
+  page.getByTestId('new-element').count().then(found => {
+    expect(found).toBe(1)
+  })
+})
+
+test('waits', async () => {
+  await new Promise(resolve => setTimeout(resolve, 500))
+})
+"""
 NO_TEST_SPEC = "import { test } from '@playwright/test'\n\nexport const registered = typeof test\n"
 HELPER = "export const newElement = 'new-element'\n"
 HELPER_SPEC = """import { expect, test } from '@playwright/test'
@@ -106,13 +214,31 @@ const file = { type: 'file', title: 'e2e/door.spec.js', parent: project }
 const anonymous = { type: 'describe', title: '', parent: file }
 const door = { type: 'describe', title: 'door', parent: anonymous }
 const hinge = { type: 'describe', title: 'hinge', parent: door }
-const tests = scenario.tests.map(test => ({
-  title: test.title,
-  parent: test.nested ? hinge : door,
-  location: { file: `${process.cwd()}/${test.file}` },
-  expectedStatus: test.expected,
-  results: test.results,
-}))
+const located = (step, file) => ({
+  ...step,
+  location: step.location ? { ...step.location, file } : undefined,
+  steps: step.steps.map(child => located(child, file)),
+})
+const tests = scenario.tests.map(test => {
+  const file = `${process.cwd()}/${test.file}`
+  const insideTheTest = `${file}:${test.line + 1}:3`
+  return {
+    title: test.title,
+    parent: test.nested ? hinge : door,
+    location: { file, line: test.line, column: 1 },
+    expectedStatus: test.expected,
+    results: test.results.map(result => ({
+      ...result,
+      errors: result.errors.map(error => ({
+        ...error,
+        stack: (error.stack ?? `${error.message}\n    at ${insideTheTest}`)
+          .replaceAll('FILE', file)
+          .replaceAll('CWD', process.cwd()),
+      })),
+      steps: result.steps.map(step => located(step, file)),
+    })),
+  }
+})
 root.allTests = () => tests
 for (const message of scenario.early_errors) {
   reporter.onError({ message })
@@ -133,11 +259,19 @@ ACTION_TIMEOUT = "TimeoutError: locator.click: Timeout 500ms exceeded.\nCall log
 WRAPPED_ACTION_TIMEOUT = "Error: the handle never came\nlocator.click: Timeout 500ms exceeded."
 
 
-def step(title: str, category: str, error: str | None = None, steps: list | None = None) -> dict:
+def step(
+    title: str, category: str, error: str | None = None, steps: list | None = None, line: int | None = None,
+) -> dict:
     entry = {"title": title, "category": category, "steps": steps or []}
     if error is not None:
         entry["error"] = {"message": error}
+    if line is not None:
+        entry["location"] = {"line": line, "column": 3}
     return entry
+
+
+def thrown_at(message: str, *frames: str) -> dict:
+    return {"message": message, "stack": message + "".join(f"\n    at {frame}" for frame in frames)}
 
 
 def before_hooks(*steps: dict) -> dict:
@@ -149,7 +283,11 @@ def after_hooks(*steps: dict) -> dict:
 
 
 def result(status: str, errors: list, steps: list) -> dict:
-    return {"status": status, "errors": [{"message": message} for message in errors], "steps": steps}
+    return {
+        "status": status,
+        "errors": [{"message": error} if isinstance(error, str) else error for error in errors],
+        "steps": steps,
+    }
 
 
 def body_failure(message: str = ASSERTION, category: str = "expect") -> dict:
@@ -161,8 +299,24 @@ def broken_before_each() -> dict:
     return result("failed", [message], [before_hooks(step("beforeEach hook", "hook", message)), after_hooks()])
 
 
-def fake_test(results: list, expected: str = "passed", title: str = "opens", nested: bool = False, file: str = TARGET) -> dict:
-    return {"title": title, "expected": expected, "results": results, "nested": nested, "file": file}
+def fake_test(
+    results: list, expected: str = "passed", title: str = "opens", nested: bool = False, file: str = TARGET,
+    line: int = 10, declared: str | None = None,
+) -> dict:
+    return {
+        "title": title, "expected": expected, "results": results, "nested": nested, "file": file, "line": line,
+        "declared": f"test('{title}', async () => {{" if declared is None else declared,
+    }
+
+
+def write_sources(root: Path, tests: list) -> None:
+    lines_of = {}
+    for test in tests:
+        lines_of.setdefault(test["file"], {})[test["line"]] = test["declared"]
+    for file, declared in lines_of.items():
+        text = [declared.get(number, "") for number in range(1, max(declared) + 1)]
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        (root / file).write_text("\n".join(text) + "\n")
 
 
 def fake_run(
@@ -173,6 +327,7 @@ def fake_run(
         "tests": tests, "version": version, "project": project, "errors": errors or [],
         "early_errors": early_errors or [],
     }
+    write_sources(tmp_path, tests)
     environment = {name: value for name, value in os.environ.items() if name != "STUDIO_REPLAY_REPORT"}
     environment["SCENARIO"] = json.dumps(scenario)
     if report:
@@ -231,15 +386,35 @@ def fixture_environment():
         yield
 
 
-@pytest.fixture(scope="module")
-def project(tmp_path_factory) -> Path:
+def project_files(version: str) -> dict:
+    files = {name: PROJECTS / version / name for name in VERSION_FILES}
+    files.update({name: PROJECTS / name for name in SHARED_FILES})
+    return files
+
+
+def installed_project(tmp_path_factory, version: str) -> Path:
     destination = tmp_path_factory.mktemp("playwright") / "project"
     destination.mkdir()
-    for name in PROJECT_FILES:
-        shutil.copy2(PROJECTS / RECORDED_VERSION / name, destination / name)
+    for name, source in project_files(version).items():
+        shutil.copy2(source, destination / name)
     subprocess.run(["npm", "ci"], cwd=str(destination), check=True, capture_output=True, text=True)
     (destination / "index.html").write_text(OLD_PAGE)
     return destination
+
+
+@pytest.fixture(scope="module")
+def projects(tmp_path_factory) -> dict:
+    return {version: installed_project(tmp_path_factory, version) for version in RECORDED_VERSIONS}
+
+
+@pytest.fixture(params=RECORDED_VERSIONS)
+def project(request, projects) -> Path:
+    return projects[request.param]
+
+
+@pytest.fixture
+def two_browser_project(projects) -> Path:
+    return projects[RECORDED_VERSION]
 
 
 def run_playwright(project: Path, target: str, tmp_path: Path, files: dict, browsers: str = "chromium") -> dict:
@@ -263,7 +438,8 @@ def test_the_fixture_installs_the_recorded_version_of_playwright(project):
     installed = json.loads((project / "node_modules" / "@playwright" / "test" / "package.json").read_text())["version"]
     wanted = json.loads((project / "package.json").read_text())["devDependencies"]["@playwright/test"]
 
-    assert installed == wanted == RECORDED_VERSION
+    assert installed == wanted
+    assert installed in RECORDED_VERSIONS
 
 
 def test_the_reporter_writes_file_phase_and_outcome_for_each_kind_of_result(project, tmp_path):
@@ -290,8 +466,26 @@ def test_the_reporter_writes_file_phase_and_outcome_for_each_kind_of_result(proj
     assert messages(document["files"])["opens [chromium]"] == ""
 
 
-def test_two_browser_projects_give_one_case_each_with_distinct_identities(project, tmp_path):
-    document = run_playwright(project, TARGET, tmp_path, {TARGET: NEW_ELEMENT_SPEC}, browsers="chromium,firefox")
+def test_a_failure_is_a_body_failure_only_when_it_came_from_inside_the_test(project, tmp_path):
+    document = run_playwright(project, TARGET, tmp_path, {TARGET: ORIGINS_SPEC})
+
+    assert document["errors"] == []
+    assert without_messages(document["files"])[0]["cases"] == [
+        case("setup throws later", "waits [chromium]", "failed", "unknown"),
+        case("setup asserts later", "waits [chromium]", "failed", "unknown"),
+        case("hook below the test", "waits [chromium]", "failed", "unknown"),
+        case("helper below the test", "waits [chromium]", "failed", "unknown"),
+        case("fixture asserts later", "waits [chromium]", "failed", "unknown"),
+        case("body", "throws [chromium]", "failed", "body"),
+        case("body", "asserts after waiting [chromium]", "failed", "body"),
+        case("body", "asserts in a helper it awaits [chromium]", "failed", "body"),
+        case("body", "asserts in a step [chromium]", "failed", "body"),
+        case("body", "is a named function [chromium]", "failed", "unknown"),
+    ]
+
+
+def test_two_browser_projects_give_one_case_each_with_distinct_identities(two_browser_project, tmp_path):
+    document = run_playwright(two_browser_project, TARGET, tmp_path, {TARGET: NEW_ELEMENT_SPEC}, browsers="chromium,firefox")
 
     assert without_messages(document["files"]) == [{
         "path": TARGET,
@@ -365,6 +559,38 @@ def test_a_spec_that_cannot_load_is_a_run_error_and_never_a_load_error(project, 
             ]),
             "hook",
         ),
+        (result("failed", [thrown_at(ASSERTION, "checked (FILE:3:5)", "FILE:11:3")], [before_hooks(), after_hooks()]), "body"),
+        (result("failed", [thrown_at(ASSERTION, "async FILE:11:3")], [before_hooks(), after_hooks()]), "body"),
+        (result("failed", [thrown_at(ASSERTION, "file://FILE:11:3")], [before_hooks(), after_hooks()]), "body"),
+        (result("failed", [thrown_at(ASSERTION, "FILE:5:3")], [before_hooks(), after_hooks()]), "unknown"),
+        (
+            result("failed", [thrown_at(ASSERTION, "FILE:15:5")], [
+                before_hooks(step("beforeEach hook", "hook", line=14)), after_hooks(),
+            ]),
+            "unknown",
+        ),
+        (
+            result("failed", [thrown_at(ASSERTION, "FILE:15:5")], [
+                before_hooks(step("fixture: door", "fixture", line=14)), after_hooks(),
+            ]),
+            "unknown",
+        ),
+        (result("failed", [thrown_at(ASSERTION, "later (FILE:11:3)")], [before_hooks(), after_hooks()]), "unknown"),
+        (
+            result("failed", [thrown_at(ASSERTION, "Timeout._onTimeout (FILE:11:3)")], [before_hooks(), after_hooks()]),
+            "unknown",
+        ),
+        (
+            result("failed", [thrown_at(ASSERTION, "CWD/e2e/helpers.js:11:3")], [before_hooks(), after_hooks()]),
+            "unknown",
+        ),
+        (result("failed", [thrown_at(ASSERTION)], [before_hooks(), after_hooks()]), "unknown"),
+        (
+            result("failed", [ASSERTION, thrown_at("Error: the setup broke later", "FILE:5:3")], [
+                before_hooks(), after_hooks(),
+            ]),
+            "unknown",
+        ),
         (result("failed", [ASSERTION], [step("expect.toBe", "expect", ASSERTION)]), "unknown"),
         (result("failed", [ASSERTION], [step("Before Hooks", "test.step"), after_hooks()]), "unknown"),
         (result("failed", [], [before_hooks(), after_hooks()]), "unknown"),
@@ -373,7 +599,10 @@ def test_a_spec_that_cannot_load_is_a_run_error_and_never_a_load_error(project, 
     ids=[
         "assertion", "expect-timeout", "poll-timeout", "thrown", "action-timeout-step", "action-timeout-error",
         "action-timeout-nested", "test-timeout", "before-each", "body-and-teardown", "worker-cleanup",
-        "fixture-at-the-top", "no-hook-steps", "before-hooks-of-another-category", "no-error", "interrupted",
+        "fixture-at-the-top", "helper-awaited-by-the-test", "async-frame", "frame-as-a-file-url",
+        "thrown-above-the-test", "thrown-below-a-hook-under-the-test", "thrown-below-a-fixture-under-the-test",
+        "named-outermost-frame", "timer-frame", "outermost-frame-in-another-file", "no-frames",
+        "one-error-from-elsewhere", "no-hook-steps", "before-hooks-of-another-category", "no-error", "interrupted",
     ],
 )
 def test_a_failure_is_a_body_failure_only_when_every_step_around_the_body_is_clean(tmp_path, failed, phase):
@@ -383,10 +612,50 @@ def test_a_failure_is_a_body_failure_only_when_every_step_around_the_body_is_cle
     assert written["phase"] == phase
 
 
+def test_an_error_thrown_below_the_next_test_is_not_from_this_tests_body(tmp_path):
+    below = result("failed", [thrown_at(ASSERTION, "FILE:21:3")], [before_hooks(), after_hooks()])
+    inside = result("failed", [thrown_at(ASSERTION, "FILE:19:3")], [before_hooks(), after_hooks()])
+
+    document = fake_report(tmp_path, [
+        fake_test([below], title="opens", line=10),
+        fake_test([result("passed", [], [])], title="closes", line=20),
+    ])
+    other = fake_report(tmp_path, [
+        fake_test([inside], title="opens", line=10),
+        fake_test([result("passed", [], [])], title="closes", line=20),
+    ])
+
+    assert [entry["phase"] for entry in document["files"][0]["cases"]] == ["unknown", None]
+    assert [entry["phase"] for entry in other["files"][0]["cases"]] == ["body", None]
+
+
+def test_a_hook_that_ran_for_another_test_also_ends_this_tests_body(tmp_path):
+    failed = result("failed", [thrown_at(ASSERTION, "FILE:16:3")], [before_hooks(), after_hooks()])
+    with_a_hook = result("passed", [], [before_hooks(step("beforeAll hook", "hook", line=14)), after_hooks()])
+
+    document = fake_report(tmp_path, [
+        fake_test([failed], title="opens", line=10),
+        fake_test([with_a_hook], title="closes", line=30),
+    ])
+
+    assert [entry["phase"] for entry in document["files"][0]["cases"]] == ["unknown", None]
+
+
+@pytest.mark.parametrize(
+    ("title", "declared"),
+    [("opens", "const unrelated = 1"), ("opens", ""), ("", "test('', async () => {")],
+    ids=["another-line", "past-the-end", "no-title"],
+)
+def test_a_failure_is_unknown_when_the_tests_location_does_not_show_its_declaration(tmp_path, title, declared):
+    written = fake_case(tmp_path, fake_test([body_failure()], title=title, declared=declared))
+
+    assert (written["outcome"], written["phase"]) == ("failed", "unknown")
+
+
 @pytest.mark.parametrize(
     ("version", "phase"),
-    [("1.57.0", "body"), ("1.57.3", "body"), ("1.56.1", "unknown"), ("1.58.0", "unknown"), ("2.57.0", "unknown"),
-     ("1.5", "unknown")],
+    [("1.57.0", "body"), ("1.57.3", "body"), ("1.62.0", "body"), ("1.66.1", "body"), ("1.56.1", "unknown"),
+     ("1.58.0", "unknown"), ("1.67.0", "unknown"), ("2.57.0", "unknown"), ("1.5", "unknown")],
 )
 def test_a_failure_under_a_version_that_was_not_recorded_has_an_unknown_phase(tmp_path, version, phase):
     written = fake_case(tmp_path, fake_test([body_failure()]), version=version)
@@ -481,8 +750,8 @@ def test_the_reporter_ships_in_an_installed_studio(tmp_path):
 
 def e2e_unit(root: Path, monkeypatch, files: dict | None = None):
     monkeypatch.setenv("STUDIO_FIXTURE_SERVER_LOG", str(root / "server.log"))
-    project_files = {name: (PROJECTS / RECORDED_VERSION / name).read_text() for name in PROJECT_FILES}
-    return unit_with_config(root, GATE_HEAD + E2E_TABLE, {**project_files, "index.html": OLD_PAGE, **(files or {})})
+    fixture_files = {name: source.read_text() for name, source in project_files(RECORDED_VERSION).items()}
+    return unit_with_config(root, GATE_HEAD + E2E_TABLE, {**fixture_files, "index.html": OLD_PAGE, **(files or {})})
 
 
 def served_from(root: Path) -> list[Path]:
@@ -516,6 +785,20 @@ def test_a_spec_for_an_element_the_unit_adds_is_red_on_base_and_each_page_came_f
         assert snapshot.parent.name.startswith("studio-replay-")
         assert snapshot.parent.parent == unit.scratch.resolve()
         assert snapshot != unit.repo.resolve()
+
+
+def test_a_setup_failure_that_arrives_while_the_test_waits_is_a_base_error_not_red(tmp_path, monkeypatch):
+    unit = e2e_unit(tmp_path, monkeypatch)
+    unit.write("index.html", NEW_PAGE)
+    unit.write(TARGET, LATE_SETUP_SPEC)
+    unit.commit("writer: demo")
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert result["verdict"] != "red"
+    assert entry["reason"] == "base-error: unknown in waits [chromium]"
+    assert entry["red"] == []
 
 
 def test_two_browser_projects_are_two_red_cases(tmp_path, monkeypatch):
