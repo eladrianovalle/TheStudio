@@ -170,6 +170,63 @@ def test_a_load_error_beside_a_case_on_base_is_a_base_error(tmp_path, monkeypatc
     assert entry["red_on_load"] == []
 
 
+def with_run_errors(document: str, *errors: str) -> str:
+    return json.dumps({**json.loads(document), "errors": list(errors)})
+
+
+def test_a_run_error_at_the_pin_is_control_not_green_and_names_its_first_line(tmp_path, monkeypatch):
+    pin = with_run_errors(phases(), "Error: http://127.0.0.1:4173 is already used\n    at startServer")
+    unit = web_unit(tmp_path, passing_at_the_pin(), pin, monkeypatch)
+
+    result = unit.replay()
+
+    assert result["verdict"] == "not-assessed"
+    assert only_file(result)["reason"] == (
+        "control-not-green: at the pin, run error (Error: http://127.0.0.1:4173 is already used) failed"
+    )
+
+
+@pytest.mark.parametrize(
+    ("base", "reason"),
+    [
+        (
+            with_run_errors(phases(file_entry(TARGET, [case("failed", "body")])), "Error: the worker died"),
+            "base-error: run error (Error: the worker died)",
+        ),
+        (
+            with_run_errors(phases(file_entry(TARGET, load_error="Cannot find module './door'")), "\n  \n"),
+            f"base-error: load in {TARGET}::load; run error (no message)",
+        ),
+        (
+            with_run_errors(phases(), "Error: Cannot find module './door'", "Error: No tests found"),
+            "base-error: run error (Error: Cannot find module './door'); run error (Error: No tests found)",
+        ),
+    ],
+    ids=["beside-a-body-failure", "beside-a-load-error", "no-file-entry"],
+)
+def test_a_run_error_on_base_is_a_base_error_whatever_the_cases_say(tmp_path, monkeypatch, base, reason):
+    unit = web_unit(tmp_path, base, passing_at_the_pin(), monkeypatch)
+
+    result = unit.replay()
+
+    entry = only_file(result)
+    assert result["verdict"] == "not-assessed"
+    assert entry["reason"] == reason
+    assert entry["red"] == []
+    assert entry["red_on_load"] == []
+    assert entry["load_failure"] is None
+
+
+def test_a_report_with_an_empty_errors_list_reads_like_one_without(tmp_path, monkeypatch):
+    base = with_run_errors(phases(file_entry(TARGET, [case("failed", "body")])))
+    unit = web_unit(tmp_path, base, with_run_errors(passing_at_the_pin()), monkeypatch)
+
+    result = unit.replay()
+
+    assert result["verdict"] == "red"
+    assert only_file(result)["red"] == ["door::opens"]
+
+
 def test_a_case_skipped_on_base_is_a_base_error(tmp_path, monkeypatch):
     unit = web_unit(tmp_path, phases(file_entry(TARGET, [case("skipped")])), passing_at_the_pin(), monkeypatch)
 
@@ -236,6 +293,8 @@ def test_the_reader_keeps_classname_and_name_apart_and_allows_an_empty_classname
         ('{"files": {}}', "the report has no files list"),
         ('{"files": ["web/door.test.ts"]}', "file 1 of the report has no path"),
         ('{"files": [{"path": 1}]}', "file 1 of the report has no path"),
+        ('{"files": [], "errors": "boom"}', "the report's errors is not a list of text"),
+        ('{"files": [], "errors": ["boom", 3]}', "the report's errors is not a list of text"),
         (
             '{"files": [{"path": "web/other.test.ts", "cases": {}}]}',
             "web/other.test.ts breaks the rule that cases is a list and load_error is text or null",

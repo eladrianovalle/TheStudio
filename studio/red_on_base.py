@@ -695,6 +695,11 @@ def _phases_case(case: object) -> tuple[tuple[str, str], str, str | None] | None
     return identity, ERRORED, phase
 
 
+def _run_error(text: str) -> str:
+    lines = text.strip().splitlines()
+    return f"run error ({lines[0] if lines else 'no message'})"
+
+
 def _read_studio_phases(report_path: Path, target: str) -> RunResult:
     try:
         document = json.loads(report_path.read_text(encoding="utf-8"))
@@ -703,7 +708,11 @@ def _read_studio_phases(report_path: Path, target: str) -> RunResult:
     files = document.get("files") if isinstance(document, dict) else None
     if not isinstance(files, list):
         return RunResult(reason=f"{REPORT_UNUSABLE}: the report has no files list")
+    run_errors = document.get("errors", [])
+    if not isinstance(run_errors, list) or not all(isinstance(error, str) for error in run_errors):
+        return RunResult(reason=f"{REPORT_UNUSABLE}: the report's errors is not a list of text")
     report = Report()
+    report.suite_errors = [_run_error(error) for error in run_errors]
     for position, entry in enumerate(files, start=1):
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             return RunResult(reason=f"{REPORT_UNUSABLE}: file {position} of the report has no path")

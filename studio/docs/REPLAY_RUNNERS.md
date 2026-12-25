@@ -47,9 +47,10 @@ To set an environment variable for the run, make `env` the first word of `argv`.
 
 ## Presets
 
-A preset is a table Studio ships in `studio/replay_presets.toml`. Studio ships `pytest`, `node` and
-`vitest`. `pytest` and `node` supply `args` and `report`, so the repository's table only needs `files`,
-`argv` and, when the tests run from a subdirectory, `cwd`. `vitest` supplies `argv` too.
+A preset is a table Studio ships in `studio/replay_presets.toml`. Studio ships `pytest`, `node`,
+`vitest` and `playwright`. `pytest` and `node` supply `args` and `report`, so the repository's table only
+needs `files`, `argv` and, when the tests run from a subdirectory, `cwd`. `vitest` and `playwright` supply
+`argv` too.
 
 A table named `pytest` or `node` takes the preset of the same name. A table with any other name takes
 one by setting `preset = "pytest"`. A field the repository sets replaces the preset's field whole: a
@@ -112,6 +113,80 @@ neighbour's cases are reported under its own path and dropped. Unhandled errors 
 follow that file. A worker error without a path follows files the workers did not finish, when
 vitest identifies any. Other unhandled errors apply to the whole run. Workspaces with several
 projects and browser mode are not supported.
+
+### Playwright
+
+```toml
+[gate.replay.e2e]
+files = ["web/e2e/**/*.spec.ts"]
+preset = "playwright"
+cwd = "web"
+setup = [["npm", "ci"]]
+```
+
+The preset runs the snapshot's own `node_modules/.bin/playwright test` on one spec, with `CI=1`, no
+retries, and a reporter Studio ships in `studio/replay_reporters/playwright.mjs`. Playwright's own
+JUnit report writes the same failure for an assertion in the test and an error thrown by a
+`beforeEach`, so the reporter reads each test's steps instead.
+
+**What the repository must have:**
+
+- **Browsers installed on the machine.** Studio installs none. Run `npx playwright install` once for
+  the Playwright version the repository locks; every snapshot uses the machine's browser cache.
+- **A free port.** Each snapshot starts its own server from the config's `webServer`, on the port
+  the config names. Stop your dev server before a `/motora:forge` check. When something is already
+  listening there, Playwright refuses to start and the file is held, with a reason that quotes
+  Playwright's message: `run error (Error: http://localhost:5173 is already used, ...)`.
+- **A `webServer` that does not reuse a running server under `CI`.** A reused server is the checkout's
+  code, not the snapshot's, so the old code would never be tested:
+
+  ```ts
+  webServer: { command: 'npm run dev', url: 'http://localhost:5173', reuseExistingServer: !process.env.CI }
+  ```
+
+  A config with `reuseExistingServer: true` cannot be replayed.
+- **`setup` commands for everything the server needs built.** A snapshot is a bare checkout: `npm ci`
+  for the packages, then any build the `webServer` command expects to find, such as
+  `["npm", "run", "build"]` for a server that serves `dist/`.
+
+What the reporter writes:
+
+| On the old code | Report | Result |
+|---|---|---|
+| an assertion fails in the test, or in a helper or step the test awaits | `failed`, phase `body` | `red` |
+| an auto-retrying assertion runs out its `expect` timeout, as `await expect(page.getByTestId('new-element')).toBeVisible()` does when the element is not on the page | `failed`, phase `body` | `red` |
+| an action such as `click` runs out its own timeout | `failed`, phase `timeout` | `base-error` |
+| the test runs out its test timeout | `failed`, phase `timeout` | `base-error` |
+| a `beforeEach`, `beforeAll`, `afterEach`, `afterAll` or a fixture fails, with or without a failure in the test | `failed`, phase `hook` | `base-error` |
+| the test was interrupted, did not run, or passed when it was marked `test.fail()` | `failed`, phase `unknown` | `base-error` |
+| the error was thrown outside the function passed to `test`, as when a `beforeEach` or a fixture starts work it does not wait for and that work fails while the test runs | `failed`, phase `unknown` | `base-error` |
+| the test's title is not written as plain text in its `test(...)` call, as in a loop that builds titles, or its function is passed in a variable | `failed`, phase `unknown` | `base-error` |
+| the spec cannot load, the server cannot start, or a worker dies | a run error | `base-error` |
+
+A spec that imports a module the unit adds is held, not `red_on_load`: Playwright reports a spec it
+cannot load as an error of the whole run, which the reporter cannot tie to one file. Write the new
+spec against the page, as above, so it loads on the old code and fails in its body.
+
+A failed test is `body` only when Playwright's `Before Hooks` step is present, no hook or fixture
+step holds an error, and every error was thrown inside the function passed to `test`. Playwright
+gives a reporter no step for an error that setup code throws later, so the reporter finds that
+function itself. It parses the spec with the parser Playwright ships, finds the one `test(...)` call
+at the position Playwright reports whose title is the test's, and takes the function that call is
+given. The outermost frame of each error's stack has to lie inside that function. A test whose call
+cannot be found this way is held, which covers Playwright 1.57 reporting other positions for a `.js`
+spec in a package with `"type": "module"` under some Node versions.
+
+A test marked `test.fail()` is `passed` only when it failed in its body: with
+a failure anywhere else it is written as `failed` with that phase, although Playwright itself counts
+it as expected. The phases are checked against real Playwright 1.57.0, 1.62.0 and 1.66.1 in
+`studio/tests/test_replay_playwright_preset.py`. Under any other minor version every failure is
+written with phase `unknown`, so the file is held until that version is checked and added to the
+reporter's list.
+
+A case's name ends with its project, `opens [chromium]`, so a config with several browser projects
+gives one case per browser. Playwright reads the file as a regular expression, so `e2e/door.spec.ts`
+also runs `nested/e2e/door.spec.ts`. The neighbour's cases are reported under its own path and
+dropped. Component testing and sharding are not supported.
 
 ## Which table runs a file
 
@@ -233,6 +308,10 @@ format is one JSON document that can:
 - `load_error` is text when the file could not be loaded, and `null` otherwise. An entry with a
   load error and no case makes the new cases `red_on_load`, with that text as the diagnostic. A load
   error beside a case is a `base-error`.
+
+The document may also hold `errors`, a list of texts for failures of the whole run, such as a server
+that could not start. Any entry holds the file: `control-not-green` at the pin and `base-error` on the
+old code, with the first line of each text in the reason.
 
 A document that does not have this shape is `report-unusable`.
 

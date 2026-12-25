@@ -10,7 +10,7 @@ on:
 jobs:
   lint-and-test:
     name: Lint and test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: studio
@@ -29,6 +29,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff pytest
           npm install -g @ast-grep/cli@0.51.3
+          npx --yes playwright@1.57.0 install --with-deps chromium firefox
+          npx --yes playwright@1.62.0 install chromium
+          npx --yes playwright@1.66.1 install chromium
 
       # ruff is the same static-check gate impl_loop.py ships as the default
       # for consumers, so we run it on ourselves here.

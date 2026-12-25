@@ -171,7 +171,7 @@ def test_the_preset_file_ships_in_an_installed_studio(tmp_path):
 
     assert (installed / "replay_presets.toml").is_file()
     presets = json.loads(printed.stdout)
-    assert sorted(presets) == ["node", "pytest", "vitest"]
+    assert sorted(presets) == ["node", "playwright", "pytest", "vitest"]
     assert presets == red_on_base.load_presets()
 
 
@@ -221,7 +221,7 @@ def test_a_table_missing_what_a_run_needs_is_not_usable(name, fields, why):
 @pytest.mark.parametrize(
     ("fields", "why"),
     [
-        ('preset = "jest"\n', "unknown preset jest; Studio ships node, pytest, vitest"),
+        ('preset = "jest"\n', "unknown preset jest; Studio ships node, playwright, pytest, vitest"),
         ('colour = "red"\nshape = "round"\n', "unknown field colour, shape"),
         ('args = ["--junitxml={report}"]\n', "argv and args together must contain {file}"),
         ('args = ["{file}"]\n', "argv and args together must contain {report}"),
