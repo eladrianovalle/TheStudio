@@ -433,10 +433,14 @@ frame with nothing recorded, such as a container never marked and not yet approv
 and so is one whose only mark carries no snapshot; `frames check` says nothing about either.
 
 A held frame that is gone from the drawing cannot read anything, so `frames check` looks for it from the
-other side. An address with no live frame, and not dropped, fails the check when it has a standing mark, a
-hand-in or an approval of its own, or when a spec with an undropped unit names it. None of these can be
-true of a frame that was free to delete. No change can settle it: the frame is put back from an earlier
-commit. Every other missing frame was deleted properly, and its events are orphans (section 4).
+other side. An address with no live frame, and not dropped, fails the check when it has a standing mark or a
+hand-in, or when a spec with an undropped unit names it. Each of these holds a frame for as long as it
+lasts, so a frame that was free to delete has none. An old approval is not such evidence: a container whose
+parts all left under changes keeps its approval, reads `draft` and can be deleted. A container removed while
+it was held shows through its parts instead: a held part whose parent is not a live frame fails the check,
+and one given another parent reads changed while held. No change can bring a missing frame back; it is put
+back from an earlier commit. Every other missing frame was deleted properly, and its events are orphans
+(section 4).
 
 **Reopening.** Moving a note, renaming, editing intent where the hold allows it, a second approval of the
 same evidence or a no-code delivery changes no state. Adding, dropping or reparenting a child, marking a
@@ -753,7 +757,8 @@ from reading today's forge and from this document's own review. Merging this spe
 - **What gets past `save` is only reported.** A hand edit in git or a merge of two branches can still
   change a held frame; `frames check` fails on it, and its intent owner opens and ends a change. A
   container never marked has nothing recorded until it is approved, so such an edit to it is not seen,
-  and neither is one that puts a frame back exactly as an earlier record had it.
+  and neither is one that puts a frame back exactly as an earlier record had it. A container removed by hand
+  while a change is open on its part does not fail the check; that change lists the part's new parent.
 - **An open change holds the frame's builds.** Left open, nothing new starts on the frame and nothing
   times it out; after a day with no event it is on the quiet list.
 - **Every unit waits on a person.** A twin approves nothing, so a frame of eight units needs eight
@@ -877,12 +882,12 @@ Depends on 1, 2 and 3. Adds derived leaves, state, `decide`, `next` and the hold
 - [ ] With builds on P and on Q, containers beside each other that the design checkout reads as free, and a change open on P only: one save editing both is refused whole, naming Q, and commits nothing; the same save editing only P is accepted; and a change to either build's `HEAD` while the save is checked makes it start over.
 - [ ] A change committed in the design checkout after an approval given `--design` has read it, and before the approval commits, makes the approval start over and be refused, both for a direct approval of the frame and for the one that follows from its last unit, whose unit approval stands.
 - [ ] A hand-in lists in `answers` the waiting changes it saw; one written where the change could not be seen leaves it waiting after the two branches merge.
-- [ ] While a change is open, `take`, `handin` and an approval of the frame's own evidence are refused, `next` gives the frame only the send-or-no-build step and its unit leaves only their person steps, and a review of one of those unit leaves is accepted; after `send`, an approval of the frame's own evidence is refused and a send-back accepted until a new hand-in that lists the change in `answers`, a `link` naming the change or a `no_build` on the same intent answers it.
+- [ ] While a change is open, `take`, `handin` and an approval of the frame's own evidence are refused, `next` gives the frame only the send-or-no-build step and its unit leaves only their person steps, and a review of one of those unit leaves is accepted; after `send`, an approval of the frame's own evidence is refused and a send-back accepted until a new hand-in that lists the change in `answers`, a `link` naming the change or a `no_build` with the same items, parent and parts answers it.
 - [ ] An approved frame with a change open or sent keeps its state and lists each added, changed and removed item with its earlier text in a fresh clone after a squash merge, the same under both merge orders; `accept` ends the change, and a later change lists only what it altered; after `send` the frame gets the spec handoff with the changed items, or the hand-in step, and its state moves only when the unit or hand-in arrives.
 - [ ] A question on a held frame is asked and answered with no change open; a part marked ready inside a Draft parent is held while the parent's other items still save, and the parent can then be neither deleted nor lose that part; a held frame cannot be deleted, and once dropped it can.
 - [ ] A drawing committed outside `save` that changes a held frame with no change open makes it read changed while held, listing what differs from the closest recorded snapshot, gives its intent owner "open a change", and makes `check` fail naming it, and opening and ending a change clears all three; a frame whose only mark carries no intent is held as its items stand, and neither `show` nor `check` reports it.
 - [ ] Right after `send`, the waiting change lists every item, part and parent it altered with the earlier text, for the first change on a frame and for a later one after an accepted change, and the spec handoff carries that list; two changes waiting at once each list their own.
-- [ ] A held frame given another parent, or gaining or losing a part, in a commit made outside `save` reads changed while held with that difference named, and `check` fails, also after a squash merge in a fresh clone. A held frame deleted that way makes `check` fail naming it, whether a mark, a hand-in, an approval or a spec held it, and putting it back clears the failure; deleting a Draft frame, a dropped one (its spec still naming it included), or one whose mark was taken back does not fail.
+- [ ] A held frame given another parent, or gaining or losing a part, in a commit made outside `save` reads changed while held with that difference named, and `check` fails, also after a squash merge in a fresh clone. A held frame deleted that way makes `check` fail naming it when a mark, a hand-in or a spec held it, and a held container with none of these makes `check` fail naming each held part left behind; putting the frame back clears the failure. Deleting a Draft frame, a dropped one (its spec still naming it included), or one whose mark was taken back does not fail, and neither does deleting, through `save`, an approved container whose last part was moved elsewhere under changes that have ended.
 - [ ] A unit added for a change takes the frame and every approved ancestor to `in_progress`, and each ancestor needs a new decision once the unit is approved; a child sent back and approved again on the same evidence restores its ancestors' approvals.
 - [ ] For a frame with an open question and for its unit leaves, `next` prints only the answer step; a twin's answer does not clear it and an intent owner's does.
 - [ ] An approval that leaves every counted child of a frame approved, by a holder of that frame's sign-off, leaves both approved in two commits, including when the frame also holds drawn children; while another child is open it writes one commit, and so it does when the approver does not hold the frame's sign-off, leaving the frame `delivered`.
