@@ -90,15 +90,14 @@ Before running anything, settle where this spec lives and what it's tied to:
   would make it fun ("what makes this fun") is not an architecture question. Offer
   `/motora:run-phase --phase design --text "<the question>"` once, in one line saying why. If the owner
   still wants a spec, carry on here and do not offer again.
-- **Slug:** from `--id`, else a short kebab-case slug of the feature. On a drawn board, when
-  `motora frames show` lists a spec for the frame, the slug is that file's name without `.md`.
+- **Slug:** from `--id`, else a short kebab-case slug of the feature.
 - **Ticket:** from `--ticket`, else ask once. Leave blank if there genuinely isn't one.
 - **Spec path:** specs are **tracked source-of-truth docs, meant to be committed** (unlike the
   gitignored `output/`). Resolve the path:
   - In the Studio source repo (a root `studio/` dir is present): `specs/<slug>.md`.
   - In a consuming repo (Studio is installed under `.studio/`): `.studio/specs/<slug>.md`.
 - **Frame:** on a drawn board, the frame id from `motora frames list`. When `motora frames show` lists a
-  spec for that frame, that file is the spec path and this is a revision: one spec per drawn frame.
+  spec for that frame, use that file as the spec path and its name without `.md` as the slug.
 - **New vs update:** if the spec file already exists, read it and treat this as a revision — carry
   its ticket and prior decisions forward rather than starting blank.
 
@@ -318,14 +317,16 @@ opened as a PR. That PR is the review, and merging it is the approval.
 
 Do this without being asked, every time:
 
+Use `spec/<slug>` as `<spec branch>`. For a drawn-frame revision, choose a fresh branch name under
+`spec/` that is unused locally and on the remote. Keep the spec path resolved in step 1.
+
 ```bash
-git checkout -b spec/<slug>
+git checkout -b <spec branch>
 git add <spec path>
-git commit                            # say what the feature is and why it is shaped that way
+git commit --only -- <spec path>
 ```
 
-`<spec path>` is the path step 1 resolved. Commit **only** that file — a `git add -A` here sweeps
-unrelated working-tree changes into a document review, and the reviewer cannot tell which is which.
+In the commit message, say what the feature is and why it is shaped that way.
 
 **When the frame has a sent change waiting,** `motora frames show` printed it as
 `change <id>: waiting, sent as <sent change id>`. Before anything is pushed, say that this spec plans
@@ -343,7 +344,7 @@ Then push the branch, write the PR body to a file, add the list of files the spe
 PR with it:
 
 ```bash
-git push <remote-url> spec/<slug>:spec/<slug>
+git push <remote-url> HEAD:<spec branch>
 motora spec-drift <slug> --pr-body <body-file>
 gh pr create --body-file <body-file>
 ```

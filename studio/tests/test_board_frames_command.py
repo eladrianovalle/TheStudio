@@ -217,7 +217,7 @@ def test_a_merged_draft_spec_is_approved_as_the_first_commit_and_a_failed_forge_
     git(game.root, "push", "-q", "origin", "main")
     start = agent.head()
     agent.log.write_text("")
-    agent.sh = failing_forge(agent)
+    agent.sh = forge_exiting(agent, 1)
     agent.before_forge = lambda step: None
 
     report = agent.build("H")
@@ -229,10 +229,6 @@ def test_a_merged_draft_spec_is_approved_as_the_first_commit_and_a_failed_forge_
     assert git(game.root, "diff-tree", "--no-commit-id", "--name-only", "-r", first_commit).splitlines() == [SPEC_PATH]
     assert report.forged == [(f"motora forge --spec {SPEC_PATH} --unit wall_jump", 1)]
     assert agent.logged() == ["check", "push", "pr", "link", "check", "push"]
-
-
-def failing_forge(agent):
-    return forge_exiting(agent, 1)
 
 
 def forge_exiting(agent, code):
@@ -553,24 +549,6 @@ def test_the_spec_template_has_no_frame_line_and_the_text_adds_one_only_for_a_dr
     assert "A spec with no drawn frame carries no\n`frame:` line." in SPEC_TEXT
 
 
-def test_the_spec_command_commits_only_the_spec_then_links_and_checks_then_pushes():
-    opening = spec_section("### Step 4: Open a PR for the spec", "### Step 5: Finalize the debate record")
-    commit, link_and_check, publish = command_blocks(opening)[:3]
-    identity = spec_section("### Step 1: Resolve the spec's identity", "If `--plan`")
-
-    assert commit[:2] == ["git checkout -b spec/<slug>", "git add <spec path>"] and commit[2].startswith("git commit")
-    assert link_and_check == [
-        "motora frames link <frame id> --kind spec --ref <spec path> --re <sent change id>", "motora frames check",
-    ]
-    assert publish[0] == "git push <remote-url> spec/<slug>:spec/<slug>" and publish[-1].startswith("gh pr create")
-    assert opening.count("git push") == 1 and opening.count("git add <") == 1
-    assert "`<spec path>` is the path step 1 resolved. Commit **only** that file" in opening
-    assert "When the check fails, report what it printed and do\nnot push." in opening
-    assert "Then push the branch, write the PR body to a file" in opening
-    assert "when\n  `motora frames show` lists a spec for the frame, the slug is that file's name without `.md`" in identity
-    assert "that file is the spec path and this is a revision: one spec per drawn frame" in identity
-
-
 @pytest.mark.parametrize("frame_line", ["", "frame: H\n"])
 def test_the_spec_checker_accepts_a_spec_with_and_without_a_frame_line(tmp_path, frame_line):
     spec = (
@@ -591,6 +569,10 @@ def test_the_spec_checker_accepts_a_spec_with_and_without_a_frame_line(tmp_path,
 def test_the_spec_command_links_the_sent_change_it_plans_so_the_change_stops_waiting(game, agent, tmp_path):
     mark = wrote(game.root, "ready", "H")
     wrote(game.root, "take", "H", mark["id"])
+    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS), "The existing wall spec")
+    original_spec = agent.head()
+    git(game.root, "branch", "spec/wall")
+    git(game.root, "push", "-q", "origin", "spec/wall")
     wrote(game.root, "change", "H")
     drawing = tmp_path / "new-drawing.excalidraw"
     drawing.write_text(scene(changed(with_spare_parts(), "h1", text="A cloud")), encoding="utf-8")
@@ -598,26 +580,37 @@ def test_the_spec_command_links_the_sent_change_it_plans_so_the_change_stops_wai
     assert saved.returncode == 0, saved.stderr
     sent = wrote(game.root, "send", "H")
     git(game.root, "push", "-q", "origin", "main")
-    waiting = spec_section("**When the frame has a sent change waiting,**", "The spec goes up at `status: draft`.")
-    link, check = command_blocks(waiting)[0]
+    opening = spec_section("### Step 4: Open a PR for the spec", "The spec goes up at `status: draft`.")
+    (switch, add, commit), (link, check), (push, *_) = command_blocks(opening)
     printed = agent.ok("motora frames show <frame id>", frame_id="H")
     step = json.loads(agent.ok("motora frames next H --json"))["steps"][0]
 
-    assert "printed it as\n`change <id>: waiting, sent as <sent change id>`" in waiting
-    assert "Before anything is pushed" in waiting and "once for each waiting change" in waiting
+    assert "For a drawn-frame revision, choose a fresh branch name" in opening
+    assert "printed it as\n`change <id>: waiting, sent as <sent change id>`" in opening
+    assert "Before anything is pushed" in opening and "once for each waiting change" in opening
+    assert SPEC_PATH in printed
     assert f"waiting, sent as {sent['id']}" in printed
     assert (step["kind"], step["waits_on"]) == ("spec", sent["id"])
     assert [view["state"] for view in shown(game.root, "H")["changes"]] == ["waiting"]
-    git(game.root, "switch", "-q", "-c", "spec/wall")
-    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS, status="draft"), "Spec the wall")
+    revision = "spec/wall-revision"
+    agent.ok(switch, spec_branch=revision)
+    (game.root / SPEC_PATH).write_text(spec_text("H", UNITS, status="draft"), encoding="utf-8")
+    (game.root / "notes.txt").write_text("Notes\n", encoding="utf-8")
+    git(game.root, "add", "notes.txt")
     agent.log.write_text("")
 
+    agent.ok(add, spec_path=SPEC_PATH)
+    agent.ok(commit.replace("git commit", 'git commit -m "Revise the wall spec"', 1), spec_path=SPEC_PATH)
     agent.ok(link, frame_id="H", spec_path=SPEC_PATH, sent_change_id=sent["id"])
     agent.ok(check)
+    agent.ok(push, **{"remote-url": "origin", "spec_branch": revision})
 
-    assert agent.logged() == ["link", "check"]
-    assert [(entry["kind"], entry["ref"], entry["re"]) for entry in shown(game.root, "H")["links"]] == [
-        ("spec", SPEC_PATH, sent["id"]),
+    assert agent.logged() == ["link", "check", "push"]
+    assert git(game.root, "diff", "--cached", "--name-only") == "notes.txt"
+    assert git(game.root, "rev-parse", "spec/wall", "origin/spec/wall").splitlines() == [original_spec] * 2
+    assert git(game.root, "rev-parse", f"origin/{revision}") == agent.head()
+    assert ("spec", SPEC_PATH, sent["id"]) in [
+        (entry["kind"], entry["ref"], entry["re"]) for entry in shown(game.root, "H")["links"]
     ]
     assert shown(game.root, "H")["changes"] == []
     assert git(game.root, "log", "-1", "--format=%s") == "frames: link H"
