@@ -1803,6 +1803,8 @@ def build_parser() -> argparse.ArgumentParser:
     repeats.add_parser(subparsers)
     import spec_drift
     spec_drift.add_parser(subparsers)
+    import frames
+    frames.add_parser(subparsers)
 
     prepare_parser = subparsers.add_parser("prepare", help="Create a new run_id and instructions.")
     prepare_parser.add_argument("--runtime", choices=RUNTIMES, help="Runtime for every advocate in this run.")
@@ -3374,6 +3376,9 @@ def _dispatch(args: argparse.Namespace) -> None:
     elif args.command == "spec-drift":
         import spec_drift
         sys.exit(spec_drift.run(args))
+    elif args.command == "frames":
+        import frames
+        sys.exit(frames.run(args))
     else:
         raise ValueError("Unknown command")
 
