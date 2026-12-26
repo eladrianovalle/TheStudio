@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -68,11 +69,6 @@ def _git_text(root, *arguments):
     return _git(root, *arguments).decode("utf-8").strip()
 
 
-def _git_succeeds(root, *arguments):
-    result = subprocess.run(["git", "-C", str(root), *arguments], capture_output=True)
-    return result.returncode == 0
-
-
 def repository_root(directory):
     result = subprocess.run(
         ["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
@@ -84,9 +80,9 @@ def repository_root(directory):
     return Path(result.stdout.strip())
 
 
-def head_commit(root):
+def head_commit(root, reference="HEAD"):
     result = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", reference + "^{commit}"],
         capture_output=True,
         text=True,
     )
@@ -97,13 +93,14 @@ def head_commit(root):
 
 def current_branch(root):
     result = subprocess.run(
-        ["git", "-C", str(root), "symbolic-ref", "--quiet", "--short", "HEAD"],
+        ["git", "-C", str(root), "symbolic-ref", "--quiet", "HEAD"],
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
         return None
-    return result.stdout.strip()
+    reference = result.stdout.strip()
+    return reference.removeprefix("refs/heads/") if reference.startswith("refs/heads/") else None
 
 
 def blob_at(root, commit, path):
@@ -118,13 +115,16 @@ def blob_at(root, commit, path):
 
 
 def staged_blob(root, path):
-    listing = _git(root, "ls-files", "--stage", "-z", "--", path).decode("utf-8")
+    listing = _git(root, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", path).decode("utf-8")
     for entry in listing.split("\0"):
         if not entry:
             continue
         details, entry_path = entry.split("\t", 1)
         if entry_path == path:
-            return details.split()[1]
+            _, blob, stage = details.split()
+            if stage != "0":
+                raise ValueError(f"stale version: {path} has an unresolved index conflict. Nothing was saved.")
+            return blob
     return None
 
 
@@ -280,14 +280,19 @@ def build_frames(elements, seats):
 
 
 def _uncommitted_notice(root, commit, paths):
-    changed = [path for path in paths if _git(root, "status", "--porcelain", "--", path).strip()]
+    changed = [
+        path.replace("\r", r"\r").replace("\n", r"\n")
+        for path in paths
+        if _git(root, "--literal-pathspecs", "status", "--porcelain", "--", path).strip()
+    ]
     if not changed:
         return None
     return f"Uncommitted edits to {' and '.join(changed)} are ignored: everything here is read from commit {commit[:12]}."
 
 
 def read_board(root):
-    commit = head_commit(root)
+    branch = current_branch(root)
+    commit = head_commit(root, f"refs/heads/{branch}" if branch else "HEAD")
     declaration_blob = blob_at(root, commit, DECLARATION_PATH)
     if declaration_blob is None:
         raise ValueError(f"commit {commit[:12]} has no {DECLARATION_PATH}, so there is no board to read.")
@@ -303,7 +308,7 @@ def read_board(root):
     frames, by_id, diagnostics = build_frames(elements, declaration["seats"])
     return Board(
         commit=commit,
-        branch=current_branch(root),
+        branch=branch,
         path=path,
         blob=blob,
         seats=declaration["seats"],
@@ -317,9 +322,11 @@ def read_board(root):
 
 def _ancestry(frame, by_id):
     chain = []
+    seen = set()
     current = frame
-    while current is not None and current.id not in [link.id for link in chain]:
+    while current is not None and current.id not in seen:
         chain.append(current)
+        seen.add(current.id)
         current = by_id.get(current.parent) if current.parent is not None else None
     return chain
 
@@ -457,24 +464,98 @@ def format_show(result):
     return "\n".join(lines)
 
 
-def commit_one_path(root, branch, expected_tip, path, blob, content, message):
-    with tempfile.TemporaryDirectory() as temporary:
-        environment = dict(os.environ, GIT_INDEX_FILE=os.path.join(temporary, "index"))
-        _git(root, "read-tree", expected_tip, environment=environment)
-        _git(root, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", environment=environment)
-        tree = _git(root, "write-tree", environment=environment).decode("utf-8").strip()
-    commit = _git(
-        root, "commit-tree", tree, "-p", expected_tip, stdin=(message + "\n").encode("utf-8"),
-    ).decode("utf-8").strip()
-    if not _git_succeeds(root, "update-ref", "-m", message, f"refs/heads/{branch}", commit, expected_tip):
+@contextmanager
+def _locked_index(root):
+    index = Path(_git_text(root, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    pending = index.with_name(index.name + ".lock")
+    with pending.open("xb"):
+        pass
+    try:
+        yield index
+    finally:
+        pending.unlink()
+
+
+@contextmanager
+def _replace_for_commit(target, prepared):
+    previous = prepared.with_name("previous")
+    if target.exists():
+        os.link(target, previous)
+    prepared.replace(target)
+    try:
+        yield
+    except Exception:
+        if previous.exists():
+            previous.replace(target)
+        else:
+            target.unlink()
+        raise
+
+
+def _require_branch(root, wanted_branch):
+    branch = current_branch(root)
+    if branch is None:
+        raise ValueError("HEAD is detached, so there is no branch to commit the drawing to. Nothing was saved.")
+    if branch != wanted_branch:
         raise ValueError(
-            f"moved tip: {branch} no longer points at {expected_tip[:12]}, so nothing was committed. "
-            "Read the board again and repeat the write."
+            f"switched branch: this checkout is on {branch}, not on {wanted_branch}, where the drawing was "
+            "loaded. Nothing was saved."
         )
-    _git(root, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
-    file_path = Path(root) / path
-    file_path.parent.mkdir(parents=True, exist_ok=True)
-    file_path.write_bytes(content)
+
+
+def _check_versions(root, tip, path, loaded_from):
+    versions = {
+        "committed": blob_at(root, tip, path) or NO_VERSION,
+        "staged": staged_blob(root, path) or NO_VERSION,
+        "working": working_blob(root, path) or NO_VERSION,
+    }
+    if loaded_from is None:
+        loaded_from = versions["committed"]
+    if any(version != loaded_from for version in versions.values()):
+        found = ", ".join(f"{name} {version}" for name, version in versions.items())
+        raise ValueError(
+            f"stale version: the drawing was loaded from {loaded_from}, but {path} is {found}. "
+            "Nothing was saved, and none of the three was changed."
+        )
+
+
+def commit_one_path(root, branch, expected_tip, path, blob, content, message, *, loaded_from=None):
+    file_path = Path(root).resolve() / path
+    update_index = ("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+    with _locked_index(root) as index, tempfile.TemporaryDirectory(dir=index.parent) as temporary:
+        _check_versions(root, expected_tip, path, loaded_from)
+        if file_path.resolve() != file_path or (file_path.exists() and not file_path.is_file()):
+            raise ValueError(f"{path} must be a regular file inside the working tree. Nothing was saved.")
+        _git(root, "hash-object", "-w", "--stdin", stdin=content)
+        tree_environment = dict(os.environ, GIT_INDEX_FILE=os.path.join(temporary, "tree-index"))
+        _git(root, "read-tree", expected_tip, environment=tree_environment)
+        _git(root, *update_index, environment=tree_environment)
+        tree = _git(root, "write-tree", environment=tree_environment).decode("utf-8").strip()
+        commit = _git(
+            root, "commit-tree", tree, "-p", expected_tip, stdin=(message + "\n").encode("utf-8"),
+        ).decode("utf-8").strip()
+
+        prepared_index = Path(temporary) / "index"
+        if index.exists():
+            shutil.copy2(index, prepared_index)
+        index_environment = dict(os.environ, GIT_INDEX_FILE=str(prepared_index))
+        _git(root, *update_index, environment=index_environment)
+
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=file_path.parent) as working:
+            prepared_drawing = Path(working) / "drawing"
+            prepared_drawing.write_bytes(content)
+            if file_path.exists():
+                shutil.copymode(file_path, prepared_drawing)
+            _require_branch(root, branch)
+            try:
+                with _replace_for_commit(file_path, prepared_drawing), _replace_for_commit(index, prepared_index):
+                    _git(root, "update-ref", "-m", message, f"refs/heads/{branch}", commit, expected_tip)
+            except ValueError as error:
+                raise ValueError(
+                    f"moved tip: {branch} could not be advanced from {expected_tip[:12]}, so nothing was committed. "
+                    f"Read the board again and repeat the write. {error}"
+                ) from error
     return commit
 
 
@@ -522,11 +603,8 @@ def writer_lock(root, holder):
         lock_path.unlink()
 
 
-def _named(version):
-    return version if version is not None else NO_VERSION
-
-
 def save_drawing(root, content, loaded_from, expected_tip=None, expected_branch=None):
+    seen_branch = current_branch(root)
     commit = head_commit(root)
     declaration_blob = blob_at(root, commit, DECLARATION_PATH)
     if declaration_blob is None:
@@ -536,43 +614,26 @@ def save_drawing(root, content, loaded_from, expected_tip=None, expected_branch=
         parse_scene(content.decode("utf-8"), "given to save")
     except UnicodeDecodeError as error:
         raise ValueError("the drawing given to save is not UTF-8 text, so nothing was saved.") from error
-    new_blob = _git(root, "hash-object", "-w", "--stdin", stdin=content).decode("utf-8").strip()
+    new_blob = _git(root, "hash-object", "--stdin", stdin=content).decode("utf-8").strip()
     if new_blob == blob_at(root, commit, path):
-        last_change = _git_text(root, "log", "-1", "--format=%H", commit, "--", path)
+        last_change = _git_text(root, "--literal-pathspecs", "log", "-1", "--format=%H", commit, "--", path)
         return {"commit": last_change, "blob": new_blob, "path": path, "committed": False}
-    loaded = None if loaded_from == NO_VERSION else loaded_from
-    seen_branch = current_branch(root)
+    branch = expected_branch if expected_branch is not None else seen_branch
     with writer_lock(root, SAVE_HOLDER):
-        branch = current_branch(root)
-        if branch is None:
-            raise ValueError("HEAD is detached, so there is no branch to commit the drawing to. Nothing was saved.")
-        wanted_branch = expected_branch if expected_branch is not None else seen_branch
-        if branch != wanted_branch:
-            raise ValueError(
-                f"switched branch: this checkout is on {branch}, not on {wanted_branch}, where the drawing was "
-                "loaded. Nothing was saved."
-            )
+        _require_branch(root, branch)
         tip = head_commit(root)
         wanted_tip = commit
         if expected_tip is not None:
             wanted_tip = _git_text(root, "rev-parse", "--verify", "--end-of-options", expected_tip + "^{commit}")
-        if tip != wanted_tip:
+        if tip != wanted_tip or tip != commit:
+            stale_tip = wanted_tip if tip != wanted_tip else commit
             raise ValueError(
-                f"moved tip: {branch} is at {tip[:12]}, not at {wanted_tip[:12]}, where the drawing was loaded. "
+                f"moved tip: {branch} is at {tip[:12]}, not at {stale_tip[:12]}, where the drawing was loaded. "
                 "Nothing was saved. Read the board again and repeat the save."
             )
-        versions = {
-            "committed": blob_at(root, tip, path),
-            "staged": staged_blob(root, path),
-            "working": working_blob(root, path),
-        }
-        if any(version != loaded for version in versions.values()):
-            found = ", ".join(f"{name} {_named(version)}" for name, version in versions.items())
-            raise ValueError(
-                f"stale version: the drawing was loaded from {_named(loaded)}, but {path} is {found}. "
-                "Nothing was saved, and none of the three was changed."
-            )
-        new_commit = commit_one_path(root, branch, tip, path, new_blob, content, f"frames: save {path}")
+        new_commit = commit_one_path(
+            root, branch, tip, path, new_blob, content, f"frames: save {path}", loaded_from=loaded_from,
+        )
     return {"commit": new_commit, "blob": new_blob, "path": path, "committed": True}
 
 

@@ -430,6 +430,28 @@ def test_save_refuses_a_held_lock_and_names_the_holder(game, tmp_path):
     assert lock.exists()
 
 
+def test_save_leaves_the_drawing_unchanged_when_git_holds_the_index_lock(game, tmp_path):
+    lock = game.git_dir() / "index.lock"
+    lock.write_bytes(b"pending git operation")
+
+    assert "index.lock" in refused(game, tmp_path)
+    assert lock.read_bytes() == b"pending git operation"
+
+
+def test_first_save_leaves_the_tip_unchanged_when_the_drawing_path_is_a_directory(tmp_path):
+    game = Game(tmp_path / "game")
+    drawing = game.root / DRAWING_PATH
+    drawing.mkdir(parents=True)
+    head = game.head()
+
+    result = game.frames("save", "-", "--from", "none", stdin=edited_scene())
+
+    assert result.returncode == 1
+    assert game.head() == head
+    assert frames.staged_blob(game.root, DRAWING_PATH) is None
+    assert drawing.is_dir()
+
+
 def test_save_releases_its_lock_after_a_save_and_after_a_refusal(game, tmp_path):
     lock = game.git_dir() / "studio-forge.lock"
 
