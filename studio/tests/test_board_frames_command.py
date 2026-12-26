@@ -126,7 +126,7 @@ def test_the_board_shows_frames_list_takes_a_ready_frame_and_hands_an_unspecced_
     report = agent.build()
 
     assert 'Q  "Sound"  parent none  children 0  ready  held' in listing
-    assert "Q  take it  (for a twin or the intent owner; a agent's step)" in steps
+    assert "Q  take it  (for a twin or the intent owner; an agent's step)" in steps
     assert report.taken == ["Q"]
     assert event_types(game.root, "Q") == ["link", "ready", "taken"]
     assert state(game.root, "Q")["state"] == "in_progress"

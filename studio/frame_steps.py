@@ -207,7 +207,8 @@ def all_steps(world):
 def format_steps(steps):
     lines = []
     for step in steps:
-        line = f"{step['frame']}  {step['text']}  (for {step['for']}; a {step['by']}'s step)"
+        taker = "an agent" if step["by"] == AGENT else "a person"
+        line = f"{step['frame']}  {step['text']}  (for {step['for']}; {taker}'s step)"
         if step["waits_on"] is not None and step["kind"] != "forge":
             line += f"  waits on {step['waits_on']}"
         lines.append(line)
