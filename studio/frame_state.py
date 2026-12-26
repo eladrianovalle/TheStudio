@@ -209,9 +209,13 @@ def decided_state(standing):
 def _is_snapshot(value):
     if not isinstance(value, dict) or not isinstance(value.get("intent"), list):
         return False
-    if not all(isinstance(item, dict) and "id" in item for item in value["intent"]):
+    for item in value["intent"]:
+        if not isinstance(item, dict) or "id" not in item or not isinstance(item["id"], (str, type(None))):
+            return False
+    if not isinstance(value.get("parent"), (str, type(None))):
         return False
-    return isinstance(value.get("parts"), list)
+    parts = value.get("parts")
+    return isinstance(parts, list) and all(isinstance(part, str) for part in parts)
 
 
 def differences(before, after):

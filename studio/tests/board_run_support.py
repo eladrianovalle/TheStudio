@@ -35,24 +35,25 @@ import json, os, pathlib, subprocess, sys
 
 arguments = sys.argv[1:]
 state = pathlib.Path(os.environ["BOARD_RUN_PULLS"])
-pulls = json.loads(state.read_text()) if state.exists() else {}
-if arguments[:2] == ["pr", "view"]:
-    if arguments[2] not in pulls:
-        print("no pull requests found for branch", file=sys.stderr)
-        raise SystemExit(1)
-    assert arguments[3:] == ["--json", "url", "--jq", ".url"], arguments
-    print(pulls[arguments[2]])
+pulls = json.loads(state.read_text()) if state.exists() else []
+if arguments[:3] == ["pr", "list", "--head"]:
+    assert arguments[4:] == ["--state", "open", "--json", "url", "--jq", ".[].url"], arguments
+    for pull in pulls:
+        if pull["branch"] == arguments[3] and pull["state"] == "open":
+            print(pull["url"])
     raise SystemExit(0)
 assert arguments[:3] == ["pr", "create", "--draft"], arguments
 branch = arguments[arguments.index("--head") + 1]
 assert pathlib.Path(arguments[arguments.index("--body-file") + 1]).is_file()
 pushed = subprocess.run(["git", "ls-remote", "--exit-code", "origin", "refs/heads/" + branch], capture_output=True)
 assert pushed.returncode == 0, "a pull request was opened for a branch that was never pushed"
-pulls[branch] = os.environ["BOARD_RUN_PR_URL"] + str(len(pulls) + 1)
+assert not any(pull["branch"] == branch and pull["state"] == "open" for pull in pulls)
+url = os.environ["BOARD_RUN_PR_URL"] + str(len(pulls) + 1)
+pulls.append({"branch": branch, "url": url, "state": "open"})
 state.write_text(json.dumps(pulls))
 with open(os.environ["BOARD_RUN_LOG"], "a") as log:
     log.write("pr\n")
-print(pulls[branch])
+print(url)
 '''
 
 

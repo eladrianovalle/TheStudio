@@ -53,6 +53,7 @@ ACTS = {
     "approved": "approve it",
     "sent_back": "send it back",
 }
+OPTIONAL_TEXT_FIELDS = ("text", "re", "via", "at", "mode", "kind", "ref", "on")
 COPIED_FIELDS = ("mode", "kind", "ref", "on", "overrides")
 NOTHING_WRITTEN = "Nothing was written."
 
@@ -70,6 +71,8 @@ def parse_event(text, path):
         return None
     named = all(isinstance(event.get(key), str) for key in ("id", "frame", "type", "by"))
     if not named or path != event_path(event["frame"], event["id"]):
+        return None
+    if not all(isinstance(event.get(key), (str, type(None))) for key in OPTIONAL_TEXT_FIELDS):
         return None
     if len(PurePosixPath(path).parts) != 4:
         return None
@@ -525,7 +528,7 @@ def _entry(event, log):
         "id": event["id"],
         "type": event["type"],
         "by": event["by"],
-        "role": role if role in ROLE_NAMES and chain_holds(event, (role,)) else None,
+        "role": role if isinstance(role, str) and role in ROLE_NAMES and chain_holds(event, (role,)) else None,
         "via": event.get("via"),
         "at": event.get("at"),
         "text": event.get("text"),

@@ -118,7 +118,7 @@ def records_to_replace(records):
     replaced = set()
     for record in records:
         if isinstance(record.get("replaces"), list):
-            replaced.update(record["replaces"])
+            replaced.update(attempt for attempt in record["replaces"] if isinstance(attempt, str))
     return [record["attempt"] for record in records if is_reviewable(record) and record["attempt"] not in replaced]
 
 

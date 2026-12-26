@@ -757,3 +757,10 @@ def test_the_final_check_waits_for_a_brief_hold_on_the_lock_and_a_plain_check_do
     finally:
         release.join()
     assert not project.lock_path().exists()
+
+
+def test_a_record_that_replaces_something_that_is_not_an_attempt_id_still_replaces_the_rest():
+    first = {"attempt": "one", "spec": "specs/wall.md", "delivered_sha": "a" * 40, "replaces": []}
+    second = {"attempt": "two", "spec": "specs/wall.md", "delivered_sha": "b" * 40, "replaces": [["one"], {}, "one"]}
+
+    assert delivery_record.records_to_replace([first, second]) == ["two"]

@@ -607,10 +607,10 @@ step are in `studio/docs/API.md`.
   was. A spec whose pull request has merged while it still says `draft` is approved as the first commit
   the build branch (`build/<address>`, or `build/board`) adds to the default branch; an unmerged one
   stays your step. A local build branch holding commits found nowhere else stops the run and is never
-  deleted. Before each push it runs `motora frames check`; it opens a draft pull request, writes a
-  `link` to it on each frame it worked on and pushes again, so the pull request holds its own link. A
-  taken frame with no spec is handed to `/motora:spec` from the default branch with its id and intent,
-  and its units are built by a later `build` once that spec has merged.
+  deleted. Before each push it runs `motora frames check`; it opens a draft pull request, or adds to the one
+  still open for that branch, writes a `link` to it on each frame it worked on and pushes again, so the pull
+  request holds its own link. A taken frame with no spec is handed to `/motora:spec` from the default branch
+  with its id and intent, and its units are built by a later `build` once that spec has merged.
 - **Spec a frame.** `/motora:spec "<feature>" --frame <frame id>` reads the board through
   `motora frames list` and then `motora frames show`, and writes the line `frame: <frame id>` into the
   spec. When the frame has a sent change waiting, it also writes

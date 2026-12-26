@@ -248,17 +248,19 @@ branch checked out then, or `--detach <start>` when there is none. `<default bra
    ```bash
    motora frames check
    git push origin HEAD:<branch>
-   gh pr view <branch> --json url --jq .url || gh pr create --draft --head <branch> --title "<title>" --body-file <body file>
+   gh pr list --head <branch> --state open --json url --jq '.[].url' | grep . || gh pr create --draft --head <branch> --title "<title>" --body-file <body file>
    motora frames link <frame> --kind pr --ref <url>
    motora frames check
    git push origin HEAD:<branch>
    ```
 
-   Run the `link` line once for each drawn frame this run worked on: the frame of every `take` and
-   `hand_in` step it did, and for every `forge` line the frame its unit sits in, which is the unit's
-   parent in `motora frames list`. When `motora frames check` fails, push nothing, report what it
-   printed and stop. The pull request stays a draft, and it holds its own link because of the second
-   push. Post no verdict comment: each delivery's record is committed on the branch.
+   The third line prints the branch's open pull request, or opens a draft when it has none: a pull
+   request that merged or was closed is never used again. Run the `link` line once for each drawn
+   frame this run worked on: the frame of every `take` and `hand_in` step it did, and for every
+   `forge` line the frame its unit sits in, which is the unit's parent in `motora frames list`. When
+   `motora frames check` fails, push nothing, report what it printed and stop. The pull request stays
+   a draft, and it holds its own link because of the second push. Post no verdict comment: each
+   delivery's record is committed on the branch.
 6. **Hand over the frames that need a spec.** For each `spec` step set aside, in order, read the
    frame from the default branch, so the spec's pull request holds only the spec:
 

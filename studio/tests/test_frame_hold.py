@@ -30,6 +30,23 @@ def desk(tmp_path, monkeypatch):
     return Desk(new_game(tmp_path), monkeypatch)
 
 
+@pytest.mark.parametrize("broken", [
+    {"intent": [{"id": [], "text": "A cloud"}], "parent": "G", "parts": []},
+    {"intent": [], "parent": "G", "parts": [["K"]]},
+    {"intent": [], "parent": ["G"], "parts": []},
+])
+def test_a_mark_with_a_malformed_snapshot_holds_its_frame_as_it_stands(desk, broken):
+    mark = {
+        "v": 1, "id": uuid_of(1), "frame": "H", "at": "2026-12-15T01:02:03Z", "type": "ready", "text": None,
+        "re": None, "by": "Ana", "via": None, "authority": INTENT_OF_H, "mode": "build", "snapshot": broken,
+    }
+    desk.commit(frame_events.event_path("H", uuid_of(1)), json.dumps(mark), "a mark written by hand")
+
+    row = desk.shown("H")
+
+    assert (row["state"], row["held"], row["changed_while_held"]) == ("ready", True, None)
+
+
 def hold_h(desk, state):
     if state == "ready":
         desk.wrote("ready", "H")

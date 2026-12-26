@@ -331,6 +331,24 @@ def test_a_spec_merged_while_the_first_pull_request_is_open_is_approved_first_an
     assert built.url == PR_URL + "1" and branch_of(game.root) == "build/H"
 
 
+def test_a_build_after_its_first_pull_request_merged_opens_a_new_one_and_links_it(game, agent, tmp_path):
+    first_build_then_the_spec_merges(game, agent)
+    git(game.root, "merge", "-q", "--squash", "origin/build/H")
+    git(game.root, "commit", "-q", "-m", "Merge the first pull request")
+    git(game.root, "push", "-q", "origin", "main")
+    pulls = tmp_path / "pulls.json"
+    first_pull, = json.loads(pulls.read_text())
+    pulls.write_text(json.dumps([dict(first_pull, state="merged")]))
+
+    built = agent.build("H")
+
+    assert built.approved == [SPEC_PATH] and len(built.forged) == len(UNITS)
+    assert agent.logged() == ["check", "push", "pr", "link", "check", "push"]
+    assert built.url == PR_URL + "2"
+    assert sorted(link["ref"] for link in shown(game.root, "H")["links"]) == [PR_URL + "1", PR_URL + "2"]
+    assert git(game.root, "rev-parse", "origin/build/H") == agent.head()
+
+
 def test_a_resumed_build_does_not_approve_again_a_spec_approved_on_its_build_branch(game, agent):
     first_build_then_the_spec_merges(game, agent)
     approved = agent.build("H")

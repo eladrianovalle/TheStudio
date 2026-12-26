@@ -669,6 +669,35 @@ def test_a_file_that_is_not_an_event_is_named_and_skipped(game):
     assert shown(game, "G")["conversation"] == []
 
 
+@pytest.mark.parametrize("field", ["text", "re", "via", "at", "mode", "kind", "ref", "on"])
+@pytest.mark.parametrize("value", [[], {}, 3])
+def test_an_event_with_a_field_that_is_not_text_is_named_and_skipped(field, value):
+    path = frame_events.event_path("H", FIRST_ID)
+    event = {"v": 1, "id": FIRST_ID, "frame": "H", "type": "answer", "by": "Ana"}
+
+    assert frame_events.parse_event(json.dumps(event), path) == event
+    assert frame_events.parse_event(json.dumps(dict(event, **{field: None})), path) is not None
+    assert frame_events.parse_event(json.dumps(dict(event, **{field: value})), path) is None
+
+
+def test_show_names_an_answer_whose_question_is_a_list_and_keeps_the_rest(game):
+    question = wrote(game, "say", "H", "Why?", "--question")
+    path = hand_written(game, "H", FIRST_ID, type="answer", text="Because.", re=[])
+
+    frame = shown(game)
+
+    assert [line["id"] for line in frame["conversation"]] == [question["id"]]
+    assert frame["diagnostics"] == [f"{path} is not a readable event file, so it is skipped"]
+
+
+def test_an_event_whose_role_is_a_list_is_shown_and_does_not_count(game):
+    hand_written(game, "H", FIRST_ID, authority={"role": [], "chain": OWNERSHIP_PATH_OF_H})
+
+    line = entry(game, FIRST_ID)
+
+    assert (line["role"], line["counts"]) == (None, False)
+
+
 def cloned_game(game, tmp_path, remote="origin"):
     clone = tmp_path / "work"
     subprocess.run(
