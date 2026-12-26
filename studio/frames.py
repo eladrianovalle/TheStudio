@@ -52,7 +52,7 @@ class Board:
     notice: str | None
 
 
-def _git(root, *arguments, stdin=None, environment=None):
+def git(root, *arguments, stdin=None, environment=None):
     result = subprocess.run(
         ["git", "-C", str(root), *arguments],
         input=stdin,
@@ -65,8 +65,8 @@ def _git(root, *arguments, stdin=None, environment=None):
     return result.stdout
 
 
-def _git_text(root, *arguments):
-    return _git(root, *arguments).decode("utf-8").strip()
+def git_text(root, *arguments):
+    return git(root, *arguments).decode("utf-8").strip()
 
 
 def repository_root(directory):
@@ -115,7 +115,7 @@ def blob_at(root, commit, path):
 
 
 def staged_blob(root, path):
-    listing = _git(root, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", path).decode("utf-8")
+    listing = git(root, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", path).decode("utf-8")
     for entry in listing.split("\0"):
         if not entry:
             continue
@@ -132,10 +132,10 @@ def working_blob(root, path):
     file_path = Path(root) / path
     if not file_path.is_file():
         return None
-    return _git_text(root, "hash-object", "--no-filters", "--", str(file_path))
+    return git_text(root, "hash-object", "--no-filters", "--", str(file_path))
 
 
-def _is_text(value):
+def is_text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
@@ -162,7 +162,7 @@ def parse_declaration(text):
         if key not in DECLARATION_KEYS:
             raise ValueError(f"{DECLARATION_PATH}: unknown key `{key}` for a drawn board.")
     board = declaration.get("board")
-    if not _is_text(board):
+    if not is_text(board):
         raise ValueError(f"{DECLARATION_PATH}: `board` must be the drawing's path in this repository.")
     board_path = PurePosixPath(board)
     if board_path.is_absolute() or ".." in board_path.parts or "\\" in board:
@@ -171,7 +171,7 @@ def parse_declaration(text):
     if not isinstance(seats, dict):
         raise ValueError(f"{DECLARATION_PATH}: `seats` must map each seat to the list of people who hold it.")
     for seat, holders in seats.items():
-        if not isinstance(holders, list) or not all(_is_text(holder) for holder in holders):
+        if not isinstance(holders, list) or not all(is_text(holder) for holder in holders):
             raise ValueError(f"{DECLARATION_PATH}: seat `{seat}` must list its holders as names.")
     if "watch" in declaration:
         _one_of("watch", declaration["watch"], WATCH_VALUES)
@@ -283,20 +283,22 @@ def _uncommitted_notice(root, commit, paths):
     changed = [
         path.replace("\r", r"\r").replace("\n", r"\n")
         for path in paths
-        if _git(root, "--literal-pathspecs", "status", "--porcelain", "--", path).strip()
+        if git(root, "--literal-pathspecs", "status", "--porcelain", "--", path).strip()
     ]
     if not changed:
         return None
     return f"Uncommitted edits to {' and '.join(changed)} are ignored: everything here is read from commit {commit[:12]}."
 
 
-def read_board(root):
+def read_board(root, commit=None):
     branch = current_branch(root)
-    commit = head_commit(root, f"refs/heads/{branch}" if branch else "HEAD")
+    reading_head = commit is None
+    if reading_head:
+        commit = head_commit(root, f"refs/heads/{branch}" if branch else "HEAD")
     declaration_blob = blob_at(root, commit, DECLARATION_PATH)
     if declaration_blob is None:
         raise ValueError(f"commit {commit[:12]} has no {DECLARATION_PATH}, so there is no board to read.")
-    declaration = parse_declaration(_git(root, "cat-file", "blob", declaration_blob).decode("utf-8"))
+    declaration = parse_declaration(git(root, "cat-file", "blob", declaration_blob).decode("utf-8"))
     path = declaration["board"]
     blob = blob_at(root, commit, path)
     if blob is None:
@@ -304,7 +306,7 @@ def read_board(root):
             f"commit {commit[:12]} has no drawing at {path}, the path {DECLARATION_PATH} declares. "
             f"Commit one with `motora frames save --from {NO_VERSION} <file>`."
         )
-    elements = parse_scene(_git(root, "cat-file", "blob", blob).decode("utf-8"), path)
+    elements = parse_scene(git(root, "cat-file", "blob", blob).decode("utf-8"), path)
     frames, by_id, diagnostics = build_frames(elements, declaration["seats"])
     return Board(
         commit=commit,
@@ -316,11 +318,11 @@ def read_board(root):
         by_id=by_id,
         elements=elements,
         diagnostics=diagnostics,
-        notice=_uncommitted_notice(root, commit, [DECLARATION_PATH, path]),
+        notice=_uncommitted_notice(root, commit, [DECLARATION_PATH, path]) if reading_head else None,
     )
 
 
-def _ancestry(frame, by_id):
+def ancestry(frame, by_id):
     chain = []
     seen = set()
     current = frame
@@ -332,7 +334,7 @@ def _ancestry(frame, by_id):
 
 
 def resolve_owners(board, frame):
-    chain = _ancestry(frame, board.by_id)
+    chain = ancestry(frame, board.by_id)
     roles = list(BASE_ROLES)
     for link in chain:
         for role in link.owners:
@@ -466,7 +468,7 @@ def format_show(result):
 
 @contextmanager
 def _locked_index(root):
-    index = Path(_git_text(root, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    index = Path(git_text(root, "rev-parse", "--path-format=absolute", "--git-path", "index"))
     pending = index.with_name(index.name + ".lock")
     with pending.open("xb"):
         pass
@@ -492,7 +494,7 @@ def _replace_for_commit(target, prepared):
         raise
 
 
-def _require_branch(root, wanted_branch):
+def require_branch(root, wanted_branch):
     branch = current_branch(root)
     if branch is None:
         raise ValueError("HEAD is detached, so there is no branch to commit the drawing to. Nothing was saved.")
@@ -526,12 +528,12 @@ def commit_one_path(root, branch, expected_tip, path, blob, content, message, *,
         _check_versions(root, expected_tip, path, loaded_from)
         if file_path.resolve() != file_path or (file_path.exists() and not file_path.is_file()):
             raise ValueError(f"{path} must be a regular file inside the working tree. Nothing was saved.")
-        _git(root, "hash-object", "-w", "--stdin", stdin=content)
+        git(root, "hash-object", "-w", "--stdin", stdin=content)
         tree_environment = dict(os.environ, GIT_INDEX_FILE=os.path.join(temporary, "tree-index"))
-        _git(root, "read-tree", expected_tip, environment=tree_environment)
-        _git(root, *update_index, environment=tree_environment)
-        tree = _git(root, "write-tree", environment=tree_environment).decode("utf-8").strip()
-        commit = _git(
+        git(root, "read-tree", expected_tip, environment=tree_environment)
+        git(root, *update_index, environment=tree_environment)
+        tree = git(root, "write-tree", environment=tree_environment).decode("utf-8").strip()
+        commit = git(
             root, "commit-tree", tree, "-p", expected_tip, stdin=(message + "\n").encode("utf-8"),
         ).decode("utf-8").strip()
 
@@ -539,7 +541,7 @@ def commit_one_path(root, branch, expected_tip, path, blob, content, message, *,
         if index.exists():
             shutil.copy2(index, prepared_index)
         index_environment = dict(os.environ, GIT_INDEX_FILE=str(prepared_index))
-        _git(root, *update_index, environment=index_environment)
+        git(root, *update_index, environment=index_environment)
 
         file_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=file_path.parent) as working:
@@ -547,10 +549,10 @@ def commit_one_path(root, branch, expected_tip, path, blob, content, message, *,
             prepared_drawing.write_bytes(content)
             if file_path.exists():
                 shutil.copymode(file_path, prepared_drawing)
-            _require_branch(root, branch)
+            require_branch(root, branch)
             try:
                 with _replace_for_commit(file_path, prepared_drawing), _replace_for_commit(index, prepared_index):
-                    _git(root, "update-ref", "-m", message, f"refs/heads/{branch}", commit, expected_tip)
+                    git(root, "update-ref", "-m", message, f"refs/heads/{branch}", commit, expected_tip)
             except ValueError as error:
                 raise ValueError(
                     f"moved tip: {branch} could not be advanced from {expected_tip[:12]}, so nothing was committed. "
@@ -579,7 +581,7 @@ def _refuse_unchecked_run(root, record_path):
 
 @contextmanager
 def writer_lock(root, holder):
-    git_dir = Path(_git_text(root, "rev-parse", "--absolute-git-dir"))
+    git_dir = Path(git_text(root, "rev-parse", "--absolute-git-dir"))
     record_path = git_dir / impl_loop.LOOP_RECORD_NAME
     lock_path = git_dir / impl_loop.LOOP_LOCK_NAME
     _refuse_unchecked_run(root, record_path)
@@ -609,22 +611,22 @@ def save_drawing(root, content, loaded_from, expected_tip=None, expected_branch=
     declaration_blob = blob_at(root, commit, DECLARATION_PATH)
     if declaration_blob is None:
         raise ValueError(f"commit {commit[:12]} has no {DECLARATION_PATH}, so there is no board to save to.")
-    path = parse_declaration(_git(root, "cat-file", "blob", declaration_blob).decode("utf-8"))["board"]
+    path = parse_declaration(git(root, "cat-file", "blob", declaration_blob).decode("utf-8"))["board"]
     try:
         parse_scene(content.decode("utf-8"), "given to save")
     except UnicodeDecodeError as error:
         raise ValueError("the drawing given to save is not UTF-8 text, so nothing was saved.") from error
-    new_blob = _git(root, "hash-object", "--stdin", stdin=content).decode("utf-8").strip()
+    new_blob = git(root, "hash-object", "--stdin", stdin=content).decode("utf-8").strip()
     if new_blob == blob_at(root, commit, path):
-        last_change = _git_text(root, "--literal-pathspecs", "log", "-1", "--format=%H", commit, "--", path)
+        last_change = git_text(root, "--literal-pathspecs", "log", "-1", "--format=%H", commit, "--", path)
         return {"commit": last_change, "blob": new_blob, "path": path, "committed": False}
     branch = expected_branch if expected_branch is not None else seen_branch
     with writer_lock(root, SAVE_HOLDER):
-        _require_branch(root, branch)
+        require_branch(root, branch)
         tip = head_commit(root)
         wanted_tip = commit
         if expected_tip is not None:
-            wanted_tip = _git_text(root, "rev-parse", "--verify", "--end-of-options", expected_tip + "^{commit}")
+            wanted_tip = git_text(root, "rev-parse", "--verify", "--end-of-options", expected_tip + "^{commit}")
         if tip != wanted_tip or tip != commit:
             stale_tip = wanted_tip if tip != wanted_tip else commit
             raise ValueError(
@@ -656,6 +658,7 @@ def add_parser(subparsers):
     save_parser.add_argument("--tip", help="The commit the drawing was loaded from.")
     save_parser.add_argument("--branch", help="The branch the drawing was loaded on.")
     save_parser.add_argument("--json", action="store_true")
+    return steps
 
 
 def run(args):
@@ -671,10 +674,6 @@ def run(args):
             print(f"{result['path']} already holds blob {result['blob']}, committed in {result['commit']}")
         return 0
     board = read_board(root)
-    if args.frames_step == "list":
-        result = list_frames(board)
-        print(json.dumps(result, indent=2) if args.json else format_list(result))
-    else:
-        result = show_frame(board, args.address)
-        print(json.dumps(result, indent=2) if args.json else format_show(result))
+    result = list_frames(board)
+    print(json.dumps(result, indent=2) if args.json else format_list(result))
     return 0
