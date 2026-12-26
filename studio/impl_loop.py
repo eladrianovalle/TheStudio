@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from config_loading import tomllib
+import delivery_record
 import gate_routes
 import marker_scan
 import pin
@@ -20,6 +21,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -796,6 +798,11 @@ CHECK_TESTS_NOT_REPLAYED = "tests-not-replayed"
 CHECK_DECLARED_TESTS_RED = "declared-no-behavior-tests-red"
 CHECK_LOAD_FAILURE_NOT_VOUCHED = "load-failure-not-vouched"
 CHECK_TEST_MARKERS_ADDED = "test-markers-added"
+CHECK_DELIVERY_NOT_PUBLISHED = "delivery-not-published"
+CHECK_TESTED_TREE_DIFFERS = "tested-tree-differs"
+
+FINAL_CHECK_LOCK_WAIT_SECONDS = 5
+LOCK_POLL_SECONDS = 0.1
 
 VOUCHED = "vouched"
 VOUCH_TEXT_FIELDS = ("behavior", "wrong_result_rejected")
@@ -894,11 +901,16 @@ def _read_record(path: Path) -> dict:
 
 
 @contextmanager
-def _record_lock(lock_path: Path, refusal: Exception):
-    try:
-        descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError as error:
-        raise refusal from error
+def _record_lock(lock_path: Path, refusal: Exception, wait_seconds: float = 0):
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError as error:
+            if time.monotonic() >= deadline:
+                raise refusal from error
+            time.sleep(LOCK_POLL_SECONDS)
     try:
         yield
     finally:
@@ -1000,7 +1012,7 @@ def _run_recorded_check(command: str, root: Path) -> tuple[int, list[str]]:
     return result.returncode, printed_lines or ["it printed nothing"]
 
 
-def check_loop(tree: Path) -> int:
+def check_loop(tree: Path, lock_wait_seconds: float = 0) -> int:
     if not tree.is_dir():
         raise CheckError(f"Could not check: there is no directory at {tree}.")
     git_dir = _git_dir(tree)
@@ -1012,8 +1024,143 @@ def check_loop(tree: Path) -> int:
         f"Could not check: another /motora:forge run, launch or check holds {lock_path} and is using this tree "
         f"right now. No test was run. If nothing is running, remove {lock_path}."
     )
-    with _record_lock(lock_path, refusal):
+    with _record_lock(lock_path, refusal, lock_wait_seconds):
         return _check_record(tree, path)
+
+
+def delivered_attempt(tree: Path) -> dict | None:
+    git_dir = _git_dir(tree)
+    if git_dir is None:
+        return None
+    try:
+        record = _read_record(git_dir / LOOP_RECORD_NAME)
+    except ValueError:
+        return None
+    return _delivered_attempt(_tree_root(tree), record)
+
+
+def _delivered_attempt(root: Path, record: dict) -> dict | None:
+    attempt = delivery_record.load_attempt(root, record["unit_id"], record.get("attempt"))
+    if attempt is None or not delivery_record.is_delivered(attempt):
+        return None
+    return attempt
+
+
+def _files_differing_from_head(root: Path, unit_id: str) -> list[str]:
+    listing = _git_output(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+    if listing is None:
+        return ["(git status failed, so the tree could not be compared)"]
+    attempt_folder = f"{delivery_record.ATTEMPTS_DIRECTORY}/{unit_id}/"
+    host_output = re.compile(
+        rf"\?\? {re.escape(attempt_folder)}"
+        rf"(?:attempt-{delivery_record.ATTEMPT_ID.pattern}|impl--{re.escape(unit_id)}--(?:writer|editor))\.json"
+    )
+    return [entry[3:] for entry in listing.split("\0") if entry and not host_output.fullmatch(entry)]
+
+
+def _tested_tree_problem(attempt: dict, differing: list[str], when: str) -> dict:
+    return {
+        "name": CHECK_TESTED_TREE_DIFFERS,
+        "detail": f"{when}, these files differ from {attempt['final_sha'][:12]}, the commit the forge run "
+                  f"delivered, so the tests do not show that the delivered commit passes and its record was not "
+                  f"published: {', '.join(differing)}",
+        "fix": "commit elsewhere, stash or remove what differs, then run the check again; it publishes the record "
+               "once the tree matches the delivered commit.",
+    }
+
+
+def _unpublishable_problems(root: Path, record: dict, attempt: dict, when: str) -> list[dict]:
+    fix = (
+        "return the checkout to that branch and commit, then run the check again; it publishes the record once "
+        "they match."
+    )
+    current_branch = (_git_output(root, "branch", "--show-current") or "").strip()
+    if current_branch != record["branch"] or attempt["branch"] != record["branch"]:
+        found = f"on {current_branch}" if current_branch else "on no branch"
+        return [{
+            "name": CHECK_DELIVERY_NOT_PUBLISHED,
+            "detail": f"{root} is {found}, not on {record['branch']}, the branch the forge run delivered on, so "
+                      "its record was not published.",
+            "fix": fix,
+        }]
+    head = (_git_output(root, "rev-parse", "HEAD") or "").strip()
+    if head != attempt["final_sha"]:
+        return [{
+            "name": CHECK_DELIVERY_NOT_PUBLISHED,
+            "detail": f"{record['branch']} is at {head[:12] or 'no commit'}, not at {attempt['final_sha'][:12]}, "
+                      "the commit the forge run left, so its record was not published. A commit made after the "
+                      "delivery, such as a revert, changes what the record would describe.",
+            "fix": fix,
+        }]
+    if delivery_record.delivered_sha(attempt) is None:
+        return []
+    differing = _files_differing_from_head(root, record["unit_id"])
+    if differing:
+        return [_tested_tree_problem(attempt, differing, when)]
+    return []
+
+
+def _publish_delivery(root: Path, record: dict, attempt: dict, problems: list[dict]) -> str | None:
+    blockers = _unpublishable_problems(root, record, attempt, "After the tests ran")
+    if blockers:
+        problems.extend(blockers)
+        return None
+    built = delivery_record.build(
+        root, attempt, [f"{problem['name']}: {problem['detail']}" for problem in problems],
+    )
+    try:
+        return delivery_record.publish(root, record["branch"], attempt["final_sha"], built)
+    except ValueError as error:
+        problems.append({
+            "name": CHECK_DELIVERY_NOT_PUBLISHED,
+            "detail": f"the record could not be committed on {attempt['final_sha'][:12]}: {error}",
+            "fix": "fix what the message names and run the check again.",
+        })
+        return None
+
+
+def _finish_marker(path: Path, record: dict, problems: list[str]) -> None:
+    if not problems:
+        path.unlink()
+        return
+    _write_record(path, {**record, "checked_at": _utc_now(), "problems": problems})
+
+
+def _finish_published_delivery(path: Path, record: dict, attempt: dict, published: bytes) -> int:
+    try:
+        outcome = json.loads(published)["check"]
+        clean = outcome["clean"] is True
+        problems = [str(problem) for problem in outcome["problems"]]
+    except (ValueError, KeyError, TypeError) as error:
+        raise CheckError(
+            f"Could not check: the record published for attempt {attempt['attempt']} cannot be read ({error}). "
+            "No test was run."
+        ) from error
+    if not clean and not problems:
+        problems = ["the published record says the check was not clean and lists no problem"]
+    _finish_marker(path, record, [] if clean else problems)
+    print(json.dumps({
+        "clean": clean,
+        "unit_id": record["unit_id"],
+        "branch": record["branch"],
+        "delivery": _delivery_report(record, attempt, None),
+        "problems": problems,
+    }))
+    print(
+        f"The record of this delivery was already committed, so nothing was added and no test was run. "
+        f"The check that published it found {'no problem' if clean else 'these problems'}."
+        + "".join(f"\n{problem}" for problem in problems),
+        file=sys.stderr,
+    )
+    return 0 if clean else 1
+
+
+def _delivery_report(record: dict, attempt: dict, commit: str | None) -> dict:
+    return {
+        "attempt": attempt["attempt"],
+        "record": delivery_record.record_path(record["unit_id"], attempt["attempt"]),
+        "published_now": commit,
+    }
 
 
 def _recorded_loop(path: Path, action: str) -> dict:
@@ -1070,8 +1217,8 @@ def _attested_vouches(root: Path, record: dict) -> tuple[list[dict], list[tuple]
         return [], [], "this launch's loop record holds no editor attestation"
     if attestation.get("unit_id") != record["unit_id"]:
         return [], [], "the editor attestation names another unit"
-    head = (_git_output(root, "rev-parse", "HEAD") or "").strip()
-    if attestation.get("delivered_sha") != head:
+    delivered_sha = attestation.get("delivered_sha")
+    if not isinstance(delivered_sha, str) or not red_on_base.only_record_commits_since(root, delivered_sha):
         return [], [], "HEAD moved after the host recorded the editor's handoff"
     disposition = attestation.get("disposition")
     if disposition not in DISPOSITIONS_THAT_KEEP_A_VOUCH:
@@ -1158,7 +1305,17 @@ def _check_record(tree: Path, path: Path) -> int:
     record = _recorded_loop(path, "check")
 
     root = _tree_root(tree)
-    problems = _git_problems(root, record)
+    attempt = _delivered_attempt(root, record)
+    publishing = False
+    if attempt is not None:
+        published = delivery_record.published_bytes(root, record["unit_id"], attempt["attempt"])
+        if published is not None and record["checked_at"] is None:
+            return _finish_published_delivery(path, record, attempt, published)
+        publishing = published is None
+    problems = _unpublishable_problems(root, record, attempt, "Before any test ran") if publishing else []
+    publishable = not problems
+    if publishable:
+        problems = _git_problems(root, record)
     tests = []
     packs = None
     if record["pack_check"] is not None:
@@ -1211,20 +1368,18 @@ def _check_record(tree: Path, path: Path) -> int:
         problems.extend(_marker_problem(marker) for marker in scan["markers"])
         spec = spec_drift.check_block(root, record)
 
+    published_now = None
+    if publishing and publishable:
+        published_now = _publish_delivery(root, record, attempt, problems)
+
     clean = not problems
-    if clean:
-        path.unlink()
-    else:
-        _write_record(path, {
-            **record,
-            "checked_at": _utc_now(),
-            "problems": [f"{problem['name']}: {problem['detail']}" for problem in problems],
-        })
+    _finish_marker(path, record, [f"{problem['name']}: {problem['detail']}" for problem in problems])
 
     print(json.dumps({
         "clean": clean,
         "unit_id": record["unit_id"],
         "branch": record["branch"],
+        **({} if attempt is None else {"delivery": _delivery_report(record, attempt, published_now)}),
         "tests": tests,
         "packs": packs,
         "facts": facts,

@@ -208,5 +208,6 @@ def test_a_forge_run_whose_editor_does_not_vouch_is_held_by_the_final_check(proj
     assert attestation["attempt"] == state["attempt"]
     assert attestation["unit_id"] == UNIT_ID
     assert attestation["disposition"] == "unchanged"
-    assert attestation["delivered_sha"] == run(project, "git", "rev-parse", "HEAD").stdout.strip()
+    assert run(project, "git", "log", "-1", "--format=%s").stdout.strip() == f"delivery: {UNIT_ID}"
+    assert attestation["delivered_sha"] == run(project, "git", "rev-parse", "HEAD^").stdout.strip()
     assert [entry["name"] for entry in attestation["offered"]] == ["test_double"]
