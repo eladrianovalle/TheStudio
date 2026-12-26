@@ -276,3 +276,26 @@ test('a title search that finds nothing leaves the mirror region absent, and a t
   assert.equal(run.state().state, 'complete')
   assert.equal(run.state().snapshot.regions.size, 1)
 })
+
+test('escaped angle brackets in a note are words, not markup', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  const items = '<textArea data-miro-id="i-body">Use &lt;button&gt; for the action</textArea>' +
+    sticky('i-rich', '&lt;p&gt;Use &amp;lt;button&amp;gt; for the action&lt;/p&gt;')
+  run.answer(svg(frame('r-garden', 'Garden', items)))
+  const { snapshot } = run.state()
+  assert.equal(snapshot.items.get('i-body').text, 'Use <button> for the action')
+  assert.equal(snapshot.items.get('i-rich').text, 'Use <button> for the action')
+})
+
+test('the title search for a mirror region finds diagrams as well as frames', () => {
+  const run = replay({ mirrorRegion: 'Guide' })
+  run.answer(partialListing({ type: 'frame', id: 'r-garden', title: 'Garden' }))
+  const call = run.answer(page([{ id: 'r-guide', type: 'frame' }, { id: 'd-guide', type: 'diagram' }]))
+  const pattern = new RegExp(call.input.patterns[0].slice(3))
+  assert.ok(pattern.test('<g data-diagram="Guide">'))
+  assert.ok(pattern.test('<g data-frame="Guide">'))
+  const { state, snapshot } = run.state()
+  assert.equal(state, 'complete')
+  assert.deepEqual([...snapshot.regions.values()].filter(region => region.title === 'Guide').map(region => region.id), ['r-guide', 'd-guide'])
+})

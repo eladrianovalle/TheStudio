@@ -240,3 +240,23 @@ test('Miro proposes only the changed line, and writes the document formatted', a
   assert.deepEqual(entry.diff, [' Guide', ' Read every note.', '-• Water weekly', '+• Water <daily>'])
   assert.match(entry.call.input.svg, />(<b>Guide<\/b><br\/>Read <b>every<\/b> note\.<br\/>• Water &lt;daily&gt;)<\/textArea>/)
 })
+
+test('Miro reads the mirror text the way it reads item text, wherever the words are held', async t => {
+  for (const guide of ['<textArea data-miro-id="guide-text" data-content="Hello"/>',
+    '<textArea data-miro-id="guide-text">&lt;p&gt;Hello&lt;/p&gt;</textArea>']) {
+    const s = session(t, 'miro')
+    s.source.text = 'Hello'
+    s.setGuideBody(guide)
+    const result = await s.complete('proposals')
+    assert.equal(result.code, 3, result.stderr)
+    assert.ok(JSON.parse(result.stdout).every(entry => entry.key !== 'mirror'), guide)
+  }
+})
+
+test('Miro keeps code marks literal, even around asterisks', async t => {
+  const s = session(t, 'miro')
+  s.source.text = 'Use `**literal**` in the note.'
+  const entry = JSON.parse((await s.complete('proposals')).stdout).at(-1)
+  assert.equal(entry.key, 'mirror')
+  assert.match(entry.call.input.svg, />Use \*\*literal\*\* in the note\.<\/textArea>/)
+})

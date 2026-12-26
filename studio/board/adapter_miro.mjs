@@ -51,23 +51,23 @@ function payload(record) {
 
 const lineBreakingTags = new Set(['br', 'p', 'div', 'li', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
 
+const markupTag = /<\/?(?:a|b|blockquote|br|code|del|div|em|font|h[1-6]|i|li|ol|p|pre|s|span|strike|strong|sub|sup|u|ul)\b[^>]*>/gi
+
 function withoutMarkup(text) {
-  const separated = text.replace(/<\/?(?:br|p|div|li|ul|ol|h[1-6])\b[^>]*>/gi, ' ')
-  return decode(separated.replace(/<\/?[a-z][^>]*>/gi, ''))
+  const separated = text.replace(/<\/?(?:br|p|div|li|ul|ol|h[1-6])\b[^>]*>/gi, '\n')
+  return decode(separated.replace(markupTag, ''))
 }
 
 function collapseWhitespace(text) {
   return text.replace(/\s+/g, ' ').trim().normalize('NFC')
 }
 
-function plainWords(attrs, body) {
-  let words = null
-  if (attrs['data-content'] != null) words = withoutMarkup(withoutMarkup(attrs['data-content']))
-  else if (attrs['data-widget-type'] === 'card') {
-    const card = [attrs['data-title'], attrs['data-description']].filter(part => part != null).join(' / ')
-    words = withoutMarkup(withoutMarkup(card))
-  } else if (body != null) words = withoutMarkup(body)
-  return words === null ? null : collapseWhitespace(words) || null
+function visibleText(attrs, body) {
+  if (attrs['data-content'] != null) return withoutMarkup(attrs['data-content'])
+  if (attrs['data-widget-type'] === 'card') {
+    return withoutMarkup([attrs['data-title'], attrs['data-description']].filter(part => part != null).join(' / '))
+  }
+  return body == null ? null : withoutMarkup(body)
 }
 
 function svgTree(svg) {
@@ -158,13 +158,14 @@ function canvas(value, mirrorRegion) {
     else if ((!type || type === 'shape') && ['rect', 'circle', 'ellipse', 'polygon'].includes(tag)) kind = 'shape'
     else if (['path', 'image', 'line'].includes(tag)) kind = 'drawn'
     else throw new Error('unrecognised canvas item ' + (type ?? tag))
-    const text = plainWords(attrs, kind === 'text' ? node.text : null)
+    const visible = visibleText(attrs, kind === 'text' ? node.text : null)
+    const text = visible === null ? null : collapseWhitespace(visible) || null
     const tags = (attrs['data-tags'] ?? '').split(',').map(tag => tag.trim()).filter(Boolean)
     items.set(id, { id, kind, regionId, tags, text: kind === 'drawn' ? null : text, position: centre(attrs, origin),
       start: attrs['data-start'] ?? null, end: attrs['data-end'] ?? null })
     if (mirrorRegion && regions.get(regionId)?.title === mirrorRegion) {
       const { id: localId, 'data-start': start, 'data-end': end, ...attributes } = attrs
-      mirrorDetails.set(id, { tag, attributes, children: node.children, text: node.text })
+      mirrorDetails.set(id, { tag, attributes, children: node.children, text: visible })
     }
     if (attrs.id) localIds.set(attrs.id, id)
   }
@@ -262,7 +263,7 @@ function literalPattern(text) {
 }
 
 function regionPattern(title) {
-  return 're:data-frame="' + literalPattern(title) + '"'
+  return 're:data-(?:frame|diagram)="' + literalPattern(title) + '"'
 }
 
 function tagPattern(tag) {
@@ -447,13 +448,13 @@ function renderMarkdown(markdown) {
     .replace(/^#{1,6}[ \t]+(.*)$/gm, '<b>$1</b>')
     .replace(/^[ \t]*[-*][ \t]+/gm, '• ')
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (link, words, address) => words === address ? address : words + ' (' + address + ')')
-    .replace(/\*\*((?:(?!\n\n)[^])+?)\*\*/g, '<b>$1</b>')
-    .replace(/`([^`]+)`/g, '$1')
+    .replace(/`([^`]+)`|\*\*((?:(?!\n\n)[^])+?)\*\*/g,
+      (span, code, bold) => code ?? '<b>' + bold.replace(/`([^`]+)`/g, '$1') + '</b>')
     .replaceAll('\n', '<br/>')
 }
 
 export function mirrorText(documentText) {
-  return svgTree('<svg><text>' + renderMarkdown(documentText) + '</text></svg>').children[0].text
+  return withoutMarkup(svgTree('<svg><text>' + renderMarkdown(documentText) + '</text></svg>').children[0].text)
 }
 
 export function mirrorHolds(boardText, documentText) {
