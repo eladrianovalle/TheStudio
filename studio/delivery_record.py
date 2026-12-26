@@ -7,7 +7,6 @@ import subprocess
 from pathlib import Path
 
 import frames
-import spec_rules
 
 
 RECORD_VERSION = 1
@@ -18,15 +17,20 @@ TEST_STAGES = ("writer", "editor", "discarded_edit", "restored")
 FINAL_VERSIONS = ("writer", "editor")
 ATTEMPT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 ANY_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-SLASH_COMMAND = re.compile(r"/[a-z][a-z0-9-]*:[a-z][a-z0-9-]*")
-PATH_CHARACTER = r"[^\s/\\'\"`<>()\[\]{},;|]"
-URL_OR_ABSOLUTE_PATH = re.compile(
-    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://[^\s'\"`<>]*"
-    rf"|(?:(?<![\w.~/\\-])|(?<=\s-[A-Za-z]))~?/{PATH_CHARACTER}+(?:/{PATH_CHARACTER}*)*"
-    rf"|(?<![\w.~/\\-])[A-Za-z]:[/\\]{PATH_CHARACTER}+(?:[/\\]{PATH_CHARACTER}*)*"
-)
+SLASH_COMMAND = re.compile(r"/motora:[a-z][a-z0-9-]*")
+PATH_CHARACTER = r"(?:\\[ \t]|[^\s/\\'\"`<>()\[\]{},;|])"
 REPOSITORY_STAND_IN = "\0repository\0"
 OUTSIDE_STAND_IN = "\0outside\0"
+QUOTED_PATH = re.compile(
+    r"(?P<quote>['\"])(?P<option>--[\w-]+=|-[A-Za-z])?"
+    rf"(?P<path>(?:{OUTSIDE_STAND_IN}|(?i:file://)|~?/|[A-Za-z]:[/\\]|\\\\)[^\r\n]*?)"
+    r"(?P=quote)"
+)
+URL_OR_ABSOLUTE_PATH = re.compile(
+    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://[^\s'\"`<>]*"
+    rf"|(?:(?<![\w.~/\\-])|(?<=\s-[A-Za-z]))~?/+{PATH_CHARACTER}+(?:/{PATH_CHARACTER}*)*"
+    rf"|(?<![\w.~/\\-])(?:[A-Za-z]:[/\\]|\\\\){PATH_CHARACTER}+(?:[/\\]{PATH_CHARACTER}*)*"
+)
 PATH_UNDER_OUTSIDE = re.compile(rf"{OUTSIDE_STAND_IN}(?:[/\\]{PATH_CHARACTER}*)*")
 SCRUBBED_PATH = "<path>"
 SCRUBBED_SESSION = "<session>"
@@ -118,26 +122,6 @@ def records_to_replace(records):
     return [record["attempt"] for record in records if is_reviewable(record) and record["attempt"] not in replaced]
 
 
-def committed_spec(root, state):
-    spec = state.get("spec")
-    if not isinstance(spec, str) or not spec:
-        return None
-    try:
-        path = Path(spec).resolve().relative_to(Path(root).resolve()).as_posix()
-    except ValueError:
-        return None
-    shown = _git(root, "cat-file", "blob", f"{state['base_sha']}:{path}")
-    if shown.returncode != 0:
-        return None
-    try:
-        unit = spec_rules.unit_criteria(shown.stdout.decode("utf-8"), state["unit_id"])
-    except (UnicodeDecodeError, spec_rules.UnitRefusal):
-        return None
-    if unit.unit_id != state["unit_id"] or list(unit.acceptance_criteria) != list(state.get("criteria") or []):
-        return None
-    return path
-
-
 def _spellings(directory):
     spelled = {str(directory), os.path.realpath(str(directory))}
     return {spelling.rstrip("/") for spelling in spelled if spelling.rstrip("/")}
@@ -166,6 +150,12 @@ def _scrubbed_token(match):
     return SCRUBBED_PATH
 
 
+def _scrubbed_quoted_path(match):
+    if SLASH_COMMAND.fullmatch(match["path"]) is not None:
+        return match[0]
+    return match["quote"] + (match["option"] or "") + SCRUBBED_PATH + match["quote"]
+
+
 def scrubber(root, state):
     outside = set()
     for arguments in (("--absolute-git-dir",), ("--path-format=absolute", "--git-common-dir")):
@@ -187,6 +177,7 @@ def scrubber(root, state):
             text = text.replace(session, SCRUBBED_SESSION)
         for spelling, stand_in in stand_ins:
             text = text.replace(spelling, stand_in)
+        text = QUOTED_PATH.sub(_scrubbed_quoted_path, text)
         text = PATH_UNDER_OUTSIDE.sub(SCRUBBED_PATH, text)
         text = text.replace(REPOSITORY_STAND_IN + "/", "").replace(REPOSITORY_STAND_IN, ".")
         text = URL_OR_ABSOLUTE_PATH.sub(_scrubbed_token, text)
@@ -270,7 +261,7 @@ def _grades(state, result, verbatim, scrub):
 def build(root, state, problems):
     result = state["result"]
     scrub = scrubber(root, state)
-    spec = committed_spec(root, state)
+    spec = state.get("committed_spec")
     code = delivered_sha(state)
     record = {"spec": spec, "delivered_sha": code}
     replaces = records_to_replace(unit_records(root, state["unit_id"])) if is_reviewable(record) else []

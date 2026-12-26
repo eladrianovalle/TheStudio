@@ -1046,12 +1046,16 @@ def _delivered_attempt(root: Path, record: dict) -> dict | None:
     return attempt
 
 
-def _files_differing_from_head(root: Path) -> list[str]:
+def _files_differing_from_head(root: Path, unit_id: str) -> list[str]:
     listing = _git_output(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
     if listing is None:
         return ["(git status failed, so the tree could not be compared)"]
-    paths = [entry[3:] for entry in listing.split("\0") if entry]
-    return [path for path in paths if not path.startswith(gate_routes.RUN_RECORD_PREFIXES)]
+    attempt_folder = f"{delivery_record.ATTEMPTS_DIRECTORY}/{unit_id}/"
+    host_output = re.compile(
+        rf"\?\? {re.escape(attempt_folder)}"
+        rf"(?:attempt-{delivery_record.ATTEMPT_ID.pattern}|impl--{re.escape(unit_id)}--(?:writer|editor))\.json"
+    )
+    return [entry[3:] for entry in listing.split("\0") if entry and not host_output.fullmatch(entry)]
 
 
 def _tested_tree_problem(attempt: dict, differing: list[str], when: str) -> dict:
@@ -1065,7 +1069,7 @@ def _tested_tree_problem(attempt: dict, differing: list[str], when: str) -> dict
     }
 
 
-def _unpublishable_problems(root: Path, record: dict, attempt: dict) -> list[dict]:
+def _unpublishable_problems(root: Path, record: dict, attempt: dict, when: str) -> list[dict]:
     fix = (
         "return the checkout to that branch and commit, then run the check again; it publishes the record once "
         "they match."
@@ -1090,18 +1094,17 @@ def _unpublishable_problems(root: Path, record: dict, attempt: dict) -> list[dic
         }]
     if delivery_record.delivered_sha(attempt) is None:
         return []
-    differing = _files_differing_from_head(root)
+    differing = _files_differing_from_head(root, record["unit_id"])
     if differing:
-        return [_tested_tree_problem(attempt, differing, "Before any test ran")]
+        return [_tested_tree_problem(attempt, differing, when)]
     return []
 
 
 def _publish_delivery(root: Path, record: dict, attempt: dict, problems: list[dict]) -> str | None:
-    if delivery_record.delivered_sha(attempt) is not None:
-        differing = _files_differing_from_head(root)
-        if differing:
-            problems.append(_tested_tree_problem(attempt, differing, "After the tests ran"))
-            return None
+    blockers = _unpublishable_problems(root, record, attempt, "After the tests ran")
+    if blockers:
+        problems.extend(blockers)
+        return None
     built = delivery_record.build(
         root, attempt, [f"{problem['name']}: {problem['detail']}" for problem in problems],
     )
@@ -1309,7 +1312,7 @@ def _check_record(tree: Path, path: Path) -> int:
         if published is not None and record["checked_at"] is None:
             return _finish_published_delivery(path, record, attempt, published)
         publishing = published is None
-    problems = _unpublishable_problems(root, record, attempt) if publishing else []
+    problems = _unpublishable_problems(root, record, attempt, "Before any test ran") if publishing else []
     publishable = not problems
     if publishable:
         problems = _git_problems(root, record)

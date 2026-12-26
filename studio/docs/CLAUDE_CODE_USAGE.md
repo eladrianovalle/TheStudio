@@ -543,8 +543,8 @@ the last verified commit. The host keeps the first attempt and identifies any wr
 retry prompt. A valid negative review stands. Protected paths and unverifiable edits require
 operator attention.
 
-After an unsuccessful run, follow the resume recipe on stderr. Run the check command on its own,
-even if it reports that the unit failed. When the host made commits, the next line saves the
+After an unsuccessful run, follow the resume recipe on stderr. If it includes a check command,
+run that command on its own and read its result. When the host made commits, the guarded restart saves the
 stopped tip on a branch, checks the current branch and tip, and runs `reset --keep` to the original
 base before relaunching. If the guard or reset fails, the recipe prints `not resumed`.
 
@@ -557,7 +557,7 @@ Brings the advocate/contrarian cadence into **implementation**, the writer/edito
 /motora:forge --spec unit-acceptance-criteria --unit criteria_contract
 ```
 
-The host resolves the unit and verbatim criteria, checks the worktree and branch, and starts the writer. It runs the routed tests on the writer's changes before committing a passing checkpoint. The other provider receives the writer's handoff, diff and criteria. The host tests the editor's changes and can restore the verified writer checkpoint if an edit breaks a gate. The attempt records each grade, its evidence, reviewer concerns and the final checkpoint. An unverified or failing criterion flags the unit. Every delivered attempt, flagged or not, then gets one more commit, `delivery: <unit_id>`, holding only its record at `.studio/deliveries/<unit_id>/<attempt>.json`, so the evidence travels with the branch and survives a squash merge. A flagged delivery leaves the tree clean and checked, so the same forge line can be run again straight away.
+The host resolves the unit and verbatim criteria, checks the worktree and branch, and starts the writer. It runs the routed tests on the writer's changes before committing a passing checkpoint. The other provider receives the writer's handoff, diff and criteria. The host tests the editor's changes and can restore the verified writer checkpoint if an edit breaks a gate. The attempt records each grade, its evidence, reviewer concerns and the final checkpoint. An unverified or failing criterion flags the unit. The final check commits the delivery record at `.studio/deliveries/<unit_id>/<attempt>.json` when the delivered tree still matches. The record survives a squash merge. You can run the same forge command again after a flagged delivery with a clean checkout and a finished check.
 
 With `--work-dir` the worktree is validated before the loop starts. The host reports `missing`, `not-a-worktree`, `different-repo` or `unquotable` for an invalid path. Both CLIs and their tests start in the selected worktree. A linked worktree limits the blast radius of edits. The worktree must pin the release that is running: if its `.studio/VERSION` names another tag, `/motora:forge` prints `motora: pin_mismatch: running <a>, target pins <b>; run /motora:forge from <target>`, exits 2 and launches nothing. A worktree with no pin, a legacy install or a malformed `.studio/VERSION`, often one on a branch cut before the pin, gets the same refusal with what fixes it: merge the commit that pinned Studio into its branch, run `motora migrate` there, or make the pin one tag. In Studio's own checkout, a linked worktree keeps its `studio/` layout and its writer runs that worktree's own `studio/run_phase.py`. When they match, the host, its gate and both roles run with `STUDIO_PROJECT_ROOT` set to that worktree, so they read its `.studio/` overrides and write only under it.
 

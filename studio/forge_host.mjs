@@ -498,8 +498,8 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
     {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024})
   const head = () => git('rev-parse', 'HEAD').trim()
   const branch = () => git('branch', '--show-current').trim()
-  const state = {attempt: randomUUID(), unit_id: unit.unit_id, title: unit.title ?? null, spec: unit.spec ?? null,
-    branch: unit.branch, base_sha: null, last_verified_sha: null,
+  const state = {attempt: randomUUID(), unit_id: unit.unit_id, title: unit.title ?? null,
+    committed_spec: unit.committed_spec ?? null, branch: unit.branch, base_sha: null, last_verified_sha: null,
     gate_config_changed: false, criteria: unit.acceptance_criteria ?? [], captures: [], tests: [],
     roles: {writer: execution(unit.roles.writer), editor: execution(unit.roles.editor)}}
   const gitDir = git('rev-parse', '--absolute-git-dir').trim()

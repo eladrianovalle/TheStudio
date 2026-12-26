@@ -399,6 +399,7 @@ def test_two_launches_in_the_same_second_each_publish_their_own_attempt(project)
 @pytest.mark.parametrize(("left_behind", "gate_effect"), [
     ("app.py", "echo late >> app.py"),
     ("stray.txt", "echo stray > stray.txt"),
+    (".studio/frames/stray.txt", "{ mkdir -p .studio/frames && echo stray > .studio/frames/stray.txt; }"),
 ])
 def test_a_gate_that_passes_but_changes_the_tree_publishes_nothing(project, left_behind, gate_effect):
     finished = project.forge(FORGE_GATE=f"{ONLY_THE_HOST_PASSES} || {gate_effect}")
@@ -690,6 +691,18 @@ def test_a_title_only_run_records_no_spec(project):
     assert record["grades"][0]["criterion"] == CRITERION
 
 
+def test_an_uncommitted_prose_edit_with_the_same_criteria_records_no_spec(project):
+    git(project.repo, "update-index", "--assume-unchanged", SPEC_PATH)
+    project.write(SPEC_PATH, spec_text([CRITERION]) + "\n## Notes\nUncommitted change.\n")
+
+    finished = project.forge()
+
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    record = project.only_record()
+    assert record["spec"] is None and record["replaces"] == []
+    assert record["criteria"] == [{"text": CRITERION, "confirmed": True}]
+
+
 @pytest.fixture
 def scrub(tmp_path):
     repo = tmp_path / "work tree"
@@ -714,6 +727,12 @@ def scrub(tmp_path):
     ("studio/tests/test_x.py and ./run.sh and 1/2", "studio/tests/test_x.py and ./run.sh and 1/2"),
     (r're.compile(r"\s+\d")', r're.compile(r"\s+\d")'),
     ("run /motora:forge again", "run /motora:forge again"),
+    ('opened "/etc/My Files/index"', 'opened "<path>"'),
+    ('opened "--config=/etc/My Files/index"', 'opened "--config=<path>"'),
+    (r"opened /etc/My\ Files/index", "opened <path>"),
+    (r"opened \\server\share\index", "opened <path>"),
+    ('opened "//server/share/index"', 'opened "<path>"'),
+    ("opened /tmp:report", "opened <path>"),
     ("writer-session, first-try-session, assessment-session", "<session>, <session>, <session>"),
     ("thread 0D0A7A5E-1111-4222-8333-444455556666 ended", "thread <id> ended"),
 ])

@@ -61,7 +61,16 @@ def spec_for_slug(cwd, filename):
     return cwd / folder / filename
 
 
-def resolve_unit(args, cwd):
+def committed_spec_path(cwd, base_sha, path, content):
+    try:
+        relative = path.resolve().relative_to(cwd).as_posix()
+    except ValueError:
+        return None
+    base = subprocess.run(["git", "-C", cwd, "cat-file", "blob", f"{base_sha}:{relative}"], capture_output=True)
+    return relative if base.returncode == 0 and base.stdout == content else None
+
+
+def resolve_unit(args, cwd, base_sha):
     title = " ".join(args.title)
     if not args.spec:
         if not title:
@@ -77,7 +86,8 @@ def resolve_unit(args, cwd):
     try:
         if not path.is_file():
             raise spec_rules.UnitRefusal(spec_rules.MISSING_FILE, f"nothing at {path}.")
-        spec = path.read_text()
+        content = path.read_bytes()
+        spec = content.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         unit = spec_rules.unit_criteria(spec, args.unit)
     except spec_rules.UnitRefusal as refusal:
         fix = ("Fix the marker in the spec." if refusal.reason == spec_rules.BAD_OBSERVE_MARKER
@@ -88,6 +98,7 @@ def resolve_unit(args, cwd):
         raise ValueError(f"{path} has status {status}; acknowledge with --allow-draft")
     return {"unit_id": unit.unit_id, "title": unit.title, "acceptance_criteria": unit.acceptance_criteria,
             "acceptance_captures": unit.acceptance_captures, "spec": str(path),
+            "committed_spec": committed_spec_path(cwd, base_sha, path, content),
             "instructions": f"Implement only {unit.unit_id} in {path}. {title}".strip()}
 
 
@@ -152,7 +163,8 @@ def run(args):
     if mismatch is not None:
         print(f"motora: pin_mismatch: {mismatch}", file=sys.stderr)
         raise SystemExit(2)
-    unit = resolve_unit(args, cwd)
+    base_sha = subprocess.check_output(["git", "-C", cwd, "rev-parse", "HEAD"], text=True).strip()
+    unit = resolve_unit(args, cwd, base_sha)
     try:
         spec_rules.require_runnable_unit_id(unit["unit_id"])
     except spec_rules.UnitRefusal as refusal:
@@ -173,7 +185,6 @@ def run(args):
     if target in ("main", "master") or subprocess.run(
             ["git", "check-ref-format", "--branch", target], capture_output=True).returncode:
         raise ValueError(f"Invalid or protected branch: {target}")
-    base_sha = subprocess.check_output(["git", "-C", cwd, "rev-parse", "HEAD"], text=True).strip()
     writer = args.writer_runtime or args.runtime
     if writer is None:
         writer = opposite_runtime(args.editor_runtime) if args.editor_runtime else starting_runtime()
