@@ -5,7 +5,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -36,6 +35,7 @@ class Frame:
     children: list = field(default_factory=list)
     diagnostics: list = field(default_factory=list)
     owner_diagnostics: dict = field(default_factory=dict)
+    held_at_draft: bool = False
 
 
 @dataclass
@@ -260,6 +260,7 @@ def build_frames(elements, seats):
         occurrences[frame.id] = occurrences.get(frame.id, 0) + 1
     for frame in frames:
         if occurrences[frame.id] > 1:
+            frame.held_at_draft = True
             frame.diagnostics.append(
                 f"{occurrences[frame.id]} live frames share the id {frame.id}, so it is held at draft"
             )
@@ -272,6 +273,7 @@ def build_frames(elements, seats):
         frame.parent = declared
         cycle = _cycle_from(frame, by_id)
         if cycle is not None:
+            frame.held_at_draft = True
             frame.diagnostics.append(f"its parents form a cycle ({' -> '.join(cycle)}), so it is held at draft")
     for frame in frames:
         if frame.parent is not None:
@@ -385,7 +387,7 @@ def intent_items(board, frame):
     return items
 
 
-def _envelope(board):
+def envelope(board):
     return {
         "commit": board.commit,
         "branch": board.branch,
@@ -406,7 +408,7 @@ def list_frames(board):
                 line for lines in frame.owner_diagnostics.values() for line in lines
             ],
         })
-    return {**_envelope(board), "frames": rows, "diagnostics": board.diagnostics}
+    return {**envelope(board), "frames": rows, "diagnostics": board.diagnostics}
 
 
 def show_frame(board, address):
@@ -417,7 +419,7 @@ def show_frame(board, address):
             "`motora frames list` prints the ones it has."
         )
     owners, owner_diagnostics = resolve_owners(board, frame)
-    return {**_envelope(board), "frame": {
+    return {**envelope(board), "frame": {
         "id": frame.id,
         "title": frame.title,
         "parent": frame.parent,
@@ -428,7 +430,7 @@ def show_frame(board, address):
     }}
 
 
-def _header(result):
+def header(result):
     place = f" on {result['branch']}" if result["branch"] else ""
     lines = [f"commit {result['commit']}{place}", f"drawing {result['drawing']['path']} {result['drawing']['blob']}"]
     if result["notice"]:
@@ -436,19 +438,9 @@ def _header(result):
     return lines
 
 
-def format_list(result):
-    lines = _header(result)
-    for row in result["frames"]:
-        parent = row["parent"] if row["parent"] is not None else "none"
-        lines.append(f"{row['id']}  {json.dumps(row['title'])}  parent {parent}  children {row['children']}")
-        lines.extend(f"  ! {diagnostic}" for diagnostic in row["diagnostics"])
-    lines.extend(f"! {diagnostic}" for diagnostic in result["diagnostics"])
-    return "\n".join(lines)
-
-
 def format_show(result):
     frame = result["frame"]
-    lines = _header(result)
+    lines = header(result)
     lines.append(f"{frame['id']}  {json.dumps(frame['title'])}")
     lines.append(f"parent: {frame['parent'] if frame['parent'] is not None else 'none'}")
     lines.append(f"children: {', '.join(frame['children']) if frame['children'] else 'none'}")
@@ -605,7 +597,7 @@ def writer_lock(root, holder):
         lock_path.unlink()
 
 
-def save_drawing(root, content, loaded_from, expected_tip=None, expected_branch=None):
+def save_drawing(root, content, loaded_from, expected_tip=None, expected_branch=None, before_commit=None):
     seen_branch = current_branch(root)
     commit = head_commit(root)
     declaration_blob = blob_at(root, commit, DECLARATION_PATH)
@@ -633,6 +625,8 @@ def save_drawing(root, content, loaded_from, expected_tip=None, expected_branch=
                 f"moved tip: {branch} is at {tip[:12]}, not at {stale_tip[:12]}, where the drawing was loaded. "
                 "Nothing was saved. Read the board again and repeat the save."
             )
+        if before_commit is not None:
+            before_commit()
         new_commit = commit_one_path(
             root, branch, tip, path, new_blob, content, f"frames: save {path}", loaded_from=loaded_from,
         )
@@ -644,12 +638,12 @@ def add_parser(subparsers):
         "frames", help="Read a drawn board from one commit, and save a new drawing to it.",
     )
     steps = parser.add_subparsers(dest="frames_step", required=True)
-    list_parser = steps.add_parser("list", help="Every live frame with its parent, title and child count.")
+    list_parser = steps.add_parser("list", help="Every live frame and unit with its parent, title, state and child count.")
     list_parser.add_argument("--json", action="store_true")
-    show_parser = steps.add_parser("show", help="One frame's owners, intent items and children.")
+    show_parser = steps.add_parser("show", help="One frame's or unit's owners, intent items, evidence and conversation.")
     show_parser.add_argument("address")
     show_parser.add_argument("--json", action="store_true")
-    save_parser = steps.add_parser("save", help="Commit a new drawing, and nothing else.")
+    save_parser = steps.add_parser("save", help="Commit a new drawing, and nothing else. Refused if it changes a held frame.")
     save_parser.add_argument("file", help="The new drawing, or - to read it from standard input.")
     save_parser.add_argument(
         "--from", dest="loaded_from", required=True,
@@ -660,20 +654,3 @@ def add_parser(subparsers):
     save_parser.add_argument("--json", action="store_true")
     return steps
 
-
-def run(args):
-    root = repository_root(Path.cwd())
-    if args.frames_step == "save":
-        content = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
-        result = save_drawing(root, content, args.loaded_from, expected_tip=args.tip, expected_branch=args.branch)
-        if args.json:
-            print(json.dumps(result, indent=2))
-        elif result["committed"]:
-            print(f"saved {result['path']} as blob {result['blob']} in commit {result['commit']}")
-        else:
-            print(f"{result['path']} already holds blob {result['blob']}, committed in {result['commit']}")
-        return 0
-    board = read_board(root)
-    result = list_frames(board)
-    print(json.dumps(result, indent=2) if args.json else format_list(result))
-    return 0

@@ -5,20 +5,31 @@ import re
 import subprocess
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
+import delivery_record
 import frames
 from run_phase_roles import agent_runtime
 
 
 EVENTS_PATH = ".studio/frames"
+IMMUTABLE_FOLDERS = (EVENTS_PATH, delivery_record.DELIVERIES_DIRECTORY)
 EVENT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 INTENT_ROLE = "intent"
+SIGNOFF_ROLE = "signoff"
+ROLE_NAMES = {INTENT_ROLE: "intent", SIGNOFF_ROLE: "sign-off"}
 OWNER_TYPES = ("ready", "taken", "handed_in", "dropped", "change_opened", "change_sent", "no_build")
-IN_PERSON_TYPES = ("dropped", "change_opened", "change_sent", "no_build")
+DECISION_TYPES = ("approved", "sent_back")
+IN_PERSON_TYPES = ("dropped", "change_opened", "change_sent", "no_build", "approved")
 OPEN_TYPES = ("question", "note", "link")
-TEXT_TYPES = ("handed_in", "dropped")
-CONVERSATION_TYPES = OWNER_TYPES + OPEN_TYPES + ("answer",)
+TEXT_TYPES = ("handed_in", "dropped", "sent_back", "ruling")
+CONVERSATION_TYPES = OWNER_TYPES + OPEN_TYPES + ("answer", "ruling") + DECISION_TYPES
+ROLES = {
+    **{kind: (INTENT_ROLE,) for kind in OWNER_TYPES},
+    **{kind: (SIGNOFF_ROLE,) for kind in DECISION_TYPES},
+    "answer": (INTENT_ROLE,),
+    "ruling": (INTENT_ROLE, SIGNOFF_ROLE),
+}
 MODES = ("build", "hand")
 STEP_TYPES = {
     "ready": "ready",
@@ -30,6 +41,7 @@ STEP_TYPES = {
     "accept": "no_build",
     "link": "link",
 }
+VERDICTS = {"approve": "approved", "send-back": "sent_back", "ruling": "ruling"}
 ACTS = {
     "ready": "mark it ready",
     "taken": "take it",
@@ -38,7 +50,10 @@ ACTS = {
     "change_opened": "open a change on it",
     "change_sent": "send its change",
     "no_build": "say its change needs no build",
+    "approved": "approve it",
+    "sent_back": "send it back",
 }
+COPIED_FIELDS = ("mode", "kind", "ref", "on", "overrides")
 NOTHING_WRITTEN = "Nothing was written."
 
 
@@ -79,9 +94,9 @@ def read_events(root, commit):
     return events, diagnostics
 
 
-def chain_holds(event):
+def chain_holds(event, roles=(INTENT_ROLE,)):
     authority = event.get("authority")
-    if not isinstance(authority, dict) or authority.get("role") != INTENT_ROLE:
+    if not isinstance(authority, dict) or authority.get("role") not in roles:
         return False
     chain = authority.get("chain")
     if not isinstance(chain, list) or not chain:
@@ -104,16 +119,18 @@ def counts(event):
         return event.get("authority") is None
     if kind == "answer":
         return event.get("authority") is None or chain_holds(event)
-    if kind not in OWNER_TYPES or not chain_holds(event):
+    if kind not in ROLES or not chain_holds(event, ROLES[kind]):
         return False
     if kind in IN_PERSON_TYPES and event.get("via") is not None:
         return False
     if kind in TEXT_TYPES and not frames.is_text(event.get("text")):
         return False
+    if kind in DECISION_TYPES and not isinstance(event.get("on"), str):
+        return False
     return True
 
 
-def _listed(event, key):
+def listed(event, key):
     value = event.get(key)
     return [entry for entry in value if isinstance(entry, str)] if isinstance(value, list) else []
 
@@ -128,7 +145,7 @@ class FrameLog:
         return [event for event in self.counting if event["type"] in kinds]
 
     def _named_in(self, key, *kinds):
-        return {named for event in self.of_type(*kinds) for named in _listed(event, key)}
+        return {named for event in self.of_type(*kinds) for named in listed(event, key)}
 
     def marks(self):
         return self.of_type("ready")
@@ -164,11 +181,18 @@ class FrameLog:
             if sent["id"] not in answered and sent.get("snapshot") not in accepted
         ]
 
-    def is_dropped(self):
+    def open_questions(self):
+        closed = {answer.get("re") for answer in self.events if closes_its_question(answer)}
+        return [question for question in self.of_type("question") if question["id"] not in closed]
+
+    def dropping_events(self):
         if self.standing_marks():
-            return False
+            return []
         marks = {mark["id"] for mark in self.marks()}
-        return any(marks.issubset(_listed(event, "drops")) for event in self.of_type("dropped"))
+        return [event for event in self.of_type("dropped") if marks.issubset(listed(event, "drops"))]
+
+    def is_dropped(self):
+        return bool(self.dropping_events())
 
 
 def ownership_path(board, frame, role):
@@ -195,33 +219,27 @@ def snapshot(board, frame):
     }
 
 
-def counted_children(events, frame):
-    return [child for child in frame.children if not FrameLog(events, child).is_dropped()]
-
-
-def _frames_under(board, frame):
-    under = []
-    pending = list(frame.children)
-    while pending:
-        address = pending.pop()
-        if address in under or address == frame.id:
-            continue
-        under.append(address)
-        pending.extend(board.by_id[address].children)
-    return under
-
-
 def _refuse(reason):
     raise ValueError(f"{reason} {NOTHING_WRITTEN}")
 
 
-def _intent_authority(board, frame, request):
+def _drawn_frame(target, request):
+    if target.unit:
+        _refuse(
+            f"not a drawn frame: {target.address} is a unit, and `{request['type']}` is written on a drawn frame."
+        )
+    return target.frame
+
+
+def _owner_authority(world, target, request, role):
     kind = request["type"]
     act = ACTS[kind]
-    chain = ownership_path(board, frame, INTENT_ROLE)
+    name = ROLE_NAMES[role]
+    article = "an" if role == INTENT_ROLE else "a"
+    chain = world.ownership_path(target, role)
     if chain is None:
         _refuse(
-            f"no intent owner: neither {frame.id} nor a frame above it declares an intent owner, "
+            f"no {name} owner: neither {target.address} nor a frame above it declares {article} {name} owner, "
             f"so nobody can {act}."
         )
     owner = chain[-1]
@@ -229,15 +247,15 @@ def _intent_authority(board, frame, request):
         seats = ", ".join(owner["owners"]) or "no declared seat"
         holders = ", ".join(owner["holders"]) or "nobody"
         _refuse(
-            f"not an intent owner: {request['by']} does not hold the intent seat of {frame.id} "
+            f"not {article} {name} owner: {request['by']} does not hold the {name} seat of {target.address} "
             f"({seats}, held by {holders}, declared on {owner['frame']}), so cannot {act}."
         )
     if kind in IN_PERSON_TYPES and request["via"] is not None:
         _refuse(
-            f"needs a person: only a holder of the intent seat, in person, can {act}, "
+            f"needs a person: only a holder of the {name} seat, in person, can {act}, "
             f"and this is a twin acting for {request['by']} through {request['via']}."
         )
-    return {"role": INTENT_ROLE, "chain": chain}
+    return {"role": role, "chain": chain}
 
 
 def _refuse_open_change(log, act):
@@ -250,33 +268,36 @@ def _refuse_open_change(log, act):
         )
 
 
-def _build_say(board, events, frame, log, request):
+def _build_say(world, target, request):
     if not frames.is_text(request["text"]):
         _refuse("no text: `say` needs something to say.")
     if request["type"] != "answer":
         return {"authority": None}
-    questions = {question["id"] for question in log.of_type("question")}
+    questions = {question["id"] for question in world.log(target.address).of_type("question")}
     if request["re"] not in questions:
-        _refuse(f"no such question: {request['re']} is not a question on {frame.id}.")
-    chain = ownership_path(board, frame, INTENT_ROLE)
+        _refuse(f"no such question: {request['re']} is not a question on {target.address}.")
+    chain = world.ownership_path(target, INTENT_ROLE)
     if chain is None or request["by"] not in chain[-1]["holders"]:
         return {"authority": None}
     return {"authority": {"role": INTENT_ROLE, "chain": chain}}
 
 
-def _build_ready(board, events, frame, log, request):
-    authority = _intent_authority(board, frame, request)
-    children = counted_children(events, frame)
-    if children:
+def _build_ready(world, target, request):
+    frame = _drawn_frame(target, request)
+    authority = _owner_authority(world, target, request, INTENT_ROLE)
+    children = world.counted_children(frame.id)
+    if children and not world.log(frame.id).is_dropped():
         _refuse(
             f"has parts: {frame.id} holds {', '.join(children)}, so its state comes from them. "
             "Mark those ready instead."
         )
-    return {"authority": authority, "snapshot": snapshot(board, frame)}
+    return {"authority": authority, "snapshot": snapshot(world.board, frame)}
 
 
-def _build_taken(board, events, frame, log, request):
-    authority = _intent_authority(board, frame, request)
+def _build_taken(world, target, request):
+    frame = _drawn_frame(target, request)
+    authority = _owner_authority(world, target, request, INTENT_ROLE)
+    log = world.log(frame.id)
     standing = [mark["id"] for mark in log.standing_marks()]
     if request["re"] not in standing:
         _refuse(
@@ -287,12 +308,20 @@ def _build_taken(board, events, frame, log, request):
     return {"authority": authority}
 
 
-def _build_handed_in(board, events, frame, log, request):
+def _build_handed_in(world, target, request):
     if not frames.is_text(request["text"]):
         _refuse("no text: a hand-in's only evidence is its text, so `handin` needs some.")
-    authority = _intent_authority(board, frame, request)
+    frame = _drawn_frame(target, request)
+    authority = _owner_authority(world, target, request, INTENT_ROLE)
+    log = world.log(frame.id)
     _refuse_open_change(log, ACTS["handed_in"])
-    children = counted_children(events, frame)
+    elsewhere = world.changes_in_the_design_checkout(frame.id)
+    if elsewhere["open"]:
+        _refuse(
+            f"open change: a change is open on {frame.id} in the design checkout ({', '.join(elsewhere['open'])}), "
+            f"so nobody can {ACTS['handed_in']} until it is sent or accepted there."
+        )
+    children = world.counted_children(frame.id)
     if children:
         _refuse(f"has parts: {frame.id} holds {', '.join(children)}, so its evidence comes from them.")
     hand_marks = {mark["id"] for mark in log.standing_marks() if mark.get("mode") == "hand"}
@@ -302,53 +331,74 @@ def _build_handed_in(board, events, frame, log, request):
             f"not taken by hand: {frame.id} has no hand-in yet, and no `ready --mode hand` mark on it "
             "was taken."
         )
+    waiting = {sent["id"] for sent in log.waiting_changes()}
     return {
         "authority": authority,
         "replaces": sorted(hand_in["id"] for hand_in in log.current_hand_ins()),
-        "answers": sorted(sent["id"] for sent in log.waiting_changes()),
+        "answers": sorted(waiting.union(elsewhere["waiting"])),
     }
 
 
-def _build_dropped(board, events, frame, log, request):
+def _build_dropped(world, target, request):
     if not frames.is_text(request["text"]):
         _refuse("no text: `drop` needs the reason.")
-    authority = _intent_authority(board, frame, request)
-    for address in [frame.id] + _frames_under(board, frame):
-        if FrameLog(events, address).hand_ins():
-            _refuse(f"has a hand-in: {address} has a hand-in, so {frame.id} cannot be dropped.")
-    return {"authority": authority, "drops": sorted(mark["id"] for mark in log.marks())}
+    frame = _drawn_frame(target, request)
+    authority = _owner_authority(world, target, request, INTENT_ROLE)
+    reason = world.drop_refusal(frame.id)
+    if reason is not None:
+        _refuse(reason)
+    return {"authority": authority, "drops": sorted(mark["id"] for mark in world.log(frame.id).marks())}
 
 
-def _build_change_opened(board, events, frame, log, request):
-    authority = _intent_authority(board, frame, request)
-    standing = log.standing_marks()
-    if not standing:
-        _refuse(
-            f"free frame: no `ready` mark stands on {frame.id}, so there is nothing to change. "
-            "Edit it and save."
-        )
-    _refuse_open_change(log, ACTS["change_opened"])
-    if log.counting_takes() or log.hand_ins():
-        return {"authority": authority, "drops": [], "baseline": snapshot(board, frame)}
-    return {"authority": authority, "drops": sorted(mark["id"] for mark in standing), "baseline": None}
+def _build_change_opened(world, target, request):
+    frame = _drawn_frame(target, request)
+    authority = _owner_authority(world, target, request, INTENT_ROLE)
+    _refuse_open_change(world.log(frame.id), ACTS["change_opened"])
+    plan = world.change_plan(frame.id)
+    if plan is None:
+        _refuse(f"free frame: {frame.id} is not held, so there is nothing to change. Edit it and save.")
+    return {"authority": authority, **plan}
 
 
-def _build_change_ended(board, events, frame, log, request):
-    authority = _intent_authority(board, frame, request)
-    open_changes = log.open_changes()
+def _build_change_ended(world, target, request):
+    frame = _drawn_frame(target, request)
+    authority = _owner_authority(world, target, request, INTENT_ROLE)
+    open_changes = world.log(frame.id).open_changes()
     if not open_changes:
         _refuse(f"no open change: no change is open on {frame.id}. `motora frames change` opens one.")
     return {
         "authority": authority,
-        "snapshot": snapshot(board, frame),
+        "snapshot": snapshot(world.board, frame),
         "closes": sorted(change["id"] for change in open_changes),
     }
 
 
-def _build_link(board, events, frame, log, request):
+def _build_link(world, target, request):
     if not frames.is_text(request["kind"]) or not frames.is_text(request["ref"]):
         _refuse("no link: `link` needs both `--kind` and `--ref`.")
     return {"authority": None}
+
+
+def _build_decision(world, target, request):
+    if request["type"] == "sent_back" and not frames.is_text(request["text"]):
+        _refuse("no text: a send-back needs the reason.")
+    authority = _owner_authority(world, target, request, SIGNOFF_ROLE)
+    reason = world.decision_refusal(target, request)
+    if reason is not None:
+        _refuse(reason)
+    if request["type"] == "approved" and not target.unit:
+        return {"authority": authority, "snapshot": snapshot(world.board, target.frame)}
+    return {"authority": authority}
+
+
+def _build_ruling(world, target, request):
+    if not frames.is_text(request["text"]):
+        _refuse("no text: a ruling needs its text.")
+    for role in ROLES["ruling"]:
+        chain = world.ownership_path(target, role)
+        if chain is not None and request["by"] in chain[-1]["holders"]:
+            return {"authority": {"role": role, "chain": chain}}
+    _refuse(f"not an owner: {request['by']} holds neither the intent nor the sign-off seat of {target.address}.")
 
 
 BUILDERS = {
@@ -363,20 +413,24 @@ BUILDERS = {
     "change_sent": _build_change_ended,
     "no_build": _build_change_ended,
     "link": _build_link,
+    "approved": _build_decision,
+    "sent_back": _build_decision,
+    "ruling": _build_ruling,
 }
 
 
-def build_event(board, events, request, event_id, at):
-    frame = board.by_id.get(request["frame"])
-    if frame is None:
+def build_event(world, request, event_id, at):
+    target = world.target(request["frame"])
+    if target is None:
         _refuse(
-            f"no such frame: commit {board.commit[:12]} has no live frame {request['frame']} in {board.path}."
+            f"no such frame: commit {world.board.commit[:12]} has no live frame or unit {request['frame']} "
+            f"in {world.board.path}."
         )
-    built = BUILDERS[request["type"]](board, events, frame, FrameLog(events, frame.id), request)
+    built = BUILDERS[request["type"]](world, target, request)
     event = {
         "v": 1,
         "id": event_id,
-        "frame": frame.id,
+        "frame": target.address,
         "at": at,
         "type": request["type"],
         "text": request["text"],
@@ -385,14 +439,14 @@ def build_event(board, events, request, event_id, at):
         "via": request["via"],
         "authority": built.pop("authority"),
     }
-    for key in ("mode", "kind", "ref"):
+    for key in COPIED_FIELDS:
         if key in request:
             event[key] = request[key]
     event.update(built)
     return event
 
 
-def _author(root):
+def author(root):
     result = subprocess.run(
         ["git", "-C", str(root), "config", "user.name"], capture_output=True, text=True,
     )
@@ -402,8 +456,8 @@ def _author(root):
     return name
 
 
-def _repeated(root, board, events, request, event_id):
-    existing = next((event for event in events if event["id"] == event_id), None)
+def _repeated(root, world, request, event_id):
+    existing = next((event for event in world.events if event["id"] == event_id), None)
     if existing is None:
         return None
     differing = [key for key, value in request.items() if existing.get(key) != value]
@@ -414,53 +468,66 @@ def _repeated(root, board, events, request, event_id):
         )
     path = event_path(existing["frame"], event_id)
     added_in = frames.git_text(
-        root, "--literal-pathspecs", "log", "-1", "--diff-filter=A", "--format=%H", board.commit, "--", path,
+        root, "--literal-pathspecs", "log", "-1", "--diff-filter=A", "--format=%H", world.board.commit, "--", path,
     )
     return {"commit": added_in, "path": path, "event": existing, "committed": False}
 
 
-def write_event(root, request, event_id=None, expected_tip=None, expected_branch=None):
-    request = dict(request, by=_author(root), via=agent_runtime())
+def commit_event(root, branch, world, request, event_id, before_commit=None):
+    at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    event = build_event(world, request, event_id, at)
+    content = (json.dumps(event, indent=2) + "\n").encode("utf-8")
+    blob = frames.git(root, "hash-object", "--stdin", stdin=content).decode("utf-8").strip()
+    path = event_path(event["frame"], event_id)
+    if before_commit is not None:
+        before_commit(world)
+    commit = frames.commit_one_path(
+        root, branch, world.board.commit, path, blob, content, f"frames: {event['type']} {event['frame']}",
+    )
+    return {"commit": commit, "path": path, "event": event, "committed": True}
+
+
+def write_event(
+    root, request, read_world, event_id=None, expected_tip=None, expected_branch=None, before_commit=None,
+    after_commit=None,
+):
+    request = dict(request, by=author(root), via=agent_runtime())
     seen_branch = frames.current_branch(root)
-    board = frames.read_board(root)
-    events, _ = read_events(root, board.commit)
+    world = read_world(root)
     if event_id is None:
         event_id = str(uuid.uuid4())
     elif EVENT_ID.fullmatch(event_id) is None:
         _refuse(f"bad event id: {event_id} is not a lower-case UUID.")
-    repeated = _repeated(root, board, events, request, event_id)
+    repeated = _repeated(root, world, request, event_id)
     if repeated is not None:
         return repeated
     branch = expected_branch if expected_branch is not None else seen_branch
     with frames.writer_lock(root, f"motora frames {request['type']}"):
         frames.require_branch(root, branch)
         tip = frames.head_commit(root)
-        wanted_tip = board.commit
+        wanted_tip = world.board.commit
         if expected_tip is not None:
             wanted_tip = frames.git_text(root, "rev-parse", "--verify", "--end-of-options", expected_tip + "^{commit}")
-        if tip != wanted_tip or tip != board.commit:
-            stale_tip = wanted_tip if tip != wanted_tip else board.commit
+        if tip != wanted_tip or tip != world.board.commit:
+            stale_tip = wanted_tip if tip != wanted_tip else world.board.commit
             raise ValueError(
                 f"moved tip: {branch} is at {tip[:12]}, not at {stale_tip[:12]}, where the board was read. "
                 f"{NOTHING_WRITTEN} Read the board again and repeat the write."
             )
-        at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        event = build_event(board, events, request, event_id, at)
-        content = (json.dumps(event, indent=2) + "\n").encode("utf-8")
-        blob = frames.git(root, "hash-object", "--stdin", stdin=content).decode("utf-8").strip()
-        path = event_path(event["frame"], event_id)
-        commit = frames.commit_one_path(
-            root, branch, tip, path, blob, content, f"frames: {event['type']} {event['frame']}",
-        )
-    return {"commit": commit, "path": path, "event": event, "committed": True}
+        written = commit_event(root, branch, world, request, event_id, before_commit)
+        if after_commit is not None:
+            written["then"] = after_commit(branch, written)
+    return written
 
 
 def _entry(event, log):
+    authority = event.get("authority")
+    role = authority.get("role") if isinstance(authority, dict) else None
     entry = {
         "id": event["id"],
         "type": event["type"],
         "by": event["by"],
-        "role": INTENT_ROLE if chain_holds(event) else None,
+        "role": role if role in ROLE_NAMES and chain_holds(event, (role,)) else None,
         "via": event.get("via"),
         "at": event.get("at"),
         "text": event.get("text"),
@@ -475,6 +542,8 @@ def _entry(event, log):
     if event["type"] == "link":
         entry["kind"] = event.get("kind")
         entry["ref"] = event.get("ref")
+    if event["type"] in DECISION_TYPES:
+        entry["on"] = event.get("on")
     return entry
 
 
@@ -482,7 +551,7 @@ def _display_order(entry):
     return (str(entry["at"]), entry["id"])
 
 
-def _closes(answer):
+def closes_its_question(answer):
     return answer["type"] == "answer" and chain_holds(answer) and answer.get("via") is None
 
 
@@ -503,7 +572,7 @@ def conversation(events, address):
             continue
         given = answers.get(entry["id"], [])
         entry["answers"] = sorted((_entry(answer, log) for answer in given), key=_display_order)
-        entry["open"] = not any(_closes(answer) for answer in given)
+        entry["open"] = not any(closes_its_question(answer) for answer in given)
         if entry["open"]:
             open_questions.append({"id": entry["id"], "by": entry["by"], "text": entry["text"]})
     return {
@@ -513,17 +582,8 @@ def conversation(events, address):
     }
 
 
-def show_frame(root, board, address):
-    result = frames.show_frame(board, address)
-    events, diagnostics = read_events(root, board.commit)
-    result["frame"].update(conversation(events, address))
-    folder = f"{EVENTS_PATH}/{address}/"
-    result["frame"]["diagnostics"].extend(line for line in diagnostics if line.startswith(folder))
-    return result
-
-
 def _entry_line(entry, indent):
-    who = f"{entry['by']} ({entry['role'] or 'no role'}, {entry['via'] or 'in person'})"
+    who = f"{entry['by']} ({ROLE_NAMES.get(entry['role'], 'no role')}, {entry['via'] or 'in person'})"
     line = f"{indent}{entry['at']}  {who}  {entry['type']}  {entry['id']}"
     if entry["text"] is not None:
         line += f"  {json.dumps(entry['text'])}"
@@ -531,6 +591,8 @@ def _entry_line(entry, indent):
         line += f"  {entry['kind']} {entry['ref']}"
     if entry["type"] in ("taken", "link") and entry["re"] is not None:
         line += f"  re {entry['re']}"
+    if entry["type"] in DECISION_TYPES:
+        line += f"  on {entry['on']}"
     if not entry["counts"]:
         line += "  (does not count)"
     elif entry["type"] == "ready":
@@ -538,9 +600,8 @@ def _entry_line(entry, indent):
     return line
 
 
-def format_show(result):
-    frame = result["frame"]
-    lines = [frames.format_show(result), "conversation:"]
+def format_conversation(frame):
+    lines = ["conversation:"]
     for entry in frame["conversation"]:
         lines.append(_entry_line(entry, "  "))
         for answer in entry.get("answers", []):
@@ -550,7 +611,7 @@ def format_show(result):
         lines.append(f"  {question['id']}  {json.dumps(question['text'])}  asked by {question['by']}")
     if frame["open_changes"]:
         lines.append(f"open changes: {', '.join(frame['open_changes'])}")
-    return "\n".join(lines)
+    return lines
 
 
 def _resolve(root, reference):
@@ -591,45 +652,59 @@ def check_base(root, head, base):
     return base, result.stdout.strip()
 
 
+def _record_folders():
+    return [folder + "/" for folder in IMMUTABLE_FOLDERS]
+
+
 def _changes(root, *arguments):
-    listing = frames.git_text(root, *arguments, "--name-status", "--no-renames", "--", EVENTS_PATH + "/")
+    listing = frames.git_text(root, *arguments, "--name-status", "--no-renames", "--", *_record_folders())
     return [line.split("\t", 1) for line in listing.splitlines() if line]
 
 
-def _authority_problem(event, board_before):
+def _is_event_path(path):
+    return path.startswith(EVENTS_PATH + "/")
+
+
+def _never_changes(path):
+    return "an event file never changes" if _is_event_path(path) else "a delivery record never changes"
+
+
+def _authority_problem(event, world_before):
     claimed = event.get("authority")
     kind = event["type"]
     if kind in OPEN_TYPES:
         return None if claimed is None else f"a `{kind}` carries no ownership path, and this one does"
-    if kind not in OWNER_TYPES and kind != "answer":
+    if kind not in ROLES:
         return None
     if claimed is None:
         return None if kind == "answer" else f"a `{kind}` needs an ownership path, and this one has none"
-    if isinstance(board_before, str):
-        return f"its ownership path cannot be compared with the commit before it: {board_before}"
-    frame = board_before.by_id.get(event["frame"])
-    chain = ownership_path(board_before, frame, INTENT_ROLE) if frame is not None else None
-    if chain is None or claimed != {"role": INTENT_ROLE, "chain": chain}:
-        return f"its ownership path differs from the drawing in {board_before.commit[:12]}, the commit before it"
+    if isinstance(world_before, str):
+        return f"its ownership path cannot be compared with the commit before it: {world_before}"
+    before = world_before.board.commit[:12]
+    role = claimed.get("role") if isinstance(claimed, dict) else None
+    if role not in ROLES[kind]:
+        allowed = " or ".join(ROLES[kind])
+        return f"a `{kind}` is written in the {allowed} role, and this one claims {json.dumps(role)}"
+    target = world_before.target(event["frame"])
+    chain = world_before.ownership_path(target, role) if target is not None else None
+    if chain is None or claimed != {"role": role, "chain": chain}:
+        return f"its ownership path differs from the drawing in {before}, the commit before it"
     if event["by"] not in chain[-1]["holders"]:
-        return (
-            f"{event['by']} did not hold the seat its ownership path ends at in {board_before.commit[:12]}, "
-            "the commit before it"
-        )
+        return f"{event['by']} did not hold the seat its ownership path ends at in {before}, the commit before it"
     return None
 
 
-def check(root, base=None):
+def check(root, base, read_world):
     head = frames.head_commit(root)
     against, merge_base = check_base(root, head, base)
     problems = []
     for status, path in _changes(root, "diff", merge_base, head):
         if status != "A":
             what = "removed" if status == "D" else "edited"
-            problems.append(f"{path} was {what} since {merge_base[:12]}; an event file never changes")
-    boards = {}
+            problems.append(f"{path} was {what} since {merge_base[:12]}; {_never_changes(path)}")
+    worlds = {}
     commits = frames.git_text(
-        root, "rev-list", "--reverse", "--full-history", f"{merge_base}..{head}", "--", EVENTS_PATH + "/",
+        root, "rev-list", "--reverse", "--full-history", f"{merge_base}..{head}", "--", *_record_folders(),
     )
     for commit in commits.split():
         parents = frames.git_text(root, "rev-list", "--parents", "-n", "1", commit).split()[1:]
@@ -642,19 +717,21 @@ def check(root, base=None):
         for status, path in _changes(root, "diff-tree", "-r", "--no-commit-id", commit):
             if status != "A":
                 what = "removed" if status == "D" else "edited"
-                problems.append(f"{path} was {what} in {commit[:12]}; an event file never changes")
+                problems.append(f"{path} was {what} in {commit[:12]}; {_never_changes(path)}")
+                continue
+            if not _is_event_path(path):
                 continue
             text = frames.git(root, "cat-file", "blob", f"{commit}:{path}").decode("utf-8", "replace")
             event = parse_event(text, path)
             if event is None:
                 problems.append(f"{path}, added in {commit[:12]}, is not a readable event file")
                 continue
-            if parent not in boards:
+            if parent not in worlds:
                 try:
-                    boards[parent] = frames.read_board(root, parent)
+                    worlds[parent] = read_world(root, parent)
                 except ValueError as error:
-                    boards[parent] = str(error)
-            problem = _authority_problem(event, boards[parent])
+                    worlds[parent] = str(error)
+            problem = _authority_problem(event, worlds[parent])
             if problem is not None:
                 problems.append(f"{path}, added in {commit[:12]}: {problem}")
     return {"commit": head, "against": against, "base": merge_base, "problems": list(dict.fromkeys(problems))}
@@ -664,21 +741,17 @@ def format_check(result):
     lines = [f"commit {result['commit']}", f"base {result['base']}, the merge base with {result['against']}"]
     lines.extend(f"! {problem}" for problem in result["problems"])
     if not result["problems"]:
-        lines.append("no event file was edited or removed, and every added ownership path matches its drawing")
+        lines.append(
+            "no event file or delivery record was edited or removed, every added ownership path matches its "
+            "drawing, and no held frame was changed or is missing"
+        )
     return "\n".join(lines)
 
 
 def _writer_parser(steps, name, help_text):
     parser = steps.add_parser(name, help=help_text)
-    parser.add_argument("address", help="The frame's id, as `motora frames list` prints it.")
+    parser.add_argument("address", help="A frame's id or a unit's `unit.<unit_id>`, as `motora frames list` prints it.")
     return parser
-
-
-def _writer_options(parser):
-    parser.add_argument("--id", dest="event_id", help="The event's id, to repeat a write safely. A new one by default.")
-    parser.add_argument("--tip", help="The commit the board was read from.")
-    parser.add_argument("--branch", help="The branch the board was read on.")
-    parser.add_argument("--json", action="store_true")
 
 
 def add_parser(subparsers):
@@ -703,14 +776,29 @@ def add_parser(subparsers):
     link.add_argument("--kind", required=True)
     link.add_argument("--ref", required=True)
     link.add_argument("--re", help="The id of the event this link answers, such as a sent change.")
-    for parser in (say, ready, take, handin, drop, change, send, accept, link):
-        _writer_options(parser)
-    check_parser = steps.add_parser("check", help="Fail if an event file changed or an ownership path is false.")
+    decide = _writer_parser(steps, "decide", "Approve or send back the evidence `motora frames show` displays.")
+    decide.add_argument("verdict", choices=sorted(VERDICTS))
+    decide.add_argument("text", nargs="?")
+    decide.add_argument("--on", help="The basis that was displayed: an attempt id, a hand-in id or a parent digest.")
+    decide.add_argument(
+        "--overrides", action="append", default=[], metavar="DECISION_ID",
+        help="A standing decision this one replaces. Repeat it for each.",
+    )
+    writers = (say, ready, take, handin, drop, change, send, accept, link, decide)
+    for parser in writers:
+        parser.add_argument("--id", dest="event_id", help="The event's id, to repeat a write safely. A new one by default.")
+        parser.add_argument("--tip", help="The commit the board was read from.")
+        parser.add_argument("--branch", help="The branch the board was read on.")
+        parser.add_argument("--json", action="store_true")
+    check_parser = steps.add_parser(
+        "check", help="Fail if a record changed, an ownership path is false, or a held frame changed or is missing.",
+    )
     check_parser.add_argument("--base", help="The ref to check against. The last-fetched default branch by default.")
     check_parser.add_argument("--json", action="store_true")
+    return steps, writers
 
 
-def _request(args):
+def request_from(args):
     step = args.frames_step
     request = {"type": STEP_TYPES.get(step), "frame": args.address, "text": getattr(args, "text", None), "re": None}
     if step == "say":
@@ -722,30 +810,8 @@ def _request(args):
         request["re"] = args.mark
     elif step == "link":
         request.update(kind=args.kind, ref=args.ref, re=args.re)
+    elif step == "decide":
+        request["type"] = VERDICTS[args.verdict]
+        if request["type"] in DECISION_TYPES:
+            request.update(on=args.on, overrides=sorted(set(args.overrides)))
     return request
-
-
-def run(args):
-    step = args.frames_step
-    if step in ("list", "save"):
-        return frames.run(args)
-    root = frames.repository_root(Path.cwd())
-    if step == "show":
-        result = show_frame(root, frames.read_board(root), args.address)
-        print(json.dumps(result, indent=2) if args.json else format_show(result))
-        return 0
-    if step == "check":
-        result = check(root, args.base)
-        print(json.dumps(result, indent=2) if args.json else format_check(result))
-        return 1 if result["problems"] else 0
-    result = write_event(
-        root, _request(args), event_id=args.event_id, expected_tip=args.tip, expected_branch=args.branch,
-    )
-    event = result["event"]
-    if args.json:
-        print(json.dumps(result, indent=2))
-    elif result["committed"]:
-        print(f"wrote {event['type']} {event['id']} on {event['frame']} in commit {result['commit']}")
-    else:
-        print(f"{event['type']} {event['id']} on {event['frame']} is already in commit {result['commit']}; nothing was added")
-    return 0

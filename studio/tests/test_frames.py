@@ -185,8 +185,8 @@ def test_the_text_output_names_the_commit_the_frames_and_the_owners(game):
 
     assert listed.returncode == 0
     assert listed.stdout.splitlines()[0] == f"commit {game.head()} on main"
-    assert 'G  "Wall jump"  parent F  children 1' in listed.stdout.splitlines()
-    assert 'F  "Movement"  parent none  children 1' in listed.stdout.splitlines()
+    assert 'G  "Wall jump"  parent F  children 1  draft (1 of 1 draft)  free' in listed.stdout.splitlines()
+    assert 'F  "Movement"  parent none  children 1  draft (1 of 1 draft)  free' in listed.stdout.splitlines()
     assert "  intent: design (Ana), from F" in shown.stdout.splitlines()
     assert "  signoff: art (Cy), from G" in shown.stdout.splitlines()
     assert '  r1  rectangle  "Jump off a wall"' in shown.stdout.splitlines()
@@ -201,7 +201,8 @@ def test_a_missing_parent_makes_a_root_with_a_diagnostic_and_the_rest_stays_read
 
     assert rows["orphan"]["parent"] is None
     assert any("nowhere" in line and "root" in line for line in rows["orphan"]["diagnostics"])
-    assert rows["G"] == {"id": "G", "title": "Wall jump", "parent": "F", "children": 1, "diagnostics": []}
+    assert (rows["G"]["title"], rows["G"]["parent"], rows["G"]["children"], rows["G"]["diagnostics"]) == (
+        "Wall jump", "F", 1, [])
     assert game.json("show", "orphan")["frame"]["owners"] == {"intent": None, "signoff": None}
 
 

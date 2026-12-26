@@ -201,7 +201,7 @@ python studio/run_phase.py recompute-clarity --phase studio --run-id <run_id>
 
 # Cross-run stats (diagnostics + fine-tuning feedback loop)
 python studio/run_phase.py stats                  # dashboard: shipped features, verdicts, decisions, session health, usage
-python studio/run_phase.py frames list            # a drawn board's frames, read from one commit (also: frames show, save, check, and say, ready, take, handin, drop, change, send, accept, link to write one event)
+python studio/run_phase.py frames list            # a drawn board's frames and units with their states, read from one commit (also: frames show, next, save, check, and say, ready, take, handin, drop, change, send, accept, decide, link to write one event)
 python studio/run_phase.py stats --phase studio   # filter to one phase
 python studio/run_phase.py stats --json           # machine-readable aggregate (includes a shipped_specs key)
 

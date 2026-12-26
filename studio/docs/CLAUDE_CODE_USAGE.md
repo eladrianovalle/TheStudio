@@ -573,6 +573,30 @@ With `--work-dir` the worktree is validated before the loop starts. The host rep
 
 Full design, gate semantics, and portability rationale: [`IMPLEMENTATION_LOOP_SPEC.md`](IMPLEMENTATION_LOOP_SPEC.md).
 
+## Drawn Boards (`motora frames`)
+
+A board whose `.studio/board.json` declares `"adapter": "scene"` is a drawing, and `motora frames` reads
+and writes it from the terminal. Every answer comes from the commit `HEAD` names. The arguments of each
+step are in `studio/docs/API.md`.
+
+- **See where things stand.** `motora frames list` prints every frame and unit with its state and whether
+  it is held. `motora frames next` prints what each one waits for and whether a person or an agent takes
+  that step; an agent does only the steps marked for an agent, and every review is a person's.
+- **Give a frame its units.** A spec names its frame with a frontmatter line `frame: <frame id>`. Each
+  Build Plan unit that is not dropped then shows under that frame as `unit.<unit_id>`, and reads
+  `delivered` once `/motora:forge` has published a delivery whose criteria are the spec's.
+- **Review.** `motora frames show <address>` prints the evidence and the basis. Decide with
+  `motora frames decide <address> approve --on <basis>`, or `send-back "<why>"`. Approving the last open
+  part of a frame also approves that frame when you hold its sign-off.
+- **Change something already marked ready.** A frame is held from the moment it is marked ready, so
+  `motora frames save` refuses an edit to it. Run `motora frames change <frame id>`, edit and save, then
+  end the change with `send` (it needs building) or `accept` (it does not). `motora frames check` fails
+  when a held frame was changed or deleted in a commit that did not go through `save`.
+- **Builds in a checkout of their own.** A tool that runs a build in a second checkout passes
+  `--build <frame id>=<checkout>` to every write in the design checkout, once per unmerged build, and
+  `--design <checkout>` to every write in the build checkout. Without them each checkout follows its own
+  commits, and a change made past a running build shows up after the merge as a change still waiting.
+
 ## Finding Code in the Repo
 
 `/motora:forge` and `/motora:spec` carry the same rule. If the repo has a code index or symbol search, the agent uses it to **locate** code before grepping or opening files blind. But an index entry is a summary some tool wrote, and it can lag the file it describes — so the index only says *where*. The agent opens the real file at the line it was handed and quotes what it reads there. An index summary or an inlined source excerpt is never accepted as the quote; a quote taken from a summary counts as `(unverified)`, which the contrarian's own confidence rules already push to the bottom and drop unless it would be fatal.

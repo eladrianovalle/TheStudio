@@ -294,10 +294,12 @@ def test_the_ownership_path_ends_at_the_frame_that_declares_the_owner(game):
     assert "has parts: F holds G" in refusal(game, "ready", "F")
 
 
-def test_a_dropped_container_cannot_be_marked_ready_while_a_part_counts(game):
+def test_a_container_cannot_be_marked_ready_while_a_part_counts_unless_it_was_dropped(game):
+    assert "has parts: G holds H" in refusal(game, "ready", "G")
+
     wrote(game, "drop", "G", "Pause the wall jump.")
 
-    assert "has parts: G holds H" in refusal(game, "ready", "G")
+    assert wrote(game, "ready", "G")["snapshot"]["parts"] == ["H"]
 
 
 @pytest.mark.parametrize("who, twin", [("Ben", None), ("Ben", "claude"), ("Cy", None), ("Nobody", None)])
