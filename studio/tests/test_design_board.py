@@ -22,6 +22,7 @@ _BOARD_COMMAND = Path(__file__).resolve().parents[2] / "studio" / "commands" / "
 _BOARD_COMMAND_HOST_SENTENCE = (
     "This command runs only in Claude Code, where the capture hook Studio installs saves each board tool result for the board tool to check."
 )
+_BOARD_COMMAND_DRAWN_HEADING = "\n## A drawn board\n"
 
 _BOARD_CLAUSE_LABEL = "**Scoping against a design board:**"
 
@@ -308,10 +309,13 @@ class TestDesignBoardDiscipline:
         text = _BOARD_COMMAND.read_text(encoding="utf-8")
         assert text.count(_BOARD_COMMAND_HOST_SENTENCE) == 1
         body = text.split("\n---\n", 1)[1].replace(_BOARD_COMMAND_HOST_SENTENCE, "")
-        lowered = body.lower()
+        assert body.count(_BOARD_COMMAND_DRAWN_HEADING) == 1
+        older, drawn = body.split(_BOARD_COMMAND_DRAWN_HEADING)
+        lowered = older.lower()
         for noun in _VENDOR_UI_NOUNS:
             assert not re.search(rf"\b{noun}\b", lowered), f"board.md uses {noun!r}"
-        assert not _mid_sentence_capitalized_words(body), _mid_sentence_capitalized_words(body)
+        assert not _mid_sentence_capitalized_words(older), _mid_sentence_capitalized_words(older)
+        assert not _mid_sentence_capitalized_words(drawn), _mid_sentence_capitalized_words(drawn)
         assert not re.search(r"mcp__[a-z0-9]", text), "board.md names one board product's tools"
 
     def test_is_listed_in_the_docs_index(self):

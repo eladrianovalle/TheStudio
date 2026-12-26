@@ -1,0 +1,142 @@
+{
+  "v": 1,
+  "attempt": "7d5a9421-6a64-4845-a7ca-9d2c6e1f920f",
+  "unit_id": "frame_board_commands",
+  "title": "take a ready frame to a built unit with the existing commands",
+  "spec": "specs/frame-model.md",
+  "branch": "feat/frame-model",
+  "base_sha": "56bb5cf0df2bbf7ad4a310e62b133bb42b5af988",
+  "delivered_sha": "71b93ed9d0f8047696559aa89c41500fc273c36e",
+  "replaces": [],
+  "flagged": true,
+  "gate_config_changed": false,
+  "host_exit": 1,
+  "final_version": "writer",
+  "notes": [
+    "Editor concern left unresolved (load_bearing): High confidence. `studio/commands/board.md` says “On a new branch that makes the approval its first commit” and tells a resumed build to `git merge --no-edit <start>`. In a local fixture with the claim PR still open, resuming from current main put approval after the take, link, and merge commits. Resuming from the checkout left by the first build handed off the already-merged spec again because `git fetch origin` left that checkout's HEAD at the old commit. Suggested follow-up: Define the transition from the claim branch to a unit-build branch based on the merged spec. Test it with the claim PR still open and from the checkout left by the first build.",
+    "Editor concern left unresolved (out_of_unit_scope): High confidence. `studio/tests/test_frame_next.py:562` asserts `\"1d\" not in json.dumps(listing)`. A focused run failed because the commit SHA contained `1d`, even though the frame rows had the expected timestamps. The final required rerun passed this test. Suggested follow-up: Check for formatted ages in `listing[\"frames\"]` so the commit SHA cannot trigger the assertion."
+  ],
+  "tests": [
+    {
+      "stage": "writer",
+      "tree": "71b93ed9d0f8047696559aa89c41500fc273c36e",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    },
+    {
+      "stage": "discarded_edit",
+      "tree": null,
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": false
+    },
+    {
+      "stage": "restored",
+      "tree": "71b93ed9d0f8047696559aa89c41500fc273c36e",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    }
+  ],
+  "criteria": [
+    {
+      "text": "On a drawn board, the board command shows `frames list`, writes `taken` on a ready frame and hands a `build` frame with no spec to `/motora:spec` with its id and intent, while a container awaiting child review gets the review step, checked by the command-text tests.",
+      "confirmed": false
+    },
+    {
+      "text": "A frame with an open question gets no `taken` event, no spec handoff and no forge line, the run carries on with the next frame, and a later run picks the frame up once the answer is in.",
+      "confirmed": false
+    },
+    {
+      "text": "A container that reads `ready` only because its parts do is never taken itself; its ready parts are.",
+      "confirmed": false
+    },
+    {
+      "text": "`build <address>` on a board with two ready frames takes only the named frame and what is under it and leaves the other untaken, and an unknown address or a frame with no step for an agent writes nothing and says why.",
+      "confirmed": false
+    },
+    {
+      "text": "A merged spec still marked draft is approved as the first commit on the build branch, and an unmerged one stops with its approval step.",
+      "confirmed": false
+    },
+    {
+      "text": "In an end-to-end fixture with stand-in roles, units run in plan order, stop at the first non-zero forge exit with its record committed, and `frames check` runs before every push; after the draft pull request is opened, the `link` event is pushed too, so a fresh clone of the branch holds it.",
+      "confirmed": false
+    },
+    {
+      "text": "The spec command reads through `frames list` then `frames show`, and the spec checker accepts specs with and without a `frame:` line.",
+      "confirmed": false
+    },
+    {
+      "text": "The spec command, planning a frame with a sent change waiting, writes a `link` naming that change, and a board run reaching a frame with a change open writes nothing to it and runs no forge line under it, checked by the command-text tests.",
+      "confirmed": false
+    },
+    {
+      "text": "File boards, Miro boards and specs with no frame behave as before.",
+      "confirmed": false
+    }
+  ],
+  "grades": [
+    {
+      "criterion": "On a drawn board, the board command shows `frames list`, writes `taken` on a ready frame and hands a `build` frame with no spec to `/motora:spec` with its id and intent, while a container awaiting child review gets the review step, checked by the command-text tests.",
+      "verdict": "pass",
+      "evidence": "The board-show and spec-handoff test passed. It ran the commands from the prompt, checked Q's committed `taken` event and spec handoff, and verified that the container F got a person-owned review step with no event written to F.",
+      "describes": "discarded_edit"
+    },
+    {
+      "criterion": "A frame with an open question gets no `taken` event, no spec handoff and no forge line, the run carries on with the next frame, and a later run picks the frame up once the answer is in.",
+      "verdict": "pass",
+      "evidence": "`test_a_frame_with_an_open_question_is_left_alone_until_the_answer_is_in` passed. The first run took and handed off H while Q kept only its ready and question events. The next run took Q after its answer. The passing `test_an_open_question_holds_its_frame_and_that_frames_units_until_an_intent_owner_answers_in_person` also confirmed that an existing unit's forge line stays withheld until the answer.",
+      "describes": "discarded_edit"
+    },
+    {
+      "criterion": "A container that reads `ready` only because its parts do is never taken itself; its ready parts are.",
+      "verdict": "pass",
+      "evidence": "`test_a_container_that_is_ready_only_through_its_parts_is_never_taken_and_its_ready_parts_are` passed. G read ready and free, H and K gained committed `taken` events, and the containers gained no events.",
+      "describes": "discarded_edit"
+    },
+    {
+      "criterion": "`build <address>` on a board with two ready frames takes only the named frame and what is under it and leaves the other untaken, and an unknown address or a frame with no step for an agent writes nothing and says why.",
+      "verdict": "pass",
+      "evidence": "The addressed-build test passed. `build G` took its child H and left Q with only its ready event. The unknown and person-only addresses each returned a reason, left HEAD and the branch list intact, and logged no writes.",
+      "describes": "discarded_edit"
+    },
+    {
+      "criterion": "A merged spec still marked draft is approved as the first commit on the build branch, and an unmerged one stops with its approval step.",
+      "verdict": "fail",
+      "evidence": "The fresh-branch and unmerged-spec fixtures passed. The separate resume fixture kept the initial draft build PR open, merged the spec to main, and ran `build H` again. First-parent history showed `frames: taken H`, `frames: link H`, the merge, and then `Approve .studio/specs/wall.md`.",
+      "describes": "discarded_edit"
+    },
+    {
+      "criterion": "In an end-to-end fixture with stand-in roles, units run in plan order, stop at the first non-zero forge exit with its record committed, and `frames check` runs before every push; after the draft pull request is opened, the `link` event is pushed too, so a fresh clone of the branch holds it.",
+      "verdict": "pass",
+      "evidence": "`test_units_run_in_plan_order_stop_at_the_first_failed_forge_line_and_the_link_is_pushed` passed. The real forge commands with stand-in roles returned 0 for `wall_jump` and 1 for `wall_dust`. The log showed check, push, PR, link, check, push. A fresh clone had the flagged dust delivery and PR link, with no sound delivery.",
+      "describes": "discarded_edit"
+    },
+    {
+      "criterion": "The spec command reads through `frames list` then `frames show`, and the spec checker accepts specs with and without a `frame:` line.",
+      "verdict": "pass",
+      "evidence": "The drawn-spec read test executed the two commands extracted from `spec.md` in order and verified the listed frame and its intent text. Both `check-specs` parameter cases exited 0.",
+      "describes": "discarded_edit"
+    },
+    {
+      "criterion": "The spec command, planning a frame with a sent change waiting, writes a `link` naming that change, and a board run reaching a frame with a change open writes nothing to it and runs no forge line under it, checked by the command-text tests.",
+      "verdict": "pass",
+      "evidence": "The sent-change and open-change tests passed. The spec's extracted command committed the exact sent-change ID before publication. The board fixture verified three forge steps before opening the change, then checked that both addressed and whole-board runs left HEAD and the events intact and ran no forge command.",
+      "describes": "discarded_edit"
+    },
+    {
+      "criterion": "File boards, Miro boards and specs with no frame behave as before.",
+      "verdict": "pass",
+      "evidence": "The pinned diff preserved the file and Miro command body between the router and drawn-board section. The 123 Node board tests passed, including adapter and build coverage. The spec template test confirmed it still has no `frame:` line, and the frameless `check-specs` case exited 0.",
+      "describes": "discarded_edit"
+    }
+  ],
+  "check": {
+    "clean": false,
+    "problems": [
+      "load-failure-not-vouched: these new tests could not load on 89afddd, the commit this unit started from, and no accepted editor vouch covers them:\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_a_build_started_before_is_carried_on_from_its_pushed_branch (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_a_container_that_is_ready_only_through_its_parts_is_never_taken_and_its_ready_parts_are (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_a_frame_with_a_change_open_gets_nothing_written_and_no_forge_line (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_a_frame_with_an_open_question_is_left_alone_until_the_answer_is_in (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_a_merged_draft_spec_is_approved_as_the_first_commit_and_a_failed_forge_line_stops_the_units (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_an_unmerged_draft_spec_stops_with_its_approval_step (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_build_with_an_address_takes_only_that_frame_and_writes_nothing_for_an_unknown_or_agentless_one (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_the_board_shows_frames_list_takes_a_ready_frame_and_hands_an_unspecced_build_frame_to_the_spec_command (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_the_drawn_text_is_one_last_section_and_the_file_and_miro_text_never_names_frames (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_the_drawn_text_leaves_every_rule_to_frames_next_and_reports_a_persons_step (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_the_spec_checker_accepts_a_spec_with_and_without_a_frame_line[] (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_the_spec_checker_accepts_a_spec_with_and_without_a_frame_line[frame: H\\n] (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_the_spec_command_links_the_sent_change_it_plans_so_the_change_stops_waiting (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_the_spec_command_reads_a_drawn_board_through_frames_list_then_frames_show (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_the_spec_template_has_no_frame_line_and_the_text_adds_one_only_for_a_drawn_frame (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)\n  studio/tests/test_board_frames_command.py: tests.test_board_frames_command::test_units_run_in_plan_order_stop_at_the_first_failed_forge_line_and_the_link_is_pushed (the editor's pass ended `reverted`, so its handoff does not describe the delivered tree)"
+    ]
+  }
+}

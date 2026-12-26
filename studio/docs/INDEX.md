@@ -10,6 +10,7 @@
 - **[CODING_PRINCIPLES.md](./CODING_PRINCIPLES.md)** - Karpathy-inspired coding principles (copy them into a project's CLAUDE.md by hand)
 - **[DESIGN_BOARD.md](./DESIGN_BOARD.md)** - Working against a design board: locate before you read, source every claim to a region read this turn (shipped to consuming repos; inert in a repo that names no board)
 - **[BOARD_BUILD.md](./BOARD_BUILD.md)** - Take a tagged design note through approval, a draft pull request and implementation
+- **[FRAME_DIGEST.md](./FRAME_DIGEST.md)** - The digest a decision on a drawn board's parent frame names, with a three-level test vector
 - **[DESIGN_LEDGER.md](./DESIGN_LEDGER.md)** - The design ledger a board-built game keeps: one entry per design call, the board's words verbatim, and what a tool reading it may assume (shipped to consuming repos)
 - **[RUN_PHASE_SPLIT_PLAN.md](./RUN_PHASE_SPLIT_PLAN.md)** - Deferred plan for decomposing `run_phase.py` (config_loading + stats already extracted)
 - **[SESSION_ANALYTICS_PLAN.md](./SESSION_ANALYTICS_PLAN.md)** - Auto session-health metrics: design + status (first slice shipped: `session.json` at finalize and the `stats` session-health block; `studio outcome` + session linking still deferred)

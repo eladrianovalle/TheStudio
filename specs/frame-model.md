@@ -3,11 +3,11 @@ feature: One frame model — every piece of game work is a frame on a committed 
 slug: frame-model
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: draft
+status: approved
 studio_run: none
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, because every approved spec carries a `## Verification` section.
-verification_due:
+verification_due: 2027-01-24
 # Leave the two below EMPTY until this spec flips to `shipped`, and keep their notes on
 # comment lines like these. An inline `# ...` after the colon is read as the VALUE, and
 # `shipped_changed` has no vocabulary check to catch it — so a spec could otherwise

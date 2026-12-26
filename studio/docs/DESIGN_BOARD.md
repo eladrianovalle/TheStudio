@@ -18,6 +18,10 @@ build drew from the board. See `DESIGN_LEDGER.md` for the entry format.
 
 [Building](./BOARD_BUILD.md) starts with a note the designer has marked ready.
 
+A board that is a drawing committed in the repository (`"adapter": "scene"`) is read from git, not
+through the calls below. The board and spec commands follow the section on drawn boards in
+`CLAUDE_CODE_USAGE.md` for it, and no agent writes the drawing.
+
 ## The order of operations
 
 ### 1. Locate before you read

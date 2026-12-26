@@ -10,7 +10,8 @@ from pathlib import Path
 
 import tomllib
 
-RUN_RECORD_PREFIXES = (".studio/output/impl_loop/", "reviewer-concerns/")
+COMMITTED_RECORD_PREFIXES = (".studio/frames/", ".studio/deliveries/")
+RUN_RECORD_PREFIXES = (".studio/output/impl_loop/", "reviewer-concerns/", *COMMITTED_RECORD_PREFIXES)
 SUITE_KEYS = ("command", "paths")
 GLOB_CHARACTERS = ("*", "?", "[")
 
