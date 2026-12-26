@@ -187,6 +187,16 @@ def test_a_save_that_starts_over_is_judged_against_the_builds_new_head(desk, tmp
         'K: item k1 edited (was "Land softly", now "Land hard")']
 
 
+def test_a_save_retries_a_refusal_when_the_build_releases_the_frame(desk, tmp_path, monkeypatch):
+    first, _, builds = two_builds(desk, tmp_path)
+    desk.wrote("ready", "K", root=first)
+    on_the_nth_head_read(monkeypatch, 1, lambda: in_another_process(first, "drop", "K", "Leave it for later."))
+
+    desk.saved(changed(with_spare_parts(), "k1", text="Land hard"), *builds)
+
+    assert [entry["text"] for entry in desk.shown("K")["intent"]] == ["Land hard"]
+
+
 def test_a_checkout_that_moves_at_every_check_is_refused_and_nothing_is_saved(desk, tmp_path, monkeypatch):
     first, second, builds = two_builds(desk, tmp_path)
     read_head = frame_commands.checkout_head

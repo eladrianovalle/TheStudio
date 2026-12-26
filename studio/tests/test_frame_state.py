@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import shlex
 from datetime import datetime
 from pathlib import Path
 
@@ -260,7 +261,7 @@ def test_a_spec_naming_a_frame_yields_one_leaf_per_undropped_unit(desk):
     assert desk.shown("H")["specs"] == [SPEC_PATH]
 
 
-@pytest.mark.parametrize("moved_to", [".studio/specs/renamed.md", "specs/wall.md"])
+@pytest.mark.parametrize("moved_to", [".studio/specs/renamed.md", "specs/wall.md", "specs/Wall jump.md"])
 def test_moving_the_spec_file_changes_nothing(desk, moved_to):
     desk.spec("H", [("wall", [CRITERION]), ("slide", ["Slides down."])])
     desk.deliver("wall")
@@ -276,7 +277,9 @@ def test_moving_the_spec_file_changes_nothing(desk, moved_to):
         "approved", "ready", "in_progress", "in_progress", "in_progress"]
     assert desk.shown("H")["basis"] == basis
     assert desk.shown("unit.wall")["spec"] == moved_to
-    assert desk.step_texts() == [("unit.slide", f"motora forge --spec {moved_to} --unit slide")]
+    [(address, command)] = desk.step_texts()
+    assert address == "unit.slide"
+    assert shlex.split(command) == ["motora", "forge", "--spec", moved_to, "--unit", "slide"]
 
 
 def test_two_specs_on_one_frame_are_both_named_and_their_units_stay_draft(desk):

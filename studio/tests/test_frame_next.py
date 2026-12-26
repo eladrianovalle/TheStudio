@@ -393,6 +393,16 @@ def test_two_marks_with_different_modes_give_the_frame_the_mode_of_the_lowest_ev
         assert [(entry["id"], entry["mode"]) for entry in sorted(standing, key=lambda entry: entry["id"])] == [
             (uuid_of(1), lowest), (uuid_of(2), other)]
 
+        desk.wrote("take", "H", uuid_of(2))
+        if mode == "hand":
+            assert "not taken by hand" in desk.refusal("handin", "H", "Done.")
+            assert [(step["kind"], step["waits_on"]) for step in desk.steps("H")] == [("take", uuid_of(1))]
+            take = desk.wrote("take", "H", uuid_of(1))
+            assert [(step["kind"], step["waits_on"]) for step in desk.steps("H")] == [("hand_in", take["id"])]
+            desk.wrote("handin", "H", "Done.")
+        else:
+            assert [step["kind"] for step in desk.steps("H")] == ["spec"]
+
 
 def test_an_open_question_holds_its_frame_and_that_frames_units_until_an_intent_owner_answers_in_person(desk):
     desk.spec("H", [("wall", [CRITERION])])

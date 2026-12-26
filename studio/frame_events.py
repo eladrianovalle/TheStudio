@@ -154,8 +154,8 @@ class FrameLog:
         taken_back = self._named_in("drops", "dropped", "change_opened")
         return [mark for mark in self.marks() if mark["id"] not in taken_back]
 
-    def counting_takes(self):
-        standing = {mark["id"] for mark in self.standing_marks()}
+    def counting_takes(self, mode=None):
+        standing = {mark["id"] for mark in self.standing_marks() if mode is None or mark.get("mode") == mode}
         return [take for take in self.of_type("taken") if take.get("re") in standing]
 
     def hand_ins(self):
@@ -324,9 +324,7 @@ def _build_handed_in(world, target, request):
     children = world.counted_children(frame.id)
     if children:
         _refuse(f"has parts: {frame.id} holds {', '.join(children)}, so its evidence comes from them.")
-    hand_marks = {mark["id"] for mark in log.standing_marks() if mark.get("mode") == "hand"}
-    taken_by_hand = any(take["re"] in hand_marks for take in log.counting_takes())
-    if not log.hand_ins() and not taken_by_hand:
+    if not log.hand_ins() and not log.counting_takes("hand"):
         _refuse(
             f"not taken by hand: {frame.id} has no hand-in yet, and no `ready --mode hand` mark on it "
             "was taken."

@@ -77,7 +77,6 @@ def open_world(root, build_options=(), design_option=None):
         for under in [address] + build_world.frames_under(address):
             if under == address or build_world.reading(under).state != frame_state.DRAFT:
                 covered.add(under)
-                covered.update(leaf.address for leaf in build_world.leaves_of(under))
     world = frame_state.read_world(root, covered=frozenset(covered), design=design, other_heads=heads)
     boards = [world.board] + [build_world.board for _, _, build_world in builds]
     for index, (named, address, _) in enumerate(builds):
@@ -357,6 +356,7 @@ def save(root, content, loaded_from, expected_tip=None, expected_branch=None, bu
         world = open_world(root, build_options)
         problems = frame_state.held_changes(world, elements)
         if problems:
+            require_unmoved(world)
             listed = "\n".join(f"  {problem}" for problem in problems)
             raise ValueError(
                 "held frame: this save changes frames that are held, so nothing was saved and the drawing is "

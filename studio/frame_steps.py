@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from shlex import quote
+
 import frame_state
 import frames
 from frame_state import (
@@ -71,7 +73,7 @@ def _leaf_steps(world, leaf, person_only=False):
         return [_step("approve_spec", leaf.address, PERSON, INTENT_OWNER, f"{APPROVE_SPEC} {leaf.spec}", leaf.spec)]
     if person_only:
         return []
-    command = f"motora forge --spec {leaf.spec} --unit {leaf.unit_id}"
+    command = f"motora forge --spec {quote(leaf.spec)} --unit {leaf.unit_id}"
     return [_step("forge", leaf.address, AGENT, "an agent", command, leaf.spec, command=command)]
 
 
@@ -93,7 +95,7 @@ def _changed_items(world, frame_id):
     ]
 
 
-def _spec_handoff(world, frame, changed):
+def _spec_handoff(frame, changed):
     text = f"{SPEC_COMMAND} for frame {frame.id} {frame_state.quoted(frame.title)}"
     waits_on = changed[0]["sent"] if changed else None
     if changed:
@@ -108,17 +110,19 @@ def _own_marks_steps(world, frame, reading):
     log = world.log(frame.id)
     if reading.state == DRAFT:
         return [_step("mark_ready", frame.id, PERSON, INTENT_OWNER, MARK_READY)]
-    if reading.state == READY:
+    hand_mode = world.mode(frame.id) == "hand"
+    hand_takes = log.counting_takes("hand") if hand_mode else []
+    if reading.state == READY or (hand_mode and not hand_takes):
         mark = min(mark["id"] for mark in log.standing_marks())
         return [_step("take", frame.id, AGENT, "a twin or the intent owner", TAKE, mark)]
     specs = world.specs_naming(frame.id)
     if specs:
         return [_step("no_open_unit", frame.id, PERSON, INTENT_OWNER, NO_OPEN_UNIT, specs[0].path)]
-    if world.mode(frame.id) == "hand":
-        take = min(log.counting_takes(), key=lambda event: event["id"])
+    if hand_mode:
+        take = min(hand_takes, key=lambda event: event["id"])
         by = PERSON if take.get("via") is None else AGENT
         return [_step("hand_in", frame.id, by, f"{take['by']}, who took it", DO_AND_HAND_IN, take["id"])]
-    return [_spec_handoff(world, frame, _changed_items(world, frame.id))]
+    return [_spec_handoff(frame, _changed_items(world, frame.id))]
 
 
 def _hand_in_steps(world, frame, reading):
@@ -159,7 +163,7 @@ def _frame_steps(world, frame):
     every_child_approved = reading.rule == ALL_CHILDREN_APPROVED
     own = []
     if changed:
-        own = [_spec_handoff(world, frame, changed)]
+        own = [_spec_handoff(frame, changed)]
     elif every_child_approved and reading.state == DELIVERED:
         own = [_step("review", frame.id, PERSON, SIGNOFF_OWNER, REVIEW, reading.basis)]
     elif every_child_approved and reading.state == SENT_BACK:
