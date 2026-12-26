@@ -44,7 +44,7 @@ Claude Code exposes Studio’s slash commands directly. In Codex, ask for the sa
 |---------|--------------|
 | `/motora:run-phase` | Single-phase advocate/contrarian debate (market, design, or tech) |
 | `/motora:run-studio-phase` | Multi-role debate across disciplines (alignment → depth → polish) |
-| `/motora:spec` | Map a feature's architecture into an approved source-of-truth spec (plain language + technical + diagram) before you build it. The run ends by opening the spec as a PR — that PR is the review, and merging it is the approval |
+| `/motora:spec` | Map a feature's architecture into an approved source-of-truth spec (plain language + technical + diagram) before you build it. The run ends by opening the spec as a PR — that PR is the review, and merging it is the approval. On a drawn board the spec names the frame it plans with a `frame:` line |
 
 **Build**
 | Command | What it does |
@@ -64,7 +64,7 @@ Claude Code exposes Studio’s slash commands directly. In Codex, ask for the sa
 | `/motora:message-draft` | Draft a message you'll paste and send (Slack, Discord, GitHub, email): point and ask first, linted, saved to a file so the copy keeps its line breaks |
 | `/motora:correct` | Run `/motora:correct` right after you correct an agent. It names the mistake as one rule, checks whether the rule was already written down, fixes it at the strongest level that works (a design that rules it out, then a refusal in code, then a test, prose last), shows the new check failing on the real past mistake, and records the rule in the repository's rule table. With no argument it sweeps recent history for mistakes that happened twice. Only you can start it; agents can't |
 | `/motora:sprint-review` | Review every finished spec that still says `approved` with you, one row each; answer yes, edit or hold, and the answers land in one ready-for-review pull request |
-| `/motora:board` | In a repository whose `.studio/board.json` declares a design board: see every note marked ready to build with its status, approve status comments back to the board, and say `build N` to take a ready note to a draft pull request built by `/motora:forge`. It writes to the board only after your yes; see [BOARD_BUILD.md](studio/docs/BOARD_BUILD.md) |
+| `/motora:board` | In a repository whose `.studio/board.json` declares a design board: see every note marked ready to build with its status, approve status comments back to the board, and say `build N` to take a ready note to a draft pull request built by `/motora:forge`. It writes to the board only after your yes; see [BOARD_BUILD.md](studio/docs/BOARD_BUILD.md). On a drawn board (`"adapter": "scene"`) it prints `motora frames list` and the next steps, and `build` or `build <address>` does the steps `motora frames next` marks for an agent, ending in a draft pull request that holds its own link |
 
 **Set a project up**
 | Command | What it does |

@@ -386,12 +386,21 @@ def _parent_frame(world, address):
     return target.frame.id if target.unit else target.frame.parent
 
 
+def _not_approved(parent, refusal):
+    reason = str(refusal).removesuffix(NOTHING_WRITTEN).strip()
+    return {"committed": False, "frame": parent, "refused": reason}
+
+
 def _approve_the_frame_too(root, build_options, design_option, branch, written):
     event = written["event"]
     if event["type"] != "approved":
         return None
+    parent = None
     for _ in range(ATTEMPTS):
-        world = open_world(root, build_options, design_option)
+        try:
+            world = open_world(root, build_options, design_option)
+        except ValueError as refusal:
+            return _not_approved(parent, refusal)
         parent = _parent_frame(world, event["frame"])
         if parent is None:
             return None
@@ -410,8 +419,7 @@ def _approve_the_frame_too(root, build_options, design_option, branch, written):
         except InputsMoved:
             continue
         except ValueError as refusal:
-            reason = str(refusal).removesuffix(NOTHING_WRITTEN).strip()
-            return {"committed": False, "frame": parent, "refused": reason}
+            return _not_approved(parent, refusal)
     return {"committed": False, "frame": parent, "refused": MOVING_CHECKOUTS}
 
 
@@ -440,6 +448,11 @@ def format_written(result):
         lines.append(
             f"wrote approved {approval['id']} on {approval['frame']} in commit {then['commit']}: "
             "every counted child is approved, and you hold its sign-off"
+        )
+    elif then is not None and then["frame"] is None:
+        lines.append(
+            f"the frame {event['frame']} sits in was not read again, so it was not approved with it: "
+            f"{then['refused']}"
         )
     elif then is not None:
         lines.append(f"{then['frame']} was not approved with it and reads delivered: {then['refused']}")

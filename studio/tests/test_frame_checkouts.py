@@ -264,3 +264,33 @@ def test_a_hand_in_given_the_design_checkout_waits_for_its_open_change_and_answe
     git(desk.root, "pull", "-q", "--no-rebase", "--no-edit", str(build), "main")
     assert desk.shown("H")["changes"] == []
     assert desk.shown("H")["basis"] == seeing["id"]
+
+
+def test_a_design_checkout_that_became_unreadable_after_the_last_units_approval_leaves_that_approval_written(
+    desk, tmp_path, monkeypatch,
+):
+    build = a_build_with_a_delivered_unit(desk, tmp_path)
+    before = desk.head(build)
+    open_world = frame_commands.open_world
+    reads = []
+
+    def reading(root, build_options=(), design_option=None):
+        reads.append(root)
+        if len(reads) == 2:
+            desk.root.rename(tmp_path / "moved-away")
+        return open_world(root, build_options, design_option)
+
+    monkeypatch.setattr(frame_commands, "open_world", reading)
+
+    approved = desk.decide("unit.wall", "approve", "--design", desk.root, who="Cy", root=build)
+
+    assert len(reads) == 2
+    assert approved["committed"] is True and approved["event"]["frame"] == "unit.wall"
+    assert git(build, "log", "--format=%s", f"{before}..HEAD").splitlines() == ["frames: approved unit.wall"]
+    assert approved["then"]["committed"] is False and approved["then"]["frame"] is None
+    assert "unreadable checkout: `--design" in approved["then"]["refused"]
+    assert "Nothing was written" not in approved["then"]["refused"]
+    assert desk.states("unit.wall", "H", root=build) == ["approved", "delivered"]
+    text = frame_commands.format_written(approved)
+    assert text.splitlines()[0].startswith(f"wrote approved {approved['event']['id']} on unit.wall in commit ")
+    assert "the frame unit.wall sits in was not read again, so it was not approved with it: unreadable checkout" in text

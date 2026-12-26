@@ -1,0 +1,436 @@
+import json
+import subprocess
+import sys
+
+import pytest
+
+import board_run_support
+from board_run_support import BOARD_TEXT, BUILD, DRAWN, DRAWN_HEADING, PR_URL, SPEC_TEXT, Agent, command_blocks
+from delivery_support import GATE_FROM_THE_ENVIRONMENT, install_stand_ins
+from frame_support import changed, cli, spec_text, with_spare_parts
+from test_frames import DRAWING_PATH, RUN_PHASE, git, scene
+
+SPEC_PATH = ".studio/specs/wall.md"
+UNITS = [
+    ("wall_jump", ["The player leaves the wall."]),
+    ("wall_dust", ["Dust rises where the player left."]),
+    ("wall_sound", ["A thud plays on landing."]),
+]
+FLAGGING_EDITOR = {"handoff": {"mvi_verdict": False}}
+FORGE_FILES = {
+    ".studio/implementation_loop.toml": (
+        f"[gate]\ntest_command = {json.dumps(GATE_FROM_THE_ENVIRONMENT)}\n"
+        '\n[gate.replay.pytest]\nfiles = ["tests/test_*.py"]\n'
+        f"argv = {json.dumps([sys.executable, '-m', 'pytest'])}\n"
+    ),
+    ".gitignore": "__pycache__/\n.studio/output/\n",
+    "conftest.py": "",
+    "app.py": "VALUE = 0\n",
+}
+
+
+def person(root, *arguments, who="Ana"):
+    done = cli(root, *arguments, "--json", who=who)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def wrote(root, *arguments, who="Ana"):
+    return person(root, *arguments, who=who)["event"]
+
+
+def shown(root, address):
+    return person(root, "show", address)["frame"]
+
+
+def state(root, address):
+    return {row["id"]: row for row in person(root, "list")["frames"]}[address]
+
+
+def event_types(root, address, revision="HEAD"):
+    listed = git(root, "ls-tree", "-r", "--name-only", revision, "--", f".studio/frames/{address}/")
+    return sorted(json.loads(git(root, "show", f"{revision}:{path}"))["type"] for path in listed.splitlines())
+
+
+def commit_file(root, path, text, subject):
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    git(root, "add", "-f", path)
+    git(root, "commit", "-q", "-m", subject)
+
+
+def approve_as_the_spec_command_asks(root, path):
+    text = (root / path).read_text(encoding="utf-8")
+    assert "status: draft\n" in text
+    commit_file(root, path, text.replace("status: draft\n", "status: approved\n"), f"Approve {path}")
+
+
+def branch_of(root):
+    return git(root, "branch", "--show-current")
+
+
+def subjects(root, revisions):
+    return git(root, "log", "--reverse", "--format=%s", revisions).splitlines()
+
+
+@pytest.fixture
+def log(tmp_path, monkeypatch):
+    return board_run_support.install_tools(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def game(tmp_path, log):
+    return board_run_support.game_with_a_remote(tmp_path, with_spare_parts())
+
+
+@pytest.fixture
+def agent(game, tmp_path, log):
+    return Agent(game.root, tmp_path, log, approve_spec=approve_as_the_spec_command_asks)
+
+
+def test_the_drawn_text_is_one_last_section_and_the_file_and_miro_text_never_names_frames():
+    before, drawn = BOARD_TEXT.split(DRAWN_HEADING)
+    router, older = before.split("\nThis command runs only in Claude Code", 1)
+
+    assert "\n## " not in drawn
+    assert 'says `"adapter": "scene"`' in router and 'follow only the last\nsection, "A drawn board"' in router
+    assert "frames" not in older and "drawn" not in older
+    assert "Nothing above this heading applies to a drawn board." in drawn
+    assert "`board " not in drawn and "--session" not in drawn
+    assert "gh pr ready" not in drawn and "gh pr merge" not in drawn and "gh pr comment" not in drawn
+    assert "--allow-draft" not in drawn
+
+
+def test_the_drawn_text_leaves_every_rule_to_frames_next_and_reports_a_persons_step():
+    assert "`motora frames next` decides who does what" in DRAWN
+    assert "**Do a step only when its `by` is `agent`.**" in BUILD
+    assert "Never do it and never work around it: report it" in BUILD
+    assert sorted(board_run_support.TABLE) == ["forge", "hand_in", "spec", "take"]
+    assert "Run the step's `command` exactly as printed" in board_run_support.TABLE["forge"]
+    assert "On a non-zero exit, follow no more steps" in board_run_support.TABLE["forge"]
+    assert "Set aside and report a step of any other kind." in BUILD
+    for state_rule in ("`draft`", "`ready`", "in_progress", "`delivered`", "sent_back", "`approved`", "question", "held"):
+        assert state_rule not in DRAWN
+
+
+def test_the_board_shows_frames_list_takes_a_ready_frame_and_hands_an_unspecced_build_frame_to_the_spec_command(
+    game, agent,
+):
+    wrote(game.root, "ready", "Q")
+    hand_mark = wrote(game.root, "ready", "H", "--mode", "hand")
+    wrote(game.root, "take", "H", hand_mark["id"])
+    wrote(game.root, "handin", "H", "Drew the dust by hand.")
+
+    listing, steps = agent.see()
+    report = agent.build()
+
+    assert 'Q  "Sound"  parent none  children 0  ready  held' in listing
+    assert "Q  take it  (for a twin or the intent owner; a agent's step)" in steps
+    assert report.taken == ["Q"]
+    assert event_types(game.root, "Q") == ["link", "ready", "taken"]
+    assert state(game.root, "Q")["state"] == "in_progress"
+    assert report.handed_over == [("Q", '/motora:spec "Sound: "A thud"" --frame Q')]
+    assert ("H", "review", "its sign-off owner, in person") in report.waiting
+    assert event_types(game.root, "H") == ["handed_in", "ready", "taken"]
+    assert event_types(game.root, "G") == []
+    assert state(game.root, "H")["state"] == "delivered" and state(game.root, "G")["state"] == "in_progress"
+    assert branch_of(game.root) == "build/board"
+
+
+def test_a_frame_with_an_open_question_is_left_alone_until_the_answer_is_in(game, agent):
+    wrote(game.root, "ready", "Q")
+    wrote(game.root, "ready", "H")
+    question = wrote(game.root, "say", "Q", "Which thud?", "--question", who="Ben")
+
+    first = agent.build()
+
+    assert first.taken == ["H"]
+    assert [frame for frame, _ in first.handed_over] == ["H"]
+    assert first.forged == []
+    assert ("Q", "answer it: Which thud?", "the intent owner") in first.waiting
+    assert event_types(game.root, "Q") == ["question", "ready"]
+
+    wrote(game.root, "say", "Q", "A low one.", "--answer", question["id"])
+    later = agent.build()
+
+    assert later.taken == ["Q"]
+    assert "Q" in [frame for frame, _ in later.handed_over]
+    assert event_types(game.root, "Q") == ["answer", "link", "question", "ready", "taken"]
+
+
+def test_a_container_that_is_ready_only_through_its_parts_is_never_taken_and_its_ready_parts_are(game, agent):
+    wrote(game.root, "ready", "H")
+    wrote(game.root, "ready", "K")
+    container = state(game.root, "G")
+    assert (container["state"], container["held"]) == ("ready", False)
+
+    report = agent.build()
+
+    assert report.taken == ["H", "K"]
+    assert event_types(game.root, "G") == [] and event_types(game.root, "F") == []
+    assert "taken" in event_types(game.root, "H") and "taken" in event_types(game.root, "K")
+
+
+def test_build_with_an_address_takes_only_that_frame_and_writes_nothing_for_an_unknown_or_agentless_one(game, agent):
+    wrote(game.root, "ready", "H")
+    wrote(game.root, "ready", "Q")
+    start = agent.head()
+
+    unknown = agent.build("nowhere")
+    agentless = agent.build("K")
+
+    assert len(unknown.said) == 1 and "has no live frame or unit nowhere" in unknown.said[0]
+    assert agentless.said == ["every open step waits for a person"]
+    assert agentless.waiting == [("K", "mark it ready", "the intent owner")]
+    assert agent.head() == start and branch_of(game.root) == "main"
+    assert git(game.root, "branch", "--format=%(refname:short)").splitlines() == ["main"]
+    assert agent.logged() == []
+
+    named = agent.build("G")
+
+    assert named.branch == "build/G" and branch_of(game.root) == "build/G"
+    assert named.taken == ["H"]
+    assert event_types(game.root, "Q") == ["ready"]
+    assert [frame for frame, _ in named.handed_over] == ["H"]
+
+
+def test_an_unmerged_draft_spec_stops_with_its_approval_step(game, agent):
+    mark = wrote(game.root, "ready", "H")
+    wrote(game.root, "take", "H", mark["id"])
+    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS, status="draft"), "a spec nobody merged")
+    start = agent.head()
+
+    report = agent.build("H")
+
+    assert report.approved == [] and report.forged == [] and report.taken == []
+    assert report.said == ["every open step waits for a person"]
+    assert ("unit.wall_jump", f"approve the spec {SPEC_PATH}", "the intent owner") in report.waiting
+    assert agent.head() == start and branch_of(game.root) == "main"
+    assert "status: draft" in (game.root / SPEC_PATH).read_text()
+
+
+def test_a_merged_draft_spec_is_approved_as_the_first_commit_and_a_failed_forge_line_stops_the_units(game, agent):
+    mark = wrote(game.root, "ready", "H")
+    wrote(game.root, "take", "H", mark["id"])
+    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS, status="draft"), "the merged spec")
+    git(game.root, "push", "-q", "origin", "main")
+    start = agent.head()
+    agent.log.write_text("")
+    agent.sh = failing_forge(agent)
+    agent.before_forge = lambda step: None
+
+    report = agent.build("H")
+
+    assert report.approved == [SPEC_PATH]
+    assert subjects(game.root, f"{start}..HEAD")[0] == f"Approve {SPEC_PATH}"
+    first_commit = git(game.root, "rev-list", "--reverse", f"{start}..HEAD").splitlines()[0]
+    assert git(game.root, "rev-parse", f"{first_commit}^") == start
+    assert git(game.root, "diff-tree", "--no-commit-id", "--name-only", "-r", first_commit).splitlines() == [SPEC_PATH]
+    assert report.forged == [(f"motora forge --spec {SPEC_PATH} --unit wall_jump", 1)]
+    assert agent.logged() == ["check", "push", "pr", "link", "check", "push"]
+
+
+def failing_forge(agent):
+    run = agent.sh
+
+    def sh(line, **values):
+        if line.startswith("motora forge "):
+            return subprocess.CompletedProcess(line, 1, "", "the unit did not pass")
+        return run(line, **values)
+
+    return sh
+
+
+def test_a_frame_with_a_change_open_gets_nothing_written_and_no_forge_line(game, agent):
+    mark = wrote(game.root, "ready", "H")
+    wrote(game.root, "take", "H", mark["id"])
+    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS), "the approved spec")
+    git(game.root, "push", "-q", "origin", "main")
+    before = json.loads(agent.ok("motora frames next H --json"))["steps"]
+    assert [(step["kind"], step["by"]) for step in before] == [("forge", "agent")] * 3
+    wrote(game.root, "change", "H")
+    start = agent.head()
+    events = event_types(game.root, "H")
+
+    for address in ("H", None):
+        report = agent.build(address)
+
+        assert report.forged == [] and report.taken == [] and report.handed_over == []
+        assert ("H", "send the change, or say it needs no build", "the intent owner, in person") in report.waiting
+    assert agent.head() == start and branch_of(game.root) == "main"
+    assert event_types(game.root, "H") == events
+    assert agent.logged() == []
+
+
+def test_a_build_started_before_is_carried_on_from_its_pushed_branch(game, agent):
+    wrote(game.root, "ready", "H")
+    first = agent.build("H")
+    assert first.taken == ["H"] and first.url == PR_URL + "1"
+    git(game.root, "switch", "-q", "main")
+    git(game.root, "branch", "-q", "-D", "build/H")
+    wrote(game.root, "ready", "K")
+    wrote(game.root, "drop", "H", "Not this sprint.")
+    marked = agent.head()
+
+    again = agent.build("G")
+    second = agent.build("H")
+
+    assert again.taken == ["K"] and again.url == PR_URL + "2"
+    assert second.said == ["every open step waits for a person"]
+    git(game.root, "switch", "-q", "main")
+    git(game.root, "branch", "-q", "-D", "build/G")
+    wrote(game.root, "ready", "Q")
+    wrote(game.root, "ready", "H")
+    resumed = agent.build("H")
+
+    assert resumed.branch == "build/H" and resumed.url == PR_URL + "1"
+    assert git(game.root, "merge-base", "--is-ancestor", marked, "HEAD") == ""
+    assert git(game.root, "merge-base", "--is-ancestor", "origin/build/H", "HEAD") == ""
+    assert git(game.root, "rev-parse", "origin/build/H") == agent.head()
+
+
+def test_units_run_in_plan_order_stop_at_the_first_failed_forge_line_and_the_link_is_pushed(tmp_path, monkeypatch):
+    binaries = install_stand_ins(tmp_path, monkeypatch)
+    log = board_run_support.install_tools(tmp_path, monkeypatch, binaries)
+    game = board_run_support.game_with_a_remote(tmp_path, with_spare_parts(), FORGE_FILES)
+    script = tmp_path / "stand-in-script.json"
+    launches = tmp_path / "stand-in-launches.txt"
+    launches.write_text("")
+    monkeypatch.setenv("STAND_IN_SCRIPT", str(script))
+    monkeypatch.setenv("STAND_IN_LOG", str(launches))
+    criteria = dict(UNITS)
+
+    def before_forge(step):
+        unit_id = step["frame"].removeprefix("unit.")
+        script.write_text(json.dumps({
+            "unit_id": unit_id, "criteria": criteria[unit_id],
+            "writer": {"files": {f"{unit_id}.py": "VALUE = 1\n"}},
+            "editor": FLAGGING_EDITOR if unit_id == "wall_dust" else {},
+        }))
+
+    agent = Agent(game.root, tmp_path, log, approve_spec=approve_as_the_spec_command_asks, before_forge=before_forge)
+    wrote(game.root, "ready", "H")
+    git(game.root, "push", "-q", "origin", "main")
+    log.write_text("")
+
+    claimed = agent.build("H")
+
+    assert claimed.taken == ["H"] and claimed.forged == []
+    assert claimed.handed_over == [("H", '/motora:spec "Dust puff: "A puff of dust"" --frame H')]
+    assert agent.logged() == ["check", "push", "pr", "link", "check", "push"]
+    assert claimed.url == PR_URL + "1"
+
+    git(game.root, "switch", "-q", "main")
+    git(game.root, "merge", "-q", "--ff-only", "build/H")
+    git(game.root, "branch", "-q", "-D", "build/H")
+    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS, status="draft"), "Merge the spec pull request")
+    git(game.root, "push", "-q", "origin", "main")
+    git(game.root, "push", "-q", "origin", "--delete", "build/H")
+    start = agent.head()
+    log.write_text("")
+    (tmp_path / "pulls.json").unlink()
+
+    built = agent.build("H")
+
+    assert built.approved == [SPEC_PATH]
+    assert subjects(game.root, f"{start}..HEAD")[0] == f"Approve {SPEC_PATH}"
+    assert built.forged == [
+        (f"motora forge --spec {SPEC_PATH} --unit wall_jump", 0),
+        (f"motora forge --spec {SPEC_PATH} --unit wall_dust", 1),
+    ]
+    assert launches.read_text().split() == ["writer", "editor", "writer", "editor"]
+    assert subjects(game.root, f"{start}..HEAD") == [
+        f"Approve {SPEC_PATH}", "writer: wall_jump", "delivery: wall_jump", "writer: wall_dust",
+        "delivery: wall_dust", "frames: link H",
+    ]
+    assert agent.logged() == ["check", "push", "pr", "link", "check", "push"]
+    assert built.url == PR_URL + "1"
+
+    fresh = tmp_path / "fresh"
+    subprocess.run(
+        ["git", "clone", "-q", "--branch", "build/H", str(tmp_path / "origin.git"), str(fresh)],
+        check=True, capture_output=True,
+    )
+    assert git(fresh, "rev-parse", "HEAD") == agent.head()
+    assert [(link["kind"], link["ref"]) for link in shown(fresh, "H")["links"]] == [("pr", PR_URL + "1")] * 2
+    flagged = git(fresh, "ls-tree", "-r", "--name-only", "HEAD", "--", ".studio/deliveries/wall_dust/").splitlines()
+    assert len(flagged) == 1 and json.loads(git(fresh, "show", f"HEAD:{flagged[0]}"))["flagged"] is True
+    assert git(fresh, "ls-tree", "-r", "--name-only", "HEAD", "--", ".studio/deliveries/wall_sound/") == ""
+    assert [state(fresh, f"unit.{unit_id}")["state"] for unit_id, _ in UNITS] == ["delivered", "delivered", "ready"]
+
+
+def spec_section(start, end):
+    return SPEC_TEXT[SPEC_TEXT.index(start):SPEC_TEXT.index(end)]
+
+
+def test_the_spec_command_reads_a_drawn_board_through_frames_list_then_frames_show(game, agent):
+    planning = spec_section("**Planning a drawn frame:**", "### Step 1: Resolve the spec's identity")
+    read_list, read_show = command_blocks(planning)[0]
+
+    assert (read_list, read_show) == ("motora frames list", "motora frames show <frame id>")
+    assert "you read the board only through these two calls, in this\norder" in planning
+    assert "A repository with no drawn board\nskips this paragraph and every later step that names a frame." in planning
+    assert "[--frame <frame id>]" in SPEC_TEXT.split("---\n")[1]
+    assert 'H  "Dust puff"  parent G' in agent.ok(read_list)
+    assert 'h1  text  "A puff of dust"' in agent.ok(read_show, frame_id="H")
+
+
+def test_the_spec_template_has_no_frame_line_and_the_text_adds_one_only_for_a_drawn_frame():
+    template = SPEC_TEXT.split("````markdown")[1].split("````")[0]
+
+    assert "frame:" not in template
+    assert "add the frontmatter line `frame: <frame id>` under\n`ticket:`" in SPEC_TEXT
+    assert "A spec with no drawn frame carries no\n`frame:` line." in SPEC_TEXT
+
+
+@pytest.mark.parametrize("frame_line", ["", "frame: H\n"])
+def test_the_spec_checker_accepts_a_spec_with_and_without_a_frame_line(tmp_path, frame_line):
+    spec = (
+        f"---\nfeature: Wall\nstatus: draft\n{frame_line}---\n\n# Wall\n\n## Build Plan\n\n"
+        "### 1. `wall_jump` — the player leaves the wall\n\n- [ ] The player leaves the wall.\n"
+    )
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / ".studio" / "specs").mkdir(parents=True)
+    (tmp_path / ".studio" / "specs" / "wall.md").write_text(spec, encoding="utf-8")
+
+    checked = subprocess.run(
+        [sys.executable, str(RUN_PHASE), "check-specs", "--target", str(tmp_path)], capture_output=True, text=True,
+    )
+
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
+def test_the_spec_command_links_the_sent_change_it_plans_so_the_change_stops_waiting(game, agent, tmp_path):
+    mark = wrote(game.root, "ready", "H")
+    wrote(game.root, "take", "H", mark["id"])
+    wrote(game.root, "change", "H")
+    drawing = tmp_path / "new-drawing.excalidraw"
+    drawing.write_text(scene(changed(with_spare_parts(), "h1", text="A cloud")), encoding="utf-8")
+    saved = cli(game.root, "save", drawing, "--from", git(game.root, "rev-parse", f"HEAD:{DRAWING_PATH}"))
+    assert saved.returncode == 0, saved.stderr
+    sent = wrote(game.root, "send", "H")
+    git(game.root, "push", "-q", "origin", "main")
+    waiting = spec_section("**When the frame has a sent change waiting,**", "The spec goes up at `status: draft`.")
+    link, check = command_blocks(waiting)[0]
+    printed = agent.ok("motora frames show <frame id>", frame_id="H")
+    step = json.loads(agent.ok("motora frames next H --json"))["steps"][0]
+
+    assert "printed it as\n`change <id>: waiting, sent as <sent change id>`" in waiting
+    assert "After the commit and before the push" in waiting and "once for each waiting change" in waiting
+    assert f"waiting, sent as {sent['id']}" in printed
+    assert (step["kind"], step["waits_on"]) == ("spec", sent["id"])
+    assert [view["state"] for view in shown(game.root, "H")["changes"]] == ["waiting"]
+    git(game.root, "switch", "-q", "-c", "spec/wall")
+    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS, status="draft"), "Spec the wall")
+    agent.log.write_text("")
+
+    agent.ok(link, frame_id="H", spec_path=SPEC_PATH, sent_change_id=sent["id"])
+    agent.ok(check)
+
+    assert agent.logged() == ["link", "check"]
+    assert [(entry["kind"], entry["ref"], entry["re"]) for entry in shown(game.root, "H")["links"]] == [
+        ("spec", SPEC_PATH, sent["id"]),
+    ]
+    assert shown(game.root, "H")["changes"] == []
+    assert git(game.root, "log", "-1", "--format=%s") == "frames: link H"

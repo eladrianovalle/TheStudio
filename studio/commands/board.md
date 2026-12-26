@@ -1,9 +1,12 @@
 ---
-description: "Use to see where every design-board note marked ready to build stands, to approve status comments and the document mirror back to the board, and to take a ready note to a draft PR built by /motora:forge. Triggers include 'show the board', 'what is ready to build', 'build 3', 'resume 3' and 'post the statuses'. It reads the board only through calls the board tool prints, and writes nothing without a yes."
-argument-hint: '[build N | resume N]'
+description: "Use to see where every design-board note marked ready to build stands, to approve status comments and the document mirror back to the board, and to take a ready note to a draft PR built by /motora:forge. On a drawn board, use it to see every frame's state and next step and to build the ready frames. Triggers include 'show the board', 'what is ready to build', 'build 3', 'resume 3', 'build the ready frames' and 'post the statuses'. It reads a board that is not drawn only through calls the board tool prints, and writes nothing to it without a yes."
+argument-hint: '[build N | resume N | build [<address>]]'
 ---
 
 # Board: see where the ready notes stand, update the board, build a note
+
+**A drawn board** is one whose `.studio/board.json` says `"adapter": "scene"`. For it, follow only the last
+section, "A drawn board". Everything before that section is for every other board.
 
 This command runs only in Claude Code, where the capture hook Studio installs saves each board tool result for the board tool to check.
 
@@ -114,3 +117,123 @@ as printed:
    criterion that failed.
 
 The PR stays a draft. A person marks it ready and merges it; this command never does.
+
+## A drawn board
+
+Nothing above this heading applies to a drawn board. It is read and written only through
+`motora frames`, which needs no session, no capture hook and no requested reads, and answers from the
+commit that is checked out. `motora frames next` decides who does what: never work out a frame's state or its
+step yourself. When a `motora frames` call fails, report the line it printed and stop.
+
+### See the board
+
+```bash
+motora frames list
+motora frames next
+```
+
+1. Put what `motora frames list` printed first in your final message, exactly as printed.
+2. Print the steps `motora frames next` printed under it. Each says whether a person or an agent
+   takes it. Do none of them here. Say that `build` does the agent's steps for every frame, and
+   `build <address>` for one frame or unit and what is under it.
+
+### Build
+
+`build` works from every root. `build <address>` works on one frame or unit, named as
+`motora frames list` names it, and on what is under it, and takes nothing else. "The steps" below
+are what this prints, without `<address>` for a whole-board build:
+
+```bash
+git fetch origin
+motora frames next --json <address>
+```
+
+Each step carries its `kind`, its `frame`, `by`, `text` and `waits_on`.
+
+**Do a step only when its `by` is `agent`.** A step whose `by` is `person` waits for that person.
+Never do it and never work around it: report it, with its frame, its text and who it is for. The one
+thing you do on a person's step is the approval commit in 3, which records an approval the person
+already gave by merging.
+
+1. **Read the steps before writing anything.** When the call fails, as it does for an address the
+   board does not have, report its line and stop.
+2. **Find the merged specs.** For each `approve_spec` step, `waits_on` is the spec's path, and
+   `<default branch>` is `origin/HEAD`, or `origin/main` when that is missing:
+
+   ```bash
+   git diff --quiet <default branch> HEAD -- <spec path>
+   ```
+
+   Exit 0 means the spec's pull request has merged, and merging is the person's approval. Any other
+   exit means the spec is unmerged or was edited since: its step stays the person's.
+
+   If no step is an agent's and no spec is merged, stop here. Write nothing, make no branch, and say
+   why: list the steps that wait for a person, or say that no step is open.
+3. **Get on the build branch.** `<start>` is the commit checked out now. `<branch>` is
+   `build/<address>`, or `build/board` for a whole-board build. When `origin/<branch>` does not exist:
+
+   ```bash
+   git switch -c <branch>
+   ```
+
+   A local `<branch>` left from a build that has merged is deleted first, with
+   `git branch -d <branch>`. When `origin/<branch>` does exist, this build was started before, so
+   carry it on:
+
+   ```bash
+   git switch <branch>
+   git merge --no-edit <start>
+   ```
+
+   Then, before any other commit of this run, approve each merged spec from 2: make the changes
+   `/motora:spec` asks for under "On approval" (`motora prompt spec` prints them) and commit them. On
+   a new branch that makes the approval its first commit.
+4. **Follow the steps.** Read the steps again and take the first one whose `by` is `agent` and that
+   you have not set aside. Do what its `kind` says, then read the steps again: never do a step from
+   an earlier reading. Stop when none is left.
+
+   | `kind` | What you do |
+   |---|---|
+   | `take` | `motora frames take <frame> <waits_on>` |
+   | `forge` | Run the step's `command` exactly as printed, once in a run. On a non-zero exit, follow no more steps and go to 5: a later unit may depend on what failed, and what forge delivered is already committed with its record. |
+   | `hand_in` | Do the work the frame's intent asks for, as `motora frames show <frame>` prints it, then `motora frames handin <frame> "<what you did>"`. When it needs something you cannot do, set it aside and report it. |
+   | `spec` | Set it aside for 6. |
+
+   Set aside and report a step of any other kind.
+5. **Publish**, when this run committed anything:
+
+   ```bash
+   motora frames check
+   git push origin HEAD:<branch>
+   gh pr view <branch> --json url --jq .url || gh pr create --draft --head <branch> --title "<title>" --body-file <body file>
+   motora frames link <frame> --kind pr --ref <url>
+   motora frames check
+   git push origin HEAD:<branch>
+   ```
+
+   Run the `link` line once for each drawn frame this run worked on: the frame of every `take` and
+   `hand_in` step it did, and for every `forge` line the frame its unit sits in, which is the unit's
+   parent in `motora frames list`. When `motora frames check` fails, push nothing, report what it
+   printed and stop. The pull request stays a draft, and it holds its own link because of the second
+   push. Post no verdict comment: each delivery's record is committed on the branch.
+6. **Hand over the frames that need a spec.** For each `spec` step set aside, in order, read the
+   frame, then start from where this run started, so the spec's pull request holds only the spec:
+
+   ```bash
+   motora frames show <frame>
+   git switch --detach <start>
+   ```
+
+   Run `/motora:spec "<title>: <intent>" --frame <frame>`, where `<title>` is the step's `title` and
+   `<intent>` is the frame's intent items as `motora frames show` printed them. When the step lists
+   changed items, give those as the intent: the spec plans a unit for them. `/motora:spec` ends at
+   its own pull request. The frame's units appear once that merges, and a later `build` builds them.
+   A frame an earlier run handed over, whose spec pull request is still open, is not handed over
+   again: report that it waits for that merge.
+   After the last handover:
+
+   ```bash
+   git switch <branch>
+   ```
+7. **Report** in plain words: each frame taken, each forge line with its exit, the pull request, each
+   frame handed to `/motora:spec`, and every step that waits for a person.
