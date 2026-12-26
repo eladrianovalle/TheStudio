@@ -601,12 +601,16 @@ step are in `studio/docs/API.md`.
   `/motora:board build <address>` does them for one frame or unit and what is under it. It takes a ready
   frame, runs the forge lines in plan order and stops at the first that exits non-zero. A step that waits
   for a person is reported and never done, so a frame with an open question or an open change is left
-  as it is and picked up by a later run. A spec whose pull request has merged while it still says
-  `draft` is approved as the first commit on the build branch (`build/<address>`, or `build/board`); an
-  unmerged one stays your step. Before each push it runs `motora frames check`; it opens a draft pull
-  request, writes a `link` to it on each frame it worked on and pushes again, so the pull request holds
-  its own link. A taken frame with no spec is handed to `/motora:spec` with its id and intent, and its
-  units are built by a later `build` once that spec has merged.
+  as it is and picked up by a later run. It reads the steps from one commit that joins the default
+  branch, your checkout and what an earlier build of the same address pushed, so it sees the same board
+  whichever checkout you start it in; when nothing is an agent's to do it puts your checkout back as it
+  was. A spec whose pull request has merged while it still says `draft` is approved as the first commit
+  the build branch (`build/<address>`, or `build/board`) adds to the default branch; an unmerged one
+  stays your step. A local build branch holding commits found nowhere else stops the run and is never
+  deleted. Before each push it runs `motora frames check`; it opens a draft pull request, writes a
+  `link` to it on each frame it worked on and pushes again, so the pull request holds its own link. A
+  taken frame with no spec is handed to `/motora:spec` from the default branch with its id and intent,
+  and its units are built by a later `build` once that spec has merged.
 - **Spec a frame.** `/motora:spec "<feature>" --frame <frame id>` reads the board through
   `motora frames list` and then `motora frames show`, and writes the line `frame: <frame id>` into the
   spec. When the frame has a sent change waiting, it also writes

@@ -232,11 +232,15 @@ def test_a_merged_draft_spec_is_approved_as_the_first_commit_and_a_failed_forge_
 
 
 def failing_forge(agent):
+    return forge_exiting(agent, 1)
+
+
+def forge_exiting(agent, code):
     run = agent.sh
 
     def sh(line, **values):
         if line.startswith("motora forge "):
-            return subprocess.CompletedProcess(line, 1, "", "the unit did not pass")
+            return subprocess.CompletedProcess(line, code, "", "")
         return run(line, **values)
 
     return sh
@@ -288,6 +292,171 @@ def test_a_build_started_before_is_carried_on_from_its_pushed_branch(game, agent
     assert git(game.root, "merge-base", "--is-ancestor", marked, "HEAD") == ""
     assert git(game.root, "merge-base", "--is-ancestor", "origin/build/H", "HEAD") == ""
     assert git(game.root, "rev-parse", "origin/build/H") == agent.head()
+
+
+def first_build_then_the_spec_merges(game, agent):
+    wrote(game.root, "ready", "H")
+    git(game.root, "push", "-q", "origin", "main")
+    first = agent.build("H")
+    assert first.taken == ["H"] and first.url == PR_URL + "1"
+    assert [frame for frame, _ in first.handed_over] == ["H"]
+    git(game.root, "switch", "-q", "main")
+    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS, status="draft"), "Merge the spec pull request")
+    git(game.root, "push", "-q", "origin", "main")
+    agent.sh = forge_exiting(agent, 0)
+    agent.before_forge = lambda step: None
+    agent.log.write_text("")
+    return git(game.root, "rev-parse", "origin/build/H")
+
+
+def first_parent_subjects(root):
+    return git(root, "log", "--first-parent", "--reverse", "--format=%s", "origin/main..HEAD").splitlines()
+
+
+@pytest.mark.parametrize("begins_on", ["main", "build/H"])
+def test_a_spec_merged_while_the_first_pull_request_is_open_is_approved_first_and_its_units_built(
+    game, agent, begins_on,
+):
+    pushed_by_the_first_build = first_build_then_the_spec_merges(game, agent)
+    git(game.root, "switch", "-q", begins_on)
+
+    built = agent.build("H")
+
+    first_commit = git(game.root, "rev-list", "--first-parent", "--reverse", "origin/main..HEAD").splitlines()[0]
+    assert built.approved == [SPEC_PATH]
+    assert first_parent_subjects(game.root)[0] == f"Approve {SPEC_PATH}"
+    assert git(game.root, "rev-parse", f"{first_commit}^") == git(game.root, "rev-parse", "origin/main")
+    assert built.handed_over == [] and built.taken == []
+    assert built.forged == [(f"motora forge --spec {SPEC_PATH} --unit {unit_id}", 0) for unit_id, _ in UNITS]
+    assert event_types(game.root, "H").count("taken") == 1
+    assert git(game.root, "merge-base", "--is-ancestor", pushed_by_the_first_build, "origin/build/H") == ""
+    assert git(game.root, "rev-parse", "origin/build/H") == agent.head()
+    assert agent.logged() == ["check", "push", "link", "check", "push"]
+    assert built.url == PR_URL + "1" and branch_of(game.root) == "build/H"
+
+
+def test_a_resumed_build_does_not_approve_again_a_spec_approved_on_its_build_branch(game, agent):
+    first_build_then_the_spec_merges(game, agent)
+    approved = agent.build("H")
+    assert approved.approved == [SPEC_PATH]
+    git(game.root, "switch", "-q", "main")
+    assert "status: draft" in (game.root / SPEC_PATH).read_text()
+
+    resumed = agent.build("H")
+
+    assert (resumed.approved, resumed.said, resumed.waiting) == ([], [], [])
+    assert resumed.forged == approved.forged and len(resumed.forged) == len(UNITS)
+    assert subjects(game.root, "origin/main..HEAD").count(f"Approve {SPEC_PATH}") == 1
+    assert "status: approved" in (game.root / SPEC_PATH).read_text()
+    assert git(game.root, "rev-parse", "origin/build/H") == agent.head()
+
+
+def test_an_unknown_address_and_an_agentless_frame_leave_a_checkout_behind_the_default_branch_as_it_was(game, agent):
+    mark = wrote(game.root, "ready", "H")
+    wrote(game.root, "take", "H", mark["id"])
+    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS), "the approved spec")
+    behind = agent.head()
+    commit_file(game.root, SPEC_PATH, spec_text("H", UNITS[1:]), "plan one unit fewer")
+    wrote(game.root, "change", "H")
+    git(game.root, "push", "-q", "origin", "main")
+    git(game.root, "reset", "-q", "--hard", behind)
+    seen_here = json.loads(agent.ok("motora frames next H --json"))["steps"]
+    assert [(step["frame"], step["by"]) for step in seen_here][0] == ("unit.wall_jump", "agent")
+
+    unknown = agent.build("unit.wall_jump")
+
+    assert len(unknown.said) == 1 and "has no live frame or unit unit.wall_jump" in unknown.said[0]
+    assert agent.head() == behind and branch_of(game.root) == "main"
+
+    git(game.root, "switch", "-q", "--detach")
+    agentless = agent.build("H")
+
+    assert agentless.said == ["every open step waits for a person"]
+    assert ("H", "send the change, or say it needs no build", "the intent owner, in person") in agentless.waiting
+    assert agent.head() == behind and branch_of(game.root) == ""
+    assert git(game.root, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads") == f"main {behind}"
+    assert agent.logged() == []
+
+
+def test_a_local_build_branch_with_commits_found_nowhere_else_stops_the_run_and_keeps_them(game, agent):
+    wrote(game.root, "ready", "H")
+    first = agent.build("H")
+    assert first.url == PR_URL + "1" and branch_of(game.root) == "build/H"
+    commit_file(game.root, "notes.txt", "kept\n", "a commit found nowhere else")
+    kept = agent.head()
+    pushed = git(game.root, "rev-parse", "origin/build/H")
+    git(game.root, "switch", "-q", "main")
+    start = agent.head()
+    agent.log.write_text("")
+
+    stopped = agent.build("H")
+
+    assert stopped.said == ["build/H holds commits found nowhere else"]
+    assert stopped.handed_over == [] and stopped.branch is None
+    assert agent.head() == start and branch_of(game.root) == "main"
+    assert git(game.root, "rev-parse", "build/H") == kept
+    assert git(game.root, "rev-parse", "origin/build/H") == pushed
+    assert agent.logged() == []
+
+
+def test_a_merge_that_conflicts_is_undone_and_the_run_goes_back(game, agent):
+    wrote(game.root, "ready", "H")
+    commit_file(game.root, "notes.txt", "one\n", "notes on the default branch")
+    git(game.root, "push", "-q", "origin", "main")
+    git(game.root, "reset", "-q", "--hard", "HEAD~1")
+    commit_file(game.root, "notes.txt", "another\n", "other notes here")
+    start = agent.head()
+
+    stopped = agent.build("H")
+
+    assert stopped.said == ["a merge conflicted: git merge --no-edit <start>"]
+    assert agent.head() == start and branch_of(game.root) == "main"
+    assert git(game.root, "status", "--porcelain") == ""
+    assert git(game.root, "branch", "--format=%(refname:short)").splitlines() == ["main"]
+    assert event_types(game.root, "H") == ["ready"]
+
+
+def test_a_frame_whose_sent_change_has_not_reached_the_default_branch_is_not_handed_over(game, agent, tmp_path):
+    mark = wrote(game.root, "ready", "H")
+    wrote(game.root, "take", "H", mark["id"])
+    wrote(game.root, "change", "H")
+    drawing = tmp_path / "new-drawing.excalidraw"
+    drawing.write_text(scene(changed(with_spare_parts(), "h1", text="A cloud")), encoding="utf-8")
+    saved = cli(game.root, "save", drawing, "--from", git(game.root, "rev-parse", f"HEAD:{DRAWING_PATH}"))
+    assert saved.returncode == 0, saved.stderr
+    wrote(game.root, "send", "H")
+
+    early = agent.build("H")
+
+    assert early.handed_over == []
+    assert early.said == ["the change on H has to reach the default branch first"]
+    assert branch_of(game.root) == "build/H" and agent.logged() == []
+
+    git(game.root, "push", "-q", "origin", "main:main")
+    later = agent.build("H")
+
+    assert [frame for frame, _ in later.handed_over] == ["H"] and later.said == []
+    assert branch_of(game.root) == "build/H"
+
+
+def test_a_container_awaiting_its_sign_off_owners_review_gets_the_review_step_and_no_event(game, agent):
+    for part in ("H", "K"):
+        mark = wrote(game.root, "ready", part, "--mode", "hand")
+        wrote(game.root, "take", part, mark["id"])
+        wrote(game.root, "handin", part, "Done by hand.")
+        person(game.root, "decide", part, "approve", "--on", shown(game.root, part)["basis"], who="Cy")
+    assert [state(game.root, address)["state"] for address in ("H", "K", "G", "F")] == [
+        "approved", "approved", "approved", "delivered",
+    ]
+    start = agent.head()
+
+    report = agent.build("F")
+
+    assert report.waiting == [("F", "review", "its sign-off owner, in person")]
+    assert report.said == ["every open step waits for a person"]
+    assert report.taken == [] and report.handed_over == [] and report.forged == []
+    assert event_types(game.root, "F") == []
+    assert agent.head() == start and branch_of(game.root) == "main" and agent.logged() == []
 
 
 def test_units_run_in_plan_order_stop_at_the_first_failed_forge_line_and_the_link_is_pushed(tmp_path, monkeypatch):
@@ -384,6 +553,24 @@ def test_the_spec_template_has_no_frame_line_and_the_text_adds_one_only_for_a_dr
     assert "A spec with no drawn frame carries no\n`frame:` line." in SPEC_TEXT
 
 
+def test_the_spec_command_commits_only_the_spec_then_links_and_checks_then_pushes():
+    opening = spec_section("### Step 4: Open a PR for the spec", "### Step 5: Finalize the debate record")
+    commit, link_and_check, publish = command_blocks(opening)[:3]
+    identity = spec_section("### Step 1: Resolve the spec's identity", "If `--plan`")
+
+    assert commit[:2] == ["git checkout -b spec/<slug>", "git add <spec path>"] and commit[2].startswith("git commit")
+    assert link_and_check == [
+        "motora frames link <frame id> --kind spec --ref <spec path> --re <sent change id>", "motora frames check",
+    ]
+    assert publish[0] == "git push <remote-url> spec/<slug>:spec/<slug>" and publish[-1].startswith("gh pr create")
+    assert opening.count("git push") == 1 and opening.count("git add <") == 1
+    assert "`<spec path>` is the path step 1 resolved. Commit **only** that file" in opening
+    assert "When the check fails, report what it printed and do\nnot push." in opening
+    assert "Then push the branch, write the PR body to a file" in opening
+    assert "when\n  `motora frames show` lists a spec for the frame, the slug is that file's name without `.md`" in identity
+    assert "that file is the spec path and this is a revision: one spec per drawn frame" in identity
+
+
 @pytest.mark.parametrize("frame_line", ["", "frame: H\n"])
 def test_the_spec_checker_accepts_a_spec_with_and_without_a_frame_line(tmp_path, frame_line):
     spec = (
@@ -417,7 +604,7 @@ def test_the_spec_command_links_the_sent_change_it_plans_so_the_change_stops_wai
     step = json.loads(agent.ok("motora frames next H --json"))["steps"][0]
 
     assert "printed it as\n`change <id>: waiting, sent as <sent change id>`" in waiting
-    assert "After the commit and before the push" in waiting and "once for each waiting change" in waiting
+    assert "Before anything is pushed" in waiting and "once for each waiting change" in waiting
     assert f"waiting, sent as {sent['id']}" in printed
     assert (step["kind"], step["waits_on"]) == ("spec", sent["id"])
     assert [view["state"] for view in shown(game.root, "H")["changes"]] == ["waiting"]

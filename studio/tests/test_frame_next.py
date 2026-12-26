@@ -559,4 +559,4 @@ def test_moving_the_clock_changes_no_state_and_no_step(desk, monkeypatch):
 
     assert texts[0] != texts[1] and "in progress for 1d" in texts[0] and "in progress for 19d" in texts[1]
     assert desk.result("list") == listing and desk.result("next") == steps
-    assert "2026-12-01T00:00:00Z" in json.dumps(listing) and "1d" not in json.dumps(listing)
+    assert "2026-12-01T00:00:00Z" in json.dumps(listing["frames"]) and "1d" not in json.dumps(listing["frames"])

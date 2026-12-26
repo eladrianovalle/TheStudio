@@ -75,10 +75,13 @@ def step_table(text):
 
 SEE_LINES = command_blocks(subsection(DRAWN, "See the board"))[0]
 BUILD = subsection(DRAWN, "Build")
-READ, MERGED, NEW_BRANCH, OLD_BRANCH, PUBLISH, HAND_OVER, BACK = command_blocks(BUILD)
+(
+    NAMES, TOGETHER, GO_BACK, READ, MERGED, DELETE_LOCAL, NEW_BRANCH, APPROVAL_BRANCH, UNPUSHED, PUBLISH, HAND_OVER,
+    ON_THE_BRANCH,
+) = command_blocks(BUILD)
 TABLE = step_table(BUILD)
 TAKE = re.search(r"`(motora frames take [^`]+)`", TABLE["take"]).group(1)
-SPEC_HANDOVER = re.search(r"Run `(/motora:spec [^`]+)`", BUILD).group(1)
+SPEC_HANDOVER = re.search(r"run `(/motora:spec [^`]+)`", BUILD).group(1)
 
 
 def install_tools(tmp_path, monkeypatch, binaries=None):
@@ -165,48 +168,68 @@ class Agent:
         return [self.ok(line) for line in SEE_LINES]
 
     def steps(self, address):
-        fetch, read = READ
-        self.ok(fetch)
-        return self.sh(read.replace(" <address>", "" if address is None else f" {address}"))
+        return self.sh(READ[0].replace(" <address>", "" if address is None else f" {address}"))
 
     def rows(self):
         return {row["id"]: row for row in json.loads(self.ok("motora frames list --json"))["frames"]}
 
+    def exists(self, reference):
+        found = subprocess.run(["git", "-C", str(self.root), "rev-parse", "--verify", "-q", reference], capture_output=True)
+        return found.returncode == 0
+
+    def go_back(self, back, report, why):
+        self.ok(GO_BACK[1], back=back)
+        report.said.append(why)
+        return report
+
     def build(self, address=None):
         report = Report()
+        branch = f"build/{address}" if address is not None else "build/board"
+        read_start, read_current, fetch = NAMES
+        detach, *merges = TOGETHER
+        start = self.ok(read_start).strip()
+        back = self.ok(read_current).strip() or f"--detach {start}"
+        self.ok(fetch)
+        if not self.exists(f"origin/{branch}"):
+            merges = merges[:1]
+        names = {"default_branch": DEFAULT_BRANCH, "start": start, "branch": branch}
+        self.ok(detach, **names)
+        for line in merges:
+            if self.sh(line, **names).returncode:
+                self.ok(GO_BACK[0])
+                return self.go_back(back, report, f"a merge conflicted: {line}")
         read = self.steps(address)
         if read.returncode:
-            report.said.append(read.stderr.strip())
-            return report
+            return self.go_back(back, report, read.stderr.strip())
         steps = json.loads(read.stdout)["steps"]
         report.waiting = [(step["frame"], step["text"], step["for"]) for step in steps if step["by"] == "person"]
         merged = []
         for step in steps:
             if step["kind"] != "approve_spec" or step["waits_on"] in merged:
                 continue
-            if self.sh(MERGED[0], default_branch=DEFAULT_BRANCH, spec_path=step["waits_on"]).returncode == 0:
+            if self.sh(MERGED[0], spec_path=step["waits_on"], **names).returncode == 0:
                 merged.append(step["waits_on"])
         if not merged and not any(step["by"] == "agent" for step in steps):
-            report.said.append("no step is open" if not steps else "every open step waits for a person")
-            return report
-        start = self.head()
-        report.branch = f"build/{address}" if address is not None else "build/board"
-        known = subprocess.run(
-            ["git", "-C", str(self.root), "rev-parse", "--verify", "-q", f"origin/{report.branch}"], capture_output=True,
-        )
-        for line in NEW_BRANCH if known.returncode else OLD_BRANCH:
-            self.ok(line, branch=report.branch, start=start)
-        before = self.head()
-        for path in merged:
-            self.approve_spec(self.root, path)
-            report.approved.append(path)
+            return self.go_back(back, report, "no step is open" if not steps else "every open step waits for a person")
+        if self.exists(f"refs/heads/{branch}") and self.sh(DELETE_LOCAL[0], **names).returncode:
+            return self.go_back(back, report, f"{branch} holds commits found nowhere else")
+        if merged:
+            self.ok(APPROVAL_BRANCH[0], **names)
+            for path in merged:
+                self.approve_spec(self.root, path)
+                report.approved.append(path)
+            for line in merges:
+                self.ok(line, **names)
+        else:
+            self.ok(NEW_BRANCH[0], **names)
+        report.branch = branch
         handovers = self.follow(address, report)
-        if self.head() != before:
+        if self.ok(UNPUSHED[0], **names).strip():
             self.publish(report)
         for step in handovers:
-            self.hand_over(step, start, report)
+            self.hand_over(step, report)
         if handovers:
-            self.ok(BACK[0], branch=report.branch)
+            self.ok(ON_THE_BRANCH[0], **names)
         return report
 
     def follow(self, address, report):
@@ -259,10 +282,13 @@ class Agent:
         self.ok(check_again)
         self.ok(push_again, branch=report.branch)
 
-    def hand_over(self, step, start, report):
-        show, detach = HAND_OVER
+    def hand_over(self, step, report):
+        detach, show = HAND_OVER
+        self.ok(detach, default_branch=DEFAULT_BRANCH)
         shown = self.ok(show, frame=step["frame"])
-        self.ok(detach, start=start)
+        if step["waits_on"] is not None and f"sent as {step['waits_on']}" not in shown:
+            report.said.append(f"the change on {step['frame']} has to reach the default branch first")
+            return
         intent = []
         for item in shown.split("\nintent:\n")[1].splitlines():
             if not item.startswith("  "):

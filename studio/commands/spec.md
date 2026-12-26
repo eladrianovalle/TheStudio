@@ -90,7 +90,8 @@ Before running anything, settle where this spec lives and what it's tied to:
   would make it fun ("what makes this fun") is not an architecture question. Offer
   `/motora:run-phase --phase design --text "<the question>"` once, in one line saying why. If the owner
   still wants a spec, carry on here and do not offer again.
-- **Slug:** from `--id`, else a short kebab-case slug of the feature.
+- **Slug:** from `--id`, else a short kebab-case slug of the feature. On a drawn board, when
+  `motora frames show` lists a spec for the frame, the slug is that file's name without `.md`.
 - **Ticket:** from `--ticket`, else ask once. Leave blank if there genuinely isn't one.
 - **Spec path:** specs are **tracked source-of-truth docs, meant to be committed** (unlike the
   gitignored `output/`). Resolve the path:
@@ -319,17 +320,16 @@ Do this without being asked, every time:
 
 ```bash
 git checkout -b spec/<slug>
-git add specs/<slug>.md              # .studio/specs/<slug>.md in a consuming repo
+git add <spec path>
 git commit                            # say what the feature is and why it is shaped that way
-git push <remote-url> spec/<slug>:spec/<slug>
 ```
 
-Commit **only** the spec file — a `git add -A` here sweeps unrelated working-tree
-changes into a document review, and the reviewer cannot tell which is which.
+`<spec path>` is the path step 1 resolved. Commit **only** that file — a `git add -A` here sweeps
+unrelated working-tree changes into a document review, and the reviewer cannot tell which is which.
 
 **When the frame has a sent change waiting,** `motora frames show` printed it as
-`change <id>: waiting, sent as <sent change id>`. After the commit and before the push, say that this
-spec plans its work, once for each waiting change, and check the result:
+`change <id>: waiting, sent as <sent change id>`. Before anything is pushed, say that this spec plans
+its work, once for each waiting change, and check the result:
 
 ```bash
 motora frames link <frame id> --kind spec --ref <spec path> --re <sent change id>
@@ -339,9 +339,11 @@ motora frames check
 Each `link` is its own commit on the spec's branch. When the check fails, report what it printed and do
 not push.
 
-Then write the PR body to a file, add the list of files the spec names, and open the PR with it:
+Then push the branch, write the PR body to a file, add the list of files the spec names, and open the
+PR with it:
 
 ```bash
+git push <remote-url> spec/<slug>:spec/<slug>
 motora spec-drift <slug> --pr-body <body-file>
 gh pr create --body-file <body-file>
 ```
