@@ -218,3 +218,25 @@ test('Miro explains when an empty source cannot replace a text widget', async t 
   assert.equal(result.stdout, '')
   assert.match(result.stderr, /empty document/i)
 })
+
+const formattedDocument = '# Guide\n\nRead **every\nnote** in `Garden`.\n\n- See [the wiki](https://example.invalid/wiki)\n* Or https://example.invalid/home\n1. Water\n'
+const formattedBody = '<b>Guide</b><br/>Read <b>every note</b> in Garden.<br/><br/>• See the wiki (<a href="https://example.invalid/wiki">https://example.invalid/wiki</a>)<br/>• Or <a href="https://example.invalid/home">https://example.invalid/home</a><br/>1. Water'
+
+test('Miro proposes no mirror when the region already shows the document formatted', async t => {
+  const s = session(t, 'miro')
+  s.source.text = formattedDocument
+  s.setGuideBody('<textArea data-miro-id="guide-text">' + formattedBody + '</textArea>')
+  const result = await s.complete('proposals')
+  assert.equal(result.code, 3, result.stderr)
+  assert.ok(JSON.parse(result.stdout).every(entry => entry.key !== 'mirror'))
+})
+
+test('Miro proposes only the changed line, and writes the document formatted', async t => {
+  const s = session(t, 'miro')
+  s.source.text = '# Guide\nRead **every** note.\n- Water <daily>'
+  s.setGuideBody('<textArea data-miro-id="guide-text"><b>Guide</b><br/>Read <b>every</b> note.<br/>• Water weekly</textArea>')
+  const entry = JSON.parse((await s.complete('proposals')).stdout).at(-1)
+  assert.equal(entry.key, 'mirror')
+  assert.deepEqual(entry.diff, [' Guide', ' Read every note.', '-• Water weekly', '+• Water <daily>'])
+  assert.match(entry.call.input.svg, />(<b>Guide<\/b><br\/>Read <b>every<\/b> note\.<br\/>• Water &lt;daily&gt;)<\/textArea>/)
+})

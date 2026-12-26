@@ -217,3 +217,62 @@ test('a truncated comment response fails until an unfiltered repeat succeeds', (
   run.add(first, { data: [], offset: 0, total: 0 })
   assert.deepEqual(run.state().snapshot.comments.get('m-built'), [])
 })
+
+test('item text is the words people see, whatever markup Miro wraps them in', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  const card = '<rect data-miro-id="i-card" data-type="custom-widget" data-widget-type="card" data-title="&lt;p&gt;Hedge&lt;/p&gt;" data-description="Trim &amp;amp; water"/>'
+  const items = sticky('m-ready', '&lt;p&gt;Plant  the &lt;strong&gt;hedge&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;Bees &amp;amp; moths&lt;/p&gt;') +
+    '<textArea data-miro-id="i-rule"><b>The rule</b><br />Nothing lit.</textArea>' +
+    '<textArea data-miro-id="i-escaped">&lt;p&gt;Water <i>daily</i>&lt;/p&gt;</textArea>' +
+    '<textArea data-miro-id="i-blocks"><p>One</p><p>Two</p></textArea>' +
+    '<rect data-miro-id="i-blank" data-content="&lt;p&gt;&lt;/p&gt;"/>' + card
+  run.answer(svg(frame('r-garden', 'Garden', items)))
+  const { state, snapshot } = run.state()
+  assert.equal(state, 'complete')
+  assert.deepEqual(Object.fromEntries([...snapshot.items].map(([id, item]) => [id, item.text])), {
+    'm-ready': 'Plant the hedge Bees & moths',
+    'i-rule': 'The rule Nothing lit.',
+    'i-escaped': 'Water daily',
+    'i-blocks': 'One Two',
+    'i-blank': null,
+    'i-card': 'Hedge / Trim & water'
+  })
+})
+
+function partialListing(...named) {
+  return { overview: { container_count: named.length + 1 }, results: named }
+}
+
+test('a mirror region missing from a partial listing is searched for by its title', () => {
+  const run = replay({ mirrorRegion: 'How (we) "work"' })
+  run.answer(partialListing({ type: 'frame', id: 'r-garden', title: 'Garden' }))
+  const call = run.answer(page([{ id: 'r-guide', type: 'frame' }]))
+  assert.equal(call.tool, search)
+  const pattern = new RegExp(call.input.patterns[0].slice(3))
+  assert.ok(pattern.test('<g data-frame="How (we) &quot;work&quot;">'))
+  assert.equal(pattern.test('<g data-frame="How (we) &quot;work&quot; later">'), false)
+  const region = run.answer(svg(frame('r-guide', 'How (we) &quot;work&quot;', '<text data-miro-id="i-guide">Hello</text>')))
+  assert.deepEqual(region.input.widget_ids, ['r-guide'])
+  assert.equal(run.state().state, 'complete')
+  assert.equal(run.state().snapshot.items.get('i-guide').text, 'Hello')
+})
+
+test('a partial listing that names the mirror region is still searched for a second one', () => {
+  const run = replay({ mirrorRegion: 'Garden' })
+  run.answer(partialListing({ type: 'frame', id: 'r-garden', title: 'Garden' }))
+  run.answer(page([{ id: 'r-garden', type: 'frame' }, { id: 'r-other', type: 'frame' }]))
+  const { state, snapshot } = run.state()
+  assert.equal(state, 'complete')
+  assert.deepEqual([...snapshot.regions.values()].filter(region => region.title === 'Garden').map(region => region.id), ['r-garden', 'r-other'])
+})
+
+test('a title search that finds nothing leaves the mirror region absent, and a truncated one fails', () => {
+  const run = replay({ mirrorRegion: 'Guide' })
+  run.answer(partialListing({ type: 'frame', id: 'r-garden', title: 'Garden' }))
+  const call = run.answer(page([], null, 1))
+  assert.equal(run.state().state, 'failed')
+  run.add(call, page([]))
+  assert.equal(run.state().state, 'complete')
+  assert.equal(run.state().snapshot.regions.size, 1)
+})

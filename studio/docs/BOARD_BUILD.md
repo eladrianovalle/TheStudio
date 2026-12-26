@@ -39,3 +39,10 @@ document mirror are separate proposals. Review each destination and the exact te
 before saying yes. Each approved write needs a fresh read of its whole destination.
 If it changed, review the revised proposal. If a write's confirmation is missing,
 the next read checks whether it landed before another write proceeds.
+
+On a board service that supports formatting, the mirror shows the document formatted:
+headings and bold text are bold, list dashes become bullets, code marks are dropped, and a
+link becomes its words followed by its address. The mirror counts as current when the
+words match, so a difference in spacing or line breaks alone is not proposed. Statuses
+compare words the same way, so changing only a note's formatting does not count as an
+edit.

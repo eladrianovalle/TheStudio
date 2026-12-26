@@ -240,6 +240,8 @@ folder and no environment variable. `select`, `unit`, `approve`, `next`, `record
   destinationFor(snapshot, target) -> Destination | null,
   commentWrite(destination, content) -> WriteCall,
   mirrorWrite(destination, documentText) -> WriteCall,
+  mirrorText(documentText) -> string,
+  mirrorHolds(boardText, documentText) -> boolean,
   sameCall(record, writeCall) -> boolean,
   writeLanded(snapshot, destination, content) -> boolean,
   applyWrite?(boardPath, writeCall, expectedFile) -> 'written' | 'refused',
