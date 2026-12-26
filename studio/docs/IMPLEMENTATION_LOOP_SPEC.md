@@ -254,12 +254,11 @@ shallow-merges over (mirrors `persona_overrides.py` and `role_overrides.py`).
   `load_bearing` item, or falls outside the unit) would simply vanish on revert. So the editor
   records each such critique in `unresolved_concerns` — the concern (quoting what it's about), why
   it couldn't be resolved (`breaks_green` | `load_bearing` | `out_of_unit_scope`), and the smallest
-  follow-up that would — and writes them to `reviewer-concerns/<unit_id>.md`, deliberately **outside**
-  the gitignored run directory. That path was `.studio/output/impl_loop/<unit_id>/` until 2026-09-04,
-  which meant the loop's one mechanism for not losing critique was itself gitignored and, for a unit
-  built in a per-unit worktree, deleted with the worktree. Six concerns files were found one
-  `git worktree remove` from destruction. Untracked is the point: the file shows in `git status` and
-  a plain `git worktree remove` now refuses until someone has dealt with it. This is the
+  follow-up that would — and the final check commits them in the `notes` of the unit's delivery record
+  (`.studio/deliveries/<unit_id>/<attempt>.json`, described under the check below). They were an
+  untracked `reviewer-concerns/<unit_id>.md` before that, which left the tree dirty, so the next launch
+  on the branch was refused until someone moved the file, and which a removed worktree could still
+  take with it. This is the
   same move gstack's plan-review loop makes when a writer/editor pair deadlocks: stop looping,
   persist the unresolved issue into the artifact so a human (or the next unit) sees it. It keeps the
   loop one-way without throwing away the second agent's most valuable output.
@@ -583,13 +582,23 @@ the `--check` command) while a native run there was never checked, or with `unre
 the refusal names it to remove.
 
 **After the loop, `impl_loop.py --check [--work-dir <tree>]` says whether the unit is clean.**
-The original slash command ran this check in its report step. It reads git and the record, and one field of the editor's handoff, `load_failure_vouches`, only through the digest the host put in the record. `run_phase.py forge` runs it itself once the host exits 0, which is after the host has released its lock; it prints the check's JSON on stderr, so stdout stays the attempt record, and exits with the check's code. A run that stops keeps its record unchecked, because its resume recipe starts with this check.
+The original slash command ran this check in its report step. It reads git and the record, and one field of the editor's handoff, `load_failure_vouches`, only through the digest the host put in the record. `run_phase.py forge` runs it itself for every attempt the host delivered, flagged ones included, which is after the host has released its lock; it waits a few seconds if a `motora frames` writer holds the lock at that moment. It prints the check's JSON on stderr, so stdout stays the attempt record, and exits with the host's code when that is not 0, otherwise with the check's. After a flagged delivery it then prints the restart instructions, which name the commit the record was published in. A run that stops before it delivers keeps its record unchecked, because its resume recipe starts with this check.
+
+**The check publishes the delivery record.** A delivered attempt leaves one commit on its branch, with the subject `delivery: <unit_id>`, holding one new file and nothing else: `.studio/deliveries/<unit_id>/<attempt>.json`. The file says what was built and how it was judged: the spec and base, the delivered commit (`null` when the writer never passed the entry gate, so no code was committed), whether forge flagged it, each test the host ran with the commit it ran on (`null` for an edit that was discarded and for uncommitted work), the criteria with whether each was confirmed, the editor's grades, its unresolved concerns and the writer's reason for stopping in `notes`, and this check's own result. The fields and their rules are in `specs/frame-model.md`, sections 1.4 and 5; `delivery_record.py` builds the file. What a later reader can rely on:
+
+- **The record is found by attempt id.** The host writes its attempt id into the loop record as soon as it holds the lock, and the check loads `.studio/output/impl_loop/<unit_id>/attempt-<id>.json` by that id. A loop record with no id, or whose attempt was not delivered, is checked as before and publishes nothing.
+- **Nothing is published unless the tree is the one that was tested.** Before any test, the checkout must be on the launch branch with `HEAD` at the commit the host left, and, when code was committed, the index and working tree must match it, untracked files that are not ignored included, outside the run-record folders. The same comparison runs again after the tests, the pack check, the fact check and the replay. A branch or tip that moved gives `delivery-not-published`; a file that differs gives `tested-tree-differs`, naming the files. Either way the loop record is stamped with that problem, the edits and the saved attempt are left alone, and checking again once branch, tip and tree match publishes the record. With no code committed, the writer's uncommitted files are left where they are.
+- **The file never changes.** Checking a published delivery again runs the tests as before and updates only the loop record. If a check died after its commit and before it finished the loop record, the next check finds the record already in `HEAD`, adds nothing, runs no test and finishes the loop record from the result the record holds.
+- **Paths and session ids are removed**, except from criteria copied from this repository's committed spec, which are kept byte for byte. A path inside the repository becomes relative; any other absolute path becomes `<path>`, a session id `<session>` and any other UUID `<id>`.
+- **`spec` is set only when the spec forge was given is this repository's file as committed at the base**, with the same unit id and criteria. Another repository's spec, an uncommitted spec edit and a title-only run record `null`. Only a record with a spec and a delivered commit lists, in `replaces`, the earlier such records for the unit that are in `HEAD` and not yet replaced.
+- **A record commit is not a change to the unit.** `.studio/deliveries/` and `.studio/frames/` are left out of the changed files the gate routes on, the base replay steps over commits that touch only those two folders when it looks for the unit base and the pin, and an editor's vouch still counts when only such commits follow the delivered commit.
+
 Two git checks run first: `wrong-branch` (the tree is not on the record's branch) and
 `no-writer-commit` (no commit between `base_sha` and `HEAD` has a subject starting
 `writer: <unit_id>`; a `writer(stuck):` commit does not count). Only when both pass does it run the
 routed gate: it lists every file changed since `base_sha` (`git diff --name-only --no-renames -z
-<base_sha>` plus untracked files that are not ignored, leaving out `.studio/output/impl_loop/` and
-`reviewer-concerns/`), runs each recorded suite that covers one of them in the order the config lists
+<base_sha>` plus untracked files that are not ignored, leaving out `.studio/output/impl_loop/`,
+`reviewer-concerns/`, `.studio/frames/` and `.studio/deliveries/`), runs each recorded suite that covers one of them in the order the config lists
 them, and runs the recorded `test_command` last when a changed file falls under no suite or nothing
 changed. A rename counts as both its old and its new path. Each runs through the shell from the
 tree's root with its output on stderr, and every one runs even after another fails; each red one is
@@ -601,7 +610,9 @@ No other static check is run again. When the record's `gate_config` is among the
 and still runs the tests: the next launch on this branch would be gated by a config the unit wrote,
 so a person should read that change. Checking again cannot clear it, because `base_sha` is fixed; the
 fix line names the record file to delete once someone has read it, or relaunch. A per-unit `--test`
-never reaches the check. It prints one JSON object, `{"clean", "unit_id", "branch", "tests":
+never reaches the check. It prints one JSON object, `{"clean", "unit_id", "branch", "delivery":
+{"attempt", "record", "published_now"}` (only for a delivered attempt; `published_now` is the commit
+this check made, or `null`), `"tests":
 [{"suite", "command", "exit_code"}], "packs": {"command", "exit_code"} | null, "facts": {"command",
 "exit_code"} | null, "problems": [{"name",
 "detail"}], "base_replay", "scan"}`, where the default's `suite` is `null` and `tests` is `[]` when a git check
@@ -648,7 +659,8 @@ report-only `spec` block in `--check`. None of them refuses a launch or holds a 
   file or folder covers. A file only the unit changed is never listed, and neither is the spec itself.
   `grade_baseline` is `graded` only when the portable host's attempt record shows a completed editor
   whose host test passed, the editor handoff is the one the host recorded and is not `reverted`, and
-  the attempt's `last_verified_sha` is `HEAD` on a tree with no uncommitted change. Otherwise it is
+  the attempt's `last_verified_sha` is `HEAD`, or has only record commits after it, on a tree with no
+  uncommitted change. Otherwise it is
   `unknown` and the reason starts with `native-run`, `no-editor-pass`, `reverted-edit`,
   `host-test-failed` or `work-after-grade`.
 

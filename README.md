@@ -49,7 +49,7 @@ Claude Code exposes Studio’s slash commands directly. In Codex, ask for the sa
 **Build**
 | Command | What it does |
 |---------|--------------|
-| `/motora:forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product; end a criterion with ``(observe: `<arguments>`)`` and the host records that run outside the sandbox for the editor to grade from |
+| `/motora:forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product; end a criterion with ``(observe: `<arguments>`)`` and the host records that run outside the sandbox for the editor to grade from; every delivered build, flagged or not, ends with one commit holding its record under `.studio/deliveries/`, so a clean clone can read what was built and how it was judged |
 | `/motora:smoke` | Stand up a live, running version so you can hand-test it (stack-agnostic) |
 | `/motora:create-verification-skill` | Run once when agents can't launch, drive or capture your running product: writes a verification skill and feature map into `.claude/skills/verify-<app>/`, proves it end to end, and leaves it uncommitted for you to review. Adapted from Lauren Tan's pstack (MIT) |
 
@@ -414,6 +414,7 @@ studio/
   rerun.py                  # Rejection context injection for iterate-on-failure
   verdict.py                # APPROVED/REJECTED extraction
   impl_loop.py              # Implementation writer/editor loop config (LoopConfig; run as a script for knobs)
+  delivery_record.py        # The record /motora:forge commits for each delivered build (.studio/deliveries/)
   editor_measure.py         # Builds the proved case trees the /motora:forge editor is measured on (not shipped to installs)
   integrations/             # Outbound run-digest webhooks (slack_digest.py → Slack/n8n)
   validators/               # DocumentValidator + CodeValidator

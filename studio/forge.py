@@ -12,8 +12,9 @@ import sys
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
 from claude_paths import studio_owned_claude_paths
-from impl_loop import (CheckError, check_command, check_loop, fact_check_command, gate_command, load_knobs,
-                       load_loop_config,
+import delivery_record
+from impl_loop import (CheckError, FINAL_CHECK_LOCK_WAIT_SECONDS, check_command, check_loop, delivered_attempt,
+                       fact_check_command, gate_command, load_knobs, load_loop_config,
                        no_grader_message, open_loop_record, pack_check_command, project_config_root, replay_command,
                        runtime_knobs, validate_work_dir, PROJECT_ROOT_ENV)
 import editor_results
@@ -218,15 +219,27 @@ def run(args):
         fact_check=fact_check_command(knobs["static_checks"], base_sha))
     host = Path(__file__).with_name("forge_host.mjs")
     result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd, env=host_environment(cwd))
-    if result.returncode:
+    attempt = delivered_attempt(cwd)
+    if result.returncode and attempt is None:
         raise SystemExit(result.returncode)
-    raise SystemExit(final_check(cwd))
+    check_code = final_check(cwd)
+    if result.returncode:
+        print_restart_instructions(cwd, attempt)
+        raise SystemExit(result.returncode)
+    raise SystemExit(check_code)
 
 
 def final_check(tree):
     try:
         with contextlib.redirect_stdout(sys.stderr):
-            return check_loop(tree)
+            return check_loop(tree, FINAL_CHECK_LOCK_WAIT_SECONDS)
     except CheckError as error:
         print(error, file=sys.stderr)
         return 2
+
+
+def print_restart_instructions(tree, attempt):
+    lines = delivery_record.restart_instructions(tree, attempt)
+    if lines:
+        print("/motora:forge stopped. Fix the cause above, then start the unit again:\n" + "\n".join(lines),
+              file=sys.stderr)
