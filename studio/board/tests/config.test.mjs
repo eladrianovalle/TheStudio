@@ -20,6 +20,21 @@ test('missing config and unknown keys name the cause', async t => {
   await fails(cwd, /unknown.*unexpected/i)
 })
 
+test('a drawn board is refused with one line naming motora frames', async t => {
+  const cwd = repository(t)
+  writeFileSync(join(cwd, '.studio/board.json'), JSON.stringify({ adapter: 'scene', board: 'design/board.excalidraw' }))
+  for (const argv of [['status', '--session', 's'], ['proposals', '--session', 's'], ['begin', '--session', 's']]) {
+    const { code, stdout, stderr } = await invoke(cwd, argv)
+    assert.equal(code, 2)
+    assert.equal(stdout, '')
+    assert.match(stderr, /^[^\n]*`motora frames`[^\n]*\n$/)
+  }
+  writeFileSync(join(cwd, '.studio/board.json'), JSON.stringify({
+    adapter: 'scene', board: 'design/board.excalidraw', seats: { design: ['Ana'] }, watch: 'tick', notify: 'off'
+  }))
+  await fails(cwd, /`motora frames`/)
+})
+
 for (const key of Object.keys(config)) {
   test('missing required key ' + key, async t => {
     const cwd = repository(t)

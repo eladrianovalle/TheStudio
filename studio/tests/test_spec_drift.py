@@ -568,7 +568,7 @@ def test_a_reverted_editor_edit_is_not_graded(project, mixed_clis, monkeypatch, 
     monkeypatch.setenv("CLAUDE_FORGE_FIXTURE_MODE", "breaks")
     run = test_portable_forge.cli(project, "--spec", "demo", "--runtime", "codex", entry=unsuspended_engine)
     assert json.loads(run.stdout)["result"]["editor"]["reverted"] is True
-    _, report = check(project)
+    report = final_check_report(run)
     assert report["spec"]["grade_baseline"] == "unknown"
     assert report["spec"]["grade_baseline_reason"] == (
         "reverted-edit: the host put the writer's commit back, so the editor's edit was not kept"

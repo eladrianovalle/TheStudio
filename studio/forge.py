@@ -12,8 +12,9 @@ import sys
 from run_phase_roles import RUNTIMES, opposite_runtime, starting_runtime
 from gate_routes import file_digest
 from claude_paths import studio_owned_claude_paths
-from impl_loop import (CheckError, check_command, check_loop, fact_check_command, gate_command, load_knobs,
-                       load_loop_config,
+import delivery_record
+from impl_loop import (CheckError, FINAL_CHECK_LOCK_WAIT_SECONDS, check_command, check_loop, delivered_attempt,
+                       fact_check_command, gate_command, load_knobs, load_loop_config,
                        no_grader_message, open_loop_record, pack_check_command, project_config_root, replay_command,
                        runtime_knobs, validate_work_dir, PROJECT_ROOT_ENV)
 import editor_results
@@ -60,7 +61,16 @@ def spec_for_slug(cwd, filename):
     return cwd / folder / filename
 
 
-def resolve_unit(args, cwd):
+def committed_spec_path(cwd, base_sha, path, content):
+    try:
+        relative = path.resolve().relative_to(cwd).as_posix()
+    except ValueError:
+        return None
+    base = subprocess.run(["git", "-C", cwd, "cat-file", "blob", f"{base_sha}:{relative}"], capture_output=True)
+    return relative if base.returncode == 0 and base.stdout == content else None
+
+
+def resolve_unit(args, cwd, base_sha):
     title = " ".join(args.title)
     if not args.spec:
         if not title:
@@ -76,7 +86,8 @@ def resolve_unit(args, cwd):
     try:
         if not path.is_file():
             raise spec_rules.UnitRefusal(spec_rules.MISSING_FILE, f"nothing at {path}.")
-        spec = path.read_text()
+        content = path.read_bytes()
+        spec = content.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         unit = spec_rules.unit_criteria(spec, args.unit)
     except spec_rules.UnitRefusal as refusal:
         fix = ("Fix the marker in the spec." if refusal.reason == spec_rules.BAD_OBSERVE_MARKER
@@ -87,6 +98,7 @@ def resolve_unit(args, cwd):
         raise ValueError(f"{path} has status {status}; acknowledge with --allow-draft")
     return {"unit_id": unit.unit_id, "title": unit.title, "acceptance_criteria": unit.acceptance_criteria,
             "acceptance_captures": unit.acceptance_captures, "spec": str(path),
+            "committed_spec": committed_spec_path(cwd, base_sha, path, content),
             "instructions": f"Implement only {unit.unit_id} in {path}. {title}".strip()}
 
 
@@ -151,7 +163,8 @@ def run(args):
     if mismatch is not None:
         print(f"motora: pin_mismatch: {mismatch}", file=sys.stderr)
         raise SystemExit(2)
-    unit = resolve_unit(args, cwd)
+    base_sha = subprocess.check_output(["git", "-C", cwd, "rev-parse", "HEAD"], text=True).strip()
+    unit = resolve_unit(args, cwd, base_sha)
     try:
         spec_rules.require_runnable_unit_id(unit["unit_id"])
     except spec_rules.UnitRefusal as refusal:
@@ -172,7 +185,6 @@ def run(args):
     if target in ("main", "master") or subprocess.run(
             ["git", "check-ref-format", "--branch", target], capture_output=True).returncode:
         raise ValueError(f"Invalid or protected branch: {target}")
-    base_sha = subprocess.check_output(["git", "-C", cwd, "rev-parse", "HEAD"], text=True).strip()
     writer = args.writer_runtime or args.runtime
     if writer is None:
         writer = opposite_runtime(args.editor_runtime) if args.editor_runtime else starting_runtime()
@@ -218,15 +230,27 @@ def run(args):
         fact_check=fact_check_command(knobs["static_checks"], base_sha))
     host = Path(__file__).with_name("forge_host.mjs")
     result = subprocess.run([node, host], input=json.dumps(plan), text=True, cwd=cwd, env=host_environment(cwd))
-    if result.returncode:
+    attempt = delivered_attempt(cwd)
+    if result.returncode and attempt is None:
         raise SystemExit(result.returncode)
-    raise SystemExit(final_check(cwd))
+    check_code = final_check(cwd)
+    if result.returncode:
+        print_restart_instructions(cwd, attempt)
+        raise SystemExit(result.returncode)
+    raise SystemExit(check_code)
 
 
 def final_check(tree):
     try:
         with contextlib.redirect_stdout(sys.stderr):
-            return check_loop(tree)
+            return check_loop(tree, FINAL_CHECK_LOCK_WAIT_SECONDS)
     except CheckError as error:
         print(error, file=sys.stderr)
         return 2
+
+
+def print_restart_instructions(tree, attempt):
+    lines = delivery_record.restart_instructions(tree, attempt)
+    if lines:
+        print("/motora:forge stopped. Fix the cause above, then start the unit again:\n" + "\n".join(lines),
+              file=sys.stderr)

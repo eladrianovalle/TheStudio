@@ -650,13 +650,34 @@ def mixed_clis(tmp_path_factory, monkeypatch):
     monkeypatch.setenv('PATH', str(binaries))
 
 
+def commits_from_the_tip(project):
+    log = command(project, 'git', 'log', '--format=%H%x00%s', check=True).stdout.splitlines()
+    return [line.split('\0') for line in log]
+
+
+def last_code_commit(project, field='%H'):
+    for sha, subject in commits_from_the_tip(project):
+        if not subject.startswith('delivery: '):
+            return command(project, 'git', 'log', '-1', f'--format={field}', sha, check=True).stdout.strip()
+    raise AssertionError('every commit is a delivery record')
+
+
+def only_delivery_records_follow(project, sha):
+    for commit, subject in commits_from_the_tip(project):
+        if commit == sha:
+            return True
+        if not subject.startswith('delivery: '):
+            return False
+    return False
+
+
 def read_attempt(project, run):
     assert 'PRIVATE-CREDENTIAL-TRANSCRIPT' not in run.stdout + run.stderr
     state = json.loads(run.stdout)
     raw = Path(state['record']).read_text()
     assert 'PRIVATE-CREDENTIAL-TRANSCRIPT' not in raw
     assert json.loads(raw) == state
-    assert command(project, 'git', 'rev-parse', 'HEAD').stdout.strip() == state['last_verified_sha']
+    assert only_delivery_records_follow(project, state['last_verified_sha'])
     return state
 
 
@@ -672,13 +693,15 @@ def test_mixed_clis_build_and_retry(project, mixed_clis, monkeypatch):
         assert record['observed_models'] == [record['requested_model']] == [f'{role}-pin']
         assert record['host_test']['passed']
     assert not (project / '.git' / 'studio-forge.json').exists()
+    published = command(project, 'git', 'rev-parse', 'HEAD', check=True).stdout.strip()
+    assert command(project, 'git', 'rev-parse', 'HEAD^', check=True).stdout.strip() == first['last_verified_sha']
     monkeypatch.setenv('CLAUDE_FORGE_FIXTURE_MODE', 'unknown')
     run = cli(project, *args, '--writer-model', 'writer-pin')
     assert run.returncode != 0
     retry = read_attempt(project, run)
     assert retry['failed_stage'] == 'writer'
     assert 'Unverified model pin' in retry['error']
-    assert retry['last_verified_sha'] == first['last_verified_sha']
+    assert retry['last_verified_sha'] == published
     assert retry['attempt'] != first['attempt']
     assert retry['roles']['writer']['session_id'] != first['roles']['writer']['session_id']
     assert retry['roles']['writer']['observed_models'] == []
@@ -741,7 +764,7 @@ def test_a_reverted_editor_edit_ships_the_green_writer_version_flagged(project, 
     assert editor['reverted_edit_tests']['passed'] is False
     assert state['result']['flagged'] is True
     assert (project / 'hello.txt').read_text() == 'demo'
-    assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'writer: demo_unit'
+    assert last_code_commit(project, '%s') == 'writer: demo_unit'
 
 
 @pytest.mark.parametrize(('mode', 'error'), [
@@ -756,7 +779,7 @@ def test_claude_editor_failure_preserves_writer_checkpoint(project, mixed_clis, 
     assert state['failed_stage'] == 'editor' and error in state['error']
     assert state['roles']['editor']['status'] == 'failed'
     assert state['roles']['writer']['status'] == 'completed'
-    assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'writer: demo_unit'
+    assert last_code_commit(project, '%s') == 'writer: demo_unit'
     assert (project / 'hello.txt').read_text() == 'demo'
 
 
@@ -830,7 +853,7 @@ def test_a_failing_pack_check_leaves_the_writers_change_uncommitted(
     assert state['result']['writer']['static_ok'] is False
     assert state['result']['editorRan'] is False
     assert state['last_verified_sha'] == state['base_sha']
-    assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'declare the game pack'
+    assert last_code_commit(project, '%s') == 'declare the game pack'
     assert command(project, 'git', 'status', '--porcelain', '--', 'hello.txt').stdout == '?? hello.txt\n'
     assert command(project, 'git', 'diff', '--cached', '--name-only').stdout == ''
     assert (project / 'hello.txt').read_text() == 'demo'
@@ -845,7 +868,7 @@ def test_a_passing_pack_check_lets_the_writer_commit(project, mixed_clis):
     assert run.returncode == 0, run.stdout + run.stderr
     state = read_attempt(project, run)
     assert state['result']['writer'].get('static_ok') is not False
-    assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'writer: demo_unit'
+    assert last_code_commit(project, '%s') == 'writer: demo_unit'
 
 
 def commit_a_game_that_registers_the_fact_check(project, engine_entry):
@@ -879,9 +902,9 @@ def test_a_bump_only_the_editor_adds_fails_the_unit_with_facts_failed(
     state = read_attempt(project, run)
     assert state['result']['writer'].get('static_ok') is not False
     assert state['result']['delivered'] is True
-    assert command(project, 'git', 'log', '-2', '--format=%s').stdout.split('\n')[:2] == [
-        'editor: demo_unit', 'writer: demo_unit']
-    assert command(project, 'git', 'show', '--name-only', '--format=', 'HEAD').stdout.split() == ['package-lock.json']
+    assert command(project, 'git', 'log', '-3', '--format=%s').stdout.split('\n')[:3] == [
+        'delivery: demo_unit', 'editor: demo_unit', 'writer: demo_unit']
+    assert command(project, 'git', 'show', '--name-only', '--format=', 'HEAD^').stdout.split() == ['package-lock.json']
     record = json.loads((project / '.git' / 'studio-forge.json').read_text())
     assert record['fact_check'] == f'{registered} --base {state["base_sha"]}'
     assert [problem.split(':', 1)[0] for problem in record['problems']] == ['facts-failed']
@@ -910,7 +933,7 @@ def test_a_writer_change_under_a_red_web_suite_is_not_committed(project, mixed_c
     assert 'error' not in state
     assert state['result']['writer']['tests'] == {'command': 'exit 7; true', 'passed': False, 'exit_code': 1}
     assert state['last_verified_sha'] == state['base_sha']
-    assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'declare the web suite'
+    assert last_code_commit(project, '%s') == 'declare the web suite'
     assert command(project, 'git', 'status', '--porcelain', '--', 'web', 'hello.txt').stdout == (
         ' M web/page.txt\n?? hello.txt\n')
 
@@ -933,11 +956,12 @@ def test_a_writer_change_to_the_gate_config_is_flagged_kept_and_fails_the_host(p
     run = cli(project, '--spec', '.studio/specs/demo.md', '--runtime', 'claude')
     assert run.returncode == 1, run.stdout + run.stderr
     state = read_attempt(project, run)
-    assert '\n'.join(state['resume']) in run.stderr
+    published = command(project, 'git', 'rev-parse', 'HEAD', check=True).stdout.strip()
+    assert '\n'.join(state['resume_after_record']).replace('{published_tip}', published) in run.stderr
     assert state['gate_config_changed'] is True
     assert 'error' not in state
     assert state['result']['delivered'] is True
-    assert command(project, 'git', 'log', '-1', '--format=%s').stdout.strip() == 'writer: demo_unit'
+    assert last_code_commit(project, '%s') == 'writer: demo_unit'
     assert 'static_checks = []' in command(project, 'git', 'show', 'HEAD:.studio/implementation_loop.toml').stdout
 
 

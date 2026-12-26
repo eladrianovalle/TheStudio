@@ -1,0 +1,350 @@
+{
+  "v": 1,
+  "attempt": "a6c08744-413a-4690-880d-e3a6eb6d8be1",
+  "unit_id": "frame_state_rollup",
+  "title": "see every frame's state, and approve or send back real evidence",
+  "spec": "specs/frame-model.md",
+  "branch": "feat/frame-model",
+  "base_sha": "db01ceebf21b2c6059bff8e38996eeb4ca2f9c07",
+  "delivered_sha": "89afdddd465baefad71ab9612b8a3b4ee05c38ef",
+  "replaces": [],
+  "flagged": false,
+  "gate_config_changed": false,
+  "host_exit": 0,
+  "final_version": "editor",
+  "notes": [],
+  "tests": [
+    {
+      "stage": "writer",
+      "tree": "b6559e57291b89c5c9966bea6dbf265620f90c5e",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    },
+    {
+      "stage": "editor",
+      "tree": "89afdddd465baefad71ab9612b8a3b4ee05c38ef",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    }
+  ],
+  "criteria": [
+    {
+      "text": "A spec naming a frame yields one leaf per undropped unit; moving the spec file changes nothing, and two specs on one frame or one id in two specs give the documented result.",
+      "confirmed": true
+    },
+    {
+      "text": "Table-driven tests cover every leaf rule, including no-code, title-only, other-repository and competing deliveries, an unchanged criterion holding a literal path that stays reviewable while an edit to that literal needs new evidence, a criterion changed only by a space inside a quoted string, every pair of the six child states, the empty set and the published three-level digest vector.",
+      "confirmed": true
+    },
+    {
+      "text": "A delivery built from another repository's spec under a colliding unit id leaves the game's existing approval or send-back unchanged after a squash merge in a fresh clone.",
+      "confirmed": true
+    },
+    {
+      "text": "Concurrent opposite decisions show as a disagreement under both merge orders and with skewed clocks until one decision overrides both, and a stale basis or an unlisted standing decision is refused.",
+      "confirmed": true
+    },
+    {
+      "text": "A unit approval counts after a handover, a move of its spec to another frame and a squash merge in a fresh clone; a claim through a frame that did not hold the unit is refused when written and failed by `check` when hand-written; a twin's approval of any delivery, clean and unflagged included, is refused when written and ignored when read, and a twin's send-back counts on an unflagged delivery and not on a flagged one; a twin's send-back never moves a unit out of a person's standing approval, whether it lists that approval in `overrides` or was written beside it, and is refused when written once a person's approval stands.",
+      "confirmed": true
+    },
+    {
+      "text": "`next` prints the documented step for every row of its table on a three-level fixture, including an inherited send-back, a parent's own send-back through rework to approval, and no forge line for a draft, shipped or dropped unit.",
+      "confirmed": true
+    },
+    {
+      "text": "A frame reads `in_progress` from a `taken` event or from a unit leaf under it and does not return to `draft` when its spec is drafted; a spec whose every unit is dropped leaves the frame's state to its marks.",
+      "confirmed": true
+    },
+    {
+      "text": "A dropped frame reads `draft` with its reason, leaves its parent's count and digest, and its undelivered units get no forge line; a frame specced without a ready mark can be dropped; marking a dropped frame ready again restores its units; a parent whose every part is dropped can be marked ready itself; `drop` is refused once a unit has a reviewable delivery.",
+      "confirmed": true
+    },
+    {
+      "text": "A hand-in makes its frame `delivered` and enters its parent's digest by its id; a twin's decision on it is refused when written and ignored when read; a second hand-in replaces the first and needs a new decision; two hand-ins from separate branches read `delivered`, competing, under both merge orders until one hand-in replaces both; a sent-back hand-in keeps its text and gets the redo step.",
+      "confirmed": true
+    },
+    {
+      "text": "Two ready marks with different modes from separate branches give the frame one mode, that of the mark with the lowest event id, under both merge orders.",
+      "confirmed": true
+    },
+    {
+      "text": "A dropped frame with a live drawn child can be marked ready again; `drop` is refused on a frame with a hand-in or a reviewable delivery anywhere under it; a `no_build`, `change_sent` or `dropped` event written by a twin is ignored when read; a twin's decision on a parent digest is refused when written and ignored when read.",
+      "confirmed": true
+    },
+    {
+      "text": "A drawn child added inside an approved frame, one with a hand-in included, takes that frame and its approved ancestors to `in_progress` and never to `draft`; a container whose every part is dropped can itself be dropped; `handin` is refused on a frame with a unit leaf or an untaken or `build` mark.",
+      "confirmed": true
+    },
+    {
+      "text": "A save that adds, removes, edits or moves out an item of a frame that is marked ready, In progress, awaiting review, Sent back or Approved, moves an item or a frame into it, gives it another parent, or deletes it, one of its parts or the parent of a held frame, is refused whole with each frame and item named and the drawing unchanged; a save that only moves or resizes such a frame, or that changes a Draft frame, a dropped frame or a container that reads Ready only through its parts, commits.",
+      "confirmed": true
+    },
+    {
+      "text": "`change` on a frame marked ready that nobody has taken leaves it Draft and free, and a frame dropped, marked again and taken back this way reads Draft, not dropped; on any later state `change` opens a change under which the frame keeps its state and a save of its items commits, until `send` or `accept` ends it; `change` on a free frame, with a change open, or from a twin is refused.",
+      "confirmed": true
+    },
+    {
+      "text": "With a change open on an approved frame or one with a hand-in, a save that deletes the frame is refused and its evidence stays, while a save that edits its items is accepted.",
+      "confirmed": true
+    },
+    {
+      "text": "With `--build` naming a second checkout where a build has taken the frame: on a frame the design checkout reads `ready`, `change` opens a change and withdraws no mark; `save` refuses an edit to it with no change open; `drop` is refused. In the build checkout with `--design`, `decide` refuses the frame's own approval while the design checkout has a change open or waiting, and approving its last unit commits the unit's approval alone and says why. No writer commits in a checkout named by an input.",
+      "confirmed": true
+    },
+    {
+      "text": "With two checkouts at the same commit, before the build has written anything, and a container P holding a ready part C: `--build P=<checkout>` makes `save` refuse an edit to P and to C, and `--build C=<checkout>` refuses the edit to C and accepts the one to P; with no input the one-checkout rules apply; an unreadable checkout, an address its drawing lacks, and P and C both named are refused.",
+      "confirmed": true
+    },
+    {
+      "text": "With builds on P and on Q, containers beside each other that the design checkout reads as free, and a change open on P only: one save editing both is refused whole, naming Q, and commits nothing; the same save editing only P is accepted; and a change to either build's `HEAD` while the save is checked makes it start over.",
+      "confirmed": true
+    },
+    {
+      "text": "A change committed in the design checkout after an approval given `--design` has read it, and before the approval commits, makes the approval start over and be refused, both for a direct approval of the frame and for the one that follows from its last unit, whose unit approval stands.",
+      "confirmed": true
+    },
+    {
+      "text": "A hand-in lists in `answers` the waiting changes it saw; one written where the change could not be seen leaves it waiting after the two branches merge.",
+      "confirmed": true
+    },
+    {
+      "text": "While a change is open, `take`, `handin` and an approval of the frame's own evidence are refused, `next` gives the frame only the send-or-no-build step and its unit leaves only their person steps, and a review of one of those unit leaves is accepted; after `send`, an approval of the frame's own evidence is refused and a send-back accepted until a new hand-in that lists the change in `answers`, a `link` naming the change or a `no_build` with the same items, parent and parts answers it.",
+      "confirmed": true
+    },
+    {
+      "text": "An approved frame with a change open or sent keeps its state and lists each added, changed and removed item with its earlier text in a fresh clone after a squash merge, the same under both merge orders; `accept` ends the change, and a later change lists only what it altered; after `send` the frame gets the spec handoff with the changed items, or the hand-in step, and its state moves only when the unit or hand-in arrives.",
+      "confirmed": true
+    },
+    {
+      "text": "A question on a held frame is asked and answered with no change open; a part marked ready inside a Draft parent is held while the parent's other items still save, and the parent can then be neither deleted nor lose that part; a held frame cannot be deleted, and once dropped it can.",
+      "confirmed": true
+    },
+    {
+      "text": "A drawing committed outside `save` that changes a held frame with no change open makes it read changed while held, listing what differs from the closest recorded snapshot, gives its intent owner \"open a change\", and makes `check` fail naming it, and opening and ending a change clears all three; a frame whose only mark carries no intent is held as its items stand, and neither `show` nor `check` reports it.",
+      "confirmed": true
+    },
+    {
+      "text": "Right after `send`, the waiting change lists every item, part and parent it altered with the earlier text, for the first change on a frame and for a later one after an accepted change, and the spec handoff carries that list; two changes waiting at once each list their own.",
+      "confirmed": true
+    },
+    {
+      "text": "A held frame given another parent, or gaining or losing a part, in a commit made outside `save` reads changed while held with that difference named, and `check` fails, also after a squash merge in a fresh clone. A held frame deleted that way makes `check` fail naming it when a mark, a hand-in or a spec held it, and a held container with none of these makes `check` fail naming each held part left behind; putting the frame back clears the failure. Deleting a Draft frame, a dropped one (its spec still naming it included), or one whose mark was taken back does not fail, and neither does deleting, through `save`, an approved container whose last part was moved elsewhere under changes that have ended.",
+      "confirmed": true
+    },
+    {
+      "text": "A unit added for a change takes the frame and every approved ancestor to `in_progress`, and each ancestor needs a new decision once the unit is approved; a child sent back and approved again on the same evidence restores its ancestors' approvals.",
+      "confirmed": true
+    },
+    {
+      "text": "For a frame with an open question and for its unit leaves, `next` prints only the answer step; a twin's answer does not clear it and an intent owner's does.",
+      "confirmed": true
+    },
+    {
+      "text": "An approval that leaves every counted child of a frame approved, by a holder of that frame's sign-off, leaves both approved in two commits, including when the frame also holds drawn children; while another child is open it writes one commit, and so it does when the approver does not hold the frame's sign-off, leaving the frame `delivered`.",
+      "confirmed": true
+    },
+    {
+      "text": "`next --json` with no address returns every root's steps, each with its kind, frame, person or agent, and the id it waits on; every review step is a person's, so a fixture whose open steps are all reviews has no agent step.",
+      "confirmed": true
+    },
+    {
+      "text": "`list` shows each In progress frame's age and then those with no event for more than a day, by the rule in section 4, including a frame reopened after approval and one with no counting `taken` event; moving the clock changes no state and no step, and `--json` carries times, not ages.",
+      "confirmed": true
+    }
+  ],
+  "grades": [
+    {
+      "criterion": "A spec naming a frame yields one leaf per undropped unit; moving the spec file changes nothing, and two specs on one frame or one id in two specs give the documented result.",
+      "verdict": "pass",
+      "evidence": "The leaf, move and collision tests in test_frame_state.py passed. They checked unit addresses and parents, retained approval and basis after moving the spec, both diagnostics and suppressed forge steps. The added move case checked a path with spaces as one shell argument.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "Table-driven tests cover every leaf rule, including no-code, title-only, other-repository and competing deliveries, an unchanged criterion holding a literal path that stays reviewable while an edit to that literal needs new evidence, a criterion changed only by a space inside a quoted string, every pair of the six child states, the empty set and the published three-level digest vector.",
+      "verdict": "pass",
+      "evidence": "The leaf table compared computed state, detail and basis. The child-state table checked all 21 pairs in both orders. The empty-set reader and the published digest vector tests also passed.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A delivery built from another repository's spec under a colliding unit id leaves the game's existing approval or send-back unchanged after a squash merge in a fresh clone.",
+      "verdict": "pass",
+      "evidence": "Both fresh-clone cases in test_frame_state.py retained the original decision and attempt. A supplementary test used delivery_record.build and publish with a foreign spec and identical criterion text. The fresh clone retained the local approval and labeled the foreign delivery separately.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "Concurrent opposite decisions show as a disagreement under both merge orders and with skewed clocks until one decision overrides both, and a stale basis or an unlisted standing decision is refused.",
+      "verdict": "pass",
+      "evidence": "test_concurrent_opposite_decisions_disagree_under_both_merge_orders_until_one_overrides_both passed. The branches used 2031 and 2021 clocks, retained both standing IDs in both merge orders and rejected stale and incomplete override requests.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A unit approval counts after a handover, a move of its spec to another frame and a squash merge in a fresh clone; a claim through a frame that did not hold the unit is refused when written and failed by `check` when hand-written; a twin's approval of any delivery, clean and unflagged included, is refused when written and ignored when read, and a twin's send-back counts on an unflagged delivery and not on a flagged one; a twin's send-back never moves a unit out of a person's standing approval, whether it lists that approval in `overrides` or was written beside it, and is refused when written once a person's approval stands.",
+      "verdict": "pass",
+      "evidence": "The fresh-clone handover, invalid ownership path and twin decision tests in test_frame_state.py passed. They checked the retained basis under the new parent, `check` failure on the handwritten claim, both delivery flags, and the person's standing approval after both merge orders.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`next` prints the documented step for every row of its table on a three-level fixture, including an inherited send-back, a parent's own send-back through rework to approval, and no forge line for a draft, shipped or dropped unit.",
+      "verdict": "pass",
+      "evidence": "The three-level mark, hand-in, unit-row, competing delivery and inherited and own send-back tests in test_frame_next.py passed. They compared actual step kinds, text and assignees through to approval, including absent forge lines for draft, shipped and dropped units.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A frame reads `in_progress` from a `taken` event or from a unit leaf under it and does not return to `draft` when its spec is drafted; a spec whose every unit is dropped leaves the frame's state to its marks.",
+      "verdict": "pass",
+      "evidence": "The taken-event and all-dropped-spec tests in test_frame_next.py passed. They checked the ancestor states after drafting and the frame's own Draft, Ready and In progress sequence with zero leaves.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A dropped frame reads `draft` with its reason, leaves its parent's count and digest, and its undelivered units get no forge line; a frame specced without a ready mark can be dropped; marking a dropped frame ready again restores its units; a parent whose every part is dropped can be marked ready itself; `drop` is refused once a unit has a reviewable delivery.",
+      "verdict": "pass",
+      "evidence": "The dropped-frame, all-parts-dropped and delivery-refusal tests passed. They asserted the reason, parent counts and digest, absent forge steps even by unit address, and resumed steps after ready.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A hand-in makes its frame `delivered` and enters its parent's digest by its id; a twin's decision on it is refused when written and ignored when read; a second hand-in replaces the first and needs a new decision; two hand-ins from separate branches read `delivered`, competing, under both merge orders until one hand-in replaces both; a sent-back hand-in keeps its text and gets the redo step.",
+      "verdict": "pass",
+      "evidence": "The hand-in workflow, twin decision and concurrent hand-in tests in test_frame_next.py passed. They checked the exact replacement IDs, current basis, parent digest and redo text under both merge orders.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "Two ready marks with different modes from separate branches give the frame one mode, that of the mark with the lowest event id, under both merge orders.",
+      "verdict": "pass",
+      "evidence": "Both mode cases passed under both orders in test_two_marks_with_different_modes_give_the_frame_the_mode_of_the_lowest_event_id. The extended test also checked the next step when only the losing mark had been taken.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A dropped frame with a live drawn child can be marked ready again; `drop` is refused on a frame with a hand-in or a reviewable delivery anywhere under it; a `no_build`, `change_sent` or `dropped` event written by a twin is ignored when read; a twin's decision on a parent digest is refused when written and ignored when read.",
+      "verdict": "pass",
+      "evidence": "The reopened-container, subtree drop-refusal and twin tests in test_frame_next.py and test_frame_events.py passed. They checked descendant evidence, all three handwritten event types and the unchanged parent digest state.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A drawn child added inside an approved frame, one with a hand-in included, takes that frame and its approved ancestors to `in_progress` and never to `draft`; a container whose every part is dropped can itself be dropped; `handin` is refused on a frame with a unit leaf or an untaken or `build` mark.",
+      "verdict": "pass",
+      "evidence": "The drawn-child, all-parts-dropped and hand-in eligibility tests passed. The drawn-child case started with three approved levels and asserted In progress at all three after adding a Draft part to the frame with a hand-in.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A save that adds, removes, edits or moves out an item of a frame that is marked ready, In progress, awaiting review, Sent back or Approved, moves an item or a frame into it, gives it another parent, or deletes it, one of its parts or the parent of a held frame, is refused whole with each frame and item named and the drawing unchanged; a save that only moves or resizes such a frame, or that changes a Draft frame, a dropped frame or a container that reads Ready only through its parts, commits.",
+      "verdict": "pass",
+      "evidence": "The save edit matrix and later-state cases in test_frame_hold.py passed. The refusal helper checked unchanged drawing bytes, HEAD and worktree status. The accepted geometry and free-frame edits were read back.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`change` on a frame marked ready that nobody has taken leaves it Draft and free, and a frame dropped, marked again and taken back this way reads Draft, not dropped; on any later state `change` opens a change under which the frame keeps its state and a save of its items commits, until `send` or `accept` ends it; `change` on a free frame, with a change open, or from a twin is refused.",
+      "verdict": "pass",
+      "evidence": "The take-back cases and the eight later-state and ending combinations in test_frame_hold.py passed. They checked dropped mark IDs, state and hold before and after the edit, the ending snapshot and the three refusals.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "With a change open on an approved frame or one with a hand-in, a save that deletes the frame is refused and its evidence stays, while a save that edits its items is accepted.",
+      "verdict": "pass",
+      "evidence": "Both cases of test_an_open_change_lets_a_frames_items_be_edited_and_never_the_frame_deleted passed. They compared the retained evidence and state, the deletion diagnostic and the saved item text.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "With `--build` naming a second checkout where a build has taken the frame: on a frame the design checkout reads `ready`, `change` opens a change and withdraws no mark; `save` refuses an edit to it with no change open; `drop` is refused. In the build checkout with `--design`, `decide` refuses the frame's own approval while the design checkout has a change open or waiting, and approving its last unit commits the unit's approval alone and says why. No writer commits in a checkout named by an input.",
+      "verdict": "pass",
+      "evidence": "The taken-build and open and sent design-change cases in test_frame_checkouts.py passed. They checked both checkout tips, the standing mark, refusals, the single unit-approval commit and the explanation for withholding the frame approval.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "With two checkouts at the same commit, before the build has written anything, and a container P holding a ready part C: `--build P=<checkout>` makes `save` refuse an edit to P and to C, and `--build C=<checkout>` refuses the edit to C and accepts the one to P; with no input the one-checkout rules apply; an unreadable checkout, an address its drawing lacks, and P and C both named are refused.",
+      "verdict": "pass",
+      "evidence": "The container coverage and no-input tests in test_frame_checkouts.py passed. They verified equal starting tips, both directions of coverage and diagnostics for an unreadable checkout, missing address and overlapping builds.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "With builds on P and on Q, containers beside each other that the design checkout reads as free, and a change open on P only: one save editing both is refused whole, naming Q, and commits nothing; the same save editing only P is accepted; and a change to either build's `HEAD` while the save is checked makes it start over.",
+      "verdict": "pass",
+      "evidence": "The two-build atomic save and both moving-HEAD cases passed. The new stale-refusal case also passed when the named build released a frame during validation.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A change committed in the design checkout after an approval given `--design` has read it, and before the approval commits, makes the approval start over and be refused, both for a direct approval of the frame and for the one that follows from its last unit, whose unit approval stands.",
+      "verdict": "pass",
+      "evidence": "Both approval-race tests in test_frame_checkouts.py passed. Each committed a real change during the HEAD recheck and verified the refusal and resulting commit history.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A hand-in lists in `answers` the waiting changes it saw; one written where the change could not be seen leaves it waiting after the two branches merge.",
+      "verdict": "pass",
+      "evidence": "test_a_hand_in_lists_the_waiting_changes_it_saw_and_an_unseen_change_waits_after_the_merge passed. It checked both merge orders, an empty `answers` list on the unseen change and the sent ID on the later hand-in.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "While a change is open, `take`, `handin` and an approval of the frame's own evidence are refused, `next` gives the frame only the send-or-no-build step and its unit leaves only their person steps, and a review of one of those unit leaves is accepted; after `send`, an approval of the frame's own evidence is refused and a send-back accepted until a new hand-in that lists the change in `answers`, a `link` naming the change or a `no_build` with the same items, parent and parts answers it.",
+      "verdict": "pass",
+      "evidence": "All three answer cases and the open-step test in test_frame_hold.py passed. They checked the actual change IDs in refusals, person-only unit review, accepted send-back and resumed frame approval after each answer.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "An approved frame with a change open or sent keeps its state and lists each added, changed and removed item with its earlier text in a fresh clone after a squash merge, the same under both merge orders; `accept` ends the change, and a later change lists only what it altered; after `send` the frame gets the spec handoff with the changed items, or the hand-in step, and its state moves only when the unit or hand-in arrives.",
+      "verdict": "pass",
+      "evidence": "The open-change merge and fresh-clone, accept and later-change, and sent handoff tests in test_frame_hold.py passed. A supplementary sent-change test also compared all three item changes and the approved state in both merge orders and a squash-merged fresh clone.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A question on a held frame is asked and answered with no change open; a part marked ready inside a Draft parent is held while the parent's other items still save, and the parent can then be neither deleted nor lose that part; a held frame cannot be deleted, and once dropped it can.",
+      "verdict": "pass",
+      "evidence": "The question, held-part and held-frame deletion tests passed. A supplementary fixture used a Draft sibling so the parent read Draft, then checked the accepted parent-item edit and refused deletion and reparenting.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A drawing committed outside `save` that changes a held frame with no change open makes it read changed while held, listing what differs from the closest recorded snapshot, gives its intent owner \"open a change\", and makes `check` fail naming it, and opening and ending a change clears all three; a frame whose only mark carries no intent is held as its items stand, and neither `show` nor `check` reports it.",
+      "verdict": "pass",
+      "evidence": "The outside-save, closest-snapshot and legacy-mark tests in test_frame_hold.py passed. They checked the actual differences, owner step, `check` status and clearing after accept. The legacy case also verified a subsequent edit still required a change.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "Right after `send`, the waiting change lists every item, part and parent it altered with the earlier text, for the first change on a frame and for a later one after an accepted change, and the spec handoff carries that list; two changes waiting at once each list their own.",
+      "verdict": "pass",
+      "evidence": "The first waiting-change, later-change and two-waiting-change tests passed. They compared structured item, part and parent differences, earlier item text and the handoff's separate change entries.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A held frame given another parent, or gaining or losing a part, in a commit made outside `save` reads changed while held with that difference named, and `check` fails, also after a squash merge in a fresh clone. A held frame deleted that way makes `check` fail naming it when a mark, a hand-in or a spec held it, and a held container with none of these makes `check` fail naming each held part left behind; putting the frame back clears the failure. Deleting a Draft frame, a dropped one (its spec still naming it included), or one whose mark was taken back does not fail, and neither does deleting, through `save`, an approved container whose last part was moved elsewhere under changes that have ended.",
+      "verdict": "pass",
+      "evidence": "All outside-save, missing-frame, stranded-part, restoration and allowed-deletion scenarios in test_frame_hold.py passed. The structural-edit test compared the same `check` problems after squash in a fresh clone.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A unit added for a change takes the frame and every approved ancestor to `in_progress`, and each ancestor needs a new decision once the unit is approved; a child sent back and approved again on the same evidence restores its ancestors' approvals.",
+      "verdict": "pass",
+      "evidence": "The two ancestor transition tests in test_frame_hold.py passed. New evidence changed each ancestor's basis and reopened review. Approving the original basis again restored all prior approvals and digests.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "For a frame with an open question and for its unit leaves, `next` prints only the answer step; a twin's answer does not clear it and an intent owner's does.",
+      "verdict": "pass",
+      "evidence": "test_an_open_question_holds_its_frame_and_that_frames_units_until_an_intent_owner_answers_in_person passed. Root, frame and unit queries each returned the answer step with the same question ID until the in-person answer.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "An approval that leaves every counted child of a frame approved, by a holder of that frame's sign-off, leaves both approved in two commits, including when the frame also holds drawn children; while another child is open it writes one commit, and so it does when the approver does not hold the frame's sign-off, leaving the frame `delivered`.",
+      "verdict": "pass",
+      "evidence": "The last-child, mixed-child and missing-parent-sign-off tests in test_frame_state.py passed. They checked commit subjects and resulting states. The follow-up writer checks both counted-child state and the parent's sign-off before writing.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`next --json` with no address returns every root's steps, each with its kind, frame, person or agent, and the id it waits on; every review step is a person's, so a fixture whose open steps are all reviews has no agent step.",
+      "verdict": "pass",
+      "evidence": "Both multi-root JSON tests passed. They compared step kind, address, assignee and wait ID, including the review-only board with zero agent steps.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`list` shows each In progress frame's age and then those with no event for more than a day, by the rule in section 4, including a frame reopened after approval and one with no counting `taken` event; moving the clock changes no state and no step, and `--json` carries times, not ages.",
+      "verdict": "pass",
+      "evidence": "The three clock-controlled list tests passed. They asserted display ages and the quiet cutoff, time fields for reopened frames and nulls when no event supplied a time, plus unchanged JSON states and steps as the display clock moved.",
+      "describes": "delivered"
+    }
+  ],
+  "check": {
+    "clean": true,
+    "problems": []
+  }
+}

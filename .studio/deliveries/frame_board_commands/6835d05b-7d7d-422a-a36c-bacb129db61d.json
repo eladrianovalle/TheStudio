@@ -1,0 +1,132 @@
+{
+  "v": 1,
+  "attempt": "6835d05b-7d7d-422a-a36c-bacb129db61d",
+  "unit_id": "frame_board_commands",
+  "title": "take a ready frame to a built unit with the existing commands",
+  "spec": "specs/frame-model.md",
+  "branch": "feat/frame-model",
+  "base_sha": "da9f9e8e0c792602a652f6184c6186eea25478da",
+  "delivered_sha": "ab8085c7c42d91a24bbbf7f3abd6e2cc87bc5f28",
+  "replaces": [
+    "7d5a9421-6a64-4845-a7ca-9d2c6e1f920f"
+  ],
+  "flagged": false,
+  "gate_config_changed": false,
+  "host_exit": 0,
+  "final_version": "editor",
+  "notes": [],
+  "tests": [
+    {
+      "stage": "writer",
+      "tree": "46ebd5a3ec512f2ee33190beb92e57fd8ea85fae",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    },
+    {
+      "stage": "editor",
+      "tree": "ab8085c7c42d91a24bbbf7f3abd6e2cc87bc5f28",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    }
+  ],
+  "criteria": [
+    {
+      "text": "On a drawn board, the board command shows `frames list`, writes `taken` on a ready frame and hands a `build` frame with no spec to `/motora:spec` with its id and intent, while a container awaiting child review gets the review step, checked by the command-text tests.",
+      "confirmed": true
+    },
+    {
+      "text": "A frame with an open question gets no `taken` event, no spec handoff and no forge line, the run carries on with the next frame, and a later run picks the frame up once the answer is in.",
+      "confirmed": true
+    },
+    {
+      "text": "A container that reads `ready` only because its parts do is never taken itself; its ready parts are.",
+      "confirmed": true
+    },
+    {
+      "text": "`build <address>` on a board with two ready frames takes only the named frame and what is under it and leaves the other untaken, and an unknown address or a frame with no step for an agent writes nothing and says why.",
+      "confirmed": true
+    },
+    {
+      "text": "A merged spec still marked draft is approved as the first commit on the build branch, and an unmerged one stops with its approval step.",
+      "confirmed": true
+    },
+    {
+      "text": "In an end-to-end fixture with stand-in roles, units run in plan order, stop at the first non-zero forge exit with its record committed, and `frames check` runs before every push; after the draft pull request is opened, the `link` event is pushed too, so a fresh clone of the branch holds it.",
+      "confirmed": true
+    },
+    {
+      "text": "The spec command reads through `frames list` then `frames show`, and the spec checker accepts specs with and without a `frame:` line.",
+      "confirmed": true
+    },
+    {
+      "text": "The spec command, planning a frame with a sent change waiting, writes a `link` naming that change, and a board run reaching a frame with a change open writes nothing to it and runs no forge line under it, checked by the command-text tests.",
+      "confirmed": true
+    },
+    {
+      "text": "File boards, Miro boards and specs with no frame behave as before.",
+      "confirmed": true
+    }
+  ],
+  "grades": [
+    {
+      "criterion": "On a drawn board, the board command shows `frames list`, writes `taken` on a ready frame and hands a `build` frame with no spec to `/motora:spec` with its id and intent, while a container awaiting child review gets the review step, checked by the command-text tests.",
+      "verdict": "pass",
+      "evidence": "The fixtures at studio/tests/test_board_frames_command.py:117 and :438 passed. They ran the prompt’s list and take commands, checked the committed `taken` event and the handoff’s frame ID and intent, and verified that a container due for review produced a person’s review step without an event.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A frame with an open question gets no `taken` event, no spec handoff and no forge line, the run carries on with the next frame, and a later run picks the frame up once the answer is in.",
+      "verdict": "pass",
+      "evidence": "The fixture at studio/tests/test_board_frames_command.py:141 passed. The first run took and handed over only H, with no forge calls. Q retained only `question` and `ready` until the answer, after which the next run took and handed over Q.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A container that reads `ready` only because its parts do is never taken itself; its ready parts are.",
+      "verdict": "pass",
+      "evidence": "The fixture at studio/tests/test_board_frames_command.py:162 passed. G read `ready` with `held` false, H and K gained `taken` events, and neither container gained an event.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`build <address>` on a board with two ready frames takes only the named frame and what is under it and leaves the other untaken, and an unknown address or a frame with no step for an agent writes nothing and says why.",
+      "verdict": "pass",
+      "evidence": "The fixtures at studio/tests/test_board_frames_command.py:175 and :350 passed. `build G` took H and left Q at `ready`. Unknown and agentless requests reported their reasons without changing the starting checkout or publishing, including from a checkout behind the default branch.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "A merged spec still marked draft is approved as the first commit on the build branch, and an unmerged one stops with its approval step.",
+      "verdict": "pass",
+      "evidence": "The fixtures at studio/tests/test_board_frames_command.py:198, :213, and :313 passed. Git history placed approval directly after the default branch on the build branch’s first-parent history. The unmerged draft stayed unchanged and reported the person’s approval step.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "In an end-to-end fixture with stand-in roles, units run in plan order, stop at the first non-zero forge exit with its record committed, and `frames check` runs before every push; after the draft pull request is opened, the `link` event is pushed too, so a fresh clone of the branch holds it.",
+      "verdict": "pass",
+      "evidence": "The fixture at studio/tests/test_board_frames_command.py:458 passed. The stand-in roles delivered `wall_jump` and flagged `wall_dust`, then stopped before `wall_sound`. The log showed `check, push, pr, link, check, push`. A fresh clone contained both the flagged delivery record and the PR link.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "The spec command reads through `frames list` then `frames show`, and the spec checker accepts specs with and without a `frame:` line.",
+      "verdict": "pass",
+      "evidence": "The fixtures at studio/tests/test_board_frames_command.py:532 and :553 passed. The first extracted the prompt’s commands in order and ran them against a drawn board. Both checker invocations exited 0.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "The spec command, planning a frame with a sent change waiting, writes a `link` naming that change, and a board run reaching a frame with a change open writes nothing to it and runs no forge line under it, checked by the command-text tests.",
+      "verdict": "pass",
+      "evidence": "The fixtures at studio/tests/test_board_frames_command.py:245 and :569 passed. The revision linked the exact sent event and pushed that commit. Both addressed and whole-board runs left the open change’s frame history unchanged and ran no forge line under it.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "File boards, Miro boards and specs with no frame behave as before.",
+      "verdict": "pass",
+      "evidence": "All 123 Node board tests passed, including the legacy command and file and Miro adapter fixtures. The Python routing and no-frame template and checker tests passed at studio/tests/test_board_frames_command.py:92, :544, and :553. The spec prompt keeps `spec/<slug>` for an unframed spec.",
+      "describes": "delivered"
+    }
+  ],
+  "check": {
+    "clean": true,
+    "problems": []
+  }
+}

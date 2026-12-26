@@ -1,6 +1,6 @@
 ---
 description: "Use before building any non-trivial feature, to settle its architecture before code exists. Runs a discovery plus advocate/contrarian debate and writes the tracked spec the build then follows, with acceptance criteria /motora:forge reads directly. Triggers include 'map out the architecture for X', 'write the spec for X', 'how should we build X', and noticing that a plan contains a feature nobody has designed yet. Produces a document, not code. Skip it for one-line fixes and obvious tweaks; use /motora:forge to build what it specifies."
-argument-hint: '"<feature>" [--ticket <id>] [--id <slug>] [--max-iterations N] [--runtime <claude|codex>] [--plan]'
+argument-hint: '"<feature>" [--ticket <id>] [--id <slug>] [--max-iterations N] [--runtime <claude|codex>] [--frame <frame id>] [--plan]'
 ---
 
 # Spec: Map a Feature's Architecture Before You Build It
@@ -31,6 +31,8 @@ This is the front door to a feature. When the user says "let's `/motora:spec` a 
   and one finalize pass. Raise it only for genuinely thorny architecture.
 - Optional `--runtime <claude|codex>`: the provider that writes the proposal. It defaults to the
   tool you are running in. The contrarian always runs on the other provider.
+- Optional `--frame <frame id>`: on a drawn board, the frame this spec plans, as `motora frames list`
+  names it. `/motora:board` passes it when it hands a frame over.
 - Optional `--plan`: echo the resolved plan (slug, ticket, path, framing) and STOP. No debate.
 
 ## The shape of this run
@@ -65,6 +67,21 @@ moment the board moves, while a citation stays true. `/motora:spec` never writes
 read-only. The discipline the reads follow is
 `"$(motora where --engine-dir)/docs/DESIGN_BOARD.md"`.
 
+**Planning a drawn frame:** a drawn board is one whose `.studio/board.json` says `"adapter": "scene"`.
+There, a spec plans one drawn frame, and you read the board only through these two calls, in this
+order:
+
+```bash
+motora frames list
+motora frames show <frame id>
+```
+
+`motora frames list` is where you locate the frame: the one `--frame` names, else the one the feature
+describes, and ask when that is unclear. `motora frames show` then prints what the spec is scoped
+against: the frame's intent items, its owners, a spec that already names it, and any change waiting on
+it with the items that change altered. Cite the frame by its id. A repository with no drawn board
+skips this paragraph and every later step that names a frame.
+
 ### Step 1: Resolve the spec's identity
 
 Before running anything, settle where this spec lives and what it's tied to:
@@ -79,6 +96,8 @@ Before running anything, settle where this spec lives and what it's tied to:
   gitignored `output/`). Resolve the path:
   - In the Studio source repo (a root `studio/` dir is present): `specs/<slug>.md`.
   - In a consuming repo (Studio is installed under `.studio/`): `.studio/specs/<slug>.md`.
+- **Frame:** on a drawn board, the frame id from `motora frames list`. When `motora frames show` lists a
+  spec for that frame, use that file as the spec path and its name without `.md` as the slug.
 - **New vs update:** if the spec file already exists, read it and treat this as a revision — carry
   its ticket and prior decisions forward rather than starting blank.
 
@@ -281,6 +300,11 @@ The criteria are the part `/motora:forge` depends on, so write them with care:
   once the spec is approved.
 ````
 
+**A spec that plans a drawn frame** names it: add the frontmatter line `frame: <frame id>` under
+`ticket:`. Each Build Plan unit then shows under that frame as `unit.<unit_id>`. When the frame has a
+change waiting, plan a unit for the items that change altered. A spec with no drawn frame carries no
+`frame:` line.
+
 Keep the writing human (Coding Principles §6): plain language, say what a thing does and why it
 matters, match a calm engineering voice. The diagram is required, not optional — if the feature
 truly has no structure worth drawing, it probably didn't need a spec.
@@ -293,19 +317,34 @@ opened as a PR. That PR is the review, and merging it is the approval.
 
 Do this without being asked, every time:
 
+Use `spec/<slug>` as `<spec branch>`. For a drawn-frame revision, choose a fresh branch name under
+`spec/` that is unused locally and on the remote. Keep the spec path resolved in step 1.
+
 ```bash
-git checkout -b spec/<slug>
-git add specs/<slug>.md              # .studio/specs/<slug>.md in a consuming repo
-git commit                            # say what the feature is and why it is shaped that way
-git push <remote-url> spec/<slug>:spec/<slug>
+git checkout -b <spec branch>
+git add <spec path>
+git commit --only -- <spec path>
 ```
 
-Commit **only** the spec file — a `git add -A` here sweeps unrelated working-tree
-changes into a document review, and the reviewer cannot tell which is which.
+In the commit message, say what the feature is and why it is shaped that way.
 
-Then write the PR body to a file, add the list of files the spec names, and open the PR with it:
+**When the frame has a sent change waiting,** `motora frames show` printed it as
+`change <id>: waiting, sent as <sent change id>`. Before anything is pushed, say that this spec plans
+its work, once for each waiting change, and check the result:
 
 ```bash
+motora frames link <frame id> --kind spec --ref <spec path> --re <sent change id>
+motora frames check
+```
+
+Each `link` is its own commit on the spec's branch. When the check fails, report what it printed and do
+not push.
+
+Then push the branch, write the PR body to a file, add the list of files the spec names, and open the
+PR with it:
+
+```bash
+git push <remote-url> HEAD:<spec branch>
 motora spec-drift <slug> --pr-body <body-file>
 gh pr create --body-file <body-file>
 ```

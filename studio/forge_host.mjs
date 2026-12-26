@@ -340,6 +340,7 @@ function shellQuote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
 }
 
+const PUBLISHED_TIP = '{published_tip}'
 const CAPTURE_TIMEOUT_MS = 15 * 60 * 1000
 const FRAME_IMAGE = /\.(png|jpg|webp)$/
 const HOST_INTERRUPTIONS = ['SIGINT', 'SIGTERM', 'SIGHUP']
@@ -497,8 +498,9 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
     {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024})
   const head = () => git('rev-parse', 'HEAD').trim()
   const branch = () => git('branch', '--show-current').trim()
-  const state = {attempt: randomUUID(), branch: unit.branch, base_sha: null, last_verified_sha: null,
-    gate_config_changed: false, criteria: unit.acceptance_criteria ?? [], captures: [],
+  const state = {attempt: randomUUID(), unit_id: unit.unit_id, title: unit.title ?? null,
+    committed_spec: unit.committed_spec ?? null, branch: unit.branch, base_sha: null, last_verified_sha: null,
+    gate_config_changed: false, criteria: unit.acceptance_criteria ?? [], captures: [], tests: [],
     roles: {writer: execution(unit.roles.writer), editor: execution(unit.roles.editor)}}
   const gitDir = git('rev-parse', '--absolute-git-dir').trim()
   const lock = join(gitDir, 'studio-forge.lock')
@@ -658,6 +660,14 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
   }
   const isThisLaunch = record => typeof record.started_at === 'string' &&
     record.unit_id === unit.unit_id && record.started_at === unit.launched_at
+  function bindAttempt() {
+    let record
+    try { record = JSON.parse(readFileSync(loopRecord, 'utf8')) }
+    catch { return }
+    if (record === null || typeof record !== 'object' || !isThisLaunch(record)) return
+    record.attempt = state.attempt
+    saveJson(loopRecord, record)
+  }
   function dropUndispatchedRecord() {
     let record
     try { record = JSON.parse(readFileSync(loopRecord, 'utf8')) }
@@ -687,6 +697,7 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
   }
   try {
     refuseUncheckedLoop()
+    if (!replay) bindAttempt()
     ensureLocation(replay ? unit.branch : unit.starting_branch)
     if (status().length) throw Error('dirty-tree: commit or stash existing changes before running Forge')
     if (!replay && unit.starting_branch !== unit.branch) {
@@ -930,19 +941,28 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
           if (!test(cmd.replaceAll('{paths}', quoted)).passed) handoff.static_ok = false
         }
         const checkedTree = checkComments(paths, handoffBlobs)
-        if (handoff.stuck || (handoff.tests.passed && handoff.mvi_claimed && (!checks.length || handoff.static_ok !== false))) {
+        const kept = handoff.stuck || (handoff.tests.passed && handoff.mvi_claimed && (!checks.length || handoff.static_ok !== false))
+        if (kept) {
           commit(paths, handoff.stuck ? 'writer(stuck)' : 'writer', checkedTree, handoffBlobs)
           if (!handoff.stuck) state.last_verified_sha = checkpoint
         }
+        state.tests.push({stage: 'writer', tree: kept ? checkpoint : null, command: verified.command,
+          host_passed: verified.passed, counted_as_passed: Boolean(kept && !handoff.stuck)})
         handoff.writer_sha = checkpoint
         writer = handoff
       } else if (!handoff.tests.passed || handoff.reverted) {
+        state.tests.push({stage: 'discarded_edit', tree: null, command: verified.command,
+          host_passed: verified.passed, counted_as_passed: false})
         handoff.reverted_edit_tests = handoff.tests
         handoff.tests = recover(paths, handoffBlobs)
+        state.tests.push({stage: 'restored', tree: checkpoint, command: handoff.tests.command,
+          host_passed: handoff.tests.passed, counted_as_passed: true})
         handoff.reverted = true
         handoff.committed = false
       } else {
         if (paths.length) commit(paths, 'editor', checkComments(paths, handoffBlobs), handoffBlobs)
+        state.tests.push({stage: 'editor', tree: checkpoint, command: verified.command,
+          host_passed: verified.passed, counted_as_passed: true})
         handoff.committed = true
         state.last_verified_sha = checkpoint
         if (checkpoint !== writer.writer_sha && marked.length) {
@@ -969,14 +989,11 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
       state.result.pendingCommentCheck = false
       state.result.delivered = true
     }
-    const concerns = state.result.reviewerConcerns || []
-    if (concerns.length) {
-      const dir = join(cwd, 'reviewer-concerns')
-      mkdirSync(dir, {recursive: true})
-      writeFileSync(join(dir, unit.unit_id + '.md'), concerns.map(c =>
-        '## ' + c.concern + '\n\n' + c.why_unresolved + '\n\n' + (c.suggested_followup || '')).join('\n\n'),
-      {flag: 'wx'})
-    }
+    const editor = state.result.editor
+    const gradesOnDeliveredTree = editor && !editor.reverted ? state.result.criteriaVerdicts ?? [] : []
+    const unconfirmed = unconfirmedCriteria(state.criteria, gradesOnDeliveredTree,
+      state.captures.filter(record => record.commit === checkpoint))
+    state.criteria_confirmed = state.criteria.map(criterion => !unconfirmed.includes(criterion))
   } catch (err) {
     state.failed_stage = stage
     if (state.roles[stage]) state.roles[stage].status = 'failed'
@@ -987,7 +1004,14 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
         let tip
         try { tip = git('rev-parse', '--verify', 'refs/heads/' + state.branch).trim() } catch {}
         state.resume = resumeRecipe(unit, state, tip, commits, leftover)
+        if (state.result?.delivered && !state.error) {
+          state.resume_after_record = resumeRecipe(unit, state, PUBLISHED_TIP, commits, leftover)
+            .filter(line => line !== unit.check_command)
+        }
       }
+      state.commits = commits
+      state.final_sha = checkpoint
+      state.host_exit = unsuccessful(state) ? 1 : 0
       if (recordPath) saveJson(recordPath, state)
       if (marked.length && (dispatched || state.captures.length)) {
         mkdirSync(captureRoot, {recursive: true})
@@ -996,7 +1020,7 @@ export async function forge(unit, runtimes = adapters, replay = null, captureTim
           mvi_verdict: state.result?.editor?.mvi_verdict ?? null, flagged: state.result?.flagged ?? null,
           calls: roleCalls(state.roles)})
       }
-      if (state.resume) console.error('/motora:forge stopped. Fix the cause above, then start the unit again:\n' + state.resume.join('\n'))
+      if (state.resume && !state.resume_after_record) console.error('/motora:forge stopped. Fix the cause above, then start the unit again:\n' + state.resume.join('\n'))
     } finally {
       try {
         if (!dispatched) dropUndispatchedRecord()

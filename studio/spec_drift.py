@@ -437,7 +437,7 @@ def grade_baseline(root: Path, record: dict) -> tuple[str, str | None]:
         return UNKNOWN, f"{HOST_TEST_FAILED}: the host's own test run after the editor did not pass"
     head = _git(root, "rev-parse", "HEAD").strip()
     graded_sha = attempt.get("last_verified_sha")
-    if graded_sha != head:
+    if not isinstance(graded_sha, str) or not red_on_base.only_record_commits_since(root, graded_sha):
         return UNKNOWN, (
             f"{WORK_AFTER_GRADE}: HEAD is {head[:7]}, and the editor graded {str(graded_sha)[:7]}"
         )

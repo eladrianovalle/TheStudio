@@ -44,12 +44,12 @@ Claude Code exposes Studio’s slash commands directly. In Codex, ask for the sa
 |---------|--------------|
 | `/motora:run-phase` | Single-phase advocate/contrarian debate (market, design, or tech) |
 | `/motora:run-studio-phase` | Multi-role debate across disciplines (alignment → depth → polish) |
-| `/motora:spec` | Map a feature's architecture into an approved source-of-truth spec (plain language + technical + diagram) before you build it. The run ends by opening the spec as a PR — that PR is the review, and merging it is the approval |
+| `/motora:spec` | Map a feature's architecture into an approved source-of-truth spec (plain language + technical + diagram) before you build it. The run ends by opening the spec as a PR — that PR is the review, and merging it is the approval. On a drawn board the spec names the frame it plans with a `frame:` line |
 
 **Build**
 | Command | What it does |
 |---------|--------------|
-| `/motora:forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product; end a criterion with ``(observe: `<arguments>`)`` and the host records that run outside the sandbox for the editor to grade from |
+| `/motora:forge` | Build one MVI unit through the writer/editor loop, gated on tests-green; when the unit carries acceptance criteria, the editor grades them one at a time; set `[gate] observe_command` and both agents also capture and look at the running product; end a criterion with ``(observe: `<arguments>`)`` and the host records that run outside the sandbox for the editor to grade from; every delivered build, flagged or not, ends with one commit holding its record under `.studio/deliveries/`, so a clean clone can read what was built and how it was judged |
 | `/motora:smoke` | Stand up a live, running version so you can hand-test it (stack-agnostic) |
 | `/motora:create-verification-skill` | Run once when agents can't launch, drive or capture your running product: writes a verification skill and feature map into `.claude/skills/verify-<app>/`, proves it end to end, and leaves it uncommitted for you to review. Adapted from Lauren Tan's pstack (MIT) |
 
@@ -64,7 +64,7 @@ Claude Code exposes Studio’s slash commands directly. In Codex, ask for the sa
 | `/motora:message-draft` | Draft a message you'll paste and send (Slack, Discord, GitHub, email): point and ask first, linted, saved to a file so the copy keeps its line breaks |
 | `/motora:correct` | Run `/motora:correct` right after you correct an agent. It names the mistake as one rule, checks whether the rule was already written down, fixes it at the strongest level that works (a design that rules it out, then a refusal in code, then a test, prose last), shows the new check failing on the real past mistake, and records the rule in the repository's rule table. With no argument it sweeps recent history for mistakes that happened twice. Only you can start it; agents can't |
 | `/motora:sprint-review` | Review every finished spec that still says `approved` with you, one row each; answer yes, edit or hold, and the answers land in one ready-for-review pull request |
-| `/motora:board` | In a repository whose `.studio/board.json` declares a design board: see every note marked ready to build with its status, approve status comments back to the board, and say `build N` to take a ready note to a draft pull request built by `/motora:forge`. It writes to the board only after your yes; see [BOARD_BUILD.md](studio/docs/BOARD_BUILD.md) |
+| `/motora:board` | In a repository whose `.studio/board.json` declares a design board: see every note marked ready to build with its status, approve status comments back to the board, and say `build N` to take a ready note to a draft pull request built by `/motora:forge`. It writes to the board only after your yes; see [BOARD_BUILD.md](studio/docs/BOARD_BUILD.md). On a drawn board (`"adapter": "scene"`) it prints `motora frames list` and the next steps, and `build` or `build <address>` does the steps `motora frames next` marks for an agent, ending in a draft pull request that holds its own link |
 
 **Set a project up**
 | Command | What it does |
@@ -201,6 +201,7 @@ python studio/run_phase.py recompute-clarity --phase studio --run-id <run_id>
 
 # Cross-run stats (diagnostics + fine-tuning feedback loop)
 python studio/run_phase.py stats                  # dashboard: shipped features, verdicts, decisions, session health, usage
+python studio/run_phase.py frames list            # a drawn board's frames and units with their states, read from one commit (also: frames show, next, save, check, and say, ready, take, handin, drop, change, send, accept, decide, link to write one event)
 python studio/run_phase.py stats --phase studio   # filter to one phase
 python studio/run_phase.py stats --json           # machine-readable aggregate (includes a shipped_specs key)
 
@@ -413,6 +414,7 @@ studio/
   rerun.py                  # Rejection context injection for iterate-on-failure
   verdict.py                # APPROVED/REJECTED extraction
   impl_loop.py              # Implementation writer/editor loop config (LoopConfig; run as a script for knobs)
+  delivery_record.py        # The record /motora:forge commits for each delivered build (.studio/deliveries/)
   editor_measure.py         # Builds the proved case trees the /motora:forge editor is measured on (not shipped to installs)
   integrations/             # Outbound run-digest webhooks (slack_digest.py → Slack/n8n)
   validators/               # DocumentValidator + CodeValidator

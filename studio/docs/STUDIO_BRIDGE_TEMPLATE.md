@@ -31,6 +31,11 @@ The documents that count as authoritative here, so an agent has the full picture
   .studio/*
   !.studio/VERSION
   !.studio/specs/
+  !.studio/board.json
+  !.studio/frames/
+  !.studio/deliveries/
   ```
+
+  The last three lines matter only with a drawn board (`motora frames`): they keep its declaration, its decision files and its delivery records tracked, so your own `git add` works on them.
 
   Confirm with `git ls-files .studio/VERSION .studio/specs/`, which prints the tracked paths. Do **not** use `git check-ignore -v` here: on a negated pattern its output reads as a match either way, and it will tell you the file is ignored when it is not.

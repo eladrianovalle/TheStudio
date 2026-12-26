@@ -185,12 +185,16 @@ def collect_role_artifacts(run_dir: Path, role: str, kind: str) -> List[Path]:
 RUNTIMES = ("claude", "codex")
 
 
-def starting_runtime():
+def agent_runtime():
     if os.environ.get("CLAUDECODE"):
         return "claude"
     if os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID"):
         return "codex"
-    return "claude"
+    return None
+
+
+def starting_runtime():
+    return agent_runtime() or "claude"
 
 
 def opposite_runtime(runtime):

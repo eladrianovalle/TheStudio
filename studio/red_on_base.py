@@ -191,11 +191,32 @@ def _is_pin_candidate(subject: str, unit_id: str) -> bool:
     return match is not None and match.group(1) == "writer"
 
 
+def is_record_only_commit(root: Path, sha: str) -> bool:
+    parents = _git(root, "rev-list", "--parents", "-1", sha).split()[1:]
+    if len(parents) != 1:
+        return False
+    changed = _null_separated(
+        _git(root, "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", sha)
+    )
+    return bool(changed) and all(path.startswith(gate_routes.COMMITTED_RECORD_PREFIXES) for path in changed)
+
+
+def only_record_commits_since(root: Path, sha: str) -> bool:
+    try:
+        missing_from_head = _git(root, "rev-list", f"HEAD..{sha}").split()
+        later = _git(root, "rev-list", f"{sha}..HEAD").split()
+        return not missing_from_head and all(is_record_only_commit(root, commit) for commit in later)
+    except ReplayError:
+        return False
+
+
 def find_unit_base(root: Path, base_sha: str, unit_id: str) -> str:
     current = _git(root, "rev-parse", "--verify", f"{base_sha}^{{commit}}").strip()
     while True:
         parents, _, subject = _git(root, "log", "-1", "--format=%P%x00%s", current).rstrip("\n").partition("\0")
-        if not _is_unit_commit(subject, unit_id) or not parents.split():
+        if not parents.split():
+            return current
+        if not _is_unit_commit(subject, unit_id) and not is_record_only_commit(root, current):
             return current
         current = parents.split()[0]
 
@@ -208,7 +229,7 @@ def find_pin(root: Path, unit_base: str, unit_id: str) -> tuple[str | None, str 
     for sha, parents, subject in commits:
         if len(parents.split()) != 1:
             return None, f"{HISTORY_AMBIGUOUS}: {_short(sha)} is a merge in the unit's chain"
-        if not _is_unit_commit(subject, unit_id):
+        if not _is_unit_commit(subject, unit_id) and not is_record_only_commit(root, sha):
             return None, f"{HISTORY_AMBIGUOUS}: {_short(sha)} `{subject}` is not one of this unit's commits"
     if commits[-1][1].split()[0] != unit_base:
         return None, f"{HISTORY_AMBIGUOUS}: the chain to HEAD does not start at the unit base {_short(unit_base)}"

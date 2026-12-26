@@ -206,8 +206,9 @@ test('an editor that asks for recovery is attested as reverted at the writer com
   assert.equal(state.error, undefined)
   assert.equal(fixture.git('log', '-1', '--format=%s'), 'writer: demo')
   assert.equal(attestation(fixture).disposition, 'reverted')
-  assert.equal(stderr.mock.callCount(), 1)
-  assert.match(stderr.mock.calls[0].arguments[0], /^\/motora:forge stopped\./)
+  assert.equal(stderr.mock.callCount(), 0)
+  assert.equal(state.resume_after_record.filter(line => line.includes("'{published_tip}'")).length, 1)
+  assert.equal(state.resume_after_record.includes(fixture.unit.check_command), false)
 })
 
 const unusablePreviews = [

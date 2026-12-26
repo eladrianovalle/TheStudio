@@ -1046,7 +1046,11 @@ for (const outcome of ['rejected', 'stuck twice', 'unverifiable', 'protected']) 
       if (outcome === 'stuck twice') {
         assert.equal(git('log', '--format=%s', unit.base_sha + '..HEAD'), 'writer(stuck): demo')
         assert.equal(state.stuck_sha, git('rev-parse', 'HEAD'))
-        assert.ok(stderr.mock.calls[0].arguments[0].includes(state.resume.join('\n')))
+        assert.equal(stderr.mock.callCount(), 0)
+        assert.ok(state.resume_after_record.join('\n').includes("rev-parse HEAD)\" = '{published_tip}'"))
+        assert.equal(state.final_sha, state.stuck_sha)
+        assert.deepEqual(state.tests.map(entry => [entry.stage, entry.tree, entry.counted_as_passed]),
+          [['writer', state.stuck_sha, false]])
         assert.ok(JSON.parse(readFileSync(state.record)).resume.join('\n').includes(state.stuck_sha))
       } else assert.equal(state.resume, undefined)
     }

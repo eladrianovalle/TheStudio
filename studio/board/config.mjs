@@ -10,6 +10,9 @@ export function adapterFor(name) {
 export function parseConfig(text, instructions = '') {
   const config = JSON.parse(text)
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('expected an object in .studio/board.json')
+  if (config.adapter === 'scene') {
+    throw new Error('this board is a drawing, which the older board steps do not read: use `motora frames`')
+  }
   const required = ['adapter', 'board', 'marker_tag', 'comment_prefix']
   const defaults = {
     units_path: '.studio/board-units.json', destinations: { default: 'Agent notes' },
