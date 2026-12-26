@@ -294,6 +294,12 @@ def test_the_ownership_path_ends_at_the_frame_that_declares_the_owner(game):
     assert "has parts: F holds G" in refusal(game, "ready", "F")
 
 
+def test_a_dropped_container_cannot_be_marked_ready_while_a_part_counts(game):
+    wrote(game, "drop", "G", "Pause the wall jump.")
+
+    assert "has parts: G holds H" in refusal(game, "ready", "G")
+
+
 @pytest.mark.parametrize("who, twin", [("Ben", None), ("Ben", "claude"), ("Cy", None), ("Nobody", None)])
 def test_ready_is_refused_from_anyone_who_does_not_hold_the_intent_seat(game, who, twin):
     message = refusal(game, "ready", "H", who=who, twin=twin)
@@ -661,9 +667,11 @@ def test_a_file_that_is_not_an_event_is_named_and_skipped(game):
     assert shown(game, "G")["conversation"] == []
 
 
-def cloned_game(game, tmp_path):
+def cloned_game(game, tmp_path, remote="origin"):
     clone = tmp_path / "work"
-    subprocess.run(["git", "clone", "-q", str(game.root), str(clone)], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "clone", "-q", "--origin", remote, str(game.root), str(clone)], check=True, capture_output=True,
+    )
     work = Game.__new__(Game)
     work.root = clone
     work.drawing_path = game.drawing_path
@@ -708,6 +716,16 @@ def test_check_falls_back_to_the_fetched_main_branch_and_uses_the_merge_base_not
     assert code == 0
     assert (result["base"], result["against"]) == (forked_at, "refs/remotes/origin/main")
     assert git(work.root, "rev-parse", "origin/main") != forked_at
+
+
+def test_check_uses_the_fetched_default_branch_of_a_sole_named_remote(game, tmp_path):
+    work = cloned_game(game, tmp_path, remote="upstream")
+    base = work.head()
+    wrote(work, "ready", "H")
+
+    assert checked(work) == (0, {
+        "commit": work.head(), "against": "refs/remotes/upstream/HEAD", "base": base, "problems": [],
+    })
 
 
 def test_check_refuses_asking_for_a_base_in_a_repository_with_no_remote(game):
@@ -789,6 +807,34 @@ def test_check_rebuilds_each_path_from_the_commit_before_the_event_so_a_handover
     path = hand_written(game, "H", FIRST_ID)
 
     code, result = checked(game, "--base", base)
+    assert code == 1
+    assert len(result["problems"]) == 1 and path in result["problems"][0] and "differs" in result["problems"][0]
+
+
+def test_check_reports_an_event_added_by_the_merge_itself(game):
+    base = game.head()
+    git(game.root, "switch", "-q", "-c", "work")
+    wrote(game, "ready", "H")
+    git(game.root, "switch", "-q", "main")
+    git(game.root, "merge", "-q", "--no-ff", "--no-commit", "work")
+    path = hand_written(game, "H", FIRST_ID, by="Ben", authority={
+        "role": "intent", "chain": [{"frame": "H", "owners": ["qa"], "holders": ["Ben"]}],
+    })
+
+    code, result = checked(game, "--base", base)
+
+    assert code == 1
+    assert result["problems"] == [f"{path} was introduced or changed in merge {game.head()[:12]}"]
+
+
+def test_check_reports_an_ownership_claim_with_no_chain_on_an_unowned_frame(game):
+    game.write(DRAWING_PATH, scene([frame_element("L", "Loose")]))
+    game.commit_all("draw an unowned frame")
+    base = game.head()
+    path = hand_written(game, "L", FIRST_ID, authority={"role": "intent", "chain": None})
+
+    code, result = checked(game, "--base", base)
+
     assert code == 1
     assert len(result["problems"]) == 1 and path in result["problems"][0] and "differs" in result["problems"][0]
 

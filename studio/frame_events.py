@@ -39,7 +39,6 @@ ACTS = {
     "change_sent": "send its change",
     "no_build": "say its change needs no build",
 }
-DEFAULT_BRANCH_REFERENCES = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 NOTHING_WRITTEN = "Nothing was written."
 
 
@@ -196,7 +195,7 @@ def snapshot(board, frame):
     }
 
 
-def counted_children(board, events, frame):
+def counted_children(events, frame):
     return [child for child in frame.children if not FrameLog(events, child).is_dropped()]
 
 
@@ -267,8 +266,8 @@ def _build_say(board, events, frame, log, request):
 
 def _build_ready(board, events, frame, log, request):
     authority = _intent_authority(board, frame, request)
-    children = counted_children(board, events, frame)
-    if children and not log.is_dropped():
+    children = counted_children(events, frame)
+    if children:
         _refuse(
             f"has parts: {frame.id} holds {', '.join(children)}, so its state comes from them. "
             "Mark those ready instead."
@@ -293,7 +292,7 @@ def _build_handed_in(board, events, frame, log, request):
         _refuse("no text: a hand-in's only evidence is its text, so `handin` needs some.")
     authority = _intent_authority(board, frame, request)
     _refuse_open_change(log, ACTS["handed_in"])
-    children = counted_children(board, events, frame)
+    children = counted_children(events, frame)
     if children:
         _refuse(f"has parts: {frame.id} holds {', '.join(children)}, so its evidence comes from them.")
     hand_marks = {mark["id"] for mark in log.standing_marks() if mark.get("mode") == "hand"}
@@ -564,11 +563,23 @@ def _resolve(root, reference):
 
 def check_base(root, head, base):
     if base is None:
-        base = next((name for name in DEFAULT_BRANCH_REFERENCES if _resolve(root, name) is not None), None)
+        remotes = frames.git_text(root, "remote").splitlines()
+        if "origin" in remotes:
+            remote = "origin"
+        elif len(remotes) == 1:
+            remote = remotes[0]
+        else:
+            remote = None
+        if remote is not None:
+            for name in ("HEAD", "main"):
+                ref = f"refs/remotes/{remote}/{name}"
+                if _resolve(root, ref) is not None:
+                    base = ref
+                    break
         if base is None:
             raise ValueError(
-                "no base: this repository has neither origin/HEAD nor origin/main, so there is no default "
-                "branch to check against. Name one with `motora frames check --base <ref>`."
+                "no base: could not find a last-fetched default branch. "
+                "Name one with `motora frames check --base <ref>`."
             )
     elif _resolve(root, base) is None:
         raise ValueError(f"no base: {base} names no commit in this repository.")
@@ -598,7 +609,7 @@ def _authority_problem(event, board_before):
         return f"its ownership path cannot be compared with the commit before it: {board_before}"
     frame = board_before.by_id.get(event["frame"])
     chain = ownership_path(board_before, frame, INTENT_ROLE) if frame is not None else None
-    if claimed != {"role": INTENT_ROLE, "chain": chain}:
+    if chain is None or claimed != {"role": INTENT_ROLE, "chain": chain}:
         return f"its ownership path differs from the drawing in {board_before.commit[:12]}, the commit before it"
     if event["by"] not in chain[-1]["holders"]:
         return (
@@ -617,9 +628,14 @@ def check(root, base=None):
             what = "removed" if status == "D" else "edited"
             problems.append(f"{path} was {what} since {merge_base[:12]}; an event file never changes")
     boards = {}
-    commits = frames.git_text(root, "rev-list", "--reverse", f"{merge_base}..{head}", "--", EVENTS_PATH + "/")
+    commits = frames.git_text(
+        root, "rev-list", "--reverse", "--full-history", f"{merge_base}..{head}", "--", EVENTS_PATH + "/",
+    )
     for commit in commits.split():
         parents = frames.git_text(root, "rev-list", "--parents", "-n", "1", commit).split()[1:]
+        if len(parents) > 1:
+            for _, path in _changes(root, "diff-tree", "--cc", "-r", "--no-commit-id", commit):
+                problems.append(f"{path} was introduced or changed in merge {commit[:12]}")
         if len(parents) != 1:
             continue
         parent = parents[0]
