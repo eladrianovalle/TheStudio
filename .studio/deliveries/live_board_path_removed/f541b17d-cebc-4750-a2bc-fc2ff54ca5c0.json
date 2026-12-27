@@ -1,0 +1,100 @@
+{
+  "v": 1,
+  "attempt": "f541b17d-cebc-4750-a2bc-fc2ff54ca5c0",
+  "unit_id": "live_board_path_removed",
+  "title": "Studio carries no live-board code or guide, and a drawn board builds as before",
+  "spec": "specs/remove-miro-board-path.md",
+  "branch": "build/remove-miro-board-path",
+  "base_sha": "56771d13aa31109a4db116c91ba5df9088007154",
+  "delivered_sha": "e4a7f2606cb5a21c26eb6a5986fcce7bac023349",
+  "replaces": [],
+  "flagged": false,
+  "gate_config_changed": false,
+  "host_exit": 0,
+  "final_version": "editor",
+  "notes": [],
+  "tests": [
+    {
+      "stage": "writer",
+      "tree": "4938d135e756e6cf45b3ddbbbdccad7de511f05c",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    },
+    {
+      "stage": "editor",
+      "tree": "e4a7f2606cb5a21c26eb6a5986fcce7bac023349",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    }
+  ],
+  "criteria": [
+    {
+      "text": "No tracked file is left under `studio/board/`, `BOARD_BUILD.md` and `DESIGN_BOARD.md` are gone, the plugin registers only `SessionStart`, `Stop` and `PreToolUse`, and no served command names the board tool, a session id or a removed guide.",
+      "confirmed": true
+    },
+    {
+      "text": "`motora hook post-tool-use` in a pinned project that has a `.studio/board.json` prints nothing, exits 0 and never starts `node`, checked by a new case in `studio/tests/test_hooks.py`.",
+      "confirmed": true
+    },
+    {
+      "text": "`motora frames list` exits 1 with the exact line in this spec for a committed `miro` declaration and a committed `file` one, and `motora frames check --json` still prints its report on stdout, checked in `studio/tests/test_frames.py`.",
+      "confirmed": true
+    },
+    {
+      "text": "`/motora:board build` with no declaration, a `miro` one or a `file` one relays the engine's line and leaves `HEAD`, the branch and the working tree unchanged with no remote configured, and every existing drawn-board case still passes, checked in `studio/tests/test_board_frames_command.py`.",
+      "confirmed": true
+    },
+    {
+      "text": "The migration tests still hold the cleanup for links into both old guides, and `studio/migrate.py` still removes the old capture hook, checked by `studio/tests/test_migrate.py`.",
+      "confirmed": true
+    },
+    {
+      "text": "The changelog's `### Removed` entry carries the four steps for a game that uses the guide, including removing the rule that needs a declaration, and names no repository; the Build Plan criteria of `specs/frame-model.md` are unchanged.",
+      "confirmed": true
+    }
+  ],
+  "grades": [
+    {
+      "criterion": "No tracked file is left under `studio/board/`, `BOARD_BUILD.md` and `DESIGN_BOARD.md` are gone, the plugin registers only `SessionStart`, `Stop` and `PreToolUse`, and no served command names the board tool, a session id or a removed guide.",
+      "verdict": "pass",
+      "evidence": "`git ls-files` returned no paths for the board directory or either guide. Parsed `studio/plugin/claude/hooks/hooks.json` and found exactly the three required events. The scan of all 34 served command files found none of the removed references, and `test_served_prompts.py` passed.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`motora hook post-tool-use` in a pinned project that has a `.studio/board.json` prints nothing, exits 0 and never starts `node`, checked by a new case in `studio/tests/test_hooks.py`.",
+      "verdict": "pass",
+      "evidence": "`test_an_older_plugins_capture_call_is_silent_and_never_starts_node` passed. It invoked the launcher against a cached pinned engine with a board declaration, checked exit 0 and empty stdout and stderr, and confirmed that the executable `node` spy left no marker.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`motora frames list` exits 1 with the exact line in this spec for a committed `miro` declaration and a committed `file` one, and `motora frames check --json` still prints its report on stdout, checked in `studio/tests/test_frames.py`.",
+      "verdict": "pass",
+      "evidence": "Both adapter cases in `test_a_board_that_is_not_a_drawing_is_refused_by_the_command` passed. They ran the CLI on committed declarations, compared the entire stderr line with the spec, and parsed stdout from `check --json` to verify the commit and reported problem.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`/motora:board build` with no declaration, a `miro` one or a `file` one relays the engine's line and leaves `HEAD`, the branch and the working tree unchanged with no remote configured, and every existing drawn-board case still passes, checked in `studio/tests/test_board_frames_command.py`.",
+      "verdict": "pass",
+      "evidence": "All 31 cases in `test_board_frames_command.py` passed. The six refusal cases ran the command’s preflight block from `studio/commands/board.md` against the real frames engine and compared the exact relayed line, refs, reflog, status, and diff in repositories with no remote.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "The migration tests still hold the cleanup for links into both old guides, and `studio/migrate.py` still removes the old capture hook, checked by `studio/tests/test_migrate.py`.",
+      "verdict": "pass",
+      "evidence": "The direct and nested guide-link cases passed and checked that migration stayed pending, deleted nothing, and left both link targets available. `test_a_users_handler_beside_studios_survives_in_place` passed and verified removal of the legacy `PostToolUse` handler from project settings.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "The changelog's `### Removed` entry carries the four steps for a game that uses the guide, including removing the rule that needs a declaration, and names no repository; the Build Plan criteria of `specs/frame-model.md` are unchanged.",
+      "verdict": "pass",
+      "evidence": "Read `CHANGELOG.md:132` through the four migration steps. Step 2 removes the declaration requirement, and the entry identifies no game repository. Compared `specs/frame-model.md` from the Build Plan heading to the end against the pinned base and found identical text.",
+      "describes": "delivered"
+    }
+  ],
+  "check": {
+    "clean": true,
+    "problems": []
+  }
+}
