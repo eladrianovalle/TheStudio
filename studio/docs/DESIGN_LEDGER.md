@@ -1,20 +1,13 @@
 # The design ledger
 
-**This document applies only if this repository builds a game from a design board.** It says
-what the build keeps as its record of having read the board. A repository that names no board has no
-ledger, and nothing here changes how it works.
-
-A design ledger is the build's account of every design call it made and where each one came from. The
-board says what the game is. The ledger says what the build did about it, and quotes the board's own
-words for each thing it did. It is not a copy of the board, a summary of it, or a cache of it. It is
-provenance: the trail from a rule or a number in the game back to the region of the board it was read
-from, or an honest note that the board said nothing and the build chose.
+A design ledger records what the build did and where each design decision came from. When a decision
+came from a board, the ledger points to the region and quotes the words the build acted on. When the
+build made the decision, the ledger records what it chose and why.
 
 Three rules hold it up.
 
-1. **The board is the only place that says what the game is.** The ledger never carries a design
-   statement the board does not; when it quotes, it quotes verbatim, and when the board is silent it
-   says so rather than filling the gap.
+1. **The board is the source for decisions read from it.** Record decisions the build made
+   separately, even when they fill a gap in the board.
 2. **The ledger records what the build did and where it got it.** Every rule and every tunable number
    in the game is reachable from an entry. A number with no entry is a number nobody can trace, and
    the game's own tests should refuse it.
@@ -49,9 +42,9 @@ The four kinds:
 - **`board`**: the board says it, and `says` quotes the region.
 - **`joined`**: the build connected two or more regions, or read one a particular way, to get it.
   `because` says how; `says` may quote the part that was read.
-- **`mine`**: the board is silent and the build chose. `because` says what was chosen and that the
-  board did not decide it. The repository's board rules say where such a choice is raised with the
-  designer.
+- **`mine`**: the build chose. `because` says what was chosen and why. If the game keeps a board,
+  record that it did not decide the matter and follow the repository's rules for raising the choice
+  with the designer.
 - **`left`**: the board describes it and the build deliberately leaves it out. `because` says why.
 
 An example, in the shape a tool would read:
