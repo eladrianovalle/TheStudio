@@ -3,7 +3,7 @@ feature: Judged rules, measuring the judge behind a judgment call
 slug: judged-rules
 ticket: https://github.com/eladrianovalle/TheStudio/issues/253
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20261121_224319
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -14,8 +14,8 @@ verification_due: 2027-01-21
 # satisfy the gate having edited nothing.
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
-shipped_impact:
-shipped_changed:
+shipped_impact: minor
+shipped_changed: The /forge editor is scored against 18 past units with known answers, so how many defects it misses is a recorded number, and an editor that gets worse than its mark is caught.
 ---
 
 # Judged Rules — Architecture Spec
