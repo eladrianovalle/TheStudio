@@ -13,6 +13,10 @@ STUDIO = Path(__file__).resolve().parents[1]
 RUN_PHASE = STUDIO / "run_phase.py"
 DRAWING_PATH = "design/board.excalidraw"
 SEATS = {"design": ["Ana"], "qa": ["Ben"], "art": ["Cy"]}
+REFUSED_ADAPTER = (
+    '.studio/board.json declares the adapter "{adapter}". Studio reads only a board drawn in this repository, '
+    'whose adapter is "scene". The "miro" and "file" adapters were removed. Read this board with its own tool.'
+)
 
 
 def git(root, *arguments):
@@ -550,7 +554,8 @@ def test_the_declaration_accepts_the_scene_adapter_with_only_a_board_path(tmp_pa
     ({"adapter": "scene", "board": "b", "marker_tag": "ready"}, "unknown key `marker_tag`"),
     ({"adapter": "scene", "board": "b", "seats": {"design": "Ana"}}, "seat `design`"),
     ({"adapter": "scene", "board": "b", "seats": ["design"]}, "`seats`"),
-    ({"adapter": "file", "board": "b"}, "/motora:board"),
+    ({"adapter": "other", "board": "b"}, REFUSED_ADAPTER.format(adapter="other")),
+    ({"board": "b"}, "declares the adapter null. Studio reads only"),
     (["scene"], "expected an object"),
 ])
 def test_the_declaration_refuses_what_a_drawn_board_cannot_use(declaration, named):
@@ -558,14 +563,20 @@ def test_the_declaration_refuses_what_a_drawn_board_cannot_use(declaration, name
         frames.parse_declaration(json.dumps(declaration))
 
 
-def test_a_board_that_is_not_a_drawing_is_refused_by_the_command(tmp_path):
-    declaration = {"adapter": "file", "board": "lantern.json", "marker_tag": "build-ready", "comment_prefix": "Build:"}
+@pytest.mark.parametrize("adapter", ["miro", "file"])
+def test_a_board_that_is_not_a_drawing_is_refused_by_the_command(tmp_path, adapter):
+    declaration = {"adapter": adapter, "board": "lantern", "marker_tag": "build-ready", "comment_prefix": "Build:"}
     game = Game(tmp_path / "game", fixture_elements(), declaration=declaration)
+    refusal = REFUSED_ADAPTER.format(adapter=adapter)
 
-    result = game.frames("list")
+    listed = game.frames("list")
+    checked = game.frames("check", "--base", "HEAD", "--json")
 
-    assert result.returncode == 1
-    assert "/motora:board" in result.stderr
+    assert (listed.returncode, listed.stdout, listed.stderr) == (1, "", f"Error: {refusal}\n")
+    assert (checked.returncode, checked.stderr) == (1, "")
+    report = json.loads(checked.stdout)
+    assert report["commit"] == game.head()
+    assert any(refusal in problem for problem in report["problems"])
 
 
 def test_an_owner_entry_naming_an_undeclared_seat_owns_nothing_and_gives_a_diagnostic(tmp_path):

@@ -155,8 +155,9 @@ def parse_declaration(text):
     adapter = declaration.get("adapter")
     if adapter != SCENE_ADAPTER:
         raise ValueError(
-            f"{DECLARATION_PATH} declares the adapter {json.dumps(adapter)}, not a drawing. "
-            "`motora frames` reads only a board whose adapter is `scene`; use /motora:board for this one."
+            f"{DECLARATION_PATH} declares the adapter {json.dumps(adapter)}. Studio reads only a board drawn in "
+            'this repository, whose adapter is "scene". The "miro" and "file" adapters were removed. '
+            "Read this board with its own tool."
         )
     for key in declaration:
         if key not in DECLARATION_KEYS:

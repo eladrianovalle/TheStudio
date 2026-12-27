@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 
@@ -8,7 +9,8 @@ import board_run_support
 from board_run_support import BOARD_TEXT, BUILD, DRAWN, DRAWN_HEADING, PR_URL, SPEC_TEXT, Agent, command_blocks
 from delivery_support import GATE_FROM_THE_ENVIRONMENT, install_stand_ins
 from frame_support import changed, cli, spec_text, with_spare_parts
-from test_frames import DRAWING_PATH, RUN_PHASE, git, scene
+from test_design_board import _mid_sentence_capitalized_words
+from test_frames import DRAWING_PATH, REFUSED_ADAPTER, RUN_PHASE, Game, git, scene
 
 SPEC_PATH = ".studio/specs/wall.md"
 UNITS = [
@@ -89,17 +91,55 @@ def agent(game, tmp_path, log):
     return Agent(game.root, tmp_path, log, approve_spec=approve_as_the_spec_command_asks)
 
 
-def test_the_drawn_text_is_one_last_section_and_the_file_and_miro_text_never_names_frames():
-    before, drawn = BOARD_TEXT.split(DRAWN_HEADING)
-    router, older = before.split("\nThis command runs only in Claude Code", 1)
+def test_the_command_speaks_only_of_drawn_boards_and_names_no_vendor():
+    frontmatter, body = BOARD_TEXT.removeprefix("---\n").split("\n---\n", 1)
+    before, drawn = body.split(DRAWN_HEADING)
 
-    assert "\n## " not in drawn
-    assert 'says `"adapter": "scene"`' in router and 'follow only the last\nsection, "A drawn board"' in router
-    assert "frames" not in older and "drawn" not in older
-    assert "Nothing above this heading applies to a drawn board." in drawn
-    assert "`board " not in drawn and "--session" not in drawn
+    assert "\n## " not in before and "\n## " not in drawn
+    assert "argument-hint: '[build [<address>]]'" in frontmatter
+    assert "Nothing above this heading" not in drawn
+    assert board_run_support.BEFORE_GIT == [["motora frames list"]]
+    assert "with nothing fetched, switched or merged" in BUILD
+    for removed in ("resume", "capture hook", "status comment", "mirror", "`board "):
+        assert removed not in BOARD_TEXT
+    assert not re.search(r"mcp__[a-z0-9]", BOARD_TEXT)
+    assert _mid_sentence_capitalized_words(body) == []
     assert "gh pr ready" not in drawn and "gh pr merge" not in drawn and "gh pr comment" not in drawn
     assert "--allow-draft" not in drawn
+
+
+@pytest.mark.parametrize("address", [None, "H"])
+@pytest.mark.parametrize("adapter", [None, "miro", "file"])
+def test_build_with_no_drawn_board_relays_the_engines_line_and_leaves_the_checkout_as_it_was(
+    tmp_path, log, adapter, address,
+):
+    game = Game(tmp_path / "game", with_spare_parts(), declaration={"adapter": adapter, "board": "lantern"})
+    if adapter is None:
+        git(game.root, "rm", "-q", ".studio/board.json")
+        git(game.root, "commit", "-q", "-m", "declare no board")
+    game.write(DRAWING_PATH, scene([]))
+    game.write("notes.txt", "not committed\n")
+    assert git(game.root, "remote") == ""
+    agent = Agent(game.root, tmp_path, log)
+    if adapter is None:
+        line = f"commit {agent.head()[:12]} has no .studio/board.json, so there is no board to read."
+    else:
+        line = REFUSED_ADAPTER.format(adapter=adapter)
+
+    def checkout():
+        return [
+            agent.head(), branch_of(game.root), git(game.root, "for-each-ref"), git(game.root, "reflog"),
+            git(game.root, "status", "--porcelain"), git(game.root, "diff"),
+        ]
+
+    before = checkout()
+
+    report = agent.build(address)
+
+    assert report.said == [f"Error: {line}"]
+    assert report.branch is None and report.taken == [] and report.handed_over == []
+    assert checkout() == before
+    assert agent.logged() == []
 
 
 def test_the_drawn_text_leaves_every_rule_to_frames_next_and_reports_a_persons_step():

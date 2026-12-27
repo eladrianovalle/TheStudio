@@ -269,7 +269,7 @@ def _string_constants(module: Path) -> list[str]:
     ("Run `motora teleport --now`", "motora teleport is not a subcommand"),
     ("Run `studio forge --plan`", "studio forge calls the launcher by its old name"),
     ("CLI ground truth is `studio --help`", "studio --help calls the launcher by its old name"),
-    ("`node board/cli.mjs status`", "node helper board/cli.mjs is not reached through motora where --engine-dir"),
+    ("`node forge_host.mjs status`", "node helper forge_host.mjs is not reached through motora where --engine-dir"),
     ('`python3 "$(motora where --engine-dir)/message_lint.py" draft.txt`',
      "python runs an engine file itself; call a motora subcommand, so the launcher picks the interpreter"),
     ("`git worktree add <mktemp -d>/motora:sprint-review`", "a path names the command motora:sprint-review"),
@@ -280,7 +280,7 @@ def test_the_convention_check_catches_each_legacy_form(sample, problem):
 
 def test_the_convention_check_accepts_the_forms_served_bodies_use():
     accepted = (
-        "Run `motora prepare --phase tech`, then `node \"$(motora where --engine-dir)/board/cli.mjs\" status`.\n"
+        "Run `motora prepare --phase tech`, then `node \"$(motora where --engine-dir)/forge_host.mjs\" status`.\n"
         "/usr/bin/python3 /cache/engines/key/v1/studio/run_phase.py finalize --phase tech\n"
         "what `run_phase.py` writes\n"
         "node tools/measure-assets.mjs\n"
@@ -326,9 +326,20 @@ def test_the_command_file_check_sees_a_body_named_by_its_file_and_not_a_lookalik
 def test_this_checkouts_agents_file_carries_the_line_the_engine_writes():
     assert pin.AGENTS_LINE in (REPO / "AGENTS.md").read_text(encoding="utf-8")
 
-def test_the_board_body_reaches_its_node_helper_through_the_engine_directory():
-    body = _body_of((COMMANDS / "board.md").read_text(encoding="utf-8"))
-    assert NODE_HELPER.findall(body) == ['"$(motora where --engine-dir)/board/cli.mjs"']
+def test_the_live_board_code_and_its_guides_are_gone():
+    assert [path for path in (STUDIO / "board").rglob("*") if path.is_file()] == []
+    assert not (STUDIO / "docs" / "BOARD_BUILD.md").exists()
+    assert not (STUDIO / "docs" / "DESIGN_BOARD.md").exists()
+
+
+def test_no_served_command_names_the_board_tool_a_session_id_or_a_removed_guide():
+    removed = re.compile(r"board/cli\.mjs|board tool|--session\b|session[ _]id|BOARD_BUILD|DESIGN_BOARD", re.IGNORECASE)
+    served = [path for folder in (COMMANDS, PLUGIN_COMMANDS) for path in sorted(folder.glob("*.md"))]
+    assert served
+
+    named = {str(path.relative_to(STUDIO)): removed.findall(path.read_text(encoding="utf-8")) for path in served}
+
+    assert {path: found for path, found in named.items() if found} == {}
 
 
 def test_pack_docs_follow_the_motora_convention():

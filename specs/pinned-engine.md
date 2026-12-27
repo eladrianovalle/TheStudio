@@ -219,8 +219,8 @@ never reads a hook payload.
 - `hook` exits 0 with no output.
 - Everything else exits 70.
 
-**Stop and PostToolUse never fetch, and the guard fetches within a limit.** `hook stop` and
-`hook post-tool-use` exit 0 when their tag is not cached. `hook pre-tool-use` fetches it, so a session
+**Stop never fetches, and the guard fetches within a limit.** `hook stop` exits 0 when its tag is not
+cached. `hook pre-tool-use` fetches it, so a session
 that enters a worktree on another pin keeps its guard, but gives the fetch at most 6 seconds of its
 10-second budget: a slower fetch is stopped, its partial fill removed, and the guard exits 2 with
 `Studio guard (unavailable): not_cached: fetching tag <tag> from <remote> took longer than 6 seconds; any
@@ -302,8 +302,8 @@ again. Release tags are published once and never moved.
   `problems`.
 - In a source checkout, `tag` is null, `commit` is the checkout's `HEAD`, `verified` is null, and
   the exit is 0.
-- `--engine-dir` prints only `engine_dir`, runs no verification and exits 0. Served bodies use it to reach node helpers, for example
-  `node "$(motora where --engine-dir)/board/cli.mjs"`.
+- `--engine-dir` prints only `engine_dir`, runs no verification and exits 0. Served bodies use it to
+  reach the engine's documents and role packs, for example `ls "$(motora where --engine-dir)/role_packs/"`.
 - A served body never runs an engine Python file itself. Each Python helper it needs is a `motora`
   subcommand (`check-comments`, `lint-message`, `setup --suggest`, `setup --list-roles`), so the
   launcher picks the interpreter and the engine.
@@ -420,7 +420,6 @@ and the demote rules. `finalize` prints `/motora:finding-verifier <run_dir>`.
 | `SessionStart` | `run_phase.py check-updates --target P`: unfinished work, spec check, pack note, and, under a tag pin while an old Studio handler remains in `settings.local.json` or `.studio/MANIFEST.json` survives, one line saying what the migration waits for: `motora migrate` to retire a handler it recognizes, removal by hand of one it does not, a git or gh command through the plugin guard, customized entry points to port or delete, or one more `motora migrate`. No update nudge. | `.studio/update-check.off` | exit 0 |
 | `Stop` | `finish_check.py`, reading `P/.studio/finish-check.txt` and `P/.studio/finish-check.off`. A source checkout keeps its current location. | those two files | exit 0 |
 | `PreToolUse`, matcher `Bash`, one handler each for `if: Bash(git *)` and `if: Bash(gh *)`, `timeout: 10`, `onFailure: block` | `command_guard.py`. Policy comes from `P/.studio/guard.toml`, or `P/studio/.studio/guard.toml` in a source checkout. Repository identity comes from the git common directory of `P`. | none | exit 2 |
-| `PostToolUse`, matcher `mcp__.*` | `node E/board/capture.mjs` when `P/.studio/board.json` exists | delete `board.json` | exit 0 |
 
 **Control files in a linked worktree.** A linked worktree that has no copy of `guard.toml`,
 `finish-check.txt`, `finish-check.off` or `update-check.off` reads the main worktree's copy, the first
@@ -430,19 +429,13 @@ reads `.studio/guard.toml` beside that folder, as the installer's guard did.
 
 Each non-guard handler's command makes the guard's project walk, described below, in the shell,
 but not its look for an earlier observation. Outside a
-Studio project it exits 0 without starting Python, which matters because `PostToolUse` fires after every MCP
-call in every repository, and so does a working directory that cannot be resolved. Inside one it runs the
+Studio project it exits 0 without starting Python, which matters because `Stop` fires after every
+turn in every repository, and so does a working directory that cannot be resolved. Inside one it runs the
 launcher with the hook interpreter the launcher recorded, or with `python3` when there is no record, and exits
 0 when neither is found or the launcher file is missing. With `<event>` one of `session-start` and `stop`:
 
 ```sh
 d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ ! -e "$d/.git/studio-engine.json" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f "${CLAUDE_PLUGIN_ROOT}/bin/motora" ] || exit 0; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook <event>
-```
-
-The `post-tool-use` handler also exits 0 before starting Python when the project has no `.studio/board.json`:
-
-```sh
-d=$(pwd -P 2>/dev/null) && [ "${d#/}" != "$d" ] || exit 0; until [ -f "$d/.studio/VERSION" ] || { [ -e "$d/.git" ] && [ ! -e "$d/.git/studio-engine.json" ] && [ -f "$d/studio/run_phase.py" ] && LC_ALL=C command -p grep -q '"engine_api"' "$d/studio/studio.manifest.json" 2>/dev/null; }; do [ "$d" = / ] && exit 0; d=${d%/*}; d=${d:-/}; done; [ -f "$d/.studio/board.json" ] || exit 0; cache=${STUDIO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/studio}; python=; { IFS= read -r python < "$cache/hook-python"; } 2>/dev/null; [ -x "$python" ] || { command -v python3 >/dev/null 2>&1 || exit 0; python=python3; }; [ -f "${CLAUDE_PLUGIN_ROOT}/bin/motora" ] || exit 0; exec "$python" "${CLAUDE_PLUGIN_ROOT}/bin/motora" hook post-tool-use
 ```
 
 The guard handler's command checks for a Studio project before it depends on any plugin file. It
@@ -709,7 +702,7 @@ unused. Nothing tracked in a consuming repository names a machine path.
 
 | Failure | Behavior |
 |---|---|
-| Offline, tag not cached | Exit 72 `fetch_failed`. The guard blocks git and gh with "unavailable": `fetch_failed`, or `not_cached` when the fetch outlasts its 6 seconds, naming the fix. Stop and PostToolUse are silent and never fetch. |
+| Offline, tag not cached | Exit 72 `fetch_failed`. The guard blocks git and gh with "unavailable": `fetch_failed`, or `not_cached` when the fetch outlasts its 6 seconds, naming the fix. Stop is silent and never fetches. |
 | Cache not writable, as in Codex's default sandbox | Exit 72 `cache_unwritable`. The guard blocks git and gh with "unavailable": `cache_unwritable`. Other hooks are silent. A tag cached outside the sandbox runs on the fast path. |
 | Offline, tag cached | Works on the fast path. |
 | Tag deleted upstream | Machines that cached it keep working. New machines get `tag_not_found`. |
@@ -737,7 +730,7 @@ unused. Nothing tracked in a consuming repository names a machine path.
 - `git` with `rev-parse --absolute-git-dir` and shallow tag fetches.
 - Any `python3` from 3.8 for the launcher; Python 3.11 or newer for the engine.
 - `sh` for the guard wrapper. Studio supports macOS and Linux, as today.
-- Node.js for the `/forge` host and the board helpers, as today.
+- Node.js for the `/forge` host, as today.
 - Claude Code plugin support: `${CLAUDE_PLUGIN_ROOT}`, `bin/` on `PATH`, `!` lines, `hooks.json`.
   The live records name the Claude Code version they were proven on.
 
@@ -1082,7 +1075,7 @@ live section.
 
 **Acceptance criteria:**
 - [ ] Entry: `specs/pinned-engine-live-proofs.json` has a `u2` section that passes the validator, its `candidate_commit` is an ancestor of `HEAD`, `git diff --quiet <candidate_commit> <this unit's base commit> -- studio` succeeds, and this unit's diff does not touch the file.
-- [ ] Through the launcher, with the engine in a shared cache: repository A's `.studio/finish-check.txt` message is used and repository B's `.studio/finish-check.off` silences Stop; SessionStart keeps the unfinished-work, spec-check and pack context, never prints an update nudge, and adds the `motora migrate` line when an old Studio handler remains; board capture runs only when `P/.studio/board.json` exists; and in a non-project and in a legacy fixture every event exits 0 with empty output.
+- [ ] Through the launcher, with the engine in a shared cache: repository A's `.studio/finish-check.txt` message is used and repository B's `.studio/finish-check.off` silences Stop; SessionStart keeps the unfinished-work, spec-check and pack context, never prints an update nudge, and adds the `motora migrate` line when an old Studio handler remains; and in a non-project and in a legacy fixture every event exits 0 with empty output.
 - [ ] With the engine in a separate cache clone, a `pr_base` policy in `P/.studio/guard.toml` denies `gh pr create --base other` invoked from a linked worktree and from a subdirectory, and for every payload in the guard's test fixtures the launcher's stdout and exit status equal those of `command_guard.py` run directly on the same bytes.
 - [ ] The registered guard command exits 2 with its message, in a pinned project and in the source checkout, when the launcher is missing, when `python3` is absent from `PATH`, and when the engine fails, and in a pinned project whose pin is not one tag; it exits 0 outside a Studio project, in a legacy fixture, and whenever `STUDIO_FORGE_ROLE` is set; the `/forge` host sets `STUDIO_FORGE_ROLE=1` in every role's environment and not in its own or the gate's, and the launcher's `hook` exits 0 with no output when it is set; and each Claude role's `--settings` written by the host carries a PreToolUse guard entry that, with `STUDIO_FORGE_ROLE=1` set, still denies a fixture `pr_base` violation and, while a `/forge` loop record is live, a `git switch` in that loop's worktree (the forge branch lock).
 - [ ] After a guard verdict through the registered command, the worktree's `studio-guard-observed` holds exactly `engine <tag>` (or `engine source-checkout`) and `git-dir <absolute git dir>`; no file appears after an "unavailable" exit, in a legacy fixture, or from a direct `motora hook pre-tool-use` call.

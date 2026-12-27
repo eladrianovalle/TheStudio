@@ -1,9 +1,8 @@
 # The design ledger
 
-**This document applies only if this repository builds a game from a design board.** It follows on
-from `DESIGN_BOARD.md`: that document says how an agent reads the board; this one says what the build
-keeps as its record of having read it. A repository that names no board has no ledger, and nothing
-here changes how it works.
+**This document applies only if this repository builds a game from a design board.** It says
+what the build keeps as its record of having read the board. A repository that names no board has no
+ledger, and nothing here changes how it works.
 
 A design ledger is the build's account of every design call it made and where each one came from. The
 board says what the game is. The ledger says what the build did about it, and quotes the board's own

@@ -97,6 +97,7 @@ delivery record. The reader joins the four at one commit. The terminal commands,
 `studio/forge.py`. The parser it needs for units (`studio/spec_rules.py`) and the check that publishes
 deliveries (`studio/impl_loop.py`) are both Python, so one copy of each rule serves all of them.
 `studio/board/config.mjs` learns the new adapter's name only so the older board steps can refuse it.
+(2026-12-27: that file and the older board steps were removed; see [`remove-miro-board-path.md`](./remove-miro-board-path.md).)
 
 **Terms.** An **address** names a frame: a drawn frame's is its Excalidraw element id, a unit leaf's is
 `unit.<unit_id>`. A **seat** is a discipline a game declares, with the people who hold it; owners are
@@ -128,7 +129,7 @@ element; id and title are the element's id and name. Studio's data sits in `cust
   diagnostic.
 - **Intent** is every live element in the frame, with bound text read once. Once the frame is held,
   its intent changes only under an open change (section 3). Frame ids match
-  `[A-Za-z0-9_-]{1,64}`, as file boards require (`studio/board/adapter_file.mjs`).
+  `[A-Za-z0-9_-]{1,64}`, as file boards required until 2026-12-27, when they were removed.
 - No agent writes the drawing. It holds no state, spec pointer or link.
 
 #### 1.2 The spec
@@ -534,6 +535,8 @@ one frame's address, `build <address>` follows `frames next <address>` in the sa
 build one frame. It takes only that frame and what is under it, and writes nothing when the address is
 unknown or the frame has no step for an agent.
 File and Miro boards keep today's path.
+(2026-12-27: that path was removed; see [`remove-miro-board-path.md`](./remove-miro-board-path.md).)
+
 **`/motora:spec`** reads through `frames list` and `frames show` and writes the `frame:` line. Planning
 a frame with a sent change waiting, it writes a `link` whose `re` names that change.
 
@@ -683,6 +686,7 @@ validates the merged file.
 | PR | an optional link | the marker status table |
 
 File boards and Miro boards keep all of these as they are.
+(2026-12-27: Studio's support for both was removed; see [`remove-miro-board-path.md`](./remove-miro-board-path.md).)
 
 **Dependencies:** forge, the spec parser, the board commands and git. Excalidraw's file format is read as
 JSON; no Excalidraw code is needed. Standard library only.
@@ -737,6 +741,7 @@ from reading today's forge and from this document's own review. Merging this spe
   carries the switches and prints the next steps; another tool may act on them.
 - **Trust:** identity or permission enforcement, signatures.
 - **Board:** moving an existing file or Miro board to this model; any change to how those two work.
+  (2026-12-27: Studio's support for both was removed; see [`remove-miro-board-path.md`](./remove-miro-board-path.md).)
 - **Evidence:** recorded frames, console and end state in the record, playable builds, importing old
   attempts, evidence from deleted branches, noticing that approved code was later reverted.
 - **State:** a committed "building" state, a per-game choice of whether questions block, a time limit on
