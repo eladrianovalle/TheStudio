@@ -49,6 +49,27 @@ function payload(record) {
   return value
 }
 
+const lineBreakingTags = new Set(['br', 'p', 'div', 'li', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+
+const markupTag = /<\/?(?:a|b|blockquote|br|code|del|div|em|font|h[1-6]|i|li|ol|p|pre|s|span|strike|strong|sub|sup|u|ul)\b[^>]*>/gi
+
+function withoutMarkup(text) {
+  const separated = text.replace(/<\/?(?:br|p|div|li|ul|ol|h[1-6])\b[^>]*>/gi, '\n')
+  return decode(separated.replace(markupTag, ''))
+}
+
+function collapseWhitespace(text) {
+  return text.replace(/\s+/g, ' ').trim().normalize('NFC')
+}
+
+function visibleText(attrs, body) {
+  if (attrs['data-content'] != null) return withoutMarkup(attrs['data-content'])
+  if (attrs['data-widget-type'] === 'card') {
+    return withoutMarkup([attrs['data-title'], attrs['data-description']].filter(part => part != null).join(' / '))
+  }
+  return body ?? null
+}
+
 function svgTree(svg) {
   requireShape(typeof svg === 'string', 'expected a canvas SVG')
   const document = { children: [], text: '' }
@@ -64,6 +85,7 @@ function svgTree(svg) {
     if (end) {
       requireShape(parent.tag === end, 'mismatched canvas SVG element ' + end)
       stack.pop()
+      if (lineBreakingTags.has(end) && end !== 'br') parent.text += '\n'
       if (!['svg', 'g'].includes(stack.at(-1).tag) && parent.tag !== 'svg') stack.at(-1).text += parent.text
     } else if (tag) {
       const attrs = {}
@@ -71,7 +93,7 @@ function svgTree(svg) {
         attrs[match[1]] = decode(match[2] ?? match[3])
       }
       const node = { tag, attrs, children: [], text: '' }
-      if (tag === 'br') parent.text += '\n'
+      if (lineBreakingTags.has(tag)) parent.text += '\n'
       parent.children.push(node)
       if (!empty) stack.push(node)
     } else if (text || cdata) {
@@ -136,14 +158,14 @@ function canvas(value, mirrorRegion) {
     else if ((!type || type === 'shape') && ['rect', 'circle', 'ellipse', 'polygon'].includes(tag)) kind = 'shape'
     else if (['path', 'image', 'line'].includes(tag)) kind = 'drawn'
     else throw new Error('unrecognised canvas item ' + (type ?? tag))
-    let text = attrs['data-content'] ?? (kind === 'text' ? node.text : null)
-    if (card) text = [attrs['data-title'], attrs['data-description']].filter(Boolean).join('\n')
+    const visible = visibleText(attrs, kind === 'text' ? node.text : null)
+    const text = visible === null ? null : collapseWhitespace(visible) || null
     const tags = (attrs['data-tags'] ?? '').split(',').map(tag => tag.trim()).filter(Boolean)
     items.set(id, { id, kind, regionId, tags, text: kind === 'drawn' ? null : text, position: centre(attrs, origin),
       start: attrs['data-start'] ?? null, end: attrs['data-end'] ?? null })
     if (mirrorRegion && regions.get(regionId)?.title === mirrorRegion) {
       const { id: localId, 'data-start': start, 'data-end': end, ...attributes } = attrs
-      mirrorDetails.set(id, { tag, attributes, children: node.children })
+      mirrorDetails.set(id, { tag, attributes, children: node.children, text: visible })
     }
     if (attrs.id) localIds.set(attrs.id, id)
   }
@@ -169,7 +191,7 @@ function listing(value) {
       regions.set(region.id, { id: region.id, title: region.title ?? '' })
     }
   }
-  return regions
+  return { regions, namesEveryRegion: regions.size >= value.overview.container_count }
 }
 
 function matches(value, cursor) {
@@ -236,9 +258,16 @@ function capturedReads(reads, want, config) {
   return { results, failures }
 }
 
+function literalPattern(text) {
+  return xml(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function regionPattern(title) {
+  return 're:data-(?:frame|diagram)="' + literalPattern(title) + '"'
+}
+
 function tagPattern(tag) {
-  const encoded = tag.trim().replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  const pattern = encoded.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = literalPattern(tag.trim())
     .replace(/[a-z]/gi, letter => '[' + letter.toLowerCase() + letter.toUpperCase() + ']')
   return 're:data-tags="(?:[^",]*,)*\\s*' + pattern + '\\s*(?:,|")'
 }
@@ -290,27 +319,33 @@ export function interpret(reads, want, config) {
   }
   const overview = lookup(search, { result_mode: 'overview' }, null, 'Locate the board regions.')
   if (!overview) return result()
-  snapshot.regions = overview.data
+  snapshot.regions = overview.data.regions
   let boundary = overview.time
   const hits = new Map()
-  if (want.markerSearch) {
+  function searchEveryPage(pattern, why, after) {
+    const found = []
+    let time = after
     let cursor
-    let count = 0
-    const pattern = tagPattern(config.marker_tag)
     do {
       const input = { result_mode: 'matches', patterns: [pattern] }
       if (cursor != null) input.cursor = cursor
-      const page = lookup(search, input, null, 'Find notes tagged ' + config.marker_tag + '.', boundary)
-      if (!page) return result()
-      count += page.data.results.length
-      for (const hit of page.data.results) hits.set(hit.id, hit.parent ?? null)
+      const page = lookup(search, input, null, why, time)
+      if (!page) return null
+      found.push(...page.data.results)
       cursor = page.data.next_cursor
-      if (cursor == null && count < page.data.total_results) {
-        failures.push({ call: page.call, reason: 'truncated marker search without a continuation' })
-        return result()
+      if (cursor == null && found.length < page.data.total_results) {
+        failures.push({ call: page.call, reason: 'truncated search without a continuation' })
+        return null
       }
-      boundary = page.time
+      time = page.time
     } while (cursor != null)
+    return { found, time }
+  }
+  if (want.markerSearch) {
+    const markerPages = searchEveryPage(tagPattern(config.marker_tag), 'Find notes tagged ' + config.marker_tag + '.', boundary)
+    if (!markerPages) return result()
+    for (const hit of markerPages.found) hits.set(hit.id, hit.parent ?? null)
+    boundary = markerPages.time
   }
   const regionReads = new Map()
   let capturedAt = boundary
@@ -325,10 +360,6 @@ export function interpret(reads, want, config) {
       hits.set(id, named.length === 1 ? named[0].id : null)
     }
     if (hits.get(id)) regionIds.add(hits.get(id))
-  }
-  if (want.mirrorRegion) {
-    const matches = [...snapshot.regions.values()].filter(region => region.title === want.mirrorRegion)
-    if (matches.length === 1) regionIds.add(matches[0].id)
   }
   function regionRead(id, after = boundary) {
     const cached = regionReads.get(id)
@@ -349,6 +380,17 @@ export function interpret(reads, want, config) {
     return response
   }
   for (const id of regionIds) regionRead(id)
+  if (want.mirrorRegion) {
+    let regionsLocatedAt = boundary
+    if (!overview.data.namesEveryRegion) {
+      const titlePages = searchEveryPage(regionPattern(want.mirrorRegion), 'Find the region named ' + want.mirrorRegion + '.', overview.time)
+      if (!titlePages) return result()
+      for (const { id } of titlePages.found) snapshot.regions.set(id, { id, title: want.mirrorRegion })
+      regionsLocatedAt = Math.max(boundary, titlePages.time)
+    }
+    const named = [...snapshot.regions.values()].filter(region => region.title === want.mirrorRegion)
+    if (named.length === 1) regionRead(named[0].id, regionsLocatedAt)
+  }
   for (const id of want.items ?? []) if (!hits.has(id)) hits.set(id, null)
   for (const [id, parent] of hits) {
     const original = regionReads.get(parent)
@@ -401,9 +443,27 @@ function xml(text) {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 }
 
+function renderMarkdown(markdown) {
+  return xml(markdown.replace(/\r\n?/g, '\n'))
+    .replace(/^#{1,6}[ \t]+(.*)$/gm, '<b>$1</b>')
+    .replace(/^[ \t]*[-*][ \t]+/gm, '• ')
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (link, words, address) => words === address ? address : words + ' (' + address + ')')
+    .replace(/`([^`]+)`|\*\*((?:(?!\n\n)[^])+?)\*\*/g,
+      (span, code, bold) => code ?? '<b>' + bold.replace(/`([^`]+)`/g, '$1') + '</b>')
+    .replaceAll('\n', '<br/>')
+}
+
+export function mirrorText(documentText) {
+  return svgTree('<svg><text>' + renderMarkdown(documentText) + '</text></svg>').children[0].text
+}
+
+export function mirrorHolds(boardText, documentText) {
+  return collapseWhitespace(boardText) === collapseWhitespace(mirrorText(documentText))
+}
+
 export function mirrorWrite(destination, documentText) {
   if (documentText === '') throw new MirrorUnavailable('Miro cannot clear a text widget with an empty document')
-  const body = xml(documentText).replaceAll('\r', '&#13;').replaceAll('\n', '<br/>')
+  const body = renderMarkdown(documentText)
   const svg = '<svg><textArea data-miro-id="' + xml(destination.itemId) + '">' + body + '</textArea></svg>'
   return { tool: 'mcp__miro__canvas_update_from_svg', input: { ...destination.address, svg } }
 }

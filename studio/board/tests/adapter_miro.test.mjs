@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { interpret } from '../adapter_miro.mjs'
+import { interpret, mirrorHolds, mirrorText } from '../adapter_miro.mjs'
 import { board, captures, comments, config, frame, hit, overview, page, read, record, search, sticky, svg } from './fixtures/lantern-miro.mjs'
 
 function replay(want = { markerSearch: true, after: 1 }) {
@@ -216,4 +216,119 @@ test('a truncated comment response fails until an unfiltered repeat succeeds', (
   assert.equal(run.state().state, 'failed')
   run.add(first, { data: [], offset: 0, total: 0 })
   assert.deepEqual(run.state().snapshot.comments.get('m-built'), [])
+})
+
+test('item text is the words people see, whatever markup Miro wraps them in', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  const card = '<rect data-miro-id="i-card" data-type="custom-widget" data-widget-type="card" data-title="&lt;p&gt;Hedge&lt;/p&gt;" data-description="Trim &amp;amp; water"/>'
+  const items = sticky('m-ready', '&lt;p&gt;Plant  the &lt;strong&gt;hedge&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;Bees &amp;amp; moths&lt;/p&gt;') +
+    '<textArea data-miro-id="i-rule"><b>The rule</b><br />Nothing lit.</textArea>' +
+    '<textArea data-miro-id="i-nested"><p>Water <i>daily</i></p></textArea>' +
+    '<textArea data-miro-id="i-blocks"><p>One</p><p>Two</p></textArea>' +
+    '<rect data-miro-id="i-blank" data-content="&lt;p&gt;&lt;/p&gt;"/>' + card
+  run.answer(svg(frame('r-garden', 'Garden', items)))
+  const { state, snapshot } = run.state()
+  assert.equal(state, 'complete')
+  assert.deepEqual(Object.fromEntries([...snapshot.items].map(([id, item]) => [id, item.text])), {
+    'm-ready': 'Plant the hedge Bees & moths',
+    'i-rule': 'The rule Nothing lit.',
+    'i-nested': 'Water daily',
+    'i-blocks': 'One Two',
+    'i-blank': null,
+    'i-card': 'Hedge / Trim & water'
+  })
+})
+
+function partialListing(...named) {
+  return { overview: { container_count: named.length + 1 }, results: named }
+}
+
+test('a mirror region missing from a partial listing is searched for by its title', () => {
+  const run = replay({ mirrorRegion: 'How (we) "work"' })
+  run.answer(partialListing({ type: 'frame', id: 'r-garden', title: 'Garden' }))
+  const call = run.answer(page([{ id: 'r-guide', type: 'frame' }]))
+  assert.equal(call.tool, search)
+  const pattern = new RegExp(call.input.patterns[0].slice(3))
+  assert.ok(pattern.test('<g data-frame="How (we) &quot;work&quot;">'))
+  assert.equal(pattern.test('<g data-frame="How (we) &quot;work&quot; later">'), false)
+  const region = run.answer(svg(frame('r-guide', 'How (we) &quot;work&quot;', '<text data-miro-id="i-guide">Hello</text>')))
+  assert.deepEqual(region.input.widget_ids, ['r-guide'])
+  assert.equal(run.state().state, 'complete')
+  assert.equal(run.state().snapshot.items.get('i-guide').text, 'Hello')
+})
+
+test('a partial listing that names the mirror region is still searched for a second one', () => {
+  const run = replay({ mirrorRegion: 'Garden' })
+  run.answer(partialListing({ type: 'frame', id: 'r-garden', title: 'Garden' }))
+  run.answer(page([{ id: 'r-garden', type: 'frame' }, { id: 'r-other', type: 'frame' }]))
+  const { state, snapshot } = run.state()
+  assert.equal(state, 'complete')
+  assert.deepEqual([...snapshot.regions.values()].filter(region => region.title === 'Garden').map(region => region.id), ['r-garden', 'r-other'])
+})
+
+test('a title search that finds nothing leaves the mirror region absent, and a truncated one fails', () => {
+  const run = replay({ mirrorRegion: 'Guide' })
+  run.answer(partialListing({ type: 'frame', id: 'r-garden', title: 'Garden' }))
+  const call = run.answer(page([], null, 1))
+  assert.equal(run.state().state, 'failed')
+  run.add(call, page([]))
+  assert.equal(run.state().state, 'complete')
+  assert.equal(run.state().snapshot.regions.size, 1)
+})
+
+test('escaped angle brackets in a note are words, not markup', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  const items = '<textArea data-miro-id="i-body">Use &lt;button&gt; for the action</textArea>' +
+    sticky('i-rich', '&lt;p&gt;Use &amp;lt;button&amp;gt; for the action&lt;/p&gt;')
+  run.answer(svg(frame('r-garden', 'Garden', items)))
+  const { snapshot } = run.state()
+  assert.equal(snapshot.items.get('i-body').text, 'Use <button> for the action')
+  assert.equal(snapshot.items.get('i-rich').text, 'Use <button> for the action')
+})
+
+test('escaped tag names a note uses as words stay words', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  const items = '<textArea data-miro-id="i-bold">Use &lt;b&gt; here.</textArea>' +
+    '<textArea data-miro-id="i-italic">Use <b>&lt;i&gt;</b> here.</textArea>' +
+    sticky('i-rich', '&lt;p&gt;Use &amp;lt;span&amp;gt; here.&lt;/p&gt;')
+  run.answer(svg(frame('r-garden', 'Garden', items)))
+  const { snapshot } = run.state()
+  assert.equal(snapshot.items.get('i-bold').text, 'Use <b> here.')
+  assert.equal(snapshot.items.get('i-italic').text, 'Use <i> here.')
+  assert.equal(snapshot.items.get('i-rich').text, 'Use <span> here.')
+})
+
+test('the rendered document keeps its literal tags and entity spellings', () => {
+  assert.equal(mirrorText('Use `<b>` here.'), 'Use <b> here.')
+  assert.equal(mirrorText('Use &lt;button&gt; here.'), 'Use &lt;button&gt; here.')
+  assert.equal(mirrorHolds('Use <i> here.', 'Use `<b>` here.'), false)
+  assert.equal(mirrorHolds('Use <button> here.', 'Use &lt;button&gt; here.'), false)
+  assert.equal(mirrorHolds('Use &lt;button&gt; here.', 'Use &lt;button&gt; here.'), true)
+})
+
+test('a literal block tag stays words in a note and in the document', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  run.answer(svg(frame('r-garden', 'Garden', '<textArea data-miro-id="i-block">&lt;p&gt;Hello&lt;/p&gt;</textArea>')))
+  assert.equal(run.state().snapshot.items.get('i-block').text, '<p>Hello</p>')
+  for (const example of ['<p>Hello</p>', '<div>Hello</div>', '<p>Use &lt;button&gt;</p>']) {
+    assert.equal(mirrorText('`' + example + '`'), example)
+    assert.equal(mirrorHolds(example, '`' + example + '`'), true)
+  }
+  assert.equal(mirrorHolds('Hello', '`<p>Hello</p>`'), false)
+})
+
+test('the title search for a mirror region finds diagrams as well as frames', () => {
+  const run = replay({ mirrorRegion: 'Guide' })
+  run.answer(partialListing({ type: 'frame', id: 'r-garden', title: 'Garden' }))
+  const call = run.answer(page([{ id: 'r-guide', type: 'frame' }, { id: 'd-guide', type: 'diagram' }]))
+  const pattern = new RegExp(call.input.patterns[0].slice(3))
+  assert.ok(pattern.test('<g data-diagram="Guide">'))
+  assert.ok(pattern.test('<g data-frame="Guide">'))
+  const { state, snapshot } = run.state()
+  assert.equal(state, 'complete')
+  assert.deepEqual([...snapshot.regions.values()].filter(region => region.title === 'Guide').map(region => region.id), ['r-guide', 'd-guide'])
 })

@@ -9,7 +9,7 @@ import { adapterFor, parseConfig } from './config.mjs'
 import { saveCapture } from './capture.mjs'
 import { isCurrent, proposal } from './comments.mjs'
 import { coverage, destinationView, markers, statuses, table } from './core.mjs'
-import { MirrorUnavailable, mirrorProposal } from './mirror.mjs'
+import { MirrorUnavailable, mirroredText, mirrorProposal } from './mirror.mjs'
 import { approvedSpec, featureApproval, forgeLines, playLine, verifyFeature } from './build_spec.mjs'
 
 function optionalFile(path) {
@@ -215,7 +215,8 @@ async function next({ dir, adapter, records, interpret, regenerate, stdout, now,
     const state = interpret({ after, ...want })
     if (state.state !== 'complete') return reportReads(state, stdout)
     const item = state.snapshot.items.get(itemId)
-    if (pending && mirror && item?.regionId === entry.destination.regionId && item.text === entry.content) {
+    if (pending && mirror && item?.regionId === entry.destination.regionId &&
+      adapter.mirrorHolds(mirroredText(state.snapshot, item), entry.content)) {
       settle(state.capturedAt)
       continue
     }

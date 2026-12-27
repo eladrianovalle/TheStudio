@@ -111,6 +111,14 @@ export function commentWrite(destination, content) {
   return { tool: 'file_comment', input: { ...destination.address, content } }
 }
 
+export function mirrorText(documentText) {
+  return documentText
+}
+
+export function mirrorHolds(boardText, documentText) {
+  return boardText === documentText
+}
+
 export function mirrorWrite(destination, content) {
   return { tool: 'file_mirror', input: { ...destination.address, content } }
 }

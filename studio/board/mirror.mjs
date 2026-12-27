@@ -20,6 +20,10 @@ function lineDifference(before, after) {
   return diff
 }
 
+export function mirroredText(snapshot, item) {
+  return snapshot.mirrorDetails.get(item.id)?.text ?? item.text ?? ''
+}
+
 export function mirrorProposal(snapshot, mirror, content, adapter) {
   const regions = [...snapshot.regions.values()].filter(region => region.title === mirror.region)
   if (!regions.length) throw new MirrorUnavailable('No region named ' + mirror.region)
@@ -30,7 +34,8 @@ export function mirrorProposal(snapshot, mirror, content, adapter) {
   const [item] = texts
   const destination = adapter.destinationFor(snapshot, item.id)
   const { items } = destinationView(snapshot, destination, adapter.compareIds)
-  const diff = lineDifference(item.text ?? '', content)
+  const boardText = mirroredText(snapshot, item)
+  const diff = adapter.mirrorHolds(boardText, content) ? [] : lineDifference(boardText, adapter.mirrorText(content))
   const view = { items: items.map(item => ({ ...item, details: snapshot.mirrorDetails.get(item.id) })) }
   const call = diff.length ? adapter.mirrorWrite(destination, content) : null
   return { key: 'mirror', source: mirror.document, region: mirror.region, destination, content, diff, view, call }
