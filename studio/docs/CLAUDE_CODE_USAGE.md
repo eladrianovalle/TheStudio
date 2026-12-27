@@ -288,7 +288,7 @@ The second run also stays `pending`, and deletes nothing, while something of you
 
 Then run `motora migrate` again.
 
-**Fix by hand what migrate never edits.** It does not change `CLAUDE.md` or `docs/studio-bridge.md`. A line in either that names `.studio/source`, such as the old pointer to `.studio/source/docs/DESIGN_BOARD.md`, stops working once migrate deletes the file it names: point it at the release this repository pins (`motora where` reports where it sits) or remove it.
+**Fix by hand what migrate never edits.** It does not change `CLAUDE.md` or `docs/studio-bridge.md`. A line in either that names `.studio/source`, such as the old pointer to `.studio/source/docs/DESIGN_BOARD.md`, stops working once migrate deletes the file it names: point it at the release this repository pins (`motora where` reports where it sits) or remove it. Studio no longer ships `DESIGN_BOARD.md`; the changelog's `### Removed` entry says how a game takes its own copy.
 
 **If it refuses with `pin_ignored`,** git ignores `.studio/VERSION`, so the pin could not be committed, and the run prints the fix. Git cannot re-include a file inside an ignored directory, so if a rule ignores `.studio/` as a whole, change it to `.studio/*` and add `!.studio/VERSION` after it. `git check-ignore -v .studio/VERSION` names the rule, which may be in `.git/info/exclude`.
 
