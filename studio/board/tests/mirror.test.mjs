@@ -243,7 +243,7 @@ test('Miro proposes only the changed line, and writes the document formatted', a
 
 test('Miro reads the mirror text the way it reads item text, wherever the words are held', async t => {
   for (const guide of ['<textArea data-miro-id="guide-text" data-content="Hello"/>',
-    '<textArea data-miro-id="guide-text">&lt;p&gt;Hello&lt;/p&gt;</textArea>']) {
+    '<textArea data-miro-id="guide-text"><p>Hello</p></textArea>']) {
     const s = session(t, 'miro')
     s.source.text = 'Hello'
     s.setGuideBody(guide)

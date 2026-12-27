@@ -224,7 +224,7 @@ test('item text is the words people see, whatever markup Miro wraps them in', ()
   const card = '<rect data-miro-id="i-card" data-type="custom-widget" data-widget-type="card" data-title="&lt;p&gt;Hedge&lt;/p&gt;" data-description="Trim &amp;amp; water"/>'
   const items = sticky('m-ready', '&lt;p&gt;Plant  the &lt;strong&gt;hedge&lt;/strong&gt;&lt;/p&gt;&lt;p&gt;Bees &amp;amp; moths&lt;/p&gt;') +
     '<textArea data-miro-id="i-rule"><b>The rule</b><br />Nothing lit.</textArea>' +
-    '<textArea data-miro-id="i-escaped">&lt;p&gt;Water <i>daily</i>&lt;/p&gt;</textArea>' +
+    '<textArea data-miro-id="i-nested"><p>Water <i>daily</i></p></textArea>' +
     '<textArea data-miro-id="i-blocks"><p>One</p><p>Two</p></textArea>' +
     '<rect data-miro-id="i-blank" data-content="&lt;p&gt;&lt;/p&gt;"/>' + card
   run.answer(svg(frame('r-garden', 'Garden', items)))
@@ -233,7 +233,7 @@ test('item text is the words people see, whatever markup Miro wraps them in', ()
   assert.deepEqual(Object.fromEntries([...snapshot.items].map(([id, item]) => [id, item.text])), {
     'm-ready': 'Plant the hedge Bees & moths',
     'i-rule': 'The rule Nothing lit.',
-    'i-escaped': 'Water daily',
+    'i-nested': 'Water daily',
     'i-blocks': 'One Two',
     'i-blank': null,
     'i-card': 'Hedge / Trim & water'
@@ -307,6 +307,18 @@ test('the rendered document keeps its literal tags and entity spellings', () => 
   assert.equal(mirrorHolds('Use <i> here.', 'Use `<b>` here.'), false)
   assert.equal(mirrorHolds('Use <button> here.', 'Use &lt;button&gt; here.'), false)
   assert.equal(mirrorHolds('Use &lt;button&gt; here.', 'Use &lt;button&gt; here.'), true)
+})
+
+test('a literal block tag stays words in a note and in the document', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  run.answer(svg(frame('r-garden', 'Garden', '<textArea data-miro-id="i-block">&lt;p&gt;Hello&lt;/p&gt;</textArea>')))
+  assert.equal(run.state().snapshot.items.get('i-block').text, '<p>Hello</p>')
+  for (const example of ['<p>Hello</p>', '<div>Hello</div>', '<p>Use &lt;button&gt;</p>']) {
+    assert.equal(mirrorText('`' + example + '`'), example)
+    assert.equal(mirrorHolds(example, '`' + example + '`'), true)
+  }
+  assert.equal(mirrorHolds('Hello', '`<p>Hello</p>`'), false)
 })
 
 test('the title search for a mirror region finds diagrams as well as frames', () => {
