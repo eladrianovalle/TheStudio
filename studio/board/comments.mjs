@@ -1,5 +1,9 @@
 import { decode, destinationView } from './core.mjs'
 
+function previewName(branch) {
+  return branch.toLowerCase().replace(/[^a-z0-9]/g, '-')
+}
+
 function playLink(row, play, prs) {
   if (!play) return ''
   const preview = row.status.startsWith('In PR #')
@@ -11,7 +15,7 @@ function playLink(row, play, prs) {
   const line = candidates[0]?.body?.split(/\r?\n/).find(line => line.startsWith(play.line_prefix))
   const query = line?.slice(play.line_prefix.length).trim()
   if (!query) return ''
-  const base = preview ? play.preview.replaceAll('{branch}', branch) : play.main
+  const base = preview ? play.preview.replaceAll('{branch}', previewName(branch)) : play.main
   return base + (query.startsWith('?') ? '' : '?') + query.replaceAll(',', '%2C')
 }
 

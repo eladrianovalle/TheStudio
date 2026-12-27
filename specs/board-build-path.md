@@ -367,7 +367,7 @@ branch with `gh pr list --head board/<id> --state all`, including `headRefOid`.
   "feature_paths": [],
   "mirror": { "document": "docs/GUIDE.md", "region": "How to use this board" },
   "play": { "line_prefix": "Play:", "main": "https://example.invalid/play",
-            "preview": "https://example.invalid/{branch}/play" }
+            "preview": "https://{branch}.example.invalid/play" }
 }
 ```
 - Required keys: `adapter`, `board`, `marker_tag` and `comment_prefix`. An unknown key is an error.
@@ -377,7 +377,8 @@ branch with `gh pr list --head board/<id> --state all`, including `headRefOid`.
   `mirror` and `play` absent (both off). The config example above writes every default out.
 - `mirror` and `play` are opt-in. With `play` set, the text after `line_prefix` in a PR body is
   copied as an opaque query string, escaped only at the transport boundary (commas become `%2C`).
-  Studio interprets none of the game's coordinates.
+  Studio interprets none of the game's coordinates. In `preview`, `{branch}` becomes the build branch
+  as preview hosts spell it: lower case, with every character other than a letter or digit as `-`.
 - The installer never writes this file.
 - The CLI stops with a message when `CLAUDE.md` holds a board address, found by
   `adapter.addressesIn`, that differs from `board`.
@@ -565,7 +566,7 @@ invented fixtures, `node:test` suites, and the CI step that runs them.
 - [ ] On both adapters, after the yes: adding an item anywhere in the destination region, removing one, editing one, moving the target, changing its comments, or a change that alters the regenerated content each drops that entry and prints the difference. An unchanged region posts. Checked by the same suite.
 - [ ] With two approved comments, losing the first write's capture makes `next` exit 1 for a reconciliation read and print no second call. When that read shows the first comment, it is not posted again, and the second destination must be read again after the reconciliation capture before its call is printed. An error result reconciles the same way, and re-emits the call when the content is absent. Checked by the same suite.
 - [ ] `next --apply` on the file adapter refuses when the board file changed between its read and the swap, otherwise preserves every unrelated part of the file, and records its result as a capture. Checked by `studio/board/tests/file_write.test.mjs`.
-- [ ] With `play` configured, In PR, Built and Edited comments carry the PR's play query copied as written with commas escaped; without `play`, no link appears. Checked by `comments.test.mjs`.
+- [ ] With `play` configured, In PR, Built and Edited comments carry the PR's play query copied as written with commas escaped, and an In PR link opens the preview host named after the branch; without `play`, no link appears. Checked by `comments.test.mjs`.
 
 **Out of scope:** the mirror; the build path.
 

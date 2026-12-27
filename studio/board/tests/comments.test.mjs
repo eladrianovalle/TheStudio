@@ -33,7 +33,7 @@ test('proposals show the exact saved entries and use the newest decoded status o
 
 test('only play-enabled PR, built and edited comments copy the matching PR query, however long the PR history', async t => {
   const cwd = repository(t)
-  const play = { line_prefix: 'Launch:', main: 'https://example.invalid/live', preview: 'https://example.invalid/{branch}/try' }
+  const play = { line_prefix: 'Launch:', main: 'https://example.invalid/live', preview: 'https://{branch}.example.invalid/try' }
   const ids = ['m-pr', 'm-built', 'm-edited']
   const prs = ids.map((id, i) => ({ headRefName: 'board/' + id, number: 17 + i, state: i ? 'MERGED' : 'OPEN',
     body: 'Details\nLaunch: ?zone=' + id + '&at=3.000,-2%20x\nDone' }))
@@ -54,7 +54,8 @@ test('only play-enabled PR, built and edited comments copy the matching PR query
     for (const { destination, content } of JSON.parse(result.stdout)) {
       const id = destination.itemId
       if (enabled && ids.includes(id)) {
-        assert.ok(content.includes(id === 'm-pr' ? '/try?zone=' : '/live?zone='))
+        const address = id === 'm-pr' ? 'https://board-m-pr.example.invalid/try' : 'https://example.invalid/live'
+        assert.ok(content.includes('\n' + address + '?zone='))
         assert.ok(content.endsWith('?zone=' + id + '&at=3.000%2C-2%20x'))
       } else assert.doesNotMatch(content, /example\.invalid/)
     }
