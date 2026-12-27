@@ -54,7 +54,8 @@ test('only play-enabled PR, built and edited comments copy the matching PR query
     for (const { destination, content } of JSON.parse(result.stdout)) {
       const id = destination.itemId
       if (enabled && ids.includes(id)) {
-        assert.ok(content.includes(id === 'm-pr' ? '/try?zone=' : '/live?zone='))
+        const address = id === 'm-pr' ? 'https://example.invalid/board-m-pr/try' : 'https://example.invalid/live'
+        assert.ok(content.includes('\n' + address + '?zone='))
         assert.ok(content.endsWith('?zone=' + id + '&at=3.000%2C-2%20x'))
       } else assert.doesNotMatch(content, /example\.invalid/)
     }
