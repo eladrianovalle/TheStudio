@@ -206,7 +206,9 @@ assets are allowed.
 The portable host checks the proposed tree before committing it. A blocked role's
 edits stay in the worktree and the last verified commit stays on the branch.
 
-Studio handles Python, TOML, and Git ignore files directly. JavaScript, TypeScript,
+Studio handles Python, TOML, Luau, and Git ignore files directly. Luau's `--!strict`,
+`--!nonstrict`, `--!native` and `--!optimize` lines at the top of a file are compiler settings, not
+comments. JavaScript, TypeScript,
 JSX, TSX, C, C++, C#, Rust, Go, Java, Kotlin, Bash, Ruby, Lua, CSS, HTML, YAML,
 and JSON use the ast-grep CLI, version 0.51.3. Install it with
 `npm install -g @ast-grep/cli@0.51.3`. An unknown source type, missing parser,

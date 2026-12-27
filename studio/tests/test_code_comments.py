@@ -52,6 +52,14 @@ def test_new_comment_blocks_delivery(repo):
     ("bash", "#!/bin/sh\ncat <<'EOF'\n# data\nEOF\necho x#y # comment", [5]),
     ("yaml", "body: |\n  # data\nkey: '#' # comment", [3]),
     ("toml", "s = \"\"\"\n# data\n\"\"\" # note\nliteral = '#'\n", [3]),
+    ("luau", "--!strict\n--!native\n-- why\nlocal n: number = 1 -- note\n--!strict\n", [3, 4, 5]),
+    ("luau", "--!strict\n--!nocheck\n--!strict because\n", [2, 3]),
+    ("luau", "--[[ one\ntwo ]] local x = 1 --[==[ ]] ]==]\nlocal y = x - -1\n", [1, 2]),
+    ("luau", "local s = [[\n-- data\n]]\nlocal t = [=[ ]] -- data ]=]\nlocal u = '-- data'\n", []),
+    ("luau", 'local s = "a\\"-- data" -- note\nlocal t = "a\\z\n  -- data"\n', [1]),
+    ("luau", 'local s = `-- data {f({ a = "}" })} -- data \\{ -- data` -- note\n', [1]),
+    ("luau", "local s = `{ --[[ note ]] n}`\nlocal t = `{`{n}`} -- data`\n", [1]),
+    ("luau", "type Point = { x: number }\nlocal p = { x = 1 } :: Point\np.x += 1 -- note\n", [3]),
     ("json", '{"value": "// ok", /* note */ "b": 1}', [1]),
     ("html", "<script>const x = '//'; // hi\n</script><!-- note -->", [1, 2]),
 ])
@@ -112,6 +120,28 @@ def test_unity_serialization_and_binary_assets_pass_the_delivery_gate(repo):
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["verified_sha"] == head
+
+
+@pytest.mark.parametrize("source", [
+    "local s = 'open\n",
+    "local s = [[open\n",
+    "--[[open\n",
+    "local s = `open {n}\n",
+    "local s = `{n",
+])
+def test_luau_that_does_not_close_fails_closed(repo, source):
+    root, commit = repo
+    base = commit({"game.luau": "return 1\n"})
+    target = commit({"game.luau": source})
+    with pytest.raises(ValueError, match="game.luau: comment check failed: unclosed luau"):
+        check_trees(root, base, target)
+
+
+def test_a_luau_change_beside_an_existing_comment_passes_the_delivery_gate(repo):
+    root, commit = repo
+    base = commit({"game.luau": "--!strict\n-- old\nreturn 1\n"})
+    target = commit({"game.luau": "--!strict\n-- old\nreturn 2\n", "new.luau": "--!strict\nreturn 3\n"})
+    check_trees(root, base, target)
 
 
 def test_unsupported_text_source_still_fails_beside_assets(repo):

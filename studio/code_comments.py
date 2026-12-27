@@ -20,7 +20,7 @@ LANGUAGES = {
     "python": "py pyi pyw", "javascript": "js mjs cjs", "typescript": "ts mts cts",
     "jsx": "jsx", "tsx": "tsx", "c": "c h", "cpp": "cpp cc cxx hpp hxx",
     "csharp": "cs", "rust": "rs", "go": "go", "java": "java", "kotlin": "kt kts",
-    "bash": "sh bash", "ruby": "rb", "lua": "lua", "css": "css",
+    "bash": "sh bash", "ruby": "rb", "lua": "lua", "luau": "luau", "css": "css",
     "html": "html htm", "yaml": "yaml yml", "toml": "toml", "json": "json jsonc jsonl asmdef asmref",
 }
 BY_EXTENSION = {ext: name for name, exts in LANGUAGES.items() for ext in exts.split()}
@@ -29,6 +29,8 @@ DOCUMENTS = {".md", ".markdown", ".rst", ".txt", ".csv", ".tsv"}
 ASSETS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".pdf", ".meta"}
 UNITY_SERIALIZED = re.compile(rb"%YAML 1\.1\r?\n%TAG !u! tag:unity3d\.com,2011:")
 INTERPRETER = re.compile(r"^#!\s*(?:/\S*/env\s+(?:-S\s+)?|/\S*/)([\w.+-]+)(?:\s|$)")
+LUAU_LONG_BRACKET = re.compile(r"\[(=*)\[")
+LUAU_DIRECTIVE = re.compile(r"--!(?:strict|nonstrict|native|optimize [0-2])\s*")
 RUNNERS = {"sh": "bash", "bash": "bash", "node": "javascript", "ruby": "ruby"}
 
 
@@ -213,6 +215,69 @@ def toml_comments(source):
             i += 1
 
 
+def luau_long_bracket_end(source, opening):
+    closing = f"]{opening[1]}]"
+    position = source.find(closing, opening.end())
+    if position < 0:
+        raise ValueError(f"unclosed luau bracket at line {source.count(chr(10), 0, opening.start()) + 1}")
+    return position + len(closing)
+
+
+def luau_text_end(source, start, terminators):
+    position = start
+    while position < len(source):
+        char = source[position]
+        if char in terminators:
+            return position + 1
+        if char == "\n":
+            break
+        if source.startswith("\\z", position):
+            position += 2
+            while position < len(source) and source[position].isspace():
+                position += 1
+            continue
+        position += 2 if char == "\\" else 1
+    raise ValueError(f"unclosed luau string at line {source.count(chr(10), 0, start) + 1}")
+
+
+def luau_comments(source):
+    position = 0
+    reached_code = False
+    open_braces = []
+    while position < len(source):
+        char = source[position]
+        if source.startswith("--", position):
+            bracket = LUAU_LONG_BRACKET.match(source, position + 2)
+            if bracket:
+                end = luau_long_bracket_end(source, bracket)
+            else:
+                end = source.find("\n", position)
+                end = len(source) if end < 0 else end
+            comment = source[position:end]
+            if reached_code or not LUAU_DIRECTIVE.fullmatch(comment):
+                yield source.count("\n", 0, position) + 1, comment
+            position = end
+            continue
+        reached_code = reached_code or not char.isspace()
+        bracket = LUAU_LONG_BRACKET.match(source, position)
+        if bracket:
+            position = luau_long_bracket_end(source, bracket)
+        elif char in {"'", '"'}:
+            position = luau_text_end(source, position + 1, char)
+        elif char == "`" or (char == "}" and open_braces and open_braces[-1] == 0):
+            if char == "}":
+                open_braces.pop()
+            position = luau_text_end(source, position + 1, "`{")
+            if source[position - 1] == "{":
+                open_braces.append(0)
+        else:
+            if open_braces and char in "{}":
+                open_braces[-1] += 1 if char == "{" else -1
+            position += 1
+    if open_braces:
+        raise ValueError("unclosed luau string interpolation")
+
+
 def marked_lines(data, name):
     encoding = tokenize.detect_encoding(BytesIO(data).readline)[0] if name == "python" else "utf-8-sig"
     source = data.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
@@ -224,6 +289,8 @@ def marked_lines(data, name):
         comments = ((i, line) for i, line in enumerate(lines, 1) if line.startswith("#"))
     elif name == "toml":
         comments = toml_comments(source)
+    elif name == "luau":
+        comments = luau_comments(source)
     else:
         comments = tree_comments(source, name)
     for number, comment in comments:
