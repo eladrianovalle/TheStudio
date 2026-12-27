@@ -58,6 +58,12 @@ function withoutMarkup(text) {
   return decode(separated.replace(markupTag, ''))
 }
 
+const escapedBlocks = /^\s*<(?:p|div|ul|ol|h[1-6])\b[^>]*>[^]*<\/(?:p|div|ul|ol|h[1-6])>\s*$/i
+
+function bodyText(text) {
+  return escapedBlocks.test(text) ? withoutMarkup(text) : text
+}
+
 function collapseWhitespace(text) {
   return text.replace(/\s+/g, ' ').trim().normalize('NFC')
 }
@@ -67,7 +73,7 @@ function visibleText(attrs, body) {
   if (attrs['data-widget-type'] === 'card') {
     return withoutMarkup([attrs['data-title'], attrs['data-description']].filter(part => part != null).join(' / '))
   }
-  return body == null ? null : withoutMarkup(body)
+  return body == null ? null : bodyText(body)
 }
 
 function svgTree(svg) {
@@ -454,7 +460,7 @@ function renderMarkdown(markdown) {
 }
 
 export function mirrorText(documentText) {
-  return withoutMarkup(svgTree('<svg><text>' + renderMarkdown(documentText) + '</text></svg>').children[0].text)
+  return bodyText(svgTree('<svg><text>' + renderMarkdown(documentText) + '</text></svg>').children[0].text)
 }
 
 export function mirrorHolds(boardText, documentText) {

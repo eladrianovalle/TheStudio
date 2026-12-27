@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { interpret } from '../adapter_miro.mjs'
+import { interpret, mirrorHolds, mirrorText } from '../adapter_miro.mjs'
 import { board, captures, comments, config, frame, hit, overview, page, read, record, search, sticky, svg } from './fixtures/lantern-miro.mjs'
 
 function replay(want = { markerSearch: true, after: 1 }) {
@@ -286,6 +286,27 @@ test('escaped angle brackets in a note are words, not markup', () => {
   const { snapshot } = run.state()
   assert.equal(snapshot.items.get('i-body').text, 'Use <button> for the action')
   assert.equal(snapshot.items.get('i-rich').text, 'Use <button> for the action')
+})
+
+test('escaped tag names a note uses as words stay words', () => {
+  const run = replay({ regions: ['r-garden'] })
+  run.answer(overview)
+  const items = '<textArea data-miro-id="i-bold">Use &lt;b&gt; here.</textArea>' +
+    '<textArea data-miro-id="i-italic">Use <b>&lt;i&gt;</b> here.</textArea>' +
+    sticky('i-rich', '&lt;p&gt;Use &amp;lt;span&amp;gt; here.&lt;/p&gt;')
+  run.answer(svg(frame('r-garden', 'Garden', items)))
+  const { snapshot } = run.state()
+  assert.equal(snapshot.items.get('i-bold').text, 'Use <b> here.')
+  assert.equal(snapshot.items.get('i-italic').text, 'Use <i> here.')
+  assert.equal(snapshot.items.get('i-rich').text, 'Use <span> here.')
+})
+
+test('the rendered document keeps its literal tags and entity spellings', () => {
+  assert.equal(mirrorText('Use `<b>` here.'), 'Use <b> here.')
+  assert.equal(mirrorText('Use &lt;button&gt; here.'), 'Use &lt;button&gt; here.')
+  assert.equal(mirrorHolds('Use <i> here.', 'Use `<b>` here.'), false)
+  assert.equal(mirrorHolds('Use <button> here.', 'Use &lt;button&gt; here.'), false)
+  assert.equal(mirrorHolds('Use &lt;button&gt; here.', 'Use &lt;button&gt; here.'), true)
 })
 
 test('the title search for a mirror region finds diagrams as well as frames', () => {
