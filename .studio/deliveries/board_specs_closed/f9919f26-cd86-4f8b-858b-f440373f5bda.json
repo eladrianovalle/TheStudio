@@ -1,0 +1,80 @@
+{
+  "v": 1,
+  "attempt": "f9919f26-cd86-4f8b-858b-f440373f5bda",
+  "unit_id": "board_specs_closed",
+  "title": "the two older board specs say what was measured and that the feature was removed",
+  "spec": "specs/remove-miro-board-path.md",
+  "branch": "build/remove-miro-board-path",
+  "base_sha": "999e14205bc1345cf1b8e378bba259e81986b4f5",
+  "delivered_sha": "4492ec0f0102a69e7ce82d07389dc6444a680e67",
+  "replaces": [],
+  "flagged": false,
+  "gate_config_changed": false,
+  "host_exit": 0,
+  "final_version": "editor",
+  "notes": [],
+  "tests": [
+    {
+      "stage": "writer",
+      "tree": "425dcaa6efea815d801d84cd8d3e53d5d8f2ce60",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    },
+    {
+      "stage": "editor",
+      "tree": "4492ec0f0102a69e7ce82d07389dc6444a680e67",
+      "command": "cd studio && python -m pytest tests/ -q",
+      "host_passed": true,
+      "counted_as_passed": true
+    }
+  ],
+  "criteria": [
+    {
+      "text": "`specs/board-build-path.md` and `specs/game-design-board.md` say `status: shipped`, open with a line saying the feature was removed and by which spec, and pass `motora check-specs`.",
+      "confirmed": true
+    },
+    {
+      "text": "`specs/board-build-path-eval-results.md` has no placeholder, keeps its original criterion, reports the replay as counts with no id, name or URL, and Studio's evidence reader returns \"criterion not met\" for it.",
+      "confirmed": true
+    },
+    {
+      "text": "`specs/game-design-board-eval-results.md` keeps its measured rows, and Studio's evidence reader still returns \"criterion not met\" for it.",
+      "confirmed": true
+    },
+    {
+      "text": "`motora stats` lists neither spec among what the repository owes.",
+      "confirmed": true
+    }
+  ],
+  "grades": [
+    {
+      "criterion": "`specs/board-build-path.md` and `specs/game-design-board.md` say `status: shipped`, open with a line saying the feature was removed and by which spec, and pass `motora check-specs`.",
+      "verdict": "pass",
+      "evidence": "Both files say `status: shipped` at line 6 and open with a removal notice linking to `remove-miro-board-path.md` at line 23. `motora check-specs` exited 0 and reported no spec problems.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`specs/board-build-path-eval-results.md` has no placeholder, keeps its original criterion, reports the replay as counts with no id, name or URL, and Studio's evidence reader returns \"criterion not met\" for it.",
+      "verdict": "pass",
+      "evidence": "Compared the criterion and its dated revision verbatim with the base commit. Reviewed the report for replay identifiers, names, and URLs and found none. The focused test confirmed the counts and absence of `FILL_ME`. Studio's evidence parser returned `criterion not met`.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`specs/game-design-board-eval-results.md` keeps its measured rows, and Studio's evidence reader still returns \"criterion not met\" for it.",
+      "verdict": "pass",
+      "evidence": "All five measured rows matched the base commit verbatim. Studio's evidence parser returned `criterion not met`, and the published-results test passed.",
+      "describes": "delivered"
+    },
+    {
+      "criterion": "`motora stats` lists neither spec among what the repository owes.",
+      "verdict": "pass",
+      "evidence": "`motora stats` exited 0. Neither spec appeared under “What this repository owes.”",
+      "describes": "delivered"
+    }
+  ],
+  "check": {
+    "clean": true,
+    "problems": []
+  }
+}
