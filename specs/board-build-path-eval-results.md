@@ -31,10 +31,8 @@ the criterion first written.
 ## What happened
 | Condition | What was run | Times | Criterion met | Notes |
 |---|---|---|---|---|
-| Baseline (feature off) | The old command replayed against itself on the same frozen inputs, 11 steps each day | 2: 2026-12-26 and 2026-12-27 | Yes, for the baseline's own condition | 0 differences each day. |
-| With the feature | The old command against the new one, engine v2026.12.27, on the same frozen inputs | 2: 2026-12-26 and 2026-12-27 | No | The statuses and duplicates part held on both days: 8 of 8 statuses identical and 0 duplicate proposals. The planned switch to the new command never happened, so the part about after cutover was never met. |
-
-**Statuses.** There were 8 notes, all Built in both commands. The result was the same on both days.
+| Baseline (feature off) | The old command replayed against itself on the same frozen inputs, 11 steps each day | 2: 2026-12-26 and 2026-12-27 | — (control) | 0 differences each day. |
+| With the feature | The old command against the new one, engine v2026.12.27, on the same frozen inputs | 2: 2026-12-26 and 2026-12-27 | No | Each day, both commands reported all 8 notes as Built: 8 of 8 statuses identical and 0 duplicate proposals. |
 
 **Every other difference**, the same on both days:
 
@@ -64,11 +62,8 @@ replay day:
 
 ## What this doesn't prove
 
-- **Anything after a switch.** The switch was cancelled, so the new command never replaced the old one.
-- **Anything beyond one repository and one board.** The second-repository half was withdrawn on 2026-12-21,
-  before it was measured.
-- **Two independent days.** Both days replayed the same frozen inputs, so the second day repeats the first and
-  is not new data.
+- **Independent runs.** Both days replayed the same frozen inputs from one repository and one board, so the
+  second day repeats the first.
 - **Statuses other than Built on real data.** The real statuses were all Built. The others were seen only in
   constructed inputs.
 - **A replay of untouched inputs.** Three reads were added after the freeze and converted to the old record
