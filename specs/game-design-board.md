@@ -3,7 +3,7 @@ feature: The Game Design Board as Studio's live working surface
 slug: game-design-board
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20260904_151044
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -14,11 +14,15 @@ verification_due: 2027-01-16
 # satisfy the gate having edited nothing.
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
-shipped_impact:
-shipped_changed:
+shipped_impact: minor
+shipped_changed: Studio shipped a guide for working with a design board in plain chat, its pass criterion was not met, and the guide was removed on 2026-12-27.
 ---
 
 # The Game Design Board as Studio's Live Working Surface — Architecture Spec
+
+**Removed from Studio on 2026-12-27 by [`remove-miro-board-path.md`](./remove-miro-board-path.md).** The rest of
+this spec describes the feature as it was designed. Its pass criterion was not met; see
+[`game-design-board-eval-results.md`](./game-design-board-eval-results.md) for what was measured.
 
 ## In Plain Language
 

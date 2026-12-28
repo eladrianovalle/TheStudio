@@ -368,6 +368,7 @@ def test_filled_follow_up_has_one_action_and_path(result, instruction):
 
 
 @pytest.mark.parametrize(("slug", "result"), [
+    ("board-build-path", Evidence.FAILED),
     ("game-design-board", Evidence.FAILED),
     ("shipped-finish-check", Evidence.PASSED),
     ("message-draft", Evidence.BLANK),
