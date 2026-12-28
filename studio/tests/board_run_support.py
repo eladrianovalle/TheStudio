@@ -77,7 +77,7 @@ def step_table(text):
 SEE_LINES = command_blocks(subsection(DRAWN, "See the board"))[0]
 BUILD = subsection(DRAWN, "Build")
 (
-    NAMES, TOGETHER, GO_BACK, READ, MERGED, DELETE_LOCAL, NEW_BRANCH, APPROVAL_BRANCH, UNPUSHED, PUBLISH, HAND_OVER,
+    *BEFORE_GIT, NAMES, TOGETHER, GO_BACK, READ, MERGED, DELETE_LOCAL, NEW_BRANCH, APPROVAL_BRANCH, UNPUSHED, PUBLISH, HAND_OVER,
     ON_THE_BRANCH,
 ) = command_blocks(BUILD)
 TABLE = step_table(BUILD)
@@ -185,6 +185,12 @@ class Agent:
 
     def build(self, address=None):
         report = Report()
+        for block in BEFORE_GIT:
+            for line in block:
+                checked = self.sh(line)
+                if checked.returncode:
+                    report.said.append(checked.stderr.strip())
+                    return report
         branch = f"build/{address}" if address is not None else "build/board"
         read_start, read_current, fetch = NAMES
         detach, *merges = TOGETHER

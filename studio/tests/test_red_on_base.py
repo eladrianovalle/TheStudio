@@ -1075,7 +1075,7 @@ def test_the_studio_gate_config_declares_both_runners():
 
     assert replay["pytest"] == {"files": ["studio/tests/test_*.py"], "cwd": "studio", "argv": ["python", "-m", "pytest"]}
     assert replay["node"] == {
-        "files": ["studio/board/tests/*.test.mjs", "studio/tests/*.test.mjs", "studio/workflows/tests/*.test.mjs"],
+        "files": ["studio/tests/*.test.mjs", "studio/workflows/tests/*.test.mjs"],
         "argv": ["node"],
     }
 

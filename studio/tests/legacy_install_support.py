@@ -10,11 +10,16 @@ from pathlib import Path
 STUDIO = Path(__file__).resolve().parents[1]
 UNMANIFESTED_SCRIPTS = ("finish_check.py", "command_guard.py")
 SOURCE_GLOBS = (
-    "*.py", "*.mjs", "LICENSE", "studio.manifest.json", "board/*.mjs", "validators/*.py", "integrations/*.py",
-    "config/*.toml", "docs/CODING_PRINCIPLES.md", "docs/STUDIO_BRIDGE_TEMPLATE.md", "docs/BOARD_BUILD.md",
-    "docs/DESIGN_BOARD.md", "docs/DESIGN_LEDGER.md", "docs/SCOPES_GUIDE.md", "docs/role_prompts/*.md",
+    "*.py", "*.mjs", "LICENSE", "studio.manifest.json", "validators/*.py", "integrations/*.py",
+    "config/*.toml", "docs/CODING_PRINCIPLES.md", "docs/STUDIO_BRIDGE_TEMPLATE.md",
+    "docs/DESIGN_LEDGER.md", "docs/SCOPES_GUIDE.md", "docs/role_prompts/*.md",
     "role_packs/*.json", "packs/*/pack.json", "packs/*/*.md",
 )
+LEGACY_ONLY_SOURCES = {
+    "board/capture.mjs": "process.exit(0)\n",
+    "docs/BOARD_BUILD.md": "# Building from a design board\n",
+    "docs/DESIGN_BOARD.md": "# Working against a design board\n",
+}
 LEGACY_WORKFLOWS = {
     "implementation-loop.js": "throw Error('Use /forge to run the writer and editor.')\n",
     "finding-verifier.js": "export const meta = {name: 'finding-verifier'}\n",
@@ -134,6 +139,11 @@ def legacy_install(target: Path, studio_dir: Path = STUDIO) -> Path:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(studio_dir / relative, destination)
         manifest[relative.as_posix()] = _digest(destination)
+    for name, text in LEGACY_ONLY_SOURCES.items():
+        destination = source / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(text, encoding="utf-8")
+        manifest[name] = _digest(destination)
     for name in UNMANIFESTED_SCRIPTS:
         shutil.copyfile(studio_dir / name, source / name)
 

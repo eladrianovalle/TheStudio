@@ -347,7 +347,7 @@ KEEPS_THE_OLD_NAMES = {
 
 
 def engine_text_files() -> list[Path]:
-    patterns = [":(glob)studio/*.py", ":(glob)studio/*.mjs", ":(glob)studio/board/*.mjs",
+    patterns = [":(glob)studio/*.py", ":(glob)studio/*.mjs",
                 ":(glob)studio/config/*.toml", ":(glob)studio/commands/*.md",
                 ":(glob)studio/plugin/claude/commands/*.md"]
     found = [path for pattern in patterns for path in tracked_files(pattern)]

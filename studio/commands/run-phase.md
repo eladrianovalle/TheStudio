@@ -41,7 +41,7 @@ Read the generated `instructions.md` file in the run directory. It contains the 
 
 For deliverable runs, include the Decision Point Protocol from `instructions.md` in every role prompt. The first advocate opens its file with the open questions; there is no separate pre-flight pass. Question-mode runs bypass the gate below.
 
-**Design phase: ground the debate before the first launch.** Write `{run_dir}/grounding.md` from evidence about the game as it is. If this repo keeps a design board, read the region that bears on the question, following `"$(motora where --engine-dir)/docs/DESIGN_BOARD.md"`. Otherwise read the game files that bear on it. Write the region name or the file paths, then the excerpt. If there is no evidence to read, write what is missing and why. `debate-role` refuses a design launch while this file is missing or blank, and hands its text to every role.
+**Design phase: ground the debate before the first launch.** Write `{run_dir}/grounding.md` from evidence about the game as it is. Read the game files that bear on the question. Where this repo's own instructions name a design source, read the part of it that bears on the question too. Write the file paths, and the name of the part you read, then the excerpt. If there is no evidence to read, write what is missing and why. `debate-role` refuses a design launch while this file is missing or blank, and hands its text to every role.
 
 ### When the gate refuses
 

@@ -761,7 +761,7 @@ the unit.
   argv = ["python", "-m", "pytest"]
 
   [gate.replay.node]
-  files = ["studio/board/tests/*.test.mjs"]
+  files = ["studio/workflows/tests/*.test.mjs"]
   argv = ["node"]
   ```
 

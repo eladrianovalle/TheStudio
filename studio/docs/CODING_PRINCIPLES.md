@@ -134,12 +134,6 @@ Building without a spec means the architecture gets decided implicitly, one comm
 
 The test: if someone asked "what are we building and why is it shaped this way?", is there an approved document that answers it — or does the answer only exist in your head and the diff?
 
-## Design board
-
-If this repository keeps a design board, the discipline lives in `docs/DESIGN_BOARD.md` of the Studio
-release this repository pins; `motora where` reports where that release sits. Locate before you
-read, source every claim to a region you read this turn, and name the item and destination before you write.
-
 ---
 
 *These guidelines are working if:* fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and the questions that do get asked are the ones where guessing would have been unsafe or wasted the work.

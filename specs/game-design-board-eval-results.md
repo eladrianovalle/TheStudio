@@ -161,3 +161,6 @@ keep (a) and accept that this tool undermines it. The spec now takes the first o
 that returns a region counts as locating, and an empty or failed one locates nothing. One run under
 the revised (a) named four of the five regions it opened, and opened the fifth, which a search had
 surfaced, without naming it. The revised (a) is not met yet either.
+
+Studio removed this feature on 2026-12-27 under [`remove-miro-board-path.md`](./remove-miro-board-path.md), so
+no more runs will be made here.

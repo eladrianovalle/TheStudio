@@ -54,20 +54,9 @@ def run_stop():
     run_script(engine_file("finish_check.py"))
 
 
-def run_post_tool_use():
-    if not os.path.isfile(project_file("board.json")):
-        return
-    import subprocess
-    try:
-        subprocess.call(["node", engine_file("board", "capture.mjs")])
-    except OSError:
-        pass
-
-
 SILENT_EVENTS = {
     "session-start": run_session_start,
     "stop": run_stop,
-    "post-tool-use": run_post_tool_use,
 }
 
 

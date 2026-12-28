@@ -38,8 +38,6 @@ DIRECTORY_UNRESOLVED = "Studio guard (unavailable): the working directory cannot
 BAD_PIN = r"Studio guard \(unavailable\): bad_pin: .*%s.*\. Run motora where\.\n"
 GUARD_FAILED = "Studio guard (failed): see the error above.\n"
 OLD_HANDLER = 'python3 "$CLAUDE_PROJECT_DIR/.studio/source/finish_check.py"'
-BOARD_TOOL = "mcp__miro__canvas_search"
-BOARD = "https://example.invalid/board/lantern"
 SHELL_TOOLS = ("sh", "git", "mv", "rm")
 
 
@@ -52,7 +50,6 @@ def _handlers(event: str, matcher: str | None) -> list[dict]:
 REGISTERED = {
     "session-start": _handlers("SessionStart", None)[0]["command"],
     "stop": _handlers("Stop", None)[0]["command"],
-    "post-tool-use": _handlers("PostToolUse", "mcp__.*")[0]["command"],
     "pre-tool-use": _handlers("PreToolUse", "Bash")[0]["command"],
 }
 EVENTS = tuple(REGISTERED)
@@ -126,23 +123,6 @@ def _bash_payload(command_text: str, cwd: Path, permission_mode: str | None = "d
     if permission_mode is not None:
         payload["permission_mode"] = permission_mode
     return json.dumps(payload)
-
-
-def _board_payload() -> str:
-    return json.dumps({
-        "session_id": "session", "tool_name": BOARD_TOOL, "tool_use_id": "call-one",
-        "tool_input": {"miro_url": BOARD, "result_mode": "overview"},
-        "tool_response": {"content": [{"type": "text", "text": "overview"}]},
-    })
-
-
-def _board_config(project_root: Path) -> None:
-    _write(project_root / ".studio" / "board.json", json.dumps(
-        {"adapter": "miro", "board": BOARD, "marker_tag": "build-ready", "comment_prefix": "Build:"}))
-
-
-def _captures(project_root: Path) -> list[Path]:
-    return sorted((project_root / ".studio" / "board-reads").rglob("*.json"))
 
 
 def _context(result: subprocess.CompletedProcess, event_name: str) -> str:
@@ -222,7 +202,6 @@ def test_the_registration_matches_the_spec():
     silent = _spec_section("one of `session-start` and `stop`:\n\n```sh\n", "\n```")
     for event in ("session-start", "stop"):
         assert REGISTERED[event] == silent.replace("<event>", event)
-    assert REGISTERED["post-tool-use"] == _spec_section("no `.studio/board.json`:\n\n```sh\n", "\n```")
     guard_line = _spec_section("to the wrapper:\n\n```sh\n", "\n```")
     guard_handlers = _handlers("PreToolUse", "Bash")
     assert [handler["if"] for handler in guard_handlers] == ["Bash(git *)", "Bash(gh *)"]
@@ -231,9 +210,9 @@ def test_the_registration_matches_the_spec():
         assert handler["timeout"] == 10
         assert handler["onFailure"] == "block"
     project_test = guard_line.split("until ", 1)[1].split("; do ", 1)[0]
-    for event in ("session-start", "stop", "post-tool-use"):
+    for event in ("session-start", "stop"):
         assert f'until {project_test}; do [ "$d" = / ] && exit 0; d=${{d%/*}}; d=${{d:-/}}; done; ' in REGISTERED[event]
-    assert set(HOOKS) == {"SessionStart", "Stop", "PreToolUse", "PostToolUse"}
+    assert set(HOOKS) == {"SessionStart", "Stop", "PreToolUse"}
     assert [group.get("matcher") for group in HOOKS["PreToolUse"]] == ["Bash"]
 
 
@@ -315,41 +294,18 @@ def test_the_migrate_line_is_for_pinned_projects_only(tmp_path, capsys):
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
-def test_board_capture_runs_only_when_the_project_has_a_board(machine, tmp_path):
-    with_board = _pinned(tmp_path / "with-board", ONE)
-    without_board = _pinned(tmp_path / "without-board", ONE)
-    _board_config(with_board)
+def test_an_older_plugins_capture_call_is_silent_and_never_starts_node(machine, tmp_path):
+    project_root = _pinned(tmp_path / "game", ONE)
+    _write(project_root / ".studio" / "board.json", json.dumps({"adapter": "miro", "board": "lantern"}))
     spy_folder = tmp_path / "spy"
-    spy_folder.mkdir()
     started = tmp_path / "node-started"
     _write(spy_folder / "node", f"#!/bin/sh\necho started >> {shlex.quote(str(started))}\n").chmod(0o755)
     spied_path = str(spy_folder) + os.pathsep + os.environ["PATH"]
 
-    captured = machine.run(with_board / "src", "hook", "post-tool-use", stdin=_board_payload())
-    skipped = machine.run(without_board, "hook", "post-tool-use", stdin=_board_payload(), PATH=spied_path)
-    spied = machine.run(with_board, "hook", "post-tool-use", stdin=_board_payload(), PATH=spied_path)
+    called = machine.run(project_root, "hook", "post-tool-use", stdin="{}", PATH=spied_path)
 
-    assert _silent(captured)
-    saved, = _captures(with_board)
-    assert json.loads(saved.read_text(encoding="utf-8"))["tool_use_id"] == "call-one"
-    assert _silent(skipped)
-    assert _captures(without_board) == []
-    assert _silent(spied)
-    assert started.read_text(encoding="utf-8") == "started\n"
-
-
-@pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
-def test_registered_board_capture_finds_the_pinned_project_below_a_stray_manifest(machine, tmp_path):
-    project_root = _pinned(tmp_path / "game", ONE)
-    _board_config(project_root)
-    cwd = _stray_manifest(project_root / "src" / "deep")
-
-    result = machine.registered("post-tool-use", cwd, _board_payload())
-
-    assert _silent(result)
-    saved, = _captures(project_root)
-    assert json.loads(saved.read_text(encoding="utf-8"))["tool_use_id"] == "call-one"
+    assert _silent(called)
+    assert not started.exists()
 
 
 @pytest.mark.parametrize("event", EVENTS)
@@ -359,8 +315,7 @@ def test_every_event_is_silent_outside_a_pinned_project(machine, tmp_path, event
     if place == "legacy fixture":
         cwd = _pinned(tmp_path / "legacy", LEGACY_PIN)
         _write(cwd / ".studio" / "finish-check.txt", "a legacy message")
-        _board_config(cwd)
-    stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload(),
+    stdin = {"stop": _stop_payload(),
              "pre-tool-use": _bash_payload("gh pr create --base other", cwd)}.get(event, "")
 
     through_the_launcher = machine.run(cwd, "hook", event, stdin=stdin)
@@ -368,7 +323,6 @@ def test_every_event_is_silent_outside_a_pinned_project(machine, tmp_path, event
 
     assert _silent(through_the_launcher)
     assert _silent(through_the_registration)
-    assert not (cwd / ".studio" / "board-reads").exists()
     if place == "legacy fixture":
         assert not _observation(cwd).exists()
 
@@ -565,12 +519,11 @@ def test_the_registered_guard_blocks_when_the_launcher_is_missing(machine, tmp_p
     assert not _observation(project_root).exists()
 
 
-@pytest.mark.parametrize("event", ["session-start", "stop", "post-tool-use"])
+@pytest.mark.parametrize("event", ["session-start", "stop"])
 def test_every_other_registered_event_exits_0_when_the_launcher_is_missing(machine, tmp_path, event):
     project_root = _pinned(tmp_path / "game", ONE)
-    _board_config(project_root)
     plugin = _plugin_without_launcher(tmp_path / "plugin")
-    stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload()}.get(event, "")
+    stdin = {"stop": _stop_payload()}.get(event, "")
 
     result = machine.registered(event, project_root, stdin, plugin=plugin)
 
@@ -635,20 +588,17 @@ def test_the_registered_guard_blocks_when_the_engine_fails(machine, tmp_path, so
     assert not _observation(project_root).exists()
 
 
-@pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
 def test_stop_and_capture_never_fetch_an_engine_and_the_guard_fetches_its_own(release, tmp_path):
     machine = HookMachine(tmp_path / "cache", release.remote)
     project_root = _pinned(tmp_path / "game", ONE)
-    _board_config(project_root)
 
     stop = machine.registered("stop", project_root, _stop_payload())
-    capture = machine.registered("post-tool-use", project_root, _board_payload())
+    capture = machine.run(project_root, "hook", "post-tool-use", stdin="{}")
     entries_before_the_guard = _engine_entries(machine)
     guard = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root))
 
     assert _silent(stop)
     assert _silent(capture)
-    assert _captures(project_root) == []
     assert entries_before_the_guard == set()
     assert _silent(guard)
     assert _engine_entries(machine) == {ONE}
@@ -680,13 +630,11 @@ def test_a_hook_starts_python_only_in_a_project_and_prefers_the_recorded_interpr
     tools = _path_without_python(tmp_path / "tools")
     _labelled_python(Path(tools) / "python3", "path", trace)
     launcher = PLUGIN / "bin" / "motora"
-    stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload(),
-             "pre-tool-use": _bash_payload("git status", plain)}
+    stdin = {"stop": _stop_payload(), "pre-tool-use": _bash_payload("git status", plain)}
 
     outside = {event: machine.registered(event, plain, stdin.get(event, ""), PATH=tools) for event in EVENTS}
     outside_worktree = machine.registered("pre-tool-use", plain_worktree, _bash_payload("git status", plain_worktree),
                                           PATH=tools)
-    no_board = machine.registered("post-tool-use", project_root, _board_payload(), PATH=tools)
     calls_before_the_project = trace.read_text(encoding="utf-8") if trace.exists() else ""
     guard = machine.registered("pre-tool-use", project_root, _bash_payload("git status", project_root), PATH=tools)
     recorded_by_the_launcher = record.read_text(encoding="utf-8")
@@ -696,7 +644,6 @@ def test_a_hook_starts_python_only_in_a_project_and_prefers_the_recorded_interpr
     for event, result in outside.items():
         assert _silent(result), event
     assert _silent(outside_worktree)
-    assert _silent(no_board)
     assert calls_before_the_project == ""
     assert _silent(guard)
     assert recorded_by_the_launcher == sys.executable + "\n"
@@ -866,7 +813,7 @@ def test_no_hook_takes_an_engine_cache_entry_for_a_source_checkout(machine):
     entry = machine.entry(ONE)
     cwd = entry / "studio"
 
-    results = {event: machine.registered(event, cwd, {"stop": _stop_payload(), "post-tool-use": _board_payload(),
+    results = {event: machine.registered(event, cwd, {"stop": _stop_payload(),
                                                       "pre-tool-use": _bash_payload("git status", cwd)}.get(event, ""))
                for event in EVENTS}
 
@@ -905,14 +852,12 @@ def test_the_registered_guard_passes_whenever_the_role_flag_is_set(machine, tmp_
 @pytest.mark.parametrize("event", EVENTS)
 def test_an_empty_role_flag_still_suppresses_every_plugin_hook(machine, tmp_path, event):
     project_root = _project_with_a_session_brief(tmp_path / "game")
-    _board_config(project_root)
-    stdin = {"stop": _stop_payload(), "post-tool-use": _board_payload(), "pre-tool-use": "not json"}.get(event, "")
+    stdin = {"stop": _stop_payload(), "pre-tool-use": "not json"}.get(event, "")
 
     result = machine.run(project_root, "hook", event, stdin=stdin, STUDIO_FORGE_ROLE="")
 
     assert _silent(result)
     assert _silent(machine.registered(event, project_root, stdin, STUDIO_FORGE_ROLE=""))
-    assert _captures(project_root) == []
 
 
 @pytest.mark.parametrize("command_text, decided", [("git status --short", None), ("gh pr create --base other", "deny")])
@@ -988,7 +933,6 @@ def _tracing_python(folder: Path) -> SimpleNamespace:
     return SimpleNamespace(python=str(wrapper), trace=trace)
 
 
-@pytest.mark.skipif(NODE is None, reason="board capture runs in Node")
 def test_every_registered_command_acts_on_the_worktree_it_runs_in_not_the_session_checkout(machine, tmp_path):
     session_checkout = _pinned(tmp_path / "game", ONE)
     _write(session_checkout / ".studio" / "finish-check.txt", "message of the session checkout")
@@ -1002,7 +946,6 @@ def test_every_registered_command_acts_on_the_worktree_it_runs_in_not_the_sessio
     _write(worktree / ".studio" / "specs" / "a-feature.md", OWED_SPEC)
     _write(worktree / ".studio" / "specs" / "a-feature-eval-results.md", OWED_RESULTS)
     _register_old_handler(worktree)
-    _board_config(worktree)
     cwd = worktree / "src" / "deep"
     traced = _tracing_python(tmp_path / "traced")
     session = {"CLAUDE_PROJECT_DIR": str(session_checkout), "STUDIO_PYTHON": traced.python}
@@ -1012,12 +955,11 @@ def test_every_registered_command_acts_on_the_worktree_it_runs_in_not_the_sessio
     aimed_at_main = machine.registered("pre-tool-use", cwd, _bash_payload("gh pr create --base main", cwd), **session)
     aimed_at_develop = machine.registered("pre-tool-use", cwd, _bash_payload("gh pr create --base develop", cwd),
                                           **session)
-    capture = machine.registered("post-tool-use", cwd, _board_payload(), **session)
 
     dispatcher = str(machine.entry(TWO) / "studio" / "hook.py")
     dispatched = [line.split() for line in traced.trace.read_text(encoding="utf-8").splitlines() if "hook.py" in line]
     assert dispatched == [[dispatcher, event] for event in
-                          ("session-start", "stop", "pre-tool-use", "pre-tool-use", "post-tool-use")]
+                          ("session-start", "stop", "pre-tool-use", "pre-tool-use")]
     brief = _context(session_start, "SessionStart").split("\n\n")
     assert brief[0].startswith("Unfinished work:")
     assert brief[-1] == migrate.UNRECOGNIZED_HANDLER_CONTEXT.format(locators="hooks.Stop[0].hooks[0]")
@@ -1026,9 +968,6 @@ def test_every_registered_command_acts_on_the_worktree_it_runs_in_not_the_sessio
     assert denied["permissionDecision"] == "deny"
     assert "target develop; this one targets main" in denied["permissionDecisionReason"]
     assert _silent(aimed_at_develop)
-    assert _silent(capture)
-    assert len(_captures(worktree)) == 1
-    assert _captures(session_checkout) == []
     git_directory = _git_directory(worktree)
     assert (git_directory / OBSERVATION).read_text(encoding="utf-8") == f"engine {TWO}\ngit-dir {git_directory}\n"
     assert not _observation(session_checkout).exists()

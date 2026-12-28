@@ -3,7 +3,7 @@ feature: Design board build path — from a note marked ready to a draft pull re
 slug: board-build-path
 ticket: none
 # status: draft → approved (a human approved it) → shipped (built AND verified)
-status: approved
+status: shipped
 studio_run: studio/output/tech/run_tech_20261205_171550
 # verification_due: the date the evidence is due (YYYY-MM-DD). Required once this spec is
 # `approved`, and only if it carries a `## Verification` section — no section, no deadline.
@@ -14,11 +14,15 @@ verification_due: 2027-01-25
 # satisfy the gate having edited nothing.
 # shipped_impact: one of none | minor | major — how much it changed downstream
 # shipped_changed: one line, in plain words, on what this actually changed
-shipped_impact:
-shipped_changed:
+shipped_impact: none
+shipped_changed: The planned switch to Studio's board command never happened, and Studio's live-board path was removed on 2026-12-27.
 ---
 
 # Design board build path — Architecture Spec
+
+**Removed from Studio on 2026-12-27 by [`remove-miro-board-path.md`](./remove-miro-board-path.md).** The rest of
+this spec describes the feature as it was designed. Its pass criterion was not met; see
+[`board-build-path-eval-results.md`](./board-build-path-eval-results.md) for what was measured.
 
 ## In Plain Language
 
