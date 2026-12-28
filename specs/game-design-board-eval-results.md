@@ -162,4 +162,5 @@ that returns a region counts as locating, and an empty or failed one locates not
 the revised (a) named four of the five regions it opened, and opened the fifth, which a search had
 surfaced, without naming it. The revised (a) is not met yet either.
 
-Studio removed this feature on 2026-12-27 under [`remove-miro-board-path.md`](./remove-miro-board-path.md).
+Studio removed this feature on 2026-12-27 under [`remove-miro-board-path.md`](./remove-miro-board-path.md), so
+no more runs will be made here.
